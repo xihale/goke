@@ -11,9 +11,17 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     environment: release
     steps:
       - uses: actions/checkout@v7
@@ -62,8 +70,22 @@ jobs:
       - name: Format and unit tests
         run: ./gradlew spotlessCheck :core:test :script:test :adapters:testDebugUnitTest :app:testDebugUnitTest --stacktrace
 
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-verify-test-reports
+          path: |
+            core/build/reports/tests/
+            script/build/reports/tests/
+            adapters/build/reports/tests/
+            app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # 签名与私有适配器密钥存放在 release 环境
     environment: release
     outputs:
@@ -100,8 +122,9 @@ jobs:
           fi
 
       - name: Extract release changelog
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG_NAME="${{ inputs.tag || github.ref_name }}"
           mkdir -p release-payload
           python3 scripts/extract_changelog.py "$TAG_NAME" \
             --changelog CHANGELOG.md \
@@ -145,12 +168,13 @@ jobs:
           SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease
+        run: ./gradlew :app:assembleRelease --stacktrace
 
       - name: Prepare release asset
         id: meta
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG_NAME="${{ inputs.tag || github.ref_name }}"
           VERSION="${TAG_NAME#v}"
           src="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$src" ]; then
@@ -172,6 +196,7 @@ jobs:
           name: goke-${{ steps.meta.outputs.version }}-mapping
           path: app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore
+          retention-days: 90
 
       - name: Upload release payload
         uses: actions/upload-artifact@v7
@@ -183,6 +208,7 @@ jobs:
   publish:
     needs: [verify, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: release
     permissions:
       contents: write
@@ -197,10 +223,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          IS_PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
-          TAG_NAME="${{ inputs.tag || github.ref_name }}"
           FLAGS=(--title "$TAG_NAME" --notes-file release-payload/release_notes.md)
-          if [ "${{ needs.build.outputs.prerelease }}" = "true" ]; then
+          if [ "$IS_PRERELEASE" = "true" ]; then
             FLAGS+=(--prerelease)
           fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then

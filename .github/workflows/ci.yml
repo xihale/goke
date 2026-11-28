@@ -7,21 +7,98 @@ on:
       - '**/*.md'
       - 'docs/**'
       - 'landing/**'
+      - 'ios/**'
+      - '.github/workflows/ios*.yml'
       - 'LICENSE*'
   pull_request:
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
       - 'landing/**'
+      - 'ios/**'
+      - '.github/workflows/ios*.yml'
       - 'LICENSE*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  android:
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+      server: ${{ steps.filter.outputs.server }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed areas
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "server=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ] && [ -n "$PR_HEAD_SHA" ]; then
+            CHANGED=$(git diff --name-only "$PR_BASE_SHA"..."$PR_HEAD_SHA" || true)
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER" || true)
+          else
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "server=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$CHANGED" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "server=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          android=false
+          server=false
+          while IFS= read -r file; do
+            case "$file" in
+              .github/workflows/ci.yml)
+                android=true
+                server=true
+                ;;
+              server/*)
+                server=true
+                ;;
+              ios/*|.github/workflows/ios*.yml|docs/*|landing/*|LICENSE*|*.md)
+                ;;
+              *)
+                android=true
+                ;;
+            esac
+          done <<< "$CHANGED"
+
+          echo "android=${android}" >> "$GITHUB_OUTPUT"
+          echo "server=${server}" >> "$GITHUB_OUTPUT"
+          echo "Detected changes: android=${android}, server=${server}"
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号
       - uses: actions/checkout@v7
@@ -43,16 +120,32 @@ jobs:
           python3 scripts/check_ui_rules.py
 
       - name: Format, unit tests, and debug APK
-        run: ./gradlew spotlessCheck :core:test :script:test :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew spotlessCheck :core:test :script:test :app:testDebugUnitTest :app:assembleDebug --stacktrace
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-test-reports
+          path: |
+            core/build/reports/tests/
+            script/build/reports/tests/
+            app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: goke-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
 
   server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
