@@ -2,6 +2,7 @@ package app.goke.ui
 
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -10,6 +11,8 @@ import app.goke.data.TimetableCardBorder
 import app.goke.data.TimetableCardFontSize
 import app.goke.data.TimetableCardSpacing
 import app.goke.data.TimetableCardStyle
+import app.goke.ui.components.cornerRadiusDpAt
+import app.goke.ui.components.cornerRadiusIndex
 import app.goke.ui.components.effectiveCornerRadius
 import app.goke.ui.components.outerInset
 import app.goke.ui.components.resolveCourseCardPalette
@@ -19,6 +22,7 @@ import app.goke.ui.screens.Slot
 import app.goke.ui.screens.slotBlockSpan
 import app.goke.ui.theme.mintColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -93,7 +97,7 @@ class TimetableCardStyleTest {
                 lightScheme,
             )
         assertEquals(lightScheme.surfaceContainerLow, solidLight.activeBg)
-        assertEquals(lightScheme.onSurface, solidLight.activeFg)
+        assertEquals(lightColors.fg(1), solidLight.activeFg)
         assertEquals(1.dp, solidLight.borderWidth)
         assertNotNull(solidLight.borderColor)
 
@@ -105,8 +109,12 @@ class TimetableCardStyleTest {
                 darkScheme,
             )
         assertEquals(darkScheme.surfaceContainerHighest, solidDark.activeBg)
-        assertEquals(darkScheme.onSurface, solidDark.activeFg)
+        assertEquals(darkColors.fg(1), solidDark.activeFg)
         assertEquals(2.dp, solidDark.borderWidth)
+        assertNotEquals(
+            resolveCourseCardPalette(TimetableCardStyle(backgroundMode = TimetableCardBackgroundMode.SOLID), 0, lightColors, lightScheme).activeFg,
+            solidLight.activeFg,
+        )
 
         val translucent =
             resolveCourseCardPalette(
@@ -118,14 +126,38 @@ class TimetableCardStyleTest {
         assertEquals(0.5f, translucent.bgAlpha, 0.001f)
         assertNull(translucent.gradientEndBg)
 
-        val gradient =
+        val gradientLight =
+            resolveCourseCardPalette(
+                TimetableCardStyle(backgroundMode = TimetableCardBackgroundMode.GRADIENT),
+                3,
+                lightColors,
+                lightScheme,
+            )
+        assertEquals(lerp(lightColors.bg(3), lightScheme.surface, 0.22f), gradientLight.activeBg)
+        assertEquals(lerp(lightColors.bg(3), lightColors.fg(3), 0.14f), gradientLight.gradientEndBg)
+        assertEquals(1f, gradientLight.bgAlpha, 0.001f)
+
+        val gradientDark =
             resolveCourseCardPalette(
                 TimetableCardStyle(backgroundMode = TimetableCardBackgroundMode.GRADIENT),
                 3,
                 darkColors,
                 darkScheme,
             )
-        assertNotNull(gradient.gradientEndBg)
-        assertEquals(1f, gradient.bgAlpha, 0.001f)
+        assertEquals(lerp(darkColors.bg(3), darkColors.fg(3), 0.14f), gradientDark.activeBg)
+        assertEquals(lerp(darkColors.bg(3), darkScheme.surface, 0.26f), gradientDark.gradientEndBg)
+        assertEquals(darkColors.fg(3), gradientDark.activeFg)
+        assertEquals(1f, gradientDark.bgAlpha, 0.001f)
+    }
+
+    @Test
+    fun cornerRadiusDiscreteIndexHelpersRoundTripAndClamp() {
+        TimetableCardStyle.ALLOWED_CORNER_RADII_DP.forEachIndexed { idx, dp ->
+            assertEquals(idx, TimetableCardStyle(cornerRadiusDp = dp).cornerRadiusIndex())
+            assertEquals(dp, cornerRadiusDpAt(idx))
+        }
+        assertEquals(0, cornerRadiusDpAt(-3))
+        assertEquals(24, cornerRadiusDpAt(99))
+        assertEquals(3, TimetableCardStyle(cornerRadiusDp = 13).cornerRadiusIndex())
     }
 }

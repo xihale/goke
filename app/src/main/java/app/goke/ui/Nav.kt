@@ -36,6 +36,8 @@ sealed interface Route {
 
     @Serializable data object Appearance : Route
 
+    @Serializable data object TimetableStyle : Route
+
     @Serializable data object Preferences : Route
 
     @Serializable data object Reminders : Route

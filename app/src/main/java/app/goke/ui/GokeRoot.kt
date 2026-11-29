@@ -115,6 +115,7 @@ import app.goke.ui.screens.SettingsScreen
 import app.goke.ui.screens.SyncScreen
 import app.goke.ui.screens.TimetableScreen
 import app.goke.ui.screens.TimetableShareScreen
+import app.goke.ui.screens.TimetableStyleScreen
 import app.goke.ui.screens.TodayScreen
 import app.goke.ui.screens.TodoEditScreen
 import app.goke.ui.screens.TodoScreen
@@ -793,6 +794,10 @@ private fun RouteContent(
 
         Route.Appearance -> {
             AppearanceScreen(onBack)
+        }
+
+        Route.TimetableStyle -> {
+            TimetableStyleScreen(onBack)
         }
 
         Route.Preferences -> {
