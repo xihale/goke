@@ -66,9 +66,14 @@ fun Modifier.courseProgressBackground(
     phase: TimePhase,
     progress: Float,
     axis: CourseProgressAxis,
+    gradientEndBg: Color? = null,
+    backgroundAlpha: Float = 1f,
 ): Modifier {
     val scheme = MaterialTheme.colorScheme
-    val mutedBg = courseMutedBg(activeBg, scheme)
+    val clampedBgAlpha = backgroundAlpha.coerceIn(0.1f, 1f)
+    val effectiveActiveBg = activeBg.copy(alpha = activeBg.alpha * clampedBgAlpha)
+    val effectiveGradientEnd = gradientEndBg?.copy(alpha = gradientEndBg.alpha * clampedBgAlpha)
+    val mutedBg = courseMutedBg(activeBg, scheme).copy(alpha = clampedBgAlpha)
     val visualTarget =
         when (phase) {
             TimePhase.UPCOMING -> 0f
@@ -81,18 +86,33 @@ fun Modifier.courseProgressBackground(
     return drawBehind {
         val p = animatedProgress.value.coerceIn(0f, 1f)
         val alpha = finishedAlpha.value
+
+        fun drawActiveBase() {
+            if (effectiveGradientEnd != null) {
+                val brush =
+                    if (axis == CourseProgressAxis.HORIZONTAL) {
+                        Brush.horizontalGradient(listOf(effectiveActiveBg, effectiveGradientEnd))
+                    } else {
+                        Brush.verticalGradient(listOf(effectiveActiveBg, effectiveGradientEnd))
+                    }
+                drawRect(brush = brush)
+            } else {
+                drawRect(color = effectiveActiveBg)
+            }
+        }
+
         when {
             phase == TimePhase.UPCOMING && p <= 0.001f -> {
-                drawRect(color = activeBg)
+                drawActiveBase()
             }
 
             phase == TimePhase.FINISHED && p >= 0.999f -> {
-                drawRect(color = mutedBg.copy(alpha = alpha))
+                drawRect(color = mutedBg.copy(alpha = mutedBg.alpha * alpha))
             }
 
             axis == CourseProgressAxis.HORIZONTAL -> {
                 val splitX = (size.width * p).coerceIn(0f, size.width)
-                drawRect(color = activeBg)
+                drawActiveBase()
                 if (splitX > 0f) {
                     drawRect(
                         color = mutedBg,
@@ -117,7 +137,7 @@ fun Modifier.courseProgressBackground(
 
             else -> {
                 val splitY = (size.height * p).coerceIn(0f, size.height)
-                drawRect(color = activeBg)
+                drawActiveBase()
                 if (splitY > 0f) {
                     drawRect(
                         color = mutedBg,

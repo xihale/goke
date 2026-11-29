@@ -14,11 +14,47 @@ enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 enum class UpdateInterval { STARTUP, DAILY, WEEKLY, OFF }
 
+enum class TimetableCardSpacing { COMPACT, STANDARD, LOOSE }
+
+enum class TimetableCardBackgroundMode { FOLLOW_COURSE, SOLID, TRANSLUCENT, GRADIENT }
+
+enum class TimetableCardBorder { NONE, THIN, MEDIUM }
+
+enum class TimetableCardFontSize { SMALL, STANDARD, LARGE }
+
+/** 课表网格课程块与待办时间块的外观样式配置；默认值与原生薄荷课表视觉 100% 一致。 */
+data class TimetableCardStyle(
+    val spacing: TimetableCardSpacing = TimetableCardSpacing.STANDARD,
+    val cornerRadiusDp: Int = DEFAULT_CORNER_RADIUS_DP,
+    val backgroundMode: TimetableCardBackgroundMode = TimetableCardBackgroundMode.FOLLOW_COURSE,
+    val backgroundAlpha: Float = DEFAULT_BACKGROUND_ALPHA,
+    val border: TimetableCardBorder = TimetableCardBorder.NONE,
+    val fontSize: TimetableCardFontSize = TimetableCardFontSize.STANDARD,
+) {
+    val isDefault: Boolean get() = this == Default
+
+    fun normalized(): TimetableCardStyle =
+        copy(
+            cornerRadiusDp = ALLOWED_CORNER_RADII_DP.minByOrNull { kotlin.math.abs(it - cornerRadiusDp) } ?: DEFAULT_CORNER_RADIUS_DP,
+            backgroundAlpha = backgroundAlpha.coerceIn(MIN_ALPHA, MAX_ALPHA),
+        )
+
+    companion object {
+        const val DEFAULT_CORNER_RADIUS_DP = 12
+        const val DEFAULT_BACKGROUND_ALPHA = 0.72f
+        const val MIN_ALPHA = 0.35f
+        const val MAX_ALPHA = 0.95f
+        val ALLOWED_CORNER_RADII_DP = listOf(0, 4, 8, 12, 16, 24)
+        val Default = TimetableCardStyle()
+    }
+}
+
 data class Settings(
     val themeSource: ThemeSource = ThemeSource.PRESET,
     val preset: String = "mint",
     val seedColor: Int = 0xFF2E776C.toInt(),
     val darkMode: DarkMode = DarkMode.SYSTEM,
+    val timetableCardStyle: TimetableCardStyle = TimetableCardStyle.Default,
     val showTeacher: Boolean = true,
     val defaultBlockMinutes: Int = 30,
     val remindCourse: Boolean = false,
@@ -121,6 +157,28 @@ class SettingsStore(
 
     private fun read(): Settings {
         val d = Settings()
+        val dStyle = d.timetableCardStyle
+        val cardStyle =
+            TimetableCardStyle(
+                spacing =
+                    runCatching {
+                        TimetableCardSpacing.valueOf(sp.getString("timetableCardSpacing", dStyle.spacing.name)!!)
+                    }.getOrDefault(dStyle.spacing),
+                cornerRadiusDp = sp.getInt("timetableCardCornerRadiusDp", dStyle.cornerRadiusDp),
+                backgroundMode =
+                    runCatching {
+                        TimetableCardBackgroundMode.valueOf(sp.getString("timetableCardBackgroundMode", dStyle.backgroundMode.name)!!)
+                    }.getOrDefault(dStyle.backgroundMode),
+                backgroundAlpha = sp.getFloat("timetableCardBackgroundAlpha", dStyle.backgroundAlpha),
+                border =
+                    runCatching {
+                        TimetableCardBorder.valueOf(sp.getString("timetableCardBorder", dStyle.border.name)!!)
+                    }.getOrDefault(dStyle.border),
+                fontSize =
+                    runCatching {
+                        TimetableCardFontSize.valueOf(sp.getString("timetableCardFontSize", dStyle.fontSize.name)!!)
+                    }.getOrDefault(dStyle.fontSize),
+            ).normalized()
         val courseRemind = sp.getInt("courseRemindMinutes", d.courseRemindMinutes).coerceAtLeast(0)
         val parsedRemindList = readMinutesList("courseRemindMinutesList", listOf(courseRemind))
         val parsedExamRemindList = readMinutesList("examRemindMinutesList", d.examRemindMinutesList)
@@ -129,6 +187,7 @@ class SettingsStore(
             preset = sp.getString("preset", d.preset)!!,
             seedColor = sp.getInt("seedColor", d.seedColor),
             darkMode = runCatching { DarkMode.valueOf(sp.getString("darkMode", d.darkMode.name)!!) }.getOrDefault(d.darkMode),
+            timetableCardStyle = cardStyle,
             showTeacher = sp.getBoolean("showTeacher", d.showTeacher),
             defaultBlockMinutes = sp.getInt("defaultBlockMinutes", d.defaultBlockMinutes),
             remindCourse = sp.getBoolean("remindCourse", d.remindCourse),
@@ -186,6 +245,7 @@ class SettingsStore(
                         QuickAddConfig.DEFAULT_REMIND_MINUTES
                     }
                 raw.copy(
+                    timetableCardStyle = raw.timetableCardStyle.normalized(),
                     courseRemindMinutes = list.first(),
                     courseRemindMinutesList = list,
                     examRemindMinutesList = examList,
@@ -194,12 +254,19 @@ class SettingsStore(
                     quickRemindPersistentMinutesList = qBangRemind,
                 )
             }
+        val style = n.timetableCardStyle
         sp
             .edit()
             .putString("themeSource", n.themeSource.name)
             .putString("preset", n.preset)
             .putInt("seedColor", n.seedColor)
             .putString("darkMode", n.darkMode.name)
+            .putString("timetableCardSpacing", style.spacing.name)
+            .putInt("timetableCardCornerRadiusDp", style.cornerRadiusDp)
+            .putString("timetableCardBackgroundMode", style.backgroundMode.name)
+            .putFloat("timetableCardBackgroundAlpha", style.backgroundAlpha)
+            .putString("timetableCardBorder", style.border.name)
+            .putString("timetableCardFontSize", style.fontSize.name)
             .putBoolean("showTeacher", n.showTeacher)
             .putInt("defaultBlockMinutes", n.defaultBlockMinutes)
             .putBoolean("remindCourse", n.remindCourse)

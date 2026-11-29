@@ -317,6 +317,14 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             route = Route.Appearance,
         ),
         SettingsSearchSpec(
+            id = "timetable_card_style",
+            titleRes = R.string.timetable_card_style,
+            sectionRes = R.string.appearance,
+            keywordsRes = R.string.settings_search_kw_timetable_card_style,
+            icon = Icons.Rounded.Palette,
+            route = Route.Appearance,
+        ),
+        SettingsSearchSpec(
             id = "show_teacher",
             titleRes = R.string.show_teacher,
             sectionRes = R.string.prefs_title,

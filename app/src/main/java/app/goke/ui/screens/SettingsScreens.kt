@@ -106,6 +106,11 @@ import app.goke.data.DownloadError
 import app.goke.data.InstallLaunchResult
 import app.goke.data.ReleaseInfo
 import app.goke.data.ThemeSource
+import app.goke.data.TimetableCardBackgroundMode
+import app.goke.data.TimetableCardBorder
+import app.goke.data.TimetableCardFontSize
+import app.goke.data.TimetableCardSpacing
+import app.goke.data.TimetableCardStyle
 import app.goke.data.UpdateCheckResult
 import app.goke.data.UpdateChecker
 import app.goke.data.UpdateDownloadState
@@ -134,6 +139,7 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TimeDialSheet
+import app.goke.ui.components.TimetableCardStylePreview
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
@@ -1346,6 +1352,152 @@ fun AppearanceScreen(onBack: () -> Unit) {
                     st.darkMode,
                     { v -> app.settings.update { it.copy(darkMode = v) } },
                 )
+            }
+            TimetableCardStyleSection(
+                style = st.timetableCardStyle,
+                onChange = { next -> app.settings.update { it.copy(timetableCardStyle = next) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimetableCardStyleSection(
+    style: TimetableCardStyle,
+    onChange: (TimetableCardStyle) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val typography = MaterialTheme.typography
+    val scheme = MaterialTheme.colorScheme
+    val spacingOptions =
+        remember {
+            listOf(
+                TimetableCardSpacing.COMPACT to ctx.getString(R.string.timetable_card_spacing_compact),
+                TimetableCardSpacing.STANDARD to ctx.getString(R.string.timetable_card_spacing_standard),
+                TimetableCardSpacing.LOOSE to ctx.getString(R.string.timetable_card_spacing_loose),
+            )
+        }
+    val cornerOptions =
+        remember {
+            TimetableCardStyle.ALLOWED_CORNER_RADII_DP.map { dp -> dp to "${dp}dp" }
+        }
+    val bgOptions =
+        remember {
+            listOf(
+                TimetableCardBackgroundMode.FOLLOW_COURSE to ctx.getString(R.string.timetable_card_bg_follow),
+                TimetableCardBackgroundMode.SOLID to ctx.getString(R.string.timetable_card_bg_solid),
+                TimetableCardBackgroundMode.TRANSLUCENT to ctx.getString(R.string.timetable_card_bg_translucent),
+                TimetableCardBackgroundMode.GRADIENT to ctx.getString(R.string.timetable_card_bg_gradient),
+            )
+        }
+    val borderOptions =
+        remember {
+            listOf(
+                TimetableCardBorder.NONE to ctx.getString(R.string.timetable_card_border_none),
+                TimetableCardBorder.THIN to "1dp",
+                TimetableCardBorder.MEDIUM to "2dp",
+            )
+        }
+    val fontOptions =
+        remember {
+            listOf(
+                TimetableCardFontSize.SMALL to ctx.getString(R.string.timetable_card_font_small),
+                TimetableCardFontSize.STANDARD to ctx.getString(R.string.timetable_card_font_standard),
+                TimetableCardFontSize.LARGE to ctx.getString(R.string.timetable_card_font_large),
+            )
+        }
+    val alphaState =
+        remember(style.backgroundAlpha) {
+            SliderState(
+                value = style.backgroundAlpha.coerceIn(TimetableCardStyle.MIN_ALPHA, TimetableCardStyle.MAX_ALPHA),
+                trackRange = TimetableCardStyle.MIN_ALPHA..TimetableCardStyle.MAX_ALPHA,
+            )
+        }
+    val previewStyle =
+        if (style.backgroundMode == TimetableCardBackgroundMode.TRANSLUCENT) {
+            style.copy(backgroundAlpha = alphaState.value)
+        } else {
+            style
+        }
+
+    FormSection(stringResource(R.string.timetable_card_style)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TimetableCardStylePreview(style = previewStyle)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.timetable_card_spacing), style = typography.bodyMedium, color = scheme.onSurface)
+                SegmentedPill(spacingOptions, style.spacing, { v -> onChange(style.copy(spacing = v)) })
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.timetable_card_corner), style = typography.bodyMedium, color = scheme.onSurface)
+                ChipChoice(cornerOptions, style.cornerRadiusDp, { v -> onChange(style.copy(cornerRadiusDp = v)) })
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.timetable_card_background), style = typography.bodyMedium, color = scheme.onSurface)
+                SegmentedPill(bgOptions, style.backgroundMode, { v -> onChange(style.copy(backgroundMode = v)) })
+            }
+
+            AnimatedVisibility(
+                visible = style.backgroundMode == TimetableCardBackgroundMode.TRANSLUCENT,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.timetable_card_alpha),
+                            modifier = Modifier.weight(1f),
+                            style = typography.bodyMedium,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            "${(alphaState.value * 100f).toInt()}%",
+                            style = typography.labelLarge,
+                            color = scheme.primary,
+                        )
+                    }
+                    Slider(
+                        state = alphaState,
+                        onValueChange = { alphaState.value = it },
+                        onValueChangeFinished = { onChange(style.copy(backgroundAlpha = alphaState.value)) },
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.timetable_card_border), style = typography.bodyMedium, color = scheme.onSurface)
+                SegmentedPill(borderOptions, style.border, { v -> onChange(style.copy(border = v)) })
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.timetable_card_font_size), style = typography.bodyMedium, color = scheme.onSurface)
+                SegmentedPill(fontOptions, style.fontSize, { v -> onChange(style.copy(fontSize = v)) })
+            }
+
+            if (!style.isDefault) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .mintClickable(pressedScale = 0.98f) { onChange(TimetableCardStyle.Default) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        stringResource(R.string.reset_default),
+                        style = typography.bodyMedium,
+                        color = scheme.primary,
+                    )
+                }
             }
         }
     }
