@@ -60,13 +60,13 @@ class SettingsSearchTest {
     }
 
     @Test
-    fun catalogHas47UniqueValidEntries() {
-        assertEquals(47, SETTINGS_SEARCH_SPECS.size)
+    fun catalogHas48UniqueValidEntries() {
+        assertEquals(48, SETTINGS_SEARCH_SPECS.size)
         val ids = SETTINGS_SEARCH_SPECS.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
 
         val catalog = buildSettingsSearchCatalog(app)
-        assertEquals(47, catalog.size)
+        assertEquals(48, catalog.size)
         for (item in catalog) {
             assertTrue("Blank id", item.id.isNotBlank())
             assertTrue("Blank title for ${item.id}", item.title.isNotBlank())
