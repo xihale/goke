@@ -427,6 +427,19 @@ class NotifyFixesTest {
         assertTrue(examChannel.shouldVibrate())
         assertFalse(examChannel.canBypassDnd())
 
+        runBlocking {
+            app.repo.commit(
+                Edits.saveAll(
+                    app.repo.snapshot.value,
+                    listOf(
+                        Task(id = "t-ordinary-1", title = "普通待办提醒"),
+                        Task(id = "t-ordinary-2", title = "普通待办提醒 2"),
+                    ),
+                    "seed ordinary tasks",
+                    1L,
+                ),
+            )
+        }
         ReminderReceiver().onReceive(
             app,
             Intent(app, ReminderReceiver::class.java)
@@ -769,5 +782,96 @@ class NotifyFixesTest {
                 .filter { it.source == Source.PARCEL && it.extra["code"] == "5-4-2288" }
         assertEquals(1, allMatches.size)
         assertTrue(allMatches.single().done)
+    }
+
+    @Test
+    fun completedOrDeletedTaskReminderIsDroppedByReceiver() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val doneTask = Task(id = "t-done-guard", title = "已完成的待办", done = true)
+        val droppedTask = Task(id = "t-dropped-guard", title = "已放弃的待办", done = true, dropped = true)
+        val deletedTask = Task(id = "t-deleted-guard", title = "已删除的待办")
+        runBlocking {
+            app.repo.commit(
+                Edits.saveAll(
+                    app.repo.snapshot.value,
+                    listOf(doneTask, droppedTask, deletedTask),
+                    "seed closed tasks",
+                    1L,
+                ),
+            )
+            app.repo.commit(Edits.delete(app.repo.snapshot.value, deletedTask, "delete task", 2L))
+        }
+
+        for ((idx, taskId) in listOf(doneTask.id, droppedTask.id, deletedTask.id, "t-nonexistent").withIndex()) {
+            val notifId = 9100 + idx
+            ReminderReceiver().onReceive(
+                app,
+                Intent(app, ReminderReceiver::class.java)
+                    .putExtra(ReminderReceiver.EXTRA_TITLE, "不应弹出")
+                    .putExtra(ReminderReceiver.EXTRA_TEXT, "待办到时间了")
+                    .putExtra(ReminderReceiver.EXTRA_ID, notifId)
+                    .putExtra(ReminderReceiver.EXTRA_TASK_ID, taskId)
+                    .putExtra(ReminderReceiver.EXTRA_PERSISTENT, true)
+                    .putExtra(ReminderReceiver.EXTRA_IMPORTANT, false),
+            )
+            assertNull("closed task $taskId must not post notification", shadowOf(nm).getNotification(notifId))
+            assertNull("closed task $taskId must not start alert service", shadowOf(app).nextStartedService)
+        }
+    }
+
+    @Test
+    fun completingSnoozedTaskCancelsSnoozeAlarmEvenWhenScheduleUnchanged() {
+        val now = LocalDateTime.of(2026, 11, 29, 15, 0, 0)
+        // 待办截止时间早于 now，因此无论完成前后都不在未来排期列表里（schedule == lastSchedule）
+        val task =
+            Task(
+                id = "t-snooze-done",
+                title = "写周报",
+                due = now.minusMinutes(10),
+                dueHasTime = true,
+                remindMinutes = 0,
+            )
+        runBlocking {
+            app.repo.commit(Edits.save(app.repo.snapshot.value, task, "seed snooze task", 1L))
+        }
+        val scheduler = ReminderScheduler(app)
+        runBlocking {
+            scheduler.reschedule(app.repo.snapshot.value, app.settings.value, now)
+        }
+
+        SnoozePlanner.scheduleSnooze(
+            ctx = app,
+            taskId = task.id,
+            notifId = 5151,
+            title = task.title,
+            text = "待办到时间了",
+            persistent = false,
+            important = false,
+            triggerAt = now.plusMinutes(30),
+            targetAt = task.due,
+        )
+        val snoozeIntent = Intent(app, ReminderReceiver::class.java).setData(Uri.parse("goke://snooze/${Uri.encode(task.id)}"))
+        assertNotNull(
+            PendingIntent.getBroadcast(
+                app,
+                task.id.hashCode(),
+                snoozeIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+            ),
+        )
+
+        runBlocking {
+            app.repo.commit(Edits.toggleTask(app.repo.snapshot.value, task, true, 2L, now, task.title))
+            scheduler.reschedule(app.repo.snapshot.value, app.settings.value, now)
+        }
+        assertNull(
+            PendingIntent.getBroadcast(
+                app,
+                task.id.hashCode(),
+                snoozeIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+            ),
+        )
     }
 }

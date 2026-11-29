@@ -82,6 +82,12 @@ class ReminderScheduler(
     @Volatile
     private var lastSchedule: Schedule? = null
 
+    @Volatile
+    private var lastClosedTaskIds: Set<String> = emptySet()
+
+    @Volatile
+    private var lastNagStoppedTaskIds: Set<String> = emptySet()
+
     /**
      * 数据 / 设置变化后重新排期。挂起：整个函数跑在 [Dispatchers.Default]，
      * Agenda 展开（每门课 × 每周 occurrences）与约 200+ 次 Binder 调用不再挤主线程。
@@ -107,12 +113,12 @@ class ReminderScheduler(
                 (importantOnes.take(MAX) + all.filterNot { it.important }.take(remainingSlots)).sortedBy { it.triggerAt }
             }
         val mutes = computeMuteSlots(days, st, now)
+        stopLingering(snap)
         val schedule = Schedule(list, mutes, canExact)
         if (schedule == lastSchedule) return@withContext
         val hadMutes = !lastSchedule?.mutes.isNullOrEmpty()
         lastSchedule = schedule
         cancelAll()
-        stopLingering(snap)
         list.forEachIndexed { i, r ->
             val notifId = if (r.persistent && r.taskId != null) persistentNotifId(r.taskId, r.key.startsWith("b")) else r.key.hashCode()
             val intent =
@@ -190,19 +196,36 @@ class ReminderScheduler(
         }
     }
 
-    /** 待办已完成、删掉或关掉持续提醒时，停掉还在循环的铃声。 */
+    /** 待办已完成、放弃、删掉或关掉持续提醒时，停掉还在循环的铃声并取消已排期的稍后提醒。 */
     private fun stopLingering(snap: Snapshot) {
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        val closedNow = HashSet<String>()
+        val nagStopNow = HashSet<String>()
+        val prevClosed = lastClosedTaskIds
+        val prevNagStopped = lastNagStoppedTaskIds
         for (t in snap.tasks) {
-            if (t.done || t.deletedAt != null || !t.remindPersistent || t.effectiveRemindMinutes.isEmpty()) {
+            val closed = t.done || t.dropped || t.deletedAt != null
+            if (closed) {
+                closedNow += t.id
+                if (t.id !in prevClosed) {
+                    SnoozePlanner.cancelSnooze(ctx, t.id)
+                }
+            }
+            if (closed || !t.remindPersistent || t.effectiveRemindMinutes.isEmpty()) {
+                nagStopNow += t.id
                 val id0 = persistentNotifId(t.id, false)
                 val id1 = persistentNotifId(t.id, true)
-                ReminderAlertService.stop(ctx, id0)
-                ReminderAlertService.stop(ctx, id1)
-                nm.cancel(id0)
-                nm.cancel(id1)
+                val activeId = ReminderAlertService.activeNotifId
+                if (t.id !in prevNagStopped || activeId == id0 || activeId == id1) {
+                    ReminderAlertService.stop(ctx, id0)
+                    ReminderAlertService.stop(ctx, id1)
+                    nm.cancel(id0)
+                    nm.cancel(id1)
+                }
             }
         }
+        lastClosedTaskIds = closedNow
+        lastNagStoppedTaskIds = nagStopNow
     }
 
     private fun cancelMutes() {
@@ -419,7 +442,7 @@ class ReminderScheduler(
                             val isExam = t.isExam
                             val minutesList = if (isExam) t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else t.effectiveRemindMinutes
                             val enabled = (isExam && st.remindExam) || st.remindTask || (t.source == Source.PARCEL && st.parcelEnabled)
-                            if (minutesList.isNotEmpty() && enabled && !t.done) {
+                            if (minutesList.isNotEmpty() && enabled && !t.done && !t.dropped) {
                                 val base = if (item.hasTime) item.due else date.atTime(ALL_DAY_REMIND_AT)
                                 val text = if (isExam) examTaskText(ctx, t, if (item.hasTime) item.due else null) else ctx.getString(R.string.remind_task_text)
                                 for (minutes in minutesList) {
@@ -434,7 +457,7 @@ class ReminderScheduler(
                             val isExam = t.isExam
                             val minutesList = if (isExam) t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else t.effectiveRemindMinutes
                             val enabled = (isExam && st.remindExam) || st.remindTask || (t.source == Source.PARCEL && st.parcelEnabled)
-                            if (minutesList.isNotEmpty() && enabled && !t.done) {
+                            if (minutesList.isNotEmpty() && enabled && !t.done && !t.dropped) {
                                 val text = if (isExam) examTaskText(ctx, t, item.start) else ctx.getString(R.string.remind_task_text)
                                 for (minutes in minutesList) {
                                     val persistent = t.remindPersistent || (isExam && st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES)
@@ -483,7 +506,7 @@ class ReminderScheduler(
                             }
 
                             is BlockItem -> {
-                                if (!item.task.done && item.task.isExam && item.end.isAfter(item.start) && item.end.isAfter(now)) {
+                                if (!item.task.done && !item.task.dropped && item.task.isExam && item.end.isAfter(item.start) && item.end.isAfter(now)) {
                                     MuteSlot(item.start, item.end, silent = true)
                                 } else {
                                     null

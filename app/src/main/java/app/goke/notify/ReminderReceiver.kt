@@ -3,6 +3,10 @@ package app.goke.notify
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import app.goke.GokeApp
+import app.goke.core.model.Snapshot
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(
@@ -10,9 +14,39 @@ class ReminderReceiver : BroadcastReceiver() {
         intent: Intent,
     ) {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: return
+        val taskId = intent.getStringExtra(EXTRA_TASK_ID)
+        val app = context.applicationContext as? GokeApp
+        if (taskId == null || app == null) {
+            dispatch(context, intent, title, taskId)
+            return
+        }
+        if (app.repo.ready.value) {
+            if (shouldFireTaskReminder(app.repo.snapshot.value, taskId)) {
+                dispatch(context, intent, title, taskId)
+            }
+            return
+        }
+        val pending = goAsync()
+        app.scope.launch {
+            try {
+                app.repo.ready.first { it }
+                if (shouldFireTaskReminder(app.repo.snapshot.value, taskId)) {
+                    dispatch(context, intent, title, taskId)
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private fun dispatch(
+        context: Context,
+        intent: Intent,
+        title: String,
+        taskId: String?,
+    ) {
         val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
         val id = intent.getIntExtra(EXTRA_ID, title.hashCode())
-        val taskId = intent.getStringExtra(EXTRA_TASK_ID)
         val courseId = intent.getStringExtra(EXTRA_COURSE_ID)
         val courseDate = intent.getStringExtra(EXTRA_COURSE_DATE)
         val courseStartPeriod = intent.getIntExtra(EXTRA_COURSE_START_PERIOD, -1).takeIf { it > 0 }
@@ -60,6 +94,14 @@ class ReminderReceiver : BroadcastReceiver() {
             courseEndPeriod = courseEndPeriod,
             targetAtMs = targetAtMs,
         )
+    }
+
+    private fun shouldFireTaskReminder(
+        snap: Snapshot,
+        taskId: String,
+    ): Boolean {
+        val task = snap.tasks.firstOrNull { it.id == taskId } ?: return false
+        return task.deletedAt == null && !task.done && !task.dropped
     }
 
     companion object {

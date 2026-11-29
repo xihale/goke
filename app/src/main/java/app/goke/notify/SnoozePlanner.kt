@@ -216,7 +216,7 @@ object SnoozePlanner {
         val effectiveId = if (notifId != 0) notifId else ("snooze:$taskId").hashCode()
         val again =
             Intent(ctx, ReminderReceiver::class.java)
-                .setData(Uri.parse("goke://snooze/$effectiveId"))
+                .setData(snoozeUri(taskId))
                 .putExtra(ReminderReceiver.EXTRA_TITLE, title)
                 .putExtra(ReminderReceiver.EXTRA_TEXT, text)
                 .putExtra(ReminderReceiver.EXTRA_ID, effectiveId)
@@ -242,4 +242,25 @@ object SnoozePlanner {
             runCatching { ctx.getSystemService(NotificationManager::class.java)?.cancel(notifId) }
         }
     }
+
+    /** 取消该待办已排期的「稍后提醒」闹钟（例如待办已完成或已删除时）。 */
+    fun cancelSnooze(
+        ctx: Context,
+        taskId: String,
+    ) {
+        val intent = Intent(ctx, ReminderReceiver::class.java).setData(snoozeUri(taskId))
+        val pi =
+            PendingIntent.getBroadcast(
+                ctx,
+                taskId.hashCode(),
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+            )
+        if (pi != null) {
+            runCatching { ctx.getSystemService(AlarmManager::class.java)?.cancel(pi) }
+            pi.cancel()
+        }
+    }
+
+    private fun snoozeUri(taskId: String): Uri = Uri.parse("goke://snooze/${Uri.encode(taskId)}")
 }
