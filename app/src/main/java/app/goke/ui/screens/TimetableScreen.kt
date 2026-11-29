@@ -178,6 +178,7 @@ import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TaskRow
+import app.goke.ui.components.TimetableWallpaperLayer
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.courseMutedBg
@@ -481,6 +482,7 @@ fun TimetableScreen() {
     val slideSpec = MintTheme.spec<IntOffset>()
     val fadeSpec = MintTheme.spec<Float>()
     Box(Modifier.fillMaxSize()) {
+        TimetableWallpaperLayer(settings.timetableCardStyle)
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(
@@ -682,6 +684,23 @@ fun TimetableScreen() {
                     reschedulePrefill = ReschedulePrefill(picking, week, dow.coerceIn(1, 7), sp, ep, picking.room)
                     pickingRescheduleFor = null
                 }
+                val otherWeekCourses =
+                    remember(snap.courses, sem.id, week, cells, settings.timetableCardStyle.showOtherWeekCourses) {
+                        if (!settings.timetableCardStyle.showOtherWeekCourses) {
+                            emptyList()
+                        } else {
+                            snap.courses.filter { c ->
+                                c.semesterId == sem.id &&
+                                    c.deletedAt == null &&
+                                    week !in c.weeks &&
+                                    cells.none { cell ->
+                                        cell.occ.date.dayOfWeek.value == c.dayOfWeek &&
+                                            cell.occ.startPeriod <= c.endPeriod &&
+                                            cell.occ.endPeriod >= c.startPeriod
+                                    }
+                            }
+                        }
+                    }
                 Box(Modifier.clipToBounds()) {
                     WeekGrid(
                         sem,
@@ -704,6 +723,7 @@ fun TimetableScreen() {
                             },
                         periods = periods,
                         cardStyle = settings.timetableCardStyle,
+                        otherWeekCourses = otherWeekCourses,
                         reschedulePicking = pickingRescheduleFor != null,
                         courseTodoCounts = courseTodoCounts,
                         onClick = { cell ->
@@ -986,7 +1006,7 @@ private fun PreviewBanner(
 }
 
 @Composable
-private fun WeekGrid(
+internal fun WeekGrid(
     sem: Semester,
     cal: SemesterCalendar,
     week: Int,
@@ -1002,21 +1022,25 @@ private fun WeekGrid(
     modifier: Modifier = Modifier,
     periods: List<PeriodTime> = remember(sem) { sem.periods.sortedBy { it.index } },
     cardStyle: TimetableCardStyle = TimetableCardStyle.Default,
+    showRoom: Boolean = cardStyle.showRoom,
+    interactive: Boolean = true,
+    bottomInset: Dp = NavListInset,
+    otherWeekCourses: List<Course> = emptyList(),
     reschedulePicking: Boolean = false,
     courseTodoCounts: Map<Pair<String, Int>, Int> = emptyMap(),
-    onClick: (TimetableCell) -> Unit,
-    onOpenTask: (String) -> Unit,
+    onClick: (TimetableCell) -> Unit = {},
+    onOpenTask: (String) -> Unit = {},
     /** 叠放的正面卡被点开：同一时段的全部安排，由调用方列出让用户挑。 */
-    onSlotClick: (List<SlotEntry>) -> Unit,
-    onParcelClick: (LocalDate, List<Task>) -> Unit,
-    onMoveTask: (Task, LocalDateTime, Int) -> Unit,
-    onBoxSelect: (days: IntRange, startPeriod: Int, endPeriod: Int) -> Unit,
-    onEmptySlotClick: (dow: Int, period: Int) -> Unit,
+    onSlotClick: (List<SlotEntry>) -> Unit = {},
+    onParcelClick: (LocalDate, List<Task>) -> Unit = { _, _ -> },
+    onMoveTask: (Task, LocalDateTime, Int) -> Unit = { _, _, _ -> },
+    onBoxSelect: (days: IntRange, startPeriod: Int, endPeriod: Int) -> Unit = { _, _, _ -> },
+    onEmptySlotClick: (dow: Int, period: Int) -> Unit = { _, _ -> },
 ) {
     val ctx = LocalContext.current
     val gridDensity = LocalDensity.current
     val fontScale = gridDensity.fontScale.coerceIn(1f, 1.35f)
-    val rowH = BaseRowH * fontScale
+    val rowH = cardStyle.rowHeightDp.dp * fontScale
     val timeColW = BaseTimeColW * fontScale
     val colW = (gridWidth - timeColW) / 7
 
@@ -1050,7 +1074,7 @@ private fun WeekGrid(
         }
     val outerInset = cardStyle.outerInset()
     val vInset = cardStyle.verticalInset()
-    val cardTextStyles = remember(labelSmall, cardStyle.fontSize) { cardStyle.resolveTextStyles(labelSmall) }
+    val cardTextStyles = remember(labelSmall, cardStyle.fontScale) { cardStyle.resolveTextStyles(labelSmall) }
     val timeStyle =
         remember(labelSmall) {
             labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, fontFeatureSettings = "tnum")
@@ -1155,7 +1179,7 @@ private fun WeekGrid(
                         null
                     }
                 val clickMod =
-                    if (dayParcels.isNotEmpty()) {
+                    if (interactive && dayParcels.isNotEmpty()) {
                         Modifier
                             .mintClickable(pressedScale = 0.96f, role = Role.Button) { onParcelClick(date, dayParcels) }
                             .semantics { parcelDesc?.let { contentDescription = it } }
@@ -1213,19 +1237,161 @@ private fun WeekGrid(
             Modifier
                 .weight(1f)
                 .verticalScroll(scroll)
-                .padding(bottom = NavListInset),
+                .padding(bottom = bottomInset),
         ) {
             // 长按空白处拖动框选：横跨几天、纵跨几节 → 一次建多条（重复/冲突在编辑页里定）
             var box by remember { mutableStateOf<BoxSel?>(null) }
+            val tapModifier =
+                if (interactive) {
+                    Modifier.pointerInput(n, timeColW, rowH, cells, gridBlocks, outerInset) {
+                        val timeColPx = timeColW.toPx()
+                        val colPx = (size.width - timeColPx) / 7f
+                        val rowPx = rowH.toPx()
+                        val blockInsetPx = outerInset.toPx()
+                        val shiftXPx = minOf(StackFrontShiftX, outerInset).toPx()
+                        val cardWPx = (colPx - blockInsetPx * 2f).coerceAtLeast(16.dp.toPx())
+
+                        fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, 6)) + 1
+
+                        fun slotOf(y: Float): Int {
+                            for (p in 1..n) {
+                                val top = (rowH.value * (p - 1) + GroupGap.value * boundaries.count { p > it }) * density
+                                if (y < top + rowPx) return p
+                            }
+                            return n
+                        }
+
+                        detectTapGestures(
+                            onTap = { off ->
+                                if (box == null && off.x >= timeColPx) {
+                                    val d = colOf(off.x)
+                                    val p = slotOf(off.y)
+                                    val hitPeek =
+                                        currentSlotLayout.peeks
+                                            .filter { pk ->
+                                                val frontLeft = timeColPx + colPx * (pk.day - 1) + blockInsetPx - shiftXPx
+                                                val (dxDp, dyDp) = stackPeekOffset(pk.depth, pk.clusterMaxDepth)
+                                                val peekLeft = frontLeft + dxDp.toPx()
+                                                val peekTop = pk.top.toPx() + dyDp.toPx()
+                                                val peekBottom = (pk.bottom.toPx() + dyDp.toPx()).coerceAtMost(size.height.toFloat())
+                                                off.x in peekLeft..(peekLeft + cardWPx) && off.y in peekTop..peekBottom
+                                            }.minByOrNull { it.depth }
+                                    if (hitPeek != null) {
+                                        if (currentReschedulePicking) {
+                                            onEmptySlotClick(d, p)
+                                        } else {
+                                            onSlotClick(currentSlotEntries[hitPeek.frontIndex].orEmpty())
+                                        }
+                                        return@detectTapGestures
+                                    }
+                                    val hasCourse = cells.any { it.occ.date.dayOfWeek.value == d && p in it.occ.startPeriod..it.occ.endPeriod }
+                                    val hasTask =
+                                        gridBlocks.any { b ->
+                                            val s = b.start
+                                            val e = if (b.timed) s.plusMinutes(b.minutes.toLong()) else s.plusMinutes(1)
+                                            s.dayOfWeek.value == d && Agenda.blockRows(periods, s.toLocalTime(), e.toLocalTime())?.let { p in it } == true
+                                        }
+                                    if (!hasCourse && !hasTask) {
+                                        onEmptySlotClick(d, p)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            val dragModifier =
+                if (interactive) {
+                    Modifier.pointerInput(n, timeColW, rowH) {
+                        val timeColPx = timeColW.toPx()
+                        val colPx = (size.width - timeColPx) / 7f
+                        val rowPx = rowH.toPx()
+
+                        fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, 6)) + 1
+
+                        fun slotOf(y: Float): Int {
+                            for (p in 1..n) {
+                                val top = (rowH.value * (p - 1) + GroupGap.value * boundaries.count { p > it }) * density
+                                if (y < top + rowPx) return p
+                            }
+                            return n
+                        }
+                        var anchorDay = 1
+                        var anchorSlot = 1
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { off ->
+                                if (off.x >= timeColPx) {
+                                    anchorDay = colOf(off.x)
+                                    anchorSlot = slotOf(off.y)
+                                    gridHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    box = BoxSel(anchorDay, anchorDay, anchorSlot, anchorSlot)
+                                }
+                            },
+                            onDrag = { change, _ ->
+                                val b = box ?: return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                val d = colOf(change.position.x)
+                                val e = slotOf(change.position.y).coerceIn(1, n)
+                                val first = minOf(anchorSlot, e)
+                                val last = maxOf(anchorSlot, e)
+                                box =
+                                    if (currentReschedulePicking) {
+                                        b.copy(day1 = d, day2 = d, first = first, last = last)
+                                    } else {
+                                        b.copy(day2 = d, first = first, last = last)
+                                    }
+                            },
+                            onDragEnd = {
+                                box?.let { b -> onBoxSelect(minOf(b.day1, b.day2)..maxOf(b.day1, b.day2), b.first, b.last) }
+                                box = null
+                            },
+                            onDragCancel = { box = null },
+                        )
+                    }
+                } else {
+                    Modifier
+                }
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(totalH)
                     .drawBehind {
-                        // 组间分隔线 + 冲突叠放簇 3D 背面层及投影一次画在网格底板上，省掉额外 Box 布局节点
+                        // 组间分隔线 + 可选节次/星期网格线 + 冲突叠放簇 3D 背面层及投影一次画在网格底板上，省掉额外 Box 布局节点
                         val startX = timeColW.toPx()
                         val lineW = (size.width - startX).coerceAtLeast(0f)
                         val lineH = 1.dp.toPx()
+                        if (currentCardStyle.showGridLines) {
+                            val gridStroke = 0.5.dp.toPx()
+                            val hGridColor = outline.copy(alpha = 0.48f)
+                            val vGridColor = outline.copy(alpha = 0.40f)
+                            val totalHPx = totalH.toPx()
+                            for (p in 1..n) {
+                                val y = periodTop(p, n).toPx()
+                                drawLine(
+                                    color = hGridColor,
+                                    start = Offset(startX, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = gridStroke,
+                                )
+                            }
+                            drawLine(
+                                color = hGridColor,
+                                start = Offset(startX, totalHPx),
+                                end = Offset(size.width, totalHPx),
+                                strokeWidth = gridStroke,
+                            )
+                            val colWPx = colW.toPx()
+                            for (d in 0..6) {
+                                val x = startX + colWPx * d
+                                drawLine(
+                                    color = vGridColor,
+                                    start = Offset(x, 0f),
+                                    end = Offset(x, totalHPx),
+                                    strokeWidth = gridStroke,
+                                )
+                            }
+                        }
                         boundaries.forEach { b ->
                             val y = (periodTop(b, n) + rowH + GroupGap / 2).toPx()
                             drawRect(
@@ -1344,106 +1510,8 @@ private fun WeekGrid(
                                 }
                             }
                         }
-                    }.pointerInput(n, timeColW, rowH, cells, gridBlocks, outerInset) {
-                        val timeColPx = timeColW.toPx()
-                        val colPx = (size.width - timeColPx) / 7f
-                        val rowPx = rowH.toPx()
-                        val blockInsetPx = outerInset.toPx()
-                        val shiftXPx = minOf(StackFrontShiftX, outerInset).toPx()
-                        val cardWPx = (colPx - blockInsetPx * 2f).coerceAtLeast(16.dp.toPx())
-
-                        fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, 6)) + 1
-
-                        fun slotOf(y: Float): Int {
-                            for (p in 1..n) {
-                                val top = (rowH.value * (p - 1) + GroupGap.value * boundaries.count { p > it }) * density
-                                if (y < top + rowPx) return p
-                            }
-                            return n
-                        }
-
-                        detectTapGestures(
-                            onTap = { off ->
-                                if (box == null && off.x >= timeColPx) {
-                                    val d = colOf(off.x)
-                                    val p = slotOf(off.y)
-                                    val hitPeek =
-                                        currentSlotLayout.peeks
-                                            .filter { pk ->
-                                                val frontLeft = timeColPx + colPx * (pk.day - 1) + blockInsetPx - shiftXPx
-                                                val (dxDp, dyDp) = stackPeekOffset(pk.depth, pk.clusterMaxDepth)
-                                                val peekLeft = frontLeft + dxDp.toPx()
-                                                val peekTop = pk.top.toPx() + dyDp.toPx()
-                                                val peekBottom = (pk.bottom.toPx() + dyDp.toPx()).coerceAtMost(size.height.toFloat())
-                                                off.x in peekLeft..(peekLeft + cardWPx) && off.y in peekTop..peekBottom
-                                            }.minByOrNull { it.depth }
-                                    if (hitPeek != null) {
-                                        if (currentReschedulePicking) {
-                                            onEmptySlotClick(d, p)
-                                        } else {
-                                            onSlotClick(currentSlotEntries[hitPeek.frontIndex].orEmpty())
-                                        }
-                                        return@detectTapGestures
-                                    }
-                                    val hasCourse = cells.any { it.occ.date.dayOfWeek.value == d && p in it.occ.startPeriod..it.occ.endPeriod }
-                                    val hasTask =
-                                        gridBlocks.any { b ->
-                                            val s = b.start
-                                            val e = if (b.timed) s.plusMinutes(b.minutes.toLong()) else s.plusMinutes(1)
-                                            s.dayOfWeek.value == d && Agenda.blockRows(periods, s.toLocalTime(), e.toLocalTime())?.let { p in it } == true
-                                        }
-                                    if (!hasCourse && !hasTask) {
-                                        onEmptySlotClick(d, p)
-                                    }
-                                }
-                            },
-                        )
-                    }.pointerInput(n, timeColW, rowH) {
-                        val timeColPx = timeColW.toPx()
-                        val colPx = (size.width - timeColPx) / 7f
-                        val rowPx = rowH.toPx()
-
-                        fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, 6)) + 1
-
-                        fun slotOf(y: Float): Int {
-                            for (p in 1..n) {
-                                val top = (rowH.value * (p - 1) + GroupGap.value * boundaries.count { p > it }) * density
-                                if (y < top + rowPx) return p
-                            }
-                            return n
-                        }
-                        var anchorDay = 1
-                        var anchorSlot = 1
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { off ->
-                                if (off.x >= timeColPx) {
-                                    anchorDay = colOf(off.x)
-                                    anchorSlot = slotOf(off.y)
-                                    gridHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    box = BoxSel(anchorDay, anchorDay, anchorSlot, anchorSlot)
-                                }
-                            },
-                            onDrag = { change, _ ->
-                                val b = box ?: return@detectDragGesturesAfterLongPress
-                                change.consume()
-                                val d = colOf(change.position.x)
-                                val e = slotOf(change.position.y).coerceIn(1, n)
-                                val first = minOf(anchorSlot, e)
-                                val last = maxOf(anchorSlot, e)
-                                box =
-                                    if (currentReschedulePicking) {
-                                        b.copy(day1 = d, day2 = d, first = first, last = last)
-                                    } else {
-                                        b.copy(day2 = d, first = first, last = last)
-                                    }
-                            },
-                            onDragEnd = {
-                                box?.let { b -> onBoxSelect(minOf(b.day1, b.day2)..maxOf(b.day1, b.day2), b.first, b.last) }
-                                box = null
-                            },
-                            onDragCancel = { box = null },
-                        )
-                    },
+                    }.then(tapModifier)
+                    .then(dragModifier),
             ) {
                 // 左侧节次：开始 / 结束时间都给，两行 tnum 数字
                 val periodLabels =
@@ -1547,6 +1615,58 @@ private fun WeekGrid(
                             }
                         }
                     }
+                // 非本周课程（灰阶描边幽灵卡，置于本周课程底层）
+                if (cardStyle.showOtherWeekCourses && otherWeekCourses.isNotEmpty()) {
+                    val otherPrefix = stringResource(R.string.timetable_other_week_prefix)
+                    val ghostBg =
+                        scheme.surfaceContainerHighest.copy(
+                            alpha = (cardStyle.cardOpacity * 0.65f).coerceIn(0.18f, 0.72f),
+                        )
+                    val ghostBorder = scheme.outlineVariant.copy(alpha = 0.65f)
+                    val ghostFg = scheme.onSurfaceVariant.copy(alpha = 0.78f)
+                    otherWeekCourses.forEach { course ->
+                        if (course.dayOfWeek !in 1..7) return@forEach
+                        val sp = course.startPeriod.coerceIn(1, n)
+                        val ep = course.endPeriod.coerceIn(sp, n)
+                        val top = periodTop(sp, n) + vInset
+                        val bottom = periodTop(ep, n) + rowH - vInset
+                        val blockH = (bottom - top).coerceAtLeast(16.dp)
+                        val blockW = (colW - outerInset * 2).coerceAtLeast(16.dp)
+                        val isWide = blockW >= 64.dp
+                        val ghostShape = RoundedCornerShape(cardStyle.effectiveCornerRadius(blockH, blockW))
+                        val ghostRoom = if (showRoom && course.room.isNotBlank()) ctx.formatRooms(course.room) else ""
+                        Box(
+                            Modifier
+                                .absoluteOffset(timeColW + colW * (course.dayOfWeek - 1) + outerInset, top)
+                                .width(blockW)
+                                .height(blockH)
+                                .clip(ghostShape)
+                                .background(ghostBg)
+                                .border(0.75.dp, ghostBorder, ghostShape)
+                                .padding(horizontal = if (isWide) 6.dp else 4.5.dp, vertical = 5.dp),
+                        ) {
+                            Column(Modifier.fillMaxSize()) {
+                                Text(
+                                    text = "$otherPrefix${course.name}",
+                                    color = ghostFg,
+                                    style = courseTitleStyle,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = if (ep > sp) 3 else 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (ghostRoom.isNotEmpty()) {
+                                    Text(
+                                        text = if (isWide) "@$ghostRoom" else ghostRoom,
+                                        color = ghostFg.copy(alpha = 0.85f),
+                                        style = if (isWide) courseRoomStyleWide else courseRoomStyleNarrow,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 // 课程块
                 cells.forEachIndexed { ci, cell ->
                     val slot = slotLayout.slots[ci]
@@ -1594,6 +1714,8 @@ private fun WeekGrid(
                     CourseBlock(
                         cell = cell,
                         showTeacher = showTeacher,
+                        showRoom = showRoom,
+                        interactive = interactive,
                         overlap = slot.overlap,
                         stacked = slot.stacked,
                         todoCount = todoCount,
@@ -1669,7 +1791,8 @@ private fun WeekGrid(
                         titleStyle = courseTitleStyle,
                         timeStyle = taskTimeStyle,
                         onCommit = { ns, nm -> onMoveTask(t, ns, nm) },
-                        allowDrag = !reschedulePicking,
+                        allowDrag = interactive && !reschedulePicking,
+                        interactive = interactive,
                         stacked = slot.stacked,
                         wide = taskWide,
                         cardStyle = cardStyle,
@@ -1750,7 +1873,7 @@ private fun WeekGrid(
 }
 
 /** 课表格子里的一条待办：同一条重复待办每周各算一条。 */
-private data class BlockRow(
+internal data class BlockRow(
     val task: Task,
     val color: Int,
     val start: LocalDateTime,
@@ -1913,7 +2036,7 @@ internal fun layoutSlots(
 }
 
 /** 冲突簇里的一条：叠放的正面卡点开后列出来，用户自己挑要看哪条。 */
-private data class SlotEntry(
+internal data class SlotEntry(
     val title: String,
     val detail: String,
     val colorIndex: Int,
@@ -2031,6 +2154,7 @@ internal fun TaskBlock(
     timeStyle: TextStyle,
     onCommit: (LocalDateTime, Int) -> Unit,
     allowDrag: Boolean = true,
+    interactive: Boolean = true,
     stacked: Boolean = false,
     wide: Boolean = false,
     cardStyle: TimetableCardStyle = TimetableCardStyle.Default,
@@ -2109,7 +2233,7 @@ internal fun TaskBlock(
             .zIndex(if (active) 3f else 0f)
             .onSizeChanged { hPx = it.height.toFloat() }
             .then(layer)
-            .mintPressable(pressedScale = if (active) 1f else 0.97f) { onClick() }
+            .then(if (interactive) Modifier.mintPressable(pressedScale = if (active) 1f else 0.97f) { onClick() } else Modifier)
             .then(if (stateDesc != null) Modifier.semantics { stateDescription = stateDesc } else Modifier)
             .pointerInput(dur, hPx, allowDrag) {
                 if (!allowDrag || hPx <= 0f) return@pointerInput
@@ -2411,6 +2535,8 @@ private fun CourseStickyNoteTab(
 private fun CourseBlock(
     cell: TimetableCell,
     showTeacher: Boolean,
+    showRoom: Boolean = true,
+    interactive: Boolean = true,
     /** 同时段块数；>1 时卡片底角显示叠放计数，点开由这张正面卡列出全部。 */
     overlap: Int,
     stacked: Boolean = false,
@@ -2476,7 +2602,7 @@ private fun CourseBlock(
             else -> null
         }
     Box(
-        modifier.mintPressable(pressedScale = 0.97f) { onClick() },
+        if (interactive) modifier.mintPressable(pressedScale = 0.97f) { onClick() } else modifier,
     ) {
         Box(
             Modifier
@@ -2592,10 +2718,10 @@ private fun CourseBlock(
                                 textDecoration = strike,
                             )
                         }
-                    } else if (roomText.isNotEmpty()) {
+                    } else if (showRoom && roomText.isNotEmpty()) {
                         val teacherLine = if (showTeacher && rows >= 2 && o.course.teacher.isNotBlank()) 1 else 0
                         val roomMaxLines =
-                            (BaseRowH * rows - 16.dp - 26.dp - 12.dp * teacherLine).div(12.dp).toInt().coerceAtLeast(2)
+                            (blockHeight - 16.dp - 26.dp - 12.dp * teacherLine).div(12.dp).toInt().coerceAtLeast(2)
                         val displayRoom = if (wide) "@" + roomText else roomText
                         val fittedRoom = rememberFittedRoomStyle(displayRoom, roomStyle, contentWidthPx, textMeasurer)
                         Text(

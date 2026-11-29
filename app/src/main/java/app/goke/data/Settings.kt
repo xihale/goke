@@ -14,37 +14,73 @@ enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 enum class UpdateInterval { STARTUP, DAILY, WEEKLY, OFF }
 
-enum class TimetableCardSpacing { COMPACT, STANDARD, LOOSE }
-
-enum class TimetableCardBackgroundMode { FOLLOW_COURSE, SOLID, TRANSLUCENT, GRADIENT }
-
-enum class TimetableCardBorder { NONE, THIN, MEDIUM }
-
-enum class TimetableCardFontSize { SMALL, STANDARD, LARGE }
+enum class TimetableCardColorMode {
+    FOLLOW_COURSE,
+    GRADIENT,
+    UNIFIED_COLOR,
+}
 
 /** 课表网格课程块与待办时间块的外观样式配置；默认值与原生薄荷课表视觉 100% 一致。 */
 data class TimetableCardStyle(
-    val spacing: TimetableCardSpacing = TimetableCardSpacing.STANDARD,
-    val cornerRadiusDp: Int = DEFAULT_CORNER_RADIUS_DP,
-    val backgroundMode: TimetableCardBackgroundMode = TimetableCardBackgroundMode.FOLLOW_COURSE,
-    val backgroundAlpha: Float = DEFAULT_BACKGROUND_ALPHA,
-    val border: TimetableCardBorder = TimetableCardBorder.NONE,
-    val fontSize: TimetableCardFontSize = TimetableCardFontSize.STANDARD,
+    val cornerRadiusDp: Float = DEFAULT_CORNER_RADIUS_DP,
+    val cardInsetDp: Float = DEFAULT_CARD_INSET_DP,
+    val borderWidthDp: Float = DEFAULT_BORDER_WIDTH_DP,
+    val cardOpacity: Float = DEFAULT_CARD_OPACITY,
+    val fontScale: Float = DEFAULT_FONT_SCALE,
+    val rowHeightDp: Float = DEFAULT_ROW_HEIGHT_DP,
+    val colorMode: TimetableCardColorMode = TimetableCardColorMode.FOLLOW_COURSE,
+    val unifiedColorArgb: Int = DEFAULT_UNIFIED_COLOR_ARGB,
+    val wallpaperUpdatedAt: Long = 0L,
+    val wallpaperDim: Float = DEFAULT_WALLPAPER_DIM,
+    val showRoom: Boolean = true,
+    val showGridLines: Boolean = false,
+    val showOtherWeekCourses: Boolean = false,
 ) {
+    val hasWallpaper: Boolean get() = wallpaperUpdatedAt > 0L
     val isDefault: Boolean get() = this == Default
 
     fun normalized(): TimetableCardStyle =
         copy(
-            cornerRadiusDp = ALLOWED_CORNER_RADII_DP.minByOrNull { kotlin.math.abs(it - cornerRadiusDp) } ?: DEFAULT_CORNER_RADIUS_DP,
-            backgroundAlpha = backgroundAlpha.coerceIn(MIN_ALPHA, MAX_ALPHA),
+            cornerRadiusDp = cornerRadiusDp.coerceIn(MIN_CORNER_RADIUS_DP, MAX_CORNER_RADIUS_DP),
+            cardInsetDp = cardInsetDp.coerceIn(MIN_CARD_INSET_DP, MAX_CARD_INSET_DP),
+            borderWidthDp = borderWidthDp.coerceIn(MIN_BORDER_WIDTH_DP, MAX_BORDER_WIDTH_DP),
+            cardOpacity = cardOpacity.coerceIn(MIN_CARD_OPACITY, MAX_CARD_OPACITY),
+            fontScale = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE),
+            rowHeightDp = rowHeightDp.coerceIn(MIN_ROW_HEIGHT_DP, MAX_ROW_HEIGHT_DP),
+            wallpaperDim = wallpaperDim.coerceIn(MIN_WALLPAPER_DIM, MAX_WALLPAPER_DIM),
+            wallpaperUpdatedAt = wallpaperUpdatedAt.coerceAtLeast(0L),
         )
 
     companion object {
-        const val DEFAULT_CORNER_RADIUS_DP = 12
-        const val DEFAULT_BACKGROUND_ALPHA = 0.72f
-        const val MIN_ALPHA = 0.35f
-        const val MAX_ALPHA = 0.95f
-        val ALLOWED_CORNER_RADII_DP = listOf(0, 4, 8, 12, 16, 24)
+        const val MIN_CORNER_RADIUS_DP = 0f
+        const val MAX_CORNER_RADIUS_DP = 24f
+        const val DEFAULT_CORNER_RADIUS_DP = 12f
+
+        const val MIN_CARD_INSET_DP = 0f
+        const val MAX_CARD_INSET_DP = 6f
+        const val DEFAULT_CARD_INSET_DP = 1.5f
+
+        const val MIN_BORDER_WIDTH_DP = 0f
+        const val MAX_BORDER_WIDTH_DP = 3f
+        const val DEFAULT_BORDER_WIDTH_DP = 0f
+
+        const val MIN_CARD_OPACITY = 0.15f
+        const val MAX_CARD_OPACITY = 1.0f
+        const val DEFAULT_CARD_OPACITY = 1.0f
+
+        const val MIN_FONT_SCALE = 0.85f
+        const val MAX_FONT_SCALE = 1.30f
+        const val DEFAULT_FONT_SCALE = 1.0f
+
+        const val MIN_ROW_HEIGHT_DP = 48f
+        const val MAX_ROW_HEIGHT_DP = 88f
+        const val DEFAULT_ROW_HEIGHT_DP = 60f
+
+        const val MIN_WALLPAPER_DIM = 0f
+        const val MAX_WALLPAPER_DIM = 0.70f
+        const val DEFAULT_WALLPAPER_DIM = 0.18f
+
+        const val DEFAULT_UNIFIED_COLOR_ARGB = 0xFF2E776C.toInt()
         val Default = TimetableCardStyle()
     }
 }
@@ -158,26 +194,81 @@ class SettingsStore(
     private fun read(): Settings {
         val d = Settings()
         val dStyle = d.timetableCardStyle
+        val legacyBgMode = sp.getString("timetableCardBackgroundMode", null)
+        val cornerRadiusDp =
+            if (sp.contains("timetableCardCornerRadiusF")) {
+                sp.getFloat("timetableCardCornerRadiusF", dStyle.cornerRadiusDp)
+            } else {
+                sp.getInt("timetableCardCornerRadiusDp", dStyle.cornerRadiusDp.toInt()).toFloat()
+            }
+        val cardInsetDp =
+            if (sp.contains("timetableCardInsetDp")) {
+                sp.getFloat("timetableCardInsetDp", dStyle.cardInsetDp)
+            } else {
+                when (sp.getString("timetableCardSpacing", null)) {
+                    "COMPACT" -> 0.5f
+                    "STANDARD" -> 1.5f
+                    "LOOSE" -> 3.5f
+                    else -> dStyle.cardInsetDp
+                }
+            }
+        val borderWidthDp =
+            if (sp.contains("timetableCardBorderWidthDp")) {
+                sp.getFloat("timetableCardBorderWidthDp", dStyle.borderWidthDp)
+            } else {
+                when (sp.getString("timetableCardBorder", null)) {
+                    "NONE" -> 0f
+                    "THIN" -> 1f
+                    "MEDIUM" -> 2f
+                    else -> dStyle.borderWidthDp
+                }
+            }
+        val cardOpacity =
+            if (sp.contains("timetableCardOpacity")) {
+                sp.getFloat("timetableCardOpacity", dStyle.cardOpacity)
+            } else if (legacyBgMode == "TRANSLUCENT") {
+                sp.getFloat("timetableCardBackgroundAlpha", 0.72f)
+            } else {
+                dStyle.cardOpacity
+            }
+        val fontScale =
+            if (sp.contains("timetableCardFontScale")) {
+                sp.getFloat("timetableCardFontScale", dStyle.fontScale)
+            } else {
+                when (sp.getString("timetableCardFontSize", null)) {
+                    "SMALL" -> 0.90f
+                    "STANDARD" -> 1.0f
+                    "LARGE" -> 1.15f
+                    else -> dStyle.fontScale
+                }
+            }
+        val colorMode =
+            if (sp.contains("timetableCardColorMode")) {
+                runCatching {
+                    TimetableCardColorMode.valueOf(sp.getString("timetableCardColorMode", dStyle.colorMode.name)!!)
+                }.getOrDefault(dStyle.colorMode)
+            } else {
+                when (legacyBgMode) {
+                    "GRADIENT" -> TimetableCardColorMode.GRADIENT
+                    "SOLID" -> TimetableCardColorMode.UNIFIED_COLOR
+                    else -> dStyle.colorMode
+                }
+            }
         val cardStyle =
             TimetableCardStyle(
-                spacing =
-                    runCatching {
-                        TimetableCardSpacing.valueOf(sp.getString("timetableCardSpacing", dStyle.spacing.name)!!)
-                    }.getOrDefault(dStyle.spacing),
-                cornerRadiusDp = sp.getInt("timetableCardCornerRadiusDp", dStyle.cornerRadiusDp),
-                backgroundMode =
-                    runCatching {
-                        TimetableCardBackgroundMode.valueOf(sp.getString("timetableCardBackgroundMode", dStyle.backgroundMode.name)!!)
-                    }.getOrDefault(dStyle.backgroundMode),
-                backgroundAlpha = sp.getFloat("timetableCardBackgroundAlpha", dStyle.backgroundAlpha),
-                border =
-                    runCatching {
-                        TimetableCardBorder.valueOf(sp.getString("timetableCardBorder", dStyle.border.name)!!)
-                    }.getOrDefault(dStyle.border),
-                fontSize =
-                    runCatching {
-                        TimetableCardFontSize.valueOf(sp.getString("timetableCardFontSize", dStyle.fontSize.name)!!)
-                    }.getOrDefault(dStyle.fontSize),
+                cornerRadiusDp = cornerRadiusDp,
+                cardInsetDp = cardInsetDp,
+                borderWidthDp = borderWidthDp,
+                cardOpacity = cardOpacity,
+                fontScale = fontScale,
+                rowHeightDp = sp.getFloat("timetableCardRowHeightDp", dStyle.rowHeightDp),
+                colorMode = colorMode,
+                unifiedColorArgb = sp.getInt("timetableCardUnifiedColorArgb", dStyle.unifiedColorArgb),
+                wallpaperUpdatedAt = sp.getLong("timetableWallpaperUpdatedAt", dStyle.wallpaperUpdatedAt),
+                wallpaperDim = sp.getFloat("timetableWallpaperDim", dStyle.wallpaperDim),
+                showRoom = sp.getBoolean("timetableShowRoom", dStyle.showRoom),
+                showGridLines = sp.getBoolean("timetableShowGridLines", dStyle.showGridLines),
+                showOtherWeekCourses = sp.getBoolean("timetableShowOtherWeekCourses", dStyle.showOtherWeekCourses),
             ).normalized()
         val courseRemind = sp.getInt("courseRemindMinutes", d.courseRemindMinutes).coerceAtLeast(0)
         val parsedRemindList = readMinutesList("courseRemindMinutesList", listOf(courseRemind))
@@ -261,12 +352,19 @@ class SettingsStore(
             .putString("preset", n.preset)
             .putInt("seedColor", n.seedColor)
             .putString("darkMode", n.darkMode.name)
-            .putString("timetableCardSpacing", style.spacing.name)
-            .putInt("timetableCardCornerRadiusDp", style.cornerRadiusDp)
-            .putString("timetableCardBackgroundMode", style.backgroundMode.name)
-            .putFloat("timetableCardBackgroundAlpha", style.backgroundAlpha)
-            .putString("timetableCardBorder", style.border.name)
-            .putString("timetableCardFontSize", style.fontSize.name)
+            .putFloat("timetableCardCornerRadiusF", style.cornerRadiusDp)
+            .putFloat("timetableCardInsetDp", style.cardInsetDp)
+            .putFloat("timetableCardBorderWidthDp", style.borderWidthDp)
+            .putFloat("timetableCardOpacity", style.cardOpacity)
+            .putFloat("timetableCardFontScale", style.fontScale)
+            .putFloat("timetableCardRowHeightDp", style.rowHeightDp)
+            .putString("timetableCardColorMode", style.colorMode.name)
+            .putInt("timetableCardUnifiedColorArgb", style.unifiedColorArgb)
+            .putLong("timetableWallpaperUpdatedAt", style.wallpaperUpdatedAt)
+            .putFloat("timetableWallpaperDim", style.wallpaperDim)
+            .putBoolean("timetableShowRoom", style.showRoom)
+            .putBoolean("timetableShowGridLines", style.showGridLines)
+            .putBoolean("timetableShowOtherWeekCourses", style.showOtherWeekCourses)
             .putBoolean("showTeacher", n.showTeacher)
             .putInt("defaultBlockMinutes", n.defaultBlockMinutes)
             .putBoolean("remindCourse", n.remindCourse)

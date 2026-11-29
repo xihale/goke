@@ -1,6 +1,7 @@
 package app.goke.ui.theme
 
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.IndicationNodeFactory
@@ -34,6 +35,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalContext
@@ -147,6 +149,42 @@ fun MintColors.priorityColor(priority: Int): Color? =
         2 -> this.priority[1]
         else -> this.priority[2]
     }
+
+/** 课表卡片「纯色」模式精选色板项。 */
+data class TimetableColorSwatch(
+    val argb: Int,
+    @StringRes val labelRes: Int,
+)
+
+/** 12 组精选植物/自然色板（供课表卡片纯色模式使用，避免灰暗无生气的灰底，全部满足 WCAG AA ≥ 4.5:1）。 */
+val TimetableUnifiedSwatches: List<TimetableColorSwatch> =
+    listOf(
+        TimetableColorSwatch(0xFF2E776C.toInt(), R.string.timetable_swatch_forest_mint),
+        TimetableColorSwatch(0xFFBFDCD5.toInt(), R.string.timetable_swatch_botanical_mint),
+        TimetableColorSwatch(0xFF3D6E8D.toInt(), R.string.timetable_swatch_sky_mist),
+        TimetableColorSwatch(0xFF6C63B5.toInt(), R.string.timetable_swatch_iris_mist),
+        TimetableColorSwatch(0xFF9E5336.toInt(), R.string.timetable_swatch_warm_terracotta),
+        TimetableColorSwatch(0xFFA84662.toInt(), R.string.timetable_swatch_rose_berry),
+        TimetableColorSwatch(0xFFC4942D.toInt(), R.string.timetable_swatch_amber_wheat),
+        TimetableColorSwatch(0xFF5D7A58.toInt(), R.string.timetable_swatch_sage_leaf),
+        TimetableColorSwatch(0xFF3E5C9A.toInt(), R.string.timetable_swatch_ocean_cobalt),
+        TimetableColorSwatch(0xFFD97B62.toInt(), R.string.timetable_swatch_coral_peach),
+        TimetableColorSwatch(0xFF7D5380.toInt(), R.string.timetable_swatch_plum_dusk),
+        TimetableColorSwatch(0xFFF2E6CE.toInt(), R.string.timetable_swatch_warm_cream),
+    )
+
+private val AutoContrastDarkInk = Color(0xFF1C2623)
+private val AutoContrastLightInk = Color(0xFFF7FAF9)
+
+/** 按 WCAG 相对亮度对比度自动选择深墨绿或柔白前景色，保证纯色卡片在深浅主题下皆清晰可读。 */
+fun autoContrastOnColor(bg: Color): Color {
+    val bgLum = bg.luminance()
+    val darkLum = AutoContrastDarkInk.luminance()
+    val lightLum = AutoContrastLightInk.luminance()
+    val darkContrast = (maxOf(bgLum, darkLum) + 0.05f) / (minOf(bgLum, darkLum) + 0.05f)
+    val lightContrast = (maxOf(bgLum, lightLum) + 0.05f) / (minOf(bgLum, lightLum) + 0.05f)
+    return if (darkContrast >= lightContrast) AutoContrastDarkInk else AutoContrastLightInk
+}
 
 val LocalMintColors = compositionLocalOf { mintColors(false) }
 val LocalReduceMotion = compositionLocalOf { false }

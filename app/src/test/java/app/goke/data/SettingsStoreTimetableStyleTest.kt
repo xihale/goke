@@ -33,29 +33,45 @@ class SettingsStoreTimetableStyleTest {
         val style = store.value.timetableCardStyle
 
         assertTrue(style.isDefault)
-        assertEquals(TimetableCardSpacing.STANDARD, style.spacing)
-        assertEquals(12, style.cornerRadiusDp)
-        assertEquals(TimetableCardBackgroundMode.FOLLOW_COURSE, style.backgroundMode)
-        assertEquals(TimetableCardStyle.DEFAULT_BACKGROUND_ALPHA, style.backgroundAlpha, 0.001f)
-        assertEquals(TimetableCardBorder.NONE, style.border)
-        assertEquals(TimetableCardFontSize.STANDARD, style.fontSize)
+        assertFalse(style.hasWallpaper)
+        assertEquals(12f, style.cornerRadiusDp, 0.001f)
+        assertEquals(1.5f, style.cardInsetDp, 0.001f)
+        assertEquals(0f, style.borderWidthDp, 0.001f)
+        assertEquals(1.0f, style.cardOpacity, 0.001f)
+        assertEquals(1.0f, style.fontScale, 0.001f)
+        assertEquals(60f, style.rowHeightDp, 0.001f)
+        assertEquals(TimetableCardColorMode.FOLLOW_COURSE, style.colorMode)
+        assertEquals(TimetableCardStyle.DEFAULT_UNIFIED_COLOR_ARGB, style.unifiedColorArgb)
+        assertEquals(0L, style.wallpaperUpdatedAt)
+        assertEquals(0.18f, style.wallpaperDim, 0.001f)
+        assertTrue(style.showRoom)
+        assertFalse(style.showGridLines)
+        assertFalse(style.showOtherWeekCourses)
     }
 
     @Test
-    fun persistsAndReloadsTimetableCardStyleAcrossRestart() {
+    fun persistsAndReloadsContinuousTimetableCardStyleAcrossRestart() {
         val custom =
             TimetableCardStyle(
-                spacing = TimetableCardSpacing.LOOSE,
-                cornerRadiusDp = 16,
-                backgroundMode = TimetableCardBackgroundMode.TRANSLUCENT,
-                backgroundAlpha = 0.62f,
-                border = TimetableCardBorder.MEDIUM,
-                fontSize = TimetableCardFontSize.LARGE,
+                cornerRadiusDp = 18.5f,
+                cardInsetDp = 3.2f,
+                borderWidthDp = 1.4f,
+                cardOpacity = 0.62f,
+                fontScale = 1.18f,
+                rowHeightDp = 74f,
+                colorMode = TimetableCardColorMode.UNIFIED_COLOR,
+                unifiedColorArgb = 0xFF6C63B5.toInt(),
+                wallpaperUpdatedAt = 1_732_000_000_000L,
+                wallpaperDim = 0.35f,
+                showRoom = false,
+                showGridLines = true,
+                showOtherWeekCourses = true,
             )
 
         val writer = SettingsStore(context)
         writer.update { it.copy(timetableCardStyle = custom) }
         assertFalse(writer.value.timetableCardStyle.isDefault)
+        assertTrue(writer.value.timetableCardStyle.hasWallpaper)
 
         val reloaded = SettingsStore(context).value.timetableCardStyle
         assertEquals(custom, reloaded)
@@ -68,31 +84,87 @@ class SettingsStoreTimetableStyleTest {
             it.copy(
                 timetableCardStyle =
                     TimetableCardStyle(
-                        cornerRadiusDp = 19,
-                        backgroundAlpha = 0.05f,
+                        cornerRadiusDp = 42f,
+                        cardInsetDp = -2f,
+                        borderWidthDp = 9f,
+                        cardOpacity = 0.02f,
+                        fontScale = 2.5f,
+                        rowHeightDp = 20f,
+                        wallpaperUpdatedAt = -100L,
+                        wallpaperDim = 0.99f,
                     ),
             )
         }
-        assertEquals(16, store.value.timetableCardStyle.cornerRadiusDp)
-        assertEquals(TimetableCardStyle.MIN_ALPHA, store.value.timetableCardStyle.backgroundAlpha, 0.001f)
+        val clamped = store.value.timetableCardStyle
+        assertEquals(TimetableCardStyle.MAX_CORNER_RADIUS_DP, clamped.cornerRadiusDp, 0.001f)
+        assertEquals(TimetableCardStyle.MIN_CARD_INSET_DP, clamped.cardInsetDp, 0.001f)
+        assertEquals(TimetableCardStyle.MAX_BORDER_WIDTH_DP, clamped.borderWidthDp, 0.001f)
+        assertEquals(TimetableCardStyle.MIN_CARD_OPACITY, clamped.cardOpacity, 0.001f)
+        assertEquals(TimetableCardStyle.MAX_FONT_SCALE, clamped.fontScale, 0.001f)
+        assertEquals(TimetableCardStyle.MIN_ROW_HEIGHT_DP, clamped.rowHeightDp, 0.001f)
+        assertEquals(0L, clamped.wallpaperUpdatedAt)
+        assertEquals(TimetableCardStyle.MAX_WALLPAPER_DIM, clamped.wallpaperDim, 0.001f)
 
         context
             .getSharedPreferences("settings", Context.MODE_PRIVATE)
             .edit()
-            .putString("timetableCardSpacing", "UNKNOWN")
-            .putString("timetableCardBackgroundMode", "BROKEN")
-            .putString("timetableCardBorder", "INVALID")
-            .putString("timetableCardFontSize", "MEGA")
-            .putInt("timetableCardCornerRadiusDp", 99)
-            .putFloat("timetableCardBackgroundAlpha", 5.0f)
+            .putString("timetableCardColorMode", "BROKEN_MODE")
+            .putFloat("timetableCardCornerRadiusF", -5f)
+            .putFloat("timetableCardOpacity", 5.0f)
+            .putFloat("timetableCardRowHeightDp", 150f)
             .commit()
 
         val recovered = SettingsStore(context).value.timetableCardStyle
-        assertEquals(TimetableCardSpacing.STANDARD, recovered.spacing)
-        assertEquals(TimetableCardBackgroundMode.FOLLOW_COURSE, recovered.backgroundMode)
-        assertEquals(TimetableCardBorder.NONE, recovered.border)
-        assertEquals(TimetableCardFontSize.STANDARD, recovered.fontSize)
-        assertEquals(24, recovered.cornerRadiusDp)
-        assertEquals(TimetableCardStyle.MAX_ALPHA, recovered.backgroundAlpha, 0.001f)
+        assertEquals(TimetableCardColorMode.FOLLOW_COURSE, recovered.colorMode)
+        assertEquals(TimetableCardStyle.MIN_CORNER_RADIUS_DP, recovered.cornerRadiusDp, 0.001f)
+        assertEquals(TimetableCardStyle.MAX_CARD_OPACITY, recovered.cardOpacity, 0.001f)
+        assertEquals(TimetableCardStyle.MAX_ROW_HEIGHT_DP, recovered.rowHeightDp, 0.001f)
+    }
+
+    @Test
+    fun migratesLegacyDiscretePreferencesGracefully() {
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putInt("timetableCardCornerRadiusDp", 16)
+            .putString("timetableCardSpacing", "COMPACT")
+            .putString("timetableCardBorder", "THIN")
+            .putString("timetableCardBackgroundMode", "TRANSLUCENT")
+            .putFloat("timetableCardBackgroundAlpha", 0.58f)
+            .putString("timetableCardFontSize", "SMALL")
+            .commit()
+
+        val migrated = SettingsStore(context).value.timetableCardStyle
+        assertEquals(16f, migrated.cornerRadiusDp, 0.001f)
+        assertEquals(0.5f, migrated.cardInsetDp, 0.001f)
+        assertEquals(1.0f, migrated.borderWidthDp, 0.001f)
+        assertEquals(TimetableCardColorMode.FOLLOW_COURSE, migrated.colorMode)
+        assertEquals(0.58f, migrated.cardOpacity, 0.001f)
+        assertEquals(0.90f, migrated.fontScale, 0.001f)
+
+        // 验证旧 SOLID -> UNIFIED_COLOR、GRADIENT -> GRADIENT、LOOSE / MEDIUM / LARGE 映射
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .putString("timetableCardSpacing", "LOOSE")
+            .putString("timetableCardBorder", "MEDIUM")
+            .putString("timetableCardBackgroundMode", "SOLID")
+            .putString("timetableCardFontSize", "LARGE")
+            .commit()
+
+        val migratedSolid = SettingsStore(context).value.timetableCardStyle
+        assertEquals(3.5f, migratedSolid.cardInsetDp, 0.001f)
+        assertEquals(2.0f, migratedSolid.borderWidthDp, 0.001f)
+        assertEquals(TimetableCardColorMode.UNIFIED_COLOR, migratedSolid.colorMode)
+        assertEquals(1.0f, migratedSolid.cardOpacity, 0.001f)
+        assertEquals(1.15f, migratedSolid.fontScale, 0.001f)
+
+        context
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putString("timetableCardBackgroundMode", "GRADIENT")
+            .commit()
+        assertEquals(TimetableCardColorMode.GRADIENT, SettingsStore(context).value.timetableCardStyle.colorMode)
     }
 }
