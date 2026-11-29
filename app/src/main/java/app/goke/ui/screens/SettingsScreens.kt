@@ -107,7 +107,6 @@ import app.goke.data.DownloadError
 import app.goke.data.InstallLaunchResult
 import app.goke.data.ReleaseInfo
 import app.goke.data.ThemeSource
-import app.goke.data.TimetableCardColorMode
 import app.goke.data.TimetableCardStyle
 import app.goke.data.UpdateCheckResult
 import app.goke.data.UpdateChecker
@@ -1368,17 +1367,22 @@ private fun formatTimetableCardStyleSummary(
     style: TimetableCardStyle,
 ): String {
     if (style.isDefault) return ctx.getString(R.string.timetable_card_style_default)
-    val modeLabel =
-        when (style.colorMode) {
-            TimetableCardColorMode.FOLLOW_COURSE -> ctx.getString(R.string.timetable_card_bg_follow)
-            TimetableCardColorMode.GRADIENT -> ctx.getString(R.string.timetable_card_bg_gradient)
-            TimetableCardColorMode.UNIFIED_COLOR -> ctx.getString(R.string.timetable_card_bg_unified)
-        }
-    val base = ctx.getString(R.string.timetable_card_style_summary, modeLabel, style.cornerRadiusDp.roundToInt())
-    return if (style.hasWallpaper) {
-        ctx.getString(R.string.timetable_card_style_summary_wallpaper, base)
+    val parts = mutableListOf<String>()
+    if (style.hasWallpaper) {
+        parts += ctx.getString(R.string.timetable_card_style_summary_wallpaper)
+    }
+    val opacityPct = (style.cardOpacity * 100f).roundToInt()
+    if (opacityPct < 100) {
+        parts += ctx.getString(R.string.timetable_card_style_summary_opacity, opacityPct)
+    }
+    val cornerDp = style.cornerRadiusDp.roundToInt()
+    if (parts.size < 2 && cornerDp != TimetableCardStyle.DEFAULT_CORNER_RADIUS_DP.roundToInt()) {
+        parts += ctx.getString(R.string.timetable_card_style_summary_corner, cornerDp)
+    }
+    return if (parts.isEmpty()) {
+        ctx.getString(R.string.timetable_card_style_custom)
     } else {
-        base
+        parts.joinToString(" · ")
     }
 }
 

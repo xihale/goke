@@ -22,19 +22,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -78,12 +76,10 @@ import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.time.SemesterCalendar
-import app.goke.data.TimetableCardColorMode
 import app.goke.data.TimetableCardStyle
 import app.goke.ui.LocalApp
 import app.goke.ui.components.LocalMintModalScope
 import app.goke.ui.components.ProvideMintModalScope
-import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TimetableWallpaperLayer
 import app.goke.ui.components.clearTimetableWallpaper
@@ -94,15 +90,12 @@ import app.goke.ui.icons.DeleteOutline
 import app.goke.ui.icons.ExpandLess
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.GridView
-import app.goke.ui.icons.Palette
 import app.goke.ui.icons.RestartAlt
 import app.goke.ui.icons.SwapVert
 import app.goke.ui.icons.Visibility
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
-import app.goke.ui.theme.TimetableUnifiedSwatches
-import app.goke.ui.theme.autoContrastOnColor
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.Locale
@@ -128,7 +121,7 @@ private data class StudioTabItem(
 
 private val StudioTabs =
     listOf(
-        StudioTabItem(R.string.timetable_style_tab_appearance, Icons.Rounded.Palette),
+        StudioTabItem(R.string.timetable_style_tab_background, Icons.Rounded.ImageIcon),
         StudioTabItem(R.string.timetable_style_tab_card, Icons.Rounded.GridView),
         StudioTabItem(R.string.timetable_style_tab_layout, Icons.Rounded.SwapVert),
         StudioTabItem(R.string.timetable_style_tab_display, Icons.Rounded.Visibility),
@@ -235,19 +228,10 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
             }
         }
 
-    val colorModeOptions =
-        remember(ctx) {
-            listOf(
-                TimetableCardColorMode.FOLLOW_COURSE to ctx.getString(R.string.timetable_card_bg_follow),
-                TimetableCardColorMode.GRADIENT to ctx.getString(R.string.timetable_card_bg_gradient),
-                TimetableCardColorMode.UNIFIED_COLOR to ctx.getString(R.string.timetable_card_bg_unified),
-            )
-        }
-
     val showReset = !draftStyle.isDefault || draftStyle.hasWallpaper
     val topBarBg =
         if (draftStyle.hasWallpaper) {
-            scheme.surface.copy(alpha = 0.72f)
+            scheme.surface.copy(alpha = 0.78f)
         } else {
             Color.Transparent
         }
@@ -282,8 +266,9 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                 )
                 Box(
                     Modifier
+                        .padding(end = if (showReset) 2.dp else 10.dp)
                         .clip(CircleShape)
-                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.86f))
+                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.88f))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -297,19 +282,6 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = { panelExpanded = !panelExpanded }) {
-                    Icon(
-                        imageVector = if (panelExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-                        contentDescription =
-                            stringResource(
-                                if (panelExpanded) {
-                                    R.string.timetable_style_collapse_panel
-                                } else {
-                                    R.string.timetable_style_expand_panel
-                                },
-                            ),
                     )
                 }
                 if (showReset) {
@@ -358,7 +330,7 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                 )
             }
 
-            // 底部可收起 Docked 面板（4 Tab：外观 / 卡片 / 排版 / 显示）
+            // 底部可收起 Docked 面板（4 Tab：背景 / 卡片 / 排版 / 显示）
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -370,11 +342,47 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                         .fillMaxWidth()
                         .navigationBarsPadding(),
                 ) {
+                    // 面板收起/展开把手
+                    val togglePanelDesc =
+                        stringResource(
+                            if (panelExpanded) {
+                                R.string.timetable_style_collapse_panel
+                            } else {
+                                R.string.timetable_style_expand_panel
+                            },
+                        )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 32.dp)
+                            .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                panelExpanded = !panelExpanded
+                            }.semantics { contentDescription = togglePanelDesc }
+                            .padding(top = 8.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(32.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(scheme.outlineVariant),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (panelExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+
                     // 4 个紧凑胶囊标签栏
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         StudioTabs.forEachIndexed { index, tab ->
@@ -383,6 +391,7 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                             Row(
                                 Modifier
                                     .weight(1f)
+                                    .heightIn(min = 40.dp)
                                     .clip(CircleShape)
                                     .background(if (isSelected) scheme.primaryContainer else Color.Transparent)
                                     .mintClickable(pressedScale = 0.96f, role = Role.Tab) {
@@ -421,13 +430,12 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                             Modifier
                                 .fillMaxWidth()
                                 .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             when (selectedTab) {
                                 0 -> {
-                                    AppearanceTabContent(
+                                    BackgroundTabContent(
                                         draftStyle = draftStyle,
-                                        colorModeOptions = colorModeOptions,
                                         onDraftChange = { draftStyle = it },
                                         onCommit = ::persistStyle,
                                         onPickWallpaper = {
@@ -478,9 +486,8 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
 }
 
 @Composable
-private fun AppearanceTabContent(
+private fun BackgroundTabContent(
     draftStyle: TimetableCardStyle,
-    colorModeOptions: List<Pair<TimetableCardColorMode, String>>,
     onDraftChange: (TimetableCardStyle) -> Unit,
     onCommit: (TimetableCardStyle) -> Unit,
     onPickWallpaper: () -> Unit,
@@ -490,119 +497,80 @@ private fun AppearanceTabContent(
     val typography = MaterialTheme.typography
     val wallpaperBitmap = rememberTimetableWallpaper(draftStyle.wallpaperUpdatedAt)
 
-    SegmentedPill(
-        options = colorModeOptions,
-        selected = draftStyle.colorMode,
-        onSelect = { mode -> onCommit(draftStyle.copy(colorMode = mode)) },
-    )
-
-    AnimatedVisibility(
-        visible = draftStyle.colorMode == TimetableCardColorMode.UNIFIED_COLOR,
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainer,
     ) {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp),
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(TimetableUnifiedSwatches, key = { it.argb }) { swatch ->
-                val isSelected = draftStyle.unifiedColorArgb == swatch.argb
-                val swatchColor = Color(swatch.argb)
-                val label = stringResource(swatch.labelRes)
+            if (wallpaperBitmap != null) {
+                Image(
+                    bitmap = wallpaperBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp)),
+                )
+            } else {
                 Box(
                     Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(swatchColor)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(2.5.dp, scheme.primary, CircleShape)
-                            } else {
-                                Modifier.border(1.dp, scheme.outlineVariant, CircleShape)
-                            },
-                        ).mintClickable(pressedScale = 0.92f, role = Role.RadioButton) {
-                            onCommit(draftStyle.copy(unifiedColorArgb = swatch.argb))
-                        }.semantics {
-                            contentDescription = label
-                            selected = isSelected
-                        },
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.secondaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = autoContrastOnColor(swatchColor),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ImageIcon,
+                        contentDescription = null,
+                        tint = scheme.onSecondaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
-        }
-    }
-
-    StudioSliderRow(
-        label = stringResource(R.string.timetable_card_opacity),
-        valueText = "${(draftStyle.cardOpacity * 100f).roundToInt()}%",
-        value = draftStyle.cardOpacity,
-        valueRange = TimetableCardStyle.MIN_CARD_OPACITY..TimetableCardStyle.MAX_CARD_OPACITY,
-        onValueChange = { onDraftChange(draftStyle.copy(cardOpacity = it)) },
-        onValueChangeFinished = { onCommit(draftStyle) },
-    )
-
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (wallpaperBitmap != null) {
-            Image(
-                bitmap = wallpaperBitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier =
-                    Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp)),
-            )
-        }
-        Text(
-            text = stringResource(R.string.timetable_wallpaper),
-            style = typography.bodyMedium,
-            color = scheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        FilledTonalButton(
-            onClick = onPickWallpaper,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Icon(Icons.Rounded.ImageIcon, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
             Text(
-                text =
-                    stringResource(
-                        if (draftStyle.hasWallpaper) {
-                            R.string.timetable_wallpaper_change
-                        } else {
-                            R.string.timetable_wallpaper_pick
-                        },
-                    ),
-                style = typography.labelLarge,
+                text = stringResource(R.string.timetable_wallpaper),
+                style = typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-        }
-        if (draftStyle.hasWallpaper) {
-            IconButton(onClick = onRemoveWallpaper) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.timetable_wallpaper_remove),
-                    tint = scheme.onSurfaceVariant,
+            FilledTonalButton(
+                onClick = onPickWallpaper,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text =
+                        stringResource(
+                            if (draftStyle.hasWallpaper) {
+                                R.string.timetable_wallpaper_change
+                            } else {
+                                R.string.timetable_wallpaper_pick
+                            },
+                        ),
+                    style = typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (draftStyle.hasWallpaper) {
+                IconButton(onClick = onRemoveWallpaper) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = stringResource(R.string.timetable_wallpaper_remove),
+                        tint = scheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -621,6 +589,15 @@ private fun AppearanceTabContent(
             onValueChangeFinished = { onCommit(draftStyle) },
         )
     }
+
+    StudioSliderRow(
+        label = stringResource(R.string.timetable_card_opacity),
+        valueText = "${(draftStyle.cardOpacity * 100f).roundToInt()}%",
+        value = draftStyle.cardOpacity,
+        valueRange = TimetableCardStyle.MIN_CARD_OPACITY..TimetableCardStyle.MAX_CARD_OPACITY,
+        onValueChange = { onDraftChange(draftStyle.copy(cardOpacity = it)) },
+        onValueChangeFinished = { onCommit(draftStyle) },
+    )
 }
 
 @Composable
@@ -667,19 +644,19 @@ private fun LayoutTabContent(
     onCommit: (TimetableCardStyle) -> Unit,
 ) {
     StudioSliderRow(
-        label = stringResource(R.string.timetable_card_font_scale),
-        valueText = "${(draftStyle.fontScale * 100f).roundToInt()}%",
-        value = draftStyle.fontScale,
-        valueRange = TimetableCardStyle.MIN_FONT_SCALE..TimetableCardStyle.MAX_FONT_SCALE,
-        onValueChange = { onDraftChange(draftStyle.copy(fontScale = it)) },
-        onValueChangeFinished = { onCommit(draftStyle) },
-    )
-    StudioSliderRow(
         label = stringResource(R.string.timetable_card_row_height),
         valueText = "${draftStyle.rowHeightDp.roundToInt()}dp",
         value = draftStyle.rowHeightDp,
         valueRange = TimetableCardStyle.MIN_ROW_HEIGHT_DP..TimetableCardStyle.MAX_ROW_HEIGHT_DP,
         onValueChange = { onDraftChange(draftStyle.copy(rowHeightDp = it)) },
+        onValueChangeFinished = { onCommit(draftStyle) },
+    )
+    StudioSliderRow(
+        label = stringResource(R.string.timetable_card_font_scale),
+        valueText = "${(draftStyle.fontScale * 100f).roundToInt()}%",
+        value = draftStyle.fontScale,
+        valueRange = TimetableCardStyle.MIN_FONT_SCALE..TimetableCardStyle.MAX_FONT_SCALE,
+        onValueChange = { onDraftChange(draftStyle.copy(fontScale = it)) },
         onValueChangeFinished = { onCommit(draftStyle) },
     )
 }
@@ -691,27 +668,37 @@ private fun DisplayTabContent(
     onCommitStyle: (TimetableCardStyle) -> Unit,
     onToggleTeacher: (Boolean) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        SwitchRow(
-            title = stringResource(R.string.timetable_show_room),
-            checked = draftStyle.showRoom,
-            onChange = { onCommitStyle(draftStyle.copy(showRoom = it)) },
-        )
-        SwitchRow(
-            title = stringResource(R.string.show_teacher),
-            checked = showTeacher,
-            onChange = onToggleTeacher,
-        )
-        SwitchRow(
-            title = stringResource(R.string.timetable_show_grid_lines),
-            checked = draftStyle.showGridLines,
-            onChange = { onCommitStyle(draftStyle.copy(showGridLines = it)) },
-        )
-        SwitchRow(
-            title = stringResource(R.string.timetable_show_other_week),
-            checked = draftStyle.showOtherWeekCourses,
-            onChange = { onCommitStyle(draftStyle.copy(showOtherWeekCourses = it)) },
-        )
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+        ) {
+            SwitchRow(
+                title = stringResource(R.string.timetable_show_room),
+                checked = draftStyle.showRoom,
+                onChange = { onCommitStyle(draftStyle.copy(showRoom = it)) },
+            )
+            SwitchRow(
+                title = stringResource(R.string.show_teacher),
+                checked = showTeacher,
+                onChange = onToggleTeacher,
+            )
+            SwitchRow(
+                title = stringResource(R.string.timetable_show_grid_lines),
+                checked = draftStyle.showGridLines,
+                onChange = { onCommitStyle(draftStyle.copy(showGridLines = it)) },
+            )
+            SwitchRow(
+                title = stringResource(R.string.timetable_show_other_week),
+                checked = draftStyle.showOtherWeekCourses,
+                onChange = { onCommitStyle(draftStyle.copy(showOtherWeekCourses = it)) },
+            )
+        }
     }
 }
 
@@ -737,26 +724,36 @@ private fun StudioSliderRow(
             sliderState.value = clamped
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = label,
                 style = typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
                 color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = valueText,
-                style = typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                color = scheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(scheme.primaryContainer.copy(alpha = 0.72f))
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = valueText,
+                    style = typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Slider(
             state = sliderState,

@@ -2,13 +2,10 @@ package app.goke.ui
 
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.goke.data.TimetableCardColorMode
 import app.goke.data.TimetableCardStyle
 import app.goke.ui.components.effectiveCornerRadius
 import app.goke.ui.components.outerInset
@@ -17,27 +14,14 @@ import app.goke.ui.components.resolveTextStyles
 import app.goke.ui.components.verticalInset
 import app.goke.ui.screens.Slot
 import app.goke.ui.screens.slotBlockSpan
-import app.goke.ui.theme.TimetableUnifiedSwatches
-import app.goke.ui.theme.autoContrastOnColor
 import app.goke.ui.theme.mintColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.max
-import kotlin.math.min
 
 class TimetableCardStyleTest {
-    private fun contrastRatio(
-        a: Color,
-        b: Color,
-    ): Float {
-        val la = a.luminance()
-        val lb = b.luminance()
-        return (max(la, lb) + 0.05f) / (min(la, lb) + 0.05f)
-    }
-
     @Test
     fun effectiveCornerRadiusClampsToHalfBlockHeightAndWidth() {
         val largeCorner = TimetableCardStyle(cornerRadiusDp = 24f)
@@ -90,42 +74,31 @@ class TimetableCardStyleTest {
     }
 
     @Test
-    fun paletteResolutionSupportsColorModesOpacityAndContinuousBorder() {
+    fun paletteResolutionUsesCourseColorWithOpacityAndContinuousBorder() {
         val lightScheme = lightColorScheme()
         val darkScheme = darkColorScheme()
         val lightColors = mintColors(dark = false)
         val darkColors = mintColors(dark = true)
 
-        val follow = resolveCourseCardPalette(TimetableCardStyle.Default, 0, lightColors, lightScheme)
-        assertEquals(lightColors.bg(0), follow.activeBg)
-        assertEquals(lightColors.fg(0), follow.activeFg)
-        assertNull(follow.gradientEndBg)
-        assertEquals(1f, follow.bgAlpha, 0.001f)
-        assertNull(follow.borderWidth)
-        assertNull(follow.borderColor)
+        val defaultLight = resolveCourseCardPalette(TimetableCardStyle.Default, 0, lightColors, lightScheme)
+        assertEquals(lightColors.bg(0), defaultLight.activeBg)
+        assertEquals(lightColors.fg(0), defaultLight.activeFg)
+        assertEquals(1f, defaultLight.bgAlpha, 0.001f)
+        assertNull(defaultLight.borderWidth)
+        assertNull(defaultLight.borderColor)
 
-        val gradientLight =
+        val borderedDark =
             resolveCourseCardPalette(
-                TimetableCardStyle(colorMode = TimetableCardColorMode.GRADIENT, borderWidthDp = 1.5f),
-                3,
-                lightColors,
-                lightScheme,
-            )
-        assertEquals(lerp(lightColors.bg(3), lightScheme.surface, 0.14f), gradientLight.activeBg)
-        assertEquals(lerp(lightColors.bg(3), lightColors.fg(3), 0.24f), gradientLight.gradientEndBg)
-        assertEquals(1.5.dp, gradientLight.borderWidth)
-        assertNotNull(gradientLight.borderColor)
-
-        val gradientDark =
-            resolveCourseCardPalette(
-                TimetableCardStyle(colorMode = TimetableCardColorMode.GRADIENT),
+                TimetableCardStyle(cardOpacity = 0.80f, borderWidthDp = 1.5f),
                 3,
                 darkColors,
                 darkScheme,
             )
-        assertEquals(lerp(darkColors.bg(3), darkColors.fg(3), 0.22f), gradientDark.activeBg)
-        assertEquals(lerp(darkColors.bg(3), darkScheme.surface, 0.30f), gradientDark.gradientEndBg)
-        assertEquals(darkColors.fg(3), gradientDark.activeFg)
+        assertEquals(darkColors.bg(3), borderedDark.activeBg)
+        assertEquals(darkColors.fg(3), borderedDark.activeFg)
+        assertEquals(0.80f, borderedDark.bgAlpha, 0.001f)
+        assertEquals(1.5.dp, borderedDark.borderWidth)
+        assertNotNull(borderedDark.borderColor)
 
         // 超低透明度触发 legibility guard 且夹紧到 MIN_CARD_OPACITY
         val lowOpacity =
@@ -135,31 +108,9 @@ class TimetableCardStyleTest {
                 lightColors,
                 lightScheme,
             )
+        assertEquals(lightColors.bg(2), lowOpacity.activeBg)
+        assertEquals(lerp(lightColors.fg(2), lightScheme.onSurface, 0.55f), lowOpacity.activeFg)
         assertEquals(TimetableCardStyle.MIN_CARD_OPACITY, lowOpacity.bgAlpha, 0.001f)
         assertNull(lowOpacity.borderWidth)
-    }
-
-    @Test
-    fun unifiedColorSwatchesAchieveAccessibleContrastInLightAndDark() {
-        val lightScheme = lightColorScheme()
-        val darkScheme = darkColorScheme()
-        val lightColors = mintColors(dark = false)
-        val darkColors = mintColors(dark = true)
-
-        assertEquals(12, TimetableUnifiedSwatches.size)
-        TimetableUnifiedSwatches.forEach { swatch ->
-            val bg = Color(swatch.argb)
-            val ink = autoContrastOnColor(bg)
-            val ratio = contrastRatio(bg, ink)
-            assertTrue("Swatch 0x${swatch.argb.toUInt().toString(16)} contrast $ratio < 4.5", ratio >= 4.5f)
-
-            val style = TimetableCardStyle(colorMode = TimetableCardColorMode.UNIFIED_COLOR, unifiedColorArgb = swatch.argb)
-            val lightPalette = resolveCourseCardPalette(style, 0, lightColors, lightScheme)
-            val darkPalette = resolveCourseCardPalette(style, 0, darkColors, darkScheme)
-            assertEquals(bg, lightPalette.activeBg)
-            assertEquals(ink, lightPalette.activeFg)
-            assertEquals(bg, darkPalette.activeBg)
-            assertEquals(ink, darkPalette.activeFg)
-        }
     }
 }

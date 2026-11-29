@@ -14,12 +14,6 @@ enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 enum class UpdateInterval { STARTUP, DAILY, WEEKLY, OFF }
 
-enum class TimetableCardColorMode {
-    FOLLOW_COURSE,
-    GRADIENT,
-    UNIFIED_COLOR,
-}
-
 /** 课表网格课程块与待办时间块的外观样式配置；默认值与原生薄荷课表视觉 100% 一致。 */
 data class TimetableCardStyle(
     val cornerRadiusDp: Float = DEFAULT_CORNER_RADIUS_DP,
@@ -28,8 +22,6 @@ data class TimetableCardStyle(
     val cardOpacity: Float = DEFAULT_CARD_OPACITY,
     val fontScale: Float = DEFAULT_FONT_SCALE,
     val rowHeightDp: Float = DEFAULT_ROW_HEIGHT_DP,
-    val colorMode: TimetableCardColorMode = TimetableCardColorMode.FOLLOW_COURSE,
-    val unifiedColorArgb: Int = DEFAULT_UNIFIED_COLOR_ARGB,
     val wallpaperUpdatedAt: Long = 0L,
     val wallpaperDim: Float = DEFAULT_WALLPAPER_DIM,
     val showRoom: Boolean = true,
@@ -80,7 +72,6 @@ data class TimetableCardStyle(
         const val MAX_WALLPAPER_DIM = 0.70f
         const val DEFAULT_WALLPAPER_DIM = 0.18f
 
-        const val DEFAULT_UNIFIED_COLOR_ARGB = 0xFF2E776C.toInt()
         val Default = TimetableCardStyle()
     }
 }
@@ -242,18 +233,6 @@ class SettingsStore(
                     else -> dStyle.fontScale
                 }
             }
-        val colorMode =
-            if (sp.contains("timetableCardColorMode")) {
-                runCatching {
-                    TimetableCardColorMode.valueOf(sp.getString("timetableCardColorMode", dStyle.colorMode.name)!!)
-                }.getOrDefault(dStyle.colorMode)
-            } else {
-                when (legacyBgMode) {
-                    "GRADIENT" -> TimetableCardColorMode.GRADIENT
-                    "SOLID" -> TimetableCardColorMode.UNIFIED_COLOR
-                    else -> dStyle.colorMode
-                }
-            }
         val cardStyle =
             TimetableCardStyle(
                 cornerRadiusDp = cornerRadiusDp,
@@ -262,8 +241,6 @@ class SettingsStore(
                 cardOpacity = cardOpacity,
                 fontScale = fontScale,
                 rowHeightDp = sp.getFloat("timetableCardRowHeightDp", dStyle.rowHeightDp),
-                colorMode = colorMode,
-                unifiedColorArgb = sp.getInt("timetableCardUnifiedColorArgb", dStyle.unifiedColorArgb),
                 wallpaperUpdatedAt = sp.getLong("timetableWallpaperUpdatedAt", dStyle.wallpaperUpdatedAt),
                 wallpaperDim = sp.getFloat("timetableWallpaperDim", dStyle.wallpaperDim),
                 showRoom = sp.getBoolean("timetableShowRoom", dStyle.showRoom),
@@ -358,8 +335,6 @@ class SettingsStore(
             .putFloat("timetableCardOpacity", style.cardOpacity)
             .putFloat("timetableCardFontScale", style.fontScale)
             .putFloat("timetableCardRowHeightDp", style.rowHeightDp)
-            .putString("timetableCardColorMode", style.colorMode.name)
-            .putInt("timetableCardUnifiedColorArgb", style.unifiedColorArgb)
             .putLong("timetableWallpaperUpdatedAt", style.wallpaperUpdatedAt)
             .putFloat("timetableWallpaperDim", style.wallpaperDim)
             .putBoolean("timetableShowRoom", style.showRoom)

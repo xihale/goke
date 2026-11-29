@@ -40,8 +40,6 @@ class SettingsStoreTimetableStyleTest {
         assertEquals(1.0f, style.cardOpacity, 0.001f)
         assertEquals(1.0f, style.fontScale, 0.001f)
         assertEquals(60f, style.rowHeightDp, 0.001f)
-        assertEquals(TimetableCardColorMode.FOLLOW_COURSE, style.colorMode)
-        assertEquals(TimetableCardStyle.DEFAULT_UNIFIED_COLOR_ARGB, style.unifiedColorArgb)
         assertEquals(0L, style.wallpaperUpdatedAt)
         assertEquals(0.18f, style.wallpaperDim, 0.001f)
         assertTrue(style.showRoom)
@@ -59,8 +57,6 @@ class SettingsStoreTimetableStyleTest {
                 cardOpacity = 0.62f,
                 fontScale = 1.18f,
                 rowHeightDp = 74f,
-                colorMode = TimetableCardColorMode.UNIFIED_COLOR,
-                unifiedColorArgb = 0xFF6C63B5.toInt(),
                 wallpaperUpdatedAt = 1_732_000_000_000L,
                 wallpaperDim = 0.35f,
                 showRoom = false,
@@ -115,7 +111,6 @@ class SettingsStoreTimetableStyleTest {
             .commit()
 
         val recovered = SettingsStore(context).value.timetableCardStyle
-        assertEquals(TimetableCardColorMode.FOLLOW_COURSE, recovered.colorMode)
         assertEquals(TimetableCardStyle.MIN_CORNER_RADIUS_DP, recovered.cornerRadiusDp, 0.001f)
         assertEquals(TimetableCardStyle.MAX_CARD_OPACITY, recovered.cardOpacity, 0.001f)
         assertEquals(TimetableCardStyle.MAX_ROW_HEIGHT_DP, recovered.rowHeightDp, 0.001f)
@@ -138,11 +133,10 @@ class SettingsStoreTimetableStyleTest {
         assertEquals(16f, migrated.cornerRadiusDp, 0.001f)
         assertEquals(0.5f, migrated.cardInsetDp, 0.001f)
         assertEquals(1.0f, migrated.borderWidthDp, 0.001f)
-        assertEquals(TimetableCardColorMode.FOLLOW_COURSE, migrated.colorMode)
         assertEquals(0.58f, migrated.cardOpacity, 0.001f)
         assertEquals(0.90f, migrated.fontScale, 0.001f)
 
-        // 验证旧 SOLID -> UNIFIED_COLOR、GRADIENT -> GRADIENT、LOOSE / MEDIUM / LARGE 映射
+        // 验证旧 LOOSE / MEDIUM / LARGE 映射且非 TRANSLUCENT 旧模式保持默认不透明
         context
             .getSharedPreferences("settings", Context.MODE_PRIVATE)
             .edit()
@@ -156,15 +150,7 @@ class SettingsStoreTimetableStyleTest {
         val migratedSolid = SettingsStore(context).value.timetableCardStyle
         assertEquals(3.5f, migratedSolid.cardInsetDp, 0.001f)
         assertEquals(2.0f, migratedSolid.borderWidthDp, 0.001f)
-        assertEquals(TimetableCardColorMode.UNIFIED_COLOR, migratedSolid.colorMode)
         assertEquals(1.0f, migratedSolid.cardOpacity, 0.001f)
         assertEquals(1.15f, migratedSolid.fontScale, 0.001f)
-
-        context
-            .getSharedPreferences("settings", Context.MODE_PRIVATE)
-            .edit()
-            .putString("timetableCardBackgroundMode", "GRADIENT")
-            .commit()
-        assertEquals(TimetableCardColorMode.GRADIENT, SettingsStore(context).value.timetableCardStyle.colorMode)
     }
 }

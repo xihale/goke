@@ -8,10 +8,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.goke.data.TimetableCardColorMode
 import app.goke.data.TimetableCardStyle
 import app.goke.ui.theme.MintColors
-import app.goke.ui.theme.autoContrastOnColor
 
 /** 课表卡片水平外留白（列内左右各留一份，不改变 7 列总宽）。 */
 fun TimetableCardStyle.outerInset(): Dp = cardInsetDp.coerceIn(TimetableCardStyle.MIN_CARD_INSET_DP, TimetableCardStyle.MAX_CARD_INSET_DP).dp
@@ -61,7 +59,6 @@ fun TimetableCardStyle.resolveTextStyles(labelSmall: TextStyle): TimetableCardTe
 @Immutable
 data class ResolvedCourseCardPalette(
     val activeBg: Color,
-    val gradientEndBg: Color?,
     val activeFg: Color,
     val bgAlpha: Float,
     val borderWidth: Dp?,
@@ -69,8 +66,8 @@ data class ResolvedCourseCardPalette(
 )
 
 /**
- * 按当前主题深浅模式与用户自定义样式解析单张课表卡片的底色、渐变、前景字色与边框。
- * 所有颜色均来自 [MintColors]、[ColorScheme] 与 [autoContrastOnColor]，保证深浅双模式可读对比度。
+ * 按当前主题深浅模式与用户自定义样式解析单张课表卡片的底色、透明度、前景字色与边框。
+ * 所有颜色均来自 [MintColors] 与 [ColorScheme]，保证深浅双模式可读对比度。
  */
 fun resolveCourseCardPalette(
     style: TimetableCardStyle,
@@ -78,38 +75,8 @@ fun resolveCourseCardPalette(
     colors: MintColors,
     scheme: ColorScheme,
 ): ResolvedCourseCardPalette {
-    val courseBg = colors.bg(colorIndex)
-    val courseFg = colors.fg(colorIndex)
-    val activeBg: Color
-    val gradientEndBg: Color?
-    val baseFg: Color
-
-    when (style.colorMode) {
-        TimetableCardColorMode.FOLLOW_COURSE -> {
-            activeBg = courseBg
-            gradientEndBg = null
-            baseFg = courseFg
-        }
-
-        TimetableCardColorMode.GRADIENT -> {
-            if (colors.dark) {
-                activeBg = lerp(courseBg, courseFg, 0.22f)
-                gradientEndBg = lerp(courseBg, scheme.surface, 0.30f)
-                baseFg = courseFg
-            } else {
-                activeBg = lerp(courseBg, scheme.surface, 0.14f)
-                gradientEndBg = lerp(courseBg, courseFg, 0.24f)
-                baseFg = lerp(courseFg, scheme.onSurface, 0.12f)
-            }
-        }
-
-        TimetableCardColorMode.UNIFIED_COLOR -> {
-            val base = Color(style.unifiedColorArgb)
-            activeBg = base
-            gradientEndBg = null
-            baseFg = autoContrastOnColor(base)
-        }
-    }
+    val activeBg = colors.bg(colorIndex)
+    val baseFg = colors.fg(colorIndex)
 
     val bgAlpha = style.cardOpacity.coerceIn(TimetableCardStyle.MIN_CARD_OPACITY, TimetableCardStyle.MAX_CARD_OPACITY)
     val activeFg =
@@ -125,7 +92,6 @@ fun resolveCourseCardPalette(
 
     return ResolvedCourseCardPalette(
         activeBg = activeBg,
-        gradientEndBg = gradientEndBg,
         activeFg = activeFg,
         bgAlpha = bgAlpha,
         borderWidth = borderWidth,

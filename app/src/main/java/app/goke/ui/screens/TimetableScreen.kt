@@ -2344,7 +2344,6 @@ internal fun TaskBlock(
                     phase = effectivePhase,
                     progress = effectiveProgress,
                     axis = CourseProgressAxis.VERTICAL,
-                    gradientEndBg = palette.gradientEndBg,
                     backgroundAlpha = palette.bgAlpha,
                 ).then(if (blockBorder != null) Modifier.border(blockBorder.first, blockBorder.second, blockShape) else Modifier)
                 .padding(horizontal = if (wide) 6.dp else 4.5.dp, vertical = 6.dp),
@@ -2590,7 +2589,6 @@ private fun CourseBlock(
                 phase = phase,
                 progress = progress,
                 axis = CourseProgressAxis.VERTICAL,
-                gradientEndBg = palette.gradientEndBg,
                 backgroundAlpha = palette.bgAlpha,
             )
         }
