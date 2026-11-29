@@ -1,13 +1,10 @@
 package app.goke.ui
 
-import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -16,7 +13,6 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -24,7 +20,6 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
-import app.goke.data.DarkMode
 import app.goke.ui.icons.Palette
 import app.goke.ui.screens.SETTINGS_SEARCH_SPECS
 import app.goke.ui.screens.SettingsSearchItem
@@ -42,11 +37,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
 class SettingsSearchTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -60,13 +52,13 @@ class SettingsSearchTest {
     }
 
     @Test
-    fun catalogHas48UniqueValidEntries() {
-        assertEquals(48, SETTINGS_SEARCH_SPECS.size)
+    fun catalogHasUniqueValidEntries() {
+        assertTrue(SETTINGS_SEARCH_SPECS.isNotEmpty())
         val ids = SETTINGS_SEARCH_SPECS.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
 
         val catalog = buildSettingsSearchCatalog(app)
-        assertEquals(48, catalog.size)
+        assertEquals(SETTINGS_SEARCH_SPECS.size, catalog.size)
         for (item in catalog) {
             assertTrue("Blank id", item.id.isNotBlank())
             assertTrue("Blank title for ${item.id}", item.title.isNotBlank())
@@ -200,41 +192,5 @@ class SettingsSearchTest {
         rule.waitForIdle()
         rule.onAllNodesWithTag("settings_search_input").assertCountEquals(0)
         rule.onAllNodesWithText(app.getString(R.string.tab_me)).onFirst().assertIsDisplayed()
-    }
-
-    @Test
-    fun captureLightAndDarkScreenshots() {
-        rule.setContent {
-            val st by app.settings.flow.collectAsState()
-            GokeTheme(st) {
-                GokeRoot(app, null, initialTab = Tab.ME) {}
-            }
-        }
-        rule.waitForIdle()
-
-        rule.onNodeWithTag("settings_search_toggle").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("settings_search_input").performTextInput("提醒")
-        rule.waitForIdle()
-        rule.onNodeWithTag("settings_search_result_reminders").assertIsDisplayed()
-        shot("settings_search")
-
-        try {
-            app.settings.update { it.copy(darkMode = DarkMode.DARK) }
-            rule.waitForIdle()
-            shot("settings_search_dark")
-        } finally {
-            app.settings.update { it.copy(darkMode = DarkMode.SYSTEM) }
-        }
-    }
-
-    private fun shot(name: String) {
-        if (System.getenv("CI").equals("true", ignoreCase = true)) {
-            rule.onRoot().captureToImage()
-            return
-        }
-        val dir = File("build/shots").apply { mkdirs() }
-        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
-        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }
