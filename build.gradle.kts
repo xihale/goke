@@ -22,7 +22,6 @@ spotless {
         target(
             "app/src/**/*.kt",
             "core/src/**/*.kt",
-            "script/src/**/*.kt",
             "benchmark/src/**/*.kt",
         )
         ktlint(libs.versions.ktlint.get())
@@ -34,7 +33,6 @@ spotless {
             "*.gradle.kts",
             "app/*.gradle.kts",
             "core/*.gradle.kts",
-            "script/*.gradle.kts",
             "benchmark/*.gradle.kts",
         )
         ktlint(libs.versions.ktlint.get())

@@ -33,7 +33,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       android: ${{ steps.filter.outputs.android }}
-      server: ${{ steps.filter.outputs.server }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,7 +50,6 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "android=true" >> "$GITHUB_OUTPUT"
-            echo "server=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -61,26 +59,19 @@ jobs:
             CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER" || true)
           else
             echo "android=true" >> "$GITHUB_OUTPUT"
-            echo "server=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           if [ -z "$CHANGED" ]; then
             echo "android=true" >> "$GITHUB_OUTPUT"
-            echo "server=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           android=false
-          server=false
           while IFS= read -r file; do
             case "$file" in
               .github/workflows/ci.yml)
                 android=true
-                server=true
-                ;;
-              server/*)
-                server=true
                 ;;
               ios/*|.github/workflows/ios*.yml|docs/*|landing/*|LICENSE*|*.md)
                 ;;
@@ -91,8 +82,7 @@ jobs:
           done <<< "$CHANGED"
 
           echo "android=${android}" >> "$GITHUB_OUTPUT"
-          echo "server=${server}" >> "$GITHUB_OUTPUT"
-          echo "Detected changes: android=${android}, server=${server}"
+          echo "Detected changes: android=${android}"
 
   android-test:
     needs: changes
@@ -119,7 +109,7 @@ jobs:
           python3 scripts/check_ui_rules.py
 
       - name: Format and unit tests
-        run: ./gradlew spotlessCheck :core:test :script:test :app:testDebugUnitTest --stacktrace
+        run: ./gradlew spotlessCheck :core:test :app:testDebugUnitTest --stacktrace
 
       - name: Upload test reports on failure
         if: failure()
@@ -128,7 +118,6 @@ jobs:
           name: android-test-reports
           path: |
             core/build/reports/tests/
-            script/build/reports/tests/
             app/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 7
@@ -162,29 +151,3 @@ jobs:
           name: goke-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
-
-  server:
-    needs: changes
-    if: needs.changes.outputs.server == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - name: Vet and test server & web
-        working-directory: server
-        run: |
-          go vet ./...
-          go test ./...
-          node --test webtest/*.test.mjs

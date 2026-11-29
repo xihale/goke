@@ -6,8 +6,6 @@ import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
 import app.goke.core.agenda.TaskItem
-import app.goke.core.change.ChangeSet
-import app.goke.core.change.ChangeViews
 import app.goke.core.change.Edits
 import app.goke.core.model.Freq
 import app.goke.core.model.Recurrence
@@ -17,10 +15,6 @@ import app.goke.core.model.TaskList
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
 import app.goke.data.Repository
-import app.goke.script.ScriptOptions
-import app.goke.script.ScriptOutcome
-import app.goke.script.ScriptRunner
-import app.goke.script.ScriptSdk
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -40,7 +34,6 @@ import kotlinx.serialization.json.putJsonObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.util.Collections
 
 internal class McpToolError(
     override val message: String,
@@ -55,29 +48,14 @@ internal data class McpToolDef(
 
 /**
  * 本地 MCP 工具集：
- * 1. 待办 / 清单 / 日程 / 课表标准工具（与服务端 MCP 对齐，直接读写本地 [Repository] 并记入可撤销历史）；
- * 2. 独占「高级修改」工具（`get_script_sdk`、`preview_script`、`apply_script`、`undo_change`），
- *    在 QuickJS 沙箱中执行批量调课、停课、作息或待办整理脚本，支持课表实时差异预览与一键撤销。
+ * 待办 / 清单 / 日程 / 课表标准工具与一键撤销，直接读写本地 [Repository] 并记入可撤销历史。
  */
 internal class LocalMcpTools(
     private val repo: Repository,
+    @Suppress("unused")
     private val advanced: AdvancedController? = null,
-    private val runner: ScriptRunner = ScriptRunner(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val previews: MutableMap<String, ChangeSet> =
-        Collections.synchronizedMap(
-            object : LinkedHashMap<String, ChangeSet>(16, 0.75f, true) {
-                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ChangeSet>?): Boolean = size > 16
-            },
-        )
-
-    init {
-        advanced?.addOnConsumedListener { previewId ->
-            previews.remove(previewId)
-        }
-    }
-
     val definitions: List<McpToolDef> =
         listOf(
             McpToolDef(
@@ -211,38 +189,8 @@ internal class LocalMcpTools(
                 handler = { listCourses() },
             ),
             McpToolDef(
-                name = "get_script_sdk",
-                description = "【高级修改必读】获取 Goke QuickJS 脚本沙箱的 TypeScript 声明（goke.d.ts）与常用示例。在对课程、学期、调停课或大批量待办做编程式高级修改前请先调用此工具。",
-                inputSchema = emptyObjectSchema(),
-                handler = { getScriptSdk() },
-            ),
-            McpToolDef(
-                name = "preview_script",
-                description = "【高级修改 Dry Run】在沙箱快照上运行 JavaScript 代码，不写入数据库，返回结构化变更预览、冲突警告与 console.log 输出，并可在手机课表上实时高亮差异。",
-                inputSchema =
-                    objectSchema(
-                        required = listOf("code"),
-                        "code" to prop("string", "JavaScript 脚本代码（全局对象为 mc，API 见 get_script_sdk）"),
-                        "description" to prop("string", "本次修改的简短说明，展示在预览横幅与操作记录中"),
-                        "showOnTimetable" to prop("boolean", "是否在手机课表页叠加展示差异预览，默认 true"),
-                    ),
-                handler = ::previewScript,
-            ),
-            McpToolDef(
-                name = "apply_script",
-                description = "【高级修改提交】应用已预览的 previewId 或直接运行并提交 JavaScript 高级修改脚本。修改会原子落库并记入「操作记录」，可随时调用 undo_change 一键撤回。",
-                inputSchema =
-                    objectSchema(
-                        required = emptyList(),
-                        "previewId" to prop("string", "preview_script 返回的 previewId（优先使用，确保与预览完全一致）"),
-                        "code" to prop("string", "若未传 previewId，可直接传入要执行并提交的 JavaScript 代码"),
-                        "description" to prop("string", "写入操作记录的简短说明"),
-                    ),
-                handler = ::applyScript,
-            ),
-            McpToolDef(
                 name = "undo_change",
-                description = "撤销一次修改（默认撤销最近一次未撤销的脚本/MCP 修改，也可指定 changeSetId）",
+                description = "撤销一次修改（默认撤销最近一次未撤销的 MCP 修改，也可指定 changeSetId）",
                 inputSchema =
                     objectSchema(
                         required = emptyList(),
@@ -735,126 +683,6 @@ internal class LocalMcpTools(
         }
     }
 
-    private fun getScriptSdk(): JsonElement =
-        buildJsonObject {
-            put("workflow", "推荐流程：1) 调用 preview_script 先在沙箱运行并检查返回的 changes 与 warnings（冲突提醒）；2) 确认无误后把 previewId 传给 apply_script 落库；若需撤回可调 undo_change。")
-            put("declarations", ScriptSdk.declarations)
-            putJsonArray("examples") {
-                add(
-                    buildJsonObject {
-                        put("title", "批量替换教室名称")
-                        put(
-                            "code",
-                            "mc.courses.query({ room: '教3' }).forEach(c => mc.courses.update(c.id, { room: c.room.replace('教3', '教三') }));",
-                        )
-                    },
-                )
-                add(
-                    buildJsonObject {
-                        put("title", "某周某天全部停课（如节假日放假）")
-                        put(
-                            "code",
-                            "mc.courses.query({ dayOfWeek: 1, weeks: 8 }).forEach(c => mc.courses.cancel(c, 8));",
-                        )
-                    },
-                )
-                add(
-                    buildJsonObject {
-                        put("title", "单次调课到新周次/节次/教室")
-                        put(
-                            "code",
-                            "const c = mc.courses.query({ name: '高等数学', dayOfWeek: 2 })[0]; if (c) mc.courses.reschedule(c, 6, { week: 7, dayOfWeek: 5, startPeriod: 3, endPeriod: 4, room: '教2-301' });",
-                        )
-                    },
-                )
-                add(
-                    buildJsonObject {
-                        put("title", "给所有实验课统一设置提前 30 分钟提醒")
-                        put(
-                            "code",
-                            "mc.courses.query({ name: '实验' }).forEach(c => mc.courses.update(c.id, { remindMinutes: 30 }));",
-                        )
-                    },
-                )
-            }
-        }
-
-    private suspend fun previewScript(args: JsonObject): JsonElement {
-        val code = args.str("code")?.takeIf { it.isNotBlank() } ?: throw McpToolError("脚本代码 code 不能为空")
-        val desc =
-            args
-                .str("description")
-                ?.trim()
-                .orEmpty()
-                .ifEmpty { "MCP 高级修改" }
-        val showOnTimetable = args.bool("showOnTimetable") ?: true
-        val snap = repo.snapshot.value
-        val outcome =
-            runner.dryRun(
-                code = code,
-                before = snap,
-                options = ScriptOptions(source = Source.CODE, nowMillis = clock()),
-                description = desc,
-            )
-        return when (outcome) {
-            is ScriptOutcome.Failure -> {
-                val loc = outcome.line?.let { "（第 $it 行）" }.orEmpty()
-                val logSuffix = if (outcome.logs.isNotEmpty()) "\nLogs:\n" + outcome.logs.joinToString("\n") else ""
-                throw McpToolError("脚本执行失败$loc：${outcome.message}$logSuffix")
-            }
-
-            is ScriptOutcome.Success -> {
-                val cs = outcome.changeSet
-                previews[cs.id] = cs
-                if (showOnTimetable) {
-                    advanced?.stagePreview(cs, showOnTimetable = true)
-                }
-                formatChangeSetResult(cs, committed = false, stagedOnTimetable = showOnTimetable && !cs.isEmpty)
-            }
-        }
-    }
-
-    private suspend fun applyScript(args: JsonObject): JsonElement {
-        val previewId = args.str("previewId")?.trim()?.takeIf { it.isNotEmpty() }
-        val descOverride = args.str("description")?.trim()?.takeIf { it.isNotEmpty() }
-        val cs: ChangeSet =
-            if (previewId != null) {
-                previews.remove(previewId)
-                    ?: throw McpToolError("未找到或已过期的 previewId：$previewId，请重新调用 preview_script 或直接传入 code")
-            } else {
-                val code = args.str("code")?.takeIf { it.isNotBlank() } ?: throw McpToolError("请提供 previewId 或 code")
-                val outcome =
-                    runner.dryRun(
-                        code = code,
-                        before = repo.snapshot.value,
-                        options = ScriptOptions(source = Source.CODE, nowMillis = clock()),
-                        description = descOverride ?: "MCP 高级修改",
-                    )
-                when (outcome) {
-                    is ScriptOutcome.Failure -> {
-                        val loc = outcome.line?.let { "（第 $it 行）" }.orEmpty()
-                        throw McpToolError("脚本执行失败$loc：${outcome.message}")
-                    }
-
-                    is ScriptOutcome.Success -> {
-                        outcome.changeSet
-                    }
-                }
-            }
-
-        val finalCs =
-            cs.copy(
-                id = if (previewId != null) cs.id else Ids.next(),
-                source = Source.CODE,
-                description = descOverride ?: cs.description.ifBlank { "MCP 高级修改" },
-            )
-        if (!finalCs.isEmpty) {
-            repo.commit(finalCs)
-        }
-        advanced?.clearIfMatching(cs.id)
-        return formatChangeSetResult(finalCs, committed = true, stagedOnTimetable = false)
-    }
-
     private suspend fun undoChange(args: JsonObject): JsonElement {
         repo.ensureHistoryLoaded()
         val requestedId = args.str("changeSetId")?.trim()?.takeIf { it.isNotEmpty() }
@@ -871,55 +699,6 @@ internal class LocalMcpTools(
             put("undone", true)
             put("changeSetId", target.id)
             put("description", target.description)
-        }
-    }
-
-    private fun formatChangeSetResult(
-        cs: ChangeSet,
-        committed: Boolean,
-        stagedOnTimetable: Boolean,
-    ): JsonObject {
-        val views = ChangeViews.of(cs)
-        return buildJsonObject {
-            if (committed) {
-                put("committed", true)
-                put("changeSetId", cs.id)
-            } else {
-                put("committed", false)
-                put("previewId", cs.id)
-                put("stagedOnTimetable", stagedOnTimetable)
-            }
-            put("description", cs.description)
-            put("changeCount", cs.changes.size)
-            put("addCount", cs.addCount)
-            put("modifyCount", cs.modifyCount)
-            put("removeCount", cs.removeCount)
-            putJsonArray("changes") {
-                views.forEach { v ->
-                    add(
-                        buildJsonObject {
-                            put("op", v.op.name)
-                            put("type", v.type.name)
-                            put("id", v.recordId)
-                            put("title", v.title)
-                            putJsonArray("fields") {
-                                v.summary.forEach { d ->
-                                    add(
-                                        buildJsonObject {
-                                            put("field", d.key.name)
-                                            d.before?.let { put("before", it) }
-                                            d.after?.let { put("after", it) }
-                                        },
-                                    )
-                                }
-                            }
-                        },
-                    )
-                }
-            }
-            putJsonArray("warnings") { cs.warnings.forEach { add(JsonPrimitive(it)) } }
-            putJsonArray("logs") { cs.logs.forEach { add(JsonPrimitive(it)) } }
-            cs.returnValue?.let { put("result", it) }
         }
     }
 

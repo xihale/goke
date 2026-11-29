@@ -69,8 +69,6 @@ sealed interface Route {
 
     @Serializable data object TimetableShare : Route
 
-    @Serializable data object Sync : Route
-
     @Serializable data object CalendarSync : Route
 
     @Serializable data object Jxfw : Route

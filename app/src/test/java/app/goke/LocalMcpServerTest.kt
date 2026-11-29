@@ -157,7 +157,7 @@ class LocalMcpServerTest {
         assertEquals(202, notifCode)
         assertTrue(notifBody.isEmpty())
 
-        // tools/list 包含 14 个工具且暴露高级修改工具
+        // tools/list 包含标准工具与 undo_change（不含已移除的脚本沙箱工具）
         val (listCode, listBody) = postMcp("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         assertEquals(200, listCode)
         val toolNames =
@@ -168,90 +168,11 @@ class LocalMcpServerTest {
                 .jsonArray
                 .map { it.jsonObject["name"]!!.jsonPrimitive.content }
                 .toSet()
-        assertTrue("get_script_sdk" in toolNames)
-        assertTrue("preview_script" in toolNames)
-        assertTrue("apply_script" in toolNames)
+        assertFalse("get_script_sdk" in toolNames)
+        assertFalse("preview_script" in toolNames)
+        assertFalse("apply_script" in toolNames)
         assertTrue("undo_change" in toolNames)
         assertTrue("get_agenda" in toolNames)
-    }
-
-    @Test
-    fun advancedScriptPreviewApplyAndUndoOverMcp() {
-        val (sdkErr, sdk) = callTool("get_script_sdk")
-        assertFalse(sdkErr)
-        assertTrue(sdk["declarations"]!!.jsonPrimitive.content.contains("courses"))
-
-        val targetCourse: Course =
-            app.repo.snapshot.value
-                .live()
-                .courses
-                .first()
-        val originalRoom = targetCourse.room
-
-        // 1. Dry Run 预览：数据库未改，但课表预览桥已收到暂存变更集
-        val script =
-            """
-            const c = mc.courses.get('${targetCourse.id}');
-            mc.courses.update(c.id, { room: '实验楼B-502' });
-            console.log('updated ' + c.name);
-            """.trimIndent()
-        val (prevErr, prev) =
-            callTool(
-                "preview_script",
-                buildJsonObject {
-                    put("code", script)
-                    put("description", "改实验教室")
-                    put("showOnTimetable", true)
-                },
-            )
-        assertFalse(prevErr)
-        val previewId = prev["previewId"]!!.jsonPrimitive.content
-        assertEquals(1, prev["changeCount"]!!.jsonPrimitive.int)
-        assertEquals(
-            originalRoom,
-            app.repo.snapshot.value
-                .live()
-                .courses
-                .first { it.id == targetCourse.id }
-                .room,
-        )
-        assertNotNull(app.advanced.state.value.changeSet)
-        assertTrue(app.advanced.state.value.previewOnTimetable)
-
-        // 2. Apply 提交：原子写入本地数据库并清除课表暂存预览
-        val (applyErr, applied) =
-            callTool(
-                "apply_script",
-                buildJsonObject { put("previewId", previewId) },
-            )
-        assertFalse(applyErr)
-        val csId = applied["changeSetId"]!!.jsonPrimitive.content
-        assertEquals(
-            "实验楼B-502",
-            app.repo.snapshot.value
-                .live()
-                .courses
-                .first { it.id == targetCourse.id }
-                .room,
-        )
-        assertNull(app.advanced.state.value.changeSet)
-
-        // 3. Undo 一键撤回：还原回原教室
-        val (undoErr, undone) =
-            callTool(
-                "undo_change",
-                buildJsonObject { put("changeSetId", csId) },
-            )
-        assertFalse(undoErr)
-        assertTrue(undone["undone"]!!.jsonPrimitive.boolean)
-        assertEquals(
-            originalRoom,
-            app.repo.snapshot.value
-                .live()
-                .courses
-                .first { it.id == targetCourse.id }
-                .room,
-        )
     }
 
     @Test

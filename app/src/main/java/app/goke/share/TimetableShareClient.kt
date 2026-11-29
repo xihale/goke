@@ -3,7 +3,6 @@ package app.goke.share
 import app.goke.core.export.SharedCourse
 import app.goke.core.export.SharedCourseException
 import app.goke.core.export.SharedSemester
-import app.goke.sync.SyncClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -83,7 +82,7 @@ private data class ShareErrorBody(
 class TimetableShareClient(
     baseUrl: String,
 ) {
-    private val base = SyncClient.normalizeUrl(baseUrl) ?: throw ShareException("服务器地址不正确")
+    private val base = normalizeUrl(baseUrl) ?: throw ShareException("服务器地址不正确")
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -140,4 +139,20 @@ class TimetableShareClient(
                 conn.disconnect()
             }
         }
+
+    companion object {
+        /** 规范化分享服务器地址：补全协议（缺省 https）、去掉末尾斜杠；无法识别时返回 null。 */
+        fun normalizeUrl(input: String): String? {
+            var s = input.trim()
+            if (s.isEmpty()) return null
+            if (!s.contains("://")) s = "https://$s"
+            s = s.trimEnd('/')
+            val ok =
+                runCatching { URL(s) }
+                    .getOrNull()
+                    ?.let { (it.protocol == "http" || it.protocol == "https") && it.host.isNotEmpty() }
+                    ?: false
+            return if (ok) s else null
+        }
+    }
 }

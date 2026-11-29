@@ -112,7 +112,6 @@ import app.goke.ui.screens.PreferencesScreen
 import app.goke.ui.screens.ReliabilityScreen
 import app.goke.ui.screens.RemindersScreen
 import app.goke.ui.screens.SettingsScreen
-import app.goke.ui.screens.SyncScreen
 import app.goke.ui.screens.TimetableScreen
 import app.goke.ui.screens.TimetableShareScreen
 import app.goke.ui.screens.TimetableStyleScreen
@@ -858,10 +857,6 @@ private fun RouteContent(
 
         Route.TimetableShare -> {
             TimetableShareScreen(onBack)
-        }
-
-        Route.Sync -> {
-            SyncScreen(onBack)
         }
 
         Route.CalendarSync -> {

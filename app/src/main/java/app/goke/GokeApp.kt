@@ -167,7 +167,7 @@ open class GokeApp : Application() {
                 tzcs.hydrate()
                 hotWater.hydrate()
                 dropRelay.hydrate()
-                PeriodicSync.follow(this@GokeApp, false)
+                PeriodicSync.cancelLegacyCloudSync(this@GokeApp)
                 updateChecker.clearStalePendingUpdate(cacheDir)
                 Notifications.ensureChannels(this@GokeApp)
                 DeepLinks.publishShortcuts(this@GokeApp)

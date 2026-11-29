@@ -551,29 +551,8 @@
     <string name="jxfw_err_sms">教务系统要求短信验证：请先在浏览器登录一次并完成验证，再回来重试</string>
     <string name="jxfw_done_toast">教务同步完成</string>
     <!-- 账号与同步 -->
-    <string name="sync_title">账号与同步</string>
-    <string name="sync_login_section">登录自建服务器</string>
-    <string name="sync_server">服务器地址</string>
-    <string name="sync_http_warning">这是未加密的 http 地址，密码和日程会明文传输。仅建议在可信的内网使用，公网请配置 https。</string>
-    <string name="sync_username">用户名</string>
-    <string name="sync_password">密码</string>
-    <string name="sync_login">登录并开启同步</string>
-    <string name="sync_mode_cloud">云端模式</string>
-    <string name="sync_account">账号</string>
-    <string name="sync_role_admin">管理员</string>
     <string name="sync_last">上次同步</string>
-    <string name="sync_running">正在同步…</string>
-    <string name="sync_never">尚未同步</string>
     <string name="sync_now">立即同步</string>
-    <string name="sync_done_toast">同步完成，从服务器更新了 %1$d 条</string>
-    <string name="sync_change_password">修改密码</string>
-    <string name="sync_old_password">原密码</string>
-    <string name="sync_new_password">新密码</string>
-    <string name="sync_password_rule">至少 8 位</string>
-    <string name="sync_password_changed">密码已修改</string>
-    <string name="sync_open_admin">打开管理后台</string>
-    <string name="sync_logout">退出登录</string>
-    <string name="sync_logout_message">退出后回到本地模式，这台手机上的数据会保留，服务器上的数据也不会被删除。</string>
 
     <!-- 待办时间线 / 批量 / 拖动 -->
     <string name="bucket_overdue">已逾期</string>
@@ -881,14 +860,6 @@
     <string name="reliability_calendar_perm_desc">用于与手机系统日历双向同步课程和日程。</string>
     <string name="reliability_status_ready">已授权</string>
     <string name="reliability_status_not_set">未启用</string>
-    <string name="sync_relogin">重新登录</string>
-    <string name="sync_relogin_desc">登录状态已失效，重新验证密码以继续同步并保留本地修改。</string>
-    <string name="sync_relogin_title">重新验证账号</string>
-    <string name="sync_cloud_mcp_title">云端 MCP</string>
-    <string name="sync_cloud_mcp_desc">供桌面 AI 客户端访问云端待办与日程（不含本机课表脚本）。</string>
-    <string name="sync_cloud_mcp_endpoint">云端地址</string>
-    <string name="sync_copy_mcp_config">复制云端 MCP 配置</string>
-    <string name="sync_copied_mcp_config">已复制云端 MCP 配置 JSON</string>
     <string name="mcp_lan_http_warning">局域网模式使用明文 HTTP 传输，请仅在可信 Wi‑Fi 下开启。</string>
     <string name="mcp_keepalive_hint">本地 MCP 仅在应用前台或后台存活期间可用；远程访问可使用「账号与同步」里的云端 MCP。</string>
     <string name="timetable_over_3h_hint">超过 3 小时的时间块仅在「今日」和「日历」显示，不会拉长课表网格。</string>
@@ -1141,14 +1112,12 @@
     <string name="about_ack_jetpack_desc">Google · Material 3 界面与系统集成（Apache-2.0）</string>
     <string name="about_ack_kotlin_desc">JetBrains · Kotlin 语言、协程与序列化（Apache-2.0）</string>
     <string name="about_ack_kolor_desc">jordond · 动态与预设主题配色生成（MIT）</string>
-    <string name="about_ack_quickjs_desc">dokar3 · 高级修改 JavaScript 沙箱引擎（MIT）</string>
     <string name="about_ack_community_title">社区与测试同学</string>
     <string name="about_ack_community_desc">感谢提供课表样本、使用建议与问题反馈的每一位同学</string>
     <string name="lic_app_name">Goke (工课)</string>
     <string name="lic_jetpack_name">AndroidX &amp; Jetpack Compose</string>
     <string name="lic_kotlin_name">Kotlin / kotlinx</string>
     <string name="lic_kolor_name">material-kolor</string>
-    <string name="lic_quickjs_name">quickjs-kt</string>
     <!-- Polish Wave 2 Pre-added Strings -->
     <string name="today_no_classes">今日无课</string>
     <string name="day_no_classes">当日无课</string>
@@ -1495,7 +1464,6 @@
     <string name="settings_search_kw_widgets">小组件 桌面 挂件 快捷方式 widget</string>
     <string name="settings_search_kw_preferences">偏好 交互 课表 教师 手势 滑动 待办 prefs</string>
     <string name="settings_search_kw_reminders">提醒 通知 闹钟 推送 铃声 静音 remind notification</string>
-    <string name="settings_search_kw_sync">云同步 账号 登录 多端 sync account</string>
     <string name="settings_search_kw_calendar_sync">系统日历 双向同步 日历账本 课程表日历 calendar</string>
     <string name="settings_search_kw_data">备份 导出 导入 恢复 数据 ics json backup export import</string>
     <string name="settings_search_kw_trash">回收站 删除 误删 还原 清空 trash</string>

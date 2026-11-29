@@ -4,7 +4,6 @@ import app.goke.core.campus.JxfwAdapter
 import app.goke.core.export.SharedTimetable
 import app.goke.data.ErrorReporter
 import app.goke.data.Repository
-import app.goke.sync.SyncClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,7 +75,7 @@ class TimetableShareManager(
         )
     }
 
-    private fun normalizedDefaultUrl(): String? = defaultServerUrlProvider()?.let { SyncClient.normalizeUrl(it) }
+    private fun normalizedDefaultUrl(): String? = defaultServerUrlProvider()?.let { TimetableShareClient.normalizeUrl(it) }
 
     private fun persistServerUrl(normalizedUrl: String): String = if (normalizedUrl == normalizedDefaultUrl()) "" else normalizedUrl
 
@@ -94,7 +93,7 @@ class TimetableShareManager(
         if (manualStudentId != null) store.manualStudentId = manualStudentId
         if (serverUrl != null) {
             val trimmed = serverUrl.trim()
-            val normalized = SyncClient.normalizeUrl(trimmed)
+            val normalized = TimetableShareClient.normalizeUrl(trimmed)
             store.serverUrl =
                 when {
                     trimmed.isEmpty() -> ""
@@ -125,7 +124,7 @@ class TimetableShareManager(
             if (effectiveId.isEmpty()) throw ShareException("请先填写学号")
 
             val rawUrl = (serverUrlOverride ?: store.serverUrl).ifBlank { defaultServerUrlProvider().orEmpty() }
-            val normalizedUrl = SyncClient.normalizeUrl(rawUrl) ?: throw ShareException("请填写正确的服务器地址")
+            val normalizedUrl = TimetableShareClient.normalizeUrl(rawUrl) ?: throw ShareException("请填写正确的服务器地址")
 
             store.displayName = trimmedName
             if (jxfw.state.value.username
@@ -192,7 +191,7 @@ class TimetableShareManager(
             if (studentId.isEmpty() || token == null) return@withLock false
 
             val rawUrl = (serverUrlOverride ?: store.serverUrl).ifBlank { defaultServerUrlProvider().orEmpty() }
-            val normalizedUrl = SyncClient.normalizeUrl(rawUrl) ?: return@withLock false
+            val normalizedUrl = TimetableShareClient.normalizeUrl(rawUrl) ?: return@withLock false
 
             _state.value = snapshotState(busy = true, lastError = null)
             try {
@@ -248,7 +247,7 @@ class TimetableShareManager(
             }
 
             val rawUrl = (serverUrlOverride ?: store.serverUrl).ifBlank { defaultServerUrlProvider().orEmpty() }
-            val normalizedUrl = SyncClient.normalizeUrl(rawUrl) ?: throw ShareException("请填写正确的服务器地址")
+            val normalizedUrl = TimetableShareClient.normalizeUrl(rawUrl) ?: throw ShareException("请填写正确的服务器地址")
 
             _state.value = snapshotState(busy = true, lastError = null)
             try {

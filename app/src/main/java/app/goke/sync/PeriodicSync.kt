@@ -2,10 +2,8 @@ package app.goke.sync
 
 import android.content.Context
 import androidx.work.BackoffPolicy
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -13,31 +11,16 @@ import app.goke.gokeApp
 import java.util.concurrent.TimeUnit
 
 /**
- * 后台周期同步：
- * 1. 云端账号登录状态下每 15 分钟拉一次服务器（网络可用时）；
- * 2. 系统日历双向同步开启时每 15 分钟对账一次本机 CalendarContract（无需网络约束）。
+ * 后台系统日历周期对账：
+ * 系统日历双向同步开启时每 15 分钟对账一次本机 CalendarContract（无需网络约束）。
  */
 object PeriodicSync {
-    private const val WORK_NAME = "goke-periodic-sync"
+    private const val LEGACY_CLOUD_WORK_NAME = "goke-periodic-sync"
     private const val CAL_WORK_NAME = "goke-periodic-cal-sync"
-    private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
-    /** 跟随登录状态排 / 撤后台任务。KEEP：App 每次启动不重置既定节奏。 */
-    fun follow(
-        context: Context,
-        loggedIn: Boolean,
-    ) {
-        val wm = WorkManager.getInstance(context)
-        if (loggedIn) {
-            val req =
-                PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
-                    .setConstraints(network)
-                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
-                    .build()
-            wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, req)
-        } else {
-            wm.cancelUniqueWork(WORK_NAME)
-        }
+    /** 清理历史版本遗留的云同步周期任务。 */
+    fun cancelLegacyCloudSync(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(LEGACY_CLOUD_WORK_NAME)
     }
 
     /** 跟随系统日历同步开关排 / 撤后台对账任务。 */
@@ -55,17 +38,6 @@ object PeriodicSync {
         } else {
             wm.cancelUniqueWork(CAL_WORK_NAME)
         }
-    }
-}
-
-/** 后台云同步暂未启用：清理遗留周期任务并直接返回成功。 */
-class SyncWorker(
-    context: Context,
-    params: WorkerParameters,
-) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        PeriodicSync.follow(applicationContext, false)
-        return Result.success()
     }
 }
 

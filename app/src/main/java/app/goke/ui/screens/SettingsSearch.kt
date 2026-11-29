@@ -54,7 +54,6 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Checklist
-import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
@@ -225,15 +224,6 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             keywordsRes = R.string.settings_search_kw_reminders,
             icon = Icons.Rounded.NotificationsActive,
             route = Route.Reminders,
-            isTopLevel = true,
-        ),
-        SettingsSearchSpec(
-            id = "sync",
-            titleRes = R.string.sync_title,
-            sectionRes = R.string.me_hub_sync_section,
-            keywordsRes = R.string.settings_search_kw_sync,
-            icon = Icons.Rounded.Cloud,
-            route = Route.Sync,
             isTopLevel = true,
         ),
         SettingsSearchSpec(

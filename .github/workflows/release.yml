@@ -68,7 +68,7 @@ jobs:
           python3 scripts/check_ui_rules.py
 
       - name: Format and unit tests
-        run: ./gradlew spotlessCheck :core:test :script:test :adapters:testDebugUnitTest :app:testDebugUnitTest --stacktrace
+        run: ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDebugUnitTest --stacktrace
 
       - name: Upload test reports on failure
         if: failure()
@@ -77,7 +77,6 @@ jobs:
           name: release-verify-test-reports
           path: |
             core/build/reports/tests/
-            script/build/reports/tests/
             adapters/build/reports/tests/
             app/build/reports/tests/
           if-no-files-found: ignore

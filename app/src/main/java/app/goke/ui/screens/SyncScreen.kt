@@ -50,14 +50,12 @@ import app.goke.calendar.SystemCalendarSync
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
-import app.goke.ui.components.ComingSoonScreen
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.mintClickable
-import app.goke.ui.icons.Cloud
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDateTime
@@ -67,16 +65,6 @@ import java.time.format.DateTimeFormatter
 private val SYNC_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")
 
 private fun syncStamp(ms: Long): String = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault()).format(SYNC_STAMP)
-
-/** 「账号与同步」：自建云端同步功能暂未开放，统一展示敬请期待。 */
-@Composable
-fun SyncScreen(onBack: () -> Unit) {
-    ComingSoonScreen(
-        title = stringResource(R.string.sync_title),
-        icon = Icons.Rounded.Cloud,
-        onBack = onBack,
-    )
-}
 
 /** 「系统日历同步」：独立的系统日历与桌面账号双向同步设置页（可直接从设置主页进入）。 */
 @Composable

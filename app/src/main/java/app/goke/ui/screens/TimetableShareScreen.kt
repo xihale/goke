@@ -57,8 +57,8 @@ import app.goke.R
 import app.goke.core.export.ShareExpiry
 import app.goke.core.export.ShareExpiryPreset
 import app.goke.share.ShareException
+import app.goke.share.TimetableShareClient
 import app.goke.share.TimetableShareManager
-import app.goke.sync.SyncClient
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -474,7 +474,7 @@ fun TimetableShareScreen(onBack: () -> Unit) {
                             app.timetableShare.updateDraft(serverUrl = "")
                             showServerDialog = false
                         } else {
-                            val normalized = SyncClient.normalizeUrl(trimmed)
+                            val normalized = TimetableShareClient.normalizeUrl(trimmed)
                             if (normalized == null) {
                                 actions.toast(ctx.getString(R.string.share_empty_server_err))
                             } else {

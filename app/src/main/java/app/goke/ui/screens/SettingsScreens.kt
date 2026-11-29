@@ -143,7 +143,6 @@ import app.goke.ui.icons.Alarm
 import app.goke.ui.icons.BatterySaver
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.Checklist
-import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
@@ -429,7 +428,6 @@ fun SettingsScreen() {
                     }
                     item(key = "sync_data_section", contentType = "form_section") {
                         FormSection(stringResource(R.string.me_hub_sync_section)) {
-                            SyncNavRow { nav.push(Route.Sync) }
                             CalendarSyncNavRow { nav.push(Route.CalendarSync) }
                             NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) }
                             TrashNavRow { nav.push(Route.Trash) }
@@ -845,17 +843,6 @@ private fun CalendarSyncNavRow(onOpen: () -> Unit) {
         null,
         Icons.Rounded.CalendarMonth,
         trailing = status,
-        onClick = onOpen,
-    )
-}
-
-@Composable
-private fun SyncNavRow(onOpen: () -> Unit) {
-    NavRow(
-        stringResource(R.string.sync_title),
-        null,
-        Icons.Rounded.Cloud,
-        trailing = stringResource(R.string.feature_coming_soon_short),
         onClick = onOpen,
     )
 }
@@ -1710,11 +1697,6 @@ private val ACKNOWLEDGMENTS =
             descRes = R.string.about_ack_kolor_desc,
             url = "https://github.com/jordond/material-kolor",
         ),
-        AckEntry(
-            nameRes = R.string.lic_quickjs_name,
-            descRes = R.string.about_ack_quickjs_desc,
-            url = "https://github.com/dokar3/quickjs-kt",
-        ),
     )
 
 private data class OssLicenseEntry(
@@ -1748,12 +1730,6 @@ private val OSS_LICENSES =
             nameRes = R.string.lic_kolor_name,
             license = "MIT",
             url = "github.com/jordond/material-kolor",
-            textRes = R.raw.license_mit,
-        ),
-        OssLicenseEntry(
-            nameRes = R.string.lic_quickjs_name,
-            license = "MIT",
-            url = "github.com/dokar3/quickjs-kt",
             textRes = R.raw.license_mit,
         ),
     )

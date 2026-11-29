@@ -21,13 +21,11 @@
 | 导航 | 状态驱动返回栈（`SnapshotStateList<BackEntry>` + `RouteStackHost` + `navigationevent` 作用域隔离） | `ui/Nav.kt`、`ui/GokeRoot.kt` |
 | 图标 | `material-icons-core` + [GokeIcons.kt](app/src/main/java/app/goke/ui/icons/GokeIcons.kt)（矢量，不落地位图） | 各组件 `Icons.*` |
 | 构建与格式 | Gradle KTS + AGP + Kotlin + Spotless / ktlint | `build.gradle.kts`、`.editorconfig` |
-| 测试 | `:core` / `:script` JUnit 5；`:app` Robolectric + JUnit 4；`:benchmark` Macrobenchmark | `docs/testing.md` |
-| Web 端 | 原生 ES 模块，**无构建/无框架**（ADR-0006），单 CSS，`go:embed` | `server/internal/server/web/app/` |
-| 服务端 | Go + SQLite（ADR-0005） | `server/` |
+| 测试 | `:core` JUnit 5；`:app` Robolectric + JUnit 4；`:benchmark` Macrobenchmark | `docs/testing.md` |
 
 ## 3. 核心工程红线
 
-1. **设计系统与组件规范遵循 [DESIGN.md](DESIGN.md)**：业务代码禁止硬编码 `Color(0xFF…)`；可点区域统一使用 `mintClickable` / `mintPressable`（严禁裸 `.clickable`）；点击不振动，触觉仅用于长按/拖拽/滑动提交；修改薄荷主题 Token 须同步 `Theme.kt` ↔ `web/app/js/theme.js` ↔ 小组件 `colors.xml`（含 `values-night`）。
+1. **设计系统与组件规范遵循 [DESIGN.md](DESIGN.md)**：业务代码禁止硬编码 `Color(0xFF…)`；可点区域统一使用 `mintClickable` / `mintPressable`（严禁裸 `.clickable`）；点击不振动，触觉仅用于长按/拖拽/滑动提交；修改薄荷主题 Token 须同步 `Theme.kt` ↔ 小组件 `colors.xml`（含 `values-night`）。
 2. **无 ViewModel**：状态经 `LocalApp` / `LocalActions` / `LocalNav` 与参数下传；写操作统一走 `Actions.commit(ChangeSet)`，不得绕过或污染撤销链。
 3. **导航与返回红线（详见 [docs/architecture.md](docs/architecture.md)）**：所有二级页统一定义在 `Route` sealed interface 并经 `GokeRoot.RouteStackHost` 穷尽分发，禁止引入 `NavHost` / `ModalHost` 或旁路根级 `BackHandler`；子页 `BackHandler` 仅用于页内瞬态（抽屉/筛选/未保存放弃确认），必须带 `enabled = <条件>` 且绝不允许无放弃路径的校验死锁；新增 `Route` 须同步加入 `AllRoutesNavigationTest`。遵守 Ponytail 组件原则：二级页骨架统一用 `MintScreen`，底部抽屉统一用 `MintBottomSheet`，仅当确需自定义时须在 KDoc 与 `docs/architecture.md` 写明理由。
 4. **文案外部化**：所有用户可见文案放在 `app/src/main/res/values/strings.xml`，禁止在 Kotlin 代码里写死中文字符串；改完运行 `check_strings.py` 校验。
@@ -43,5 +41,4 @@
 ./gradlew spotlessCheck                    # ktlint 检查（spotlessApply 自动修复）
 python3 scripts/check_strings.py --unused  # 字符串资源检查
 python3 scripts/check_ui_rules.py          # Compose / 小组件 UI 规范检查
-bash scripts/sync-e2e.sh                   # 同步端到端测试
 ```

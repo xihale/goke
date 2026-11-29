@@ -1,18 +1,14 @@
 package app.goke.core
 
 import app.goke.core.model.Course
-import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.sync.SyncCodec
-import app.goke.core.sync.SyncPlanner
 import app.goke.core.sync.WireRecord
 import app.goke.core.util.MintJson
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class SyncTest {
     private val sem = TestUtil.semester
@@ -23,8 +19,6 @@ class SyncTest {
     ) = Course(id, sem.id, name, dayOfWeek = 1, startPeriod = 1, endPeriod = 2, weeks = setOf(1, 2))
 
     private val a = course("a", "高数").withMeta(100, null)
-    private val b = course("b", "英语").withMeta(200, null)
-    private val snap = Snapshot(semesters = listOf(sem), courses = listOf(a, b))
 
     @Test fun `wire record round trip keeps every record kind`() {
         val task = Task("t1", "交作业").withMeta(5, null)
@@ -48,27 +42,5 @@ class SyncTest {
         val future = MintJson.parseToJsonElement("""{"type":"from-the-future","id":"x"}""").jsonObject
         val w = SyncCodec.encode(a).copy(data = future)
         assertNull(SyncCodec.decode(w))
-    }
-
-    @Test fun `pending returns records changed after watermark including tombstones`() {
-        val withGone = snap.put(a.withMeta(300, 300))
-        val ids = SyncPlanner.pending(withGone, 150).map { it.id }
-        assertEquals(listOf("b", "a"), ids)
-        assertTrue(SyncPlanner.pending(withGone, 300).isEmpty())
-    }
-
-    @Test fun `incoming applies only newer or missing records`() {
-        val newerA = a.withMeta(150, null)
-        val olderB = b.withMeta(100, null)
-        val sameB = b
-        val brandNew = course("c", "物理").withMeta(10, null)
-        val out = SyncPlanner.incoming(snap, listOf(newerA, olderB, sameB, brandNew)).map { it.id }
-        assertEquals(listOf("a", "c"), out)
-    }
-
-    @Test fun `pristine detection`() {
-        assertTrue(SyncPlanner.isPristine(Snapshot(semesters = listOf(sem))))
-        assertFalse(SyncPlanner.isPristine(snap))
-        assertFalse(SyncPlanner.isPristine(Snapshot(semesters = listOf(sem, sem.copy(id = "other")))))
     }
 }
