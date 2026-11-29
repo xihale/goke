@@ -56,6 +56,7 @@ import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.DeleteSweep
+import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.Grade
@@ -134,6 +135,15 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             keywordsRes = R.string.settings_search_kw_grades,
             icon = Icons.Rounded.Grade,
             route = Route.Grades,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
+            id = "exams",
+            titleRes = R.string.exams_title,
+            sectionRes = R.string.me_hub_campus_section,
+            keywordsRes = R.string.settings_search_kw_exams,
+            icon = Icons.Rounded.Event,
+            route = Route.Exams,
             isTopLevel = true,
         ),
         SettingsSearchSpec(

@@ -74,6 +74,10 @@ data class Settings(
     val dropRelayShareUrl: String = "",
     /** 自托管 DropRelay 快传地址（公开仓默认空，私有构建可回退校园默认地址）。 */
     val dropRelayDropUrl: String = "",
+    /** 用户在考试安排页手动标记为缓考的场次键。 */
+    val deferredExamKeys: Set<String> = emptySet(),
+    /** 用户在考试安排页手动取消自动缓考识别的场次键。 */
+    val dismissedAutoDeferredExamKeys: Set<String> = emptySet(),
 ) {
     val quickAddConfig: QuickAddConfig
         get() =
@@ -165,6 +169,8 @@ class SettingsStore(
             quickRemindBangPersistent = sp.getBoolean("quickRemindBangPersistent", d.quickRemindBangPersistent),
             dropRelayShareUrl = (sp.getString("dropRelayShareUrl", d.dropRelayShareUrl) ?: d.dropRelayShareUrl).trim(),
             dropRelayDropUrl = (sp.getString("dropRelayDropUrl", d.dropRelayDropUrl) ?: d.dropRelayDropUrl).trim(),
+            deferredExamKeys = sp.getStringSet("deferredExamKeys", emptySet()).orEmpty().toSet(),
+            dismissedAutoDeferredExamKeys = sp.getStringSet("dismissedAutoDeferredExamKeys", emptySet()).orEmpty().toSet(),
         )
     }
 
@@ -234,6 +240,8 @@ class SettingsStore(
             .putBoolean("quickRemindBangPersistent", n.quickRemindBangPersistent)
             .putString("dropRelayShareUrl", n.dropRelayShareUrl.trim())
             .putString("dropRelayDropUrl", n.dropRelayDropUrl.trim())
+            .putStringSet("deferredExamKeys", n.deferredExamKeys.toSet())
+            .putStringSet("dismissedAutoDeferredExamKeys", n.dismissedAutoDeferredExamKeys.toSet())
             .apply()
         _flow.value = n
     }

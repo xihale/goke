@@ -948,6 +948,38 @@
     <string name="grades_filtered_gpa">筛选均绩 (GPA)</string>
     <string name="grades_deferred">缓考</string>
     <string name="grades_superseded_tag">已替代</string>
+    <!-- Exam schedule -->
+    <string name="exams_title">考试安排</string>
+    <string name="exams_nav_upcoming">待考 %1$d</string>
+    <string name="exams_jxfw_entry_desc">查看待考、缓考与已考完场次</string>
+    <string name="exams_summary_next">距下场考试</string>
+    <string name="exams_summary_in_progress">正在考试</string>
+    <string name="exams_summary_all_done">已全部考完</string>
+    <string name="exams_summary_deferred_only">缓考 %1$d 门</string>
+    <string name="exams_countdown_days">%1$d 天</string>
+    <string name="exams_countdown_days_later">%1$d 天后</string>
+    <string name="exams_countdown_today">今天</string>
+    <string name="exams_countdown_tomorrow">明天</string>
+    <string name="exams_status_in_progress">进行中</string>
+    <string name="exams_status_finished">已考完</string>
+    <string name="exams_status_deferred">缓考</string>
+    <string name="exams_stat_upcoming">待考 %1$d</string>
+    <string name="exams_stat_finished">已考 %1$d</string>
+    <string name="exams_stat_deferred">缓考 %1$d</string>
+    <string name="exams_sync">同步</string>
+    <string name="exams_syncing">同步中…</string>
+    <string name="exams_bind_jxfw">导入教务</string>
+    <string name="exams_section_upcoming">待考 · %1$d</string>
+    <string name="exams_section_deferred">缓考 · %1$d</string>
+    <string name="exams_section_finished">已考完</string>
+    <string name="exams_all_semesters">全部</string>
+    <string name="exams_empty_title">暂无考试安排</string>
+    <string name="exams_empty_hint">同步教务或手动添加考试后显示</string>
+    <string name="exams_action_mark_deferred">标记缓考</string>
+    <string name="exams_action_unmark_deferred">取消缓考</string>
+    <string name="exams_action_edit">编辑</string>
+    <string name="exams_deferred_by_grade_tag">成绩单已记缓考</string>
+    <string name="exams_week_label">第%1$d周</string>
     <!-- Physical fitness test (tzcs) -->
     <string name="tzcs_title">体测成绩</string>
     <string name="tzcs_score_value">%1$s 分</string>
@@ -1383,6 +1415,7 @@
     <string name="settings_search_clear_action">清空搜索</string>
     <string name="settings_search_kw_jxfw">教务 广工 学号 登录 同步 课表 考试 成绩 自动同步 jxfw</string>
     <string name="settings_search_kw_grades">绩点 学分 成绩单 均绩 挂科 gpa score</string>
+    <string name="settings_search_kw_exams">考试 考场 座位 缓考 补考 倒计时 exam</string>
     <string name="settings_search_kw_physical_test">体测 体育 体质 测试 长跑 tzcs</string>
     <string name="settings_search_kw_classroom">空教室 自习 教学楼 校区 room</string>
     <string name="settings_search_kw_course_selection">选课 抢课 退课 课程检索 xk</string>

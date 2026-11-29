@@ -62,6 +62,7 @@ import app.goke.ui.components.NavRow
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.Checklist
+import app.goke.ui.icons.Event
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.NotificationsNone
@@ -366,6 +367,12 @@ private fun AccountPanel(
             subtitle = stringResource(R.string.grades_jxfw_entry_desc),
             icon = Icons.Rounded.Grade,
             onClick = { nav.push(Route.Grades) },
+        )
+        NavRow(
+            title = stringResource(R.string.exams_title),
+            subtitle = stringResource(R.string.exams_jxfw_entry_desc),
+            icon = Icons.Rounded.Event,
+            onClick = { nav.push(Route.Exams) },
         )
         NavRow(
             title = stringResource(R.string.classroom_title),

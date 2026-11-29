@@ -72,6 +72,7 @@ class AllRoutesNavigationTest {
             Route.Jxfw,
             Route.JxfwNotices,
             Route.Grades,
+            Route.Exams,
             Route.PhysicalTest,
             Route.Classroom,
             Route.CourseSelection,

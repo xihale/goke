@@ -1,0 +1,736 @@
+package app.goke.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.goke.R
+import app.goke.core.agenda.ExamEntry
+import app.goke.core.agenda.ExamSchedule
+import app.goke.core.agenda.ExamScheduleState
+import app.goke.core.agenda.ExamSourceKind
+import app.goke.core.agenda.ExamStatus
+import app.goke.core.jxfw.JxfwGrade
+import app.goke.core.jxfw.JxfwSync
+import app.goke.core.model.Snapshot
+import app.goke.jxfw.JxfwException
+import app.goke.ui.FeedbackEvent
+import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Route
+import app.goke.ui.components.ChipPill
+import app.goke.ui.components.EmptyState
+import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintScreen
+import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.Tag
+import app.goke.ui.components.mintClickable
+import app.goke.ui.hm
+import app.goke.ui.icons.Event
+import app.goke.ui.icons.ExpandMore
+import app.goke.ui.monthDay
+import app.goke.ui.theme.MintTheme
+import app.goke.ui.weekdayShort
+import kotlinx.coroutines.launch
+import java.time.LocalDateTime
+
+/** 「考试安排」：集中查看待考倒计时、缓考状态与已考完场次（默认收起）。 */
+@Composable
+fun ExamsScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val app = LocalApp.current
+    val nav = LocalNav.current
+    val actions = LocalActions.current
+    val scope = rememberCoroutineScope()
+
+    val snap by app.repo.snapshot.collectAsState()
+    val settings by app.settings.flow.collectAsState()
+    val jxfwState by app.jxfw.state.collectAsState()
+    val gradesState by app.jxfw.gradesState.collectAsState()
+
+    LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
+
+    val onSync: () -> Unit = {
+        scope.launch {
+            try {
+                if (jxfwState.lastFullAt != null) {
+                    app.jxfw.weeklySync()
+                } else {
+                    app.jxfw.fullSync(jxfwState.term?.takeIf { it.isNotBlank() } ?: app.jxfw.currentTerm())
+                }
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.toast(ctx.getString(R.string.jxfw_done_toast))
+            } catch (_: JxfwException) {
+                // 错误已写入教务状态
+            }
+        }
+    }
+
+    ExamsContent(
+        snap = snap,
+        now = remember(snap) { LocalDateTime.now() },
+        loggedIn = jxfwState.loggedIn,
+        busy = jxfwState.busy,
+        grades = gradesState.grades,
+        manualDeferredKeys = settings.deferredExamKeys,
+        dismissedAutoDeferredKeys = settings.dismissedAutoDeferredExamKeys,
+        onBack = onBack,
+        onSync = onSync,
+        onOpenJxfw = { nav.push(Route.Jxfw) },
+        onToggleDeferred = { entry ->
+            app.settings.update { st ->
+                if (entry.isDeferred) {
+                    st.copy(
+                        deferredExamKeys = st.deferredExamKeys - entry.key,
+                        dismissedAutoDeferredExamKeys =
+                            if (entry.deferredByGrade) {
+                                st.dismissedAutoDeferredExamKeys + entry.key
+                            } else {
+                                st.dismissedAutoDeferredExamKeys
+                            },
+                    )
+                } else {
+                    st.copy(
+                        deferredExamKeys = st.deferredExamKeys + entry.key,
+                        dismissedAutoDeferredExamKeys = st.dismissedAutoDeferredExamKeys - entry.key,
+                    )
+                }
+            }
+        },
+        onEditExam = { entry ->
+            when (entry.sourceKind) {
+                ExamSourceKind.COURSE -> nav.push(Route.CourseEdit(id = entry.sourceId))
+                ExamSourceKind.TASK -> nav.push(Route.TodoEdit(id = entry.sourceId))
+                ExamSourceKind.EVENT -> Unit
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ExamsContent(
+    snap: Snapshot,
+    now: LocalDateTime,
+    loggedIn: Boolean,
+    busy: Boolean,
+    grades: List<JxfwGrade>,
+    manualDeferredKeys: Set<String>,
+    dismissedAutoDeferredKeys: Set<String>,
+    onBack: () -> Unit,
+    onSync: () -> Unit,
+    onOpenJxfw: () -> Unit,
+    onToggleDeferred: (ExamEntry) -> Unit,
+    onEditExam: (ExamEntry) -> Unit,
+) {
+    val fallbackBadge = stringResource(R.string.kind_exam)
+    val examSemesters = remember(snap) { ExamSchedule.semestersWithExams(snap) }
+    val defaultSemId =
+        remember(snap, examSemesters) {
+            snap.currentSemester?.id?.takeIf { id -> examSemesters.any { it.id == id } }
+        }
+    var selectedSemId by rememberSaveable { mutableStateOf<String?>(defaultSemId) }
+    var initializedSem by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(defaultSemId) {
+        if (!initializedSem && defaultSemId != null) {
+            selectedSemId = defaultSemId
+            initializedSem = true
+        }
+    }
+    val activeSemId = selectedSemId?.takeIf { id -> examSemesters.any { it.id == id } }
+
+    val schedule =
+        remember(snap, now, grades, manualDeferredKeys, dismissedAutoDeferredKeys, activeSemId, fallbackBadge) {
+            ExamSchedule.build(
+                snap = snap,
+                now = now,
+                grades = grades,
+                manualDeferredKeys = manualDeferredKeys,
+                dismissedAutoDeferredKeys = dismissedAutoDeferredKeys,
+                semesterId = activeSemId,
+                fallbackBadge = fallbackBadge,
+            )
+        }
+
+    var finishedExpanded by rememberSaveable { mutableStateOf(false) }
+    var inspecting by remember { mutableStateOf<ExamEntry?>(null) }
+
+    MintScreen(title = stringResource(R.string.exams_title), onBack = onBack) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "summary") {
+                ExamsSummaryCard(
+                    schedule = schedule,
+                    now = now,
+                    loggedIn = loggedIn,
+                    busy = busy,
+                    onSync = onSync,
+                    onOpenJxfw = onOpenJxfw,
+                )
+            }
+
+            if (examSemesters.size >= 2) {
+                item(key = "semesters") {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item(key = "sem-all") {
+                            ChipPill(
+                                label = stringResource(R.string.exams_all_semesters),
+                                on = activeSemId == null,
+                                onClick = { selectedSemId = null },
+                            )
+                        }
+                        items(examSemesters, key = { it.id }) { sem ->
+                            ChipPill(
+                                label = sem.name,
+                                on = activeSemId == sem.id,
+                                onClick = { selectedSemId = sem.id },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (schedule.isEmpty) {
+                item(key = "empty") {
+                    EmptyState(
+                        title = stringResource(R.string.exams_empty_title),
+                        hint = stringResource(R.string.exams_empty_hint),
+                        icon = Icons.Rounded.Event,
+                        actionLabel =
+                            when {
+                                busy -> null
+                                loggedIn -> stringResource(R.string.exams_sync)
+                                else -> stringResource(R.string.exams_bind_jxfw)
+                            },
+                        onAction =
+                            when {
+                                busy -> null
+                                loggedIn -> onSync
+                                else -> onOpenJxfw
+                            },
+                        modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
+                    )
+                }
+            } else {
+                if (schedule.upcoming.isNotEmpty()) {
+                    item(key = "upcoming-header") {
+                        SectionLabel(
+                            stringResource(R.string.exams_section_upcoming, schedule.upcoming.size),
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    items(schedule.upcoming, key = { it.key }) { entry ->
+                        ExamRow(
+                            entry = entry,
+                            now = now,
+                            onClick = { inspecting = entry },
+                        )
+                    }
+                }
+
+                if (schedule.deferred.isNotEmpty()) {
+                    item(key = "deferred-header") {
+                        SectionLabel(
+                            stringResource(R.string.exams_section_deferred, schedule.deferred.size),
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    items(schedule.deferred, key = { it.key }) { entry ->
+                        ExamRow(
+                            entry = entry,
+                            now = now,
+                            onClick = { inspecting = entry },
+                        )
+                    }
+                }
+
+                if (schedule.finished.isNotEmpty()) {
+                    item(key = "finished-header") {
+                        FinishedSectionHeader(
+                            count = schedule.finished.size,
+                            expanded = finishedExpanded,
+                            onToggle = { finishedExpanded = !finishedExpanded },
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    if (finishedExpanded) {
+                        items(schedule.finished, key = { it.key }) { entry ->
+                            ExamRow(
+                                entry = entry,
+                                now = now,
+                                onClick = { inspecting = entry },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val currentInspecting =
+        inspecting?.let { target ->
+            schedule.upcoming.firstOrNull { it.key == target.key }
+                ?: schedule.deferred.firstOrNull { it.key == target.key }
+                ?: schedule.finished.firstOrNull { it.key == target.key }
+        }
+    if (currentInspecting != null) {
+        ExamDetailSheet(
+            entry = currentInspecting,
+            onDismiss = { inspecting = null },
+            onToggleDeferred = {
+                onToggleDeferred(currentInspecting)
+                inspecting = null
+            },
+            onEdit =
+                if (currentInspecting.sourceKind != ExamSourceKind.EVENT) {
+                    {
+                        inspecting = null
+                        onEditExam(currentInspecting)
+                    }
+                } else {
+                    null
+                },
+        )
+    }
+}
+
+@Composable
+private fun ExamsSummaryCard(
+    schedule: ExamScheduleState,
+    now: LocalDateTime,
+    loggedIn: Boolean,
+    busy: Boolean,
+    onSync: () -> Unit,
+    onOpenJxfw: () -> Unit,
+) {
+    val next = schedule.nextExam
+    val labelText =
+        when {
+            next?.status == ExamStatus.IN_PROGRESS -> stringResource(R.string.exams_summary_in_progress)
+            next != null -> stringResource(R.string.exams_summary_next)
+            else -> stringResource(R.string.exams_title)
+        }
+    val heroText =
+        when {
+            next?.status == ExamStatus.IN_PROGRESS -> {
+                stringResource(R.string.exams_status_in_progress)
+            }
+
+            next != null -> {
+                val days = ExamSchedule.daysUntil(now, next.start)
+                when {
+                    days <= 0L -> stringResource(R.string.exams_countdown_today)
+                    days == 1L -> stringResource(R.string.exams_countdown_tomorrow)
+                    else -> stringResource(R.string.exams_countdown_days, days.toInt())
+                }
+            }
+
+            schedule.deferred.isNotEmpty() -> {
+                stringResource(R.string.exams_summary_deferred_only, schedule.deferred.size)
+            }
+
+            schedule.finished.isNotEmpty() -> {
+                stringResource(R.string.exams_summary_all_done)
+            }
+
+            else -> {
+                stringResource(R.string.grades_dash)
+            }
+        }
+    val statsLine =
+        buildList {
+            add(stringResource(R.string.exams_stat_upcoming, schedule.upcoming.size))
+            add(stringResource(R.string.exams_stat_finished, schedule.finished.size))
+            if (schedule.deferred.isNotEmpty()) {
+                add(stringResource(R.string.exams_stat_deferred, schedule.deferred.size))
+            }
+        }.joinToString(" · ")
+
+    MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    labelText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    heroText,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FilledTonalButton(
+                enabled = !busy,
+                onClick = if (loggedIn) onSync else onOpenJxfw,
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(stringResource(R.string.exams_syncing), maxLines = 1)
+                } else {
+                    if (loggedIn) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                    }
+                    Text(
+                        stringResource(if (loggedIn) R.string.exams_sync else R.string.exams_bind_jxfw),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            statsLine,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun FinishedSectionHeader(
+    count: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val onSurfaceVariant = scheme.onSurfaceVariant
+    val smallShape = MaterialTheme.shapes.small
+    val stateDesc = stringResource(if (expanded) R.string.state_expanded else R.string.state_collapsed)
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(smallShape)
+            .semantics { stateDescription = stateDesc }
+            .mintClickable(role = Role.Button, pressedScale = 0.98f, onClick = onToggle)
+            .heightIn(min = 48.dp)
+            .padding(start = 2.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Rounded.ExpandMore,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp).rotate(if (expanded) 0f else -90f),
+            tint = onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.exams_section_finished),
+            Modifier.weight(1f).padding(start = 6.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = onSurfaceVariant,
+        )
+        Text(
+            count.toString(),
+            Modifier
+                .clip(smallShape)
+                .background(onSurfaceVariant.copy(alpha = 0.1f))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ExamRow(
+    entry: ExamEntry,
+    now: LocalDateTime,
+    onClick: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val defaultBadge = stringResource(R.string.kind_exam)
+    val seatSuffix = stringResource(R.string.widget_exam_seat_suffix)
+    val dimmed = entry.isDeferred || entry.isFinished
+    val timeText =
+        remember(entry, ctx) {
+            val d = entry.start.toLocalDate()
+            val wd = ctx.weekdayShort(d.dayOfWeek.value)
+            "${ctx.monthDay(d)} $wd ${entry.start.hm()}-${entry.end.hm()}"
+        }
+    val locationText =
+        remember(entry, seatSuffix) {
+            JxfwSync.formatExamLocation(entry.room, entry.note, seatSuffix).orEmpty()
+        }
+    val days = remember(entry, now) { ExamSchedule.daysUntil(now, entry.start) }
+    val rightPrimary =
+        when (entry.status) {
+            ExamStatus.IN_PROGRESS -> {
+                stringResource(R.string.exams_status_in_progress)
+            }
+
+            ExamStatus.DEFERRED -> {
+                stringResource(R.string.exams_status_deferred)
+            }
+
+            ExamStatus.FINISHED -> {
+                stringResource(R.string.exams_status_finished)
+            }
+
+            ExamStatus.UPCOMING -> {
+                when {
+                    days <= 0L -> stringResource(R.string.exams_countdown_today)
+                    days == 1L -> stringResource(R.string.exams_countdown_tomorrow)
+                    else -> stringResource(R.string.exams_countdown_days_later, days.toInt())
+                }
+            }
+        }
+    val rightColor =
+        when (entry.status) {
+            ExamStatus.IN_PROGRESS -> MintTheme.colors.removed
+            ExamStatus.UPCOMING -> if (days <= 0L) MintTheme.colors.removed else MaterialTheme.colorScheme.primary
+            ExamStatus.DEFERRED, ExamStatus.FINISHED -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    val showBadge = entry.badge.isNotBlank() && entry.badge != defaultBadge
+    val examWeek = entry.week
+    val rightSecondary =
+        when {
+            entry.isDeferred && entry.deferredByGrade -> stringResource(R.string.exams_deferred_by_grade_tag)
+            examWeek != null -> stringResource(R.string.exams_week_label, examWeek)
+            else -> null
+        }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (dimmed) MaterialTheme.colorScheme.surfaceContainerLow else MintTheme.card,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .mintClickable(pressedScale = 0.98f, onClick = onClick),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .alpha(if (dimmed) 0.58f else 1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        entry.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (showBadge) {
+                        Tag(
+                            text = entry.badge,
+                            fg = MaterialTheme.colorScheme.primary,
+                            bg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        )
+                    }
+                }
+                Text(
+                    timeText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (locationText.isNotBlank()) {
+                    Text(
+                        locationText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    rightPrimary,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = rightColor,
+                    maxLines = 1,
+                )
+                if (rightSecondary != null) {
+                    Text(
+                        rightSecondary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExamDetailSheet(
+    entry: ExamEntry,
+    onDismiss: () -> Unit,
+    onToggleDeferred: () -> Unit,
+    onEdit: (() -> Unit)?,
+) {
+    val ctx = LocalContext.current
+    val seatSuffix = stringResource(R.string.widget_exam_seat_suffix)
+    val d = entry.start.toLocalDate()
+    val timeText = "${ctx.monthDay(d)} ${ctx.weekdayShort(d.dayOfWeek.value)} ${entry.start.hm()}-${entry.end.hm()}"
+    val locationText = JxfwSync.formatExamLocation(entry.room, entry.note, seatSuffix).orEmpty()
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    entry.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (entry.isDeferred) {
+                    Tag(
+                        text = stringResource(R.string.exams_status_deferred),
+                        fg = MaterialTheme.colorScheme.onSurfaceVariant,
+                        bg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    timeText,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (locationText.isNotBlank()) {
+                    Text(
+                        locationText,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (entry.note.isNotBlank() && entry.note != locationText) {
+                    Text(
+                        entry.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (entry.deferredByGrade) {
+                    Text(
+                        stringResource(R.string.exams_deferred_by_grade_tag),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onToggleDeferred,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            if (entry.isDeferred) {
+                                R.string.exams_action_unmark_deferred
+                            } else {
+                                R.string.exams_action_mark_deferred
+                            },
+                        ),
+                        maxLines = 1,
+                    )
+                }
+                if (onEdit != null) {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.exams_action_edit), maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}

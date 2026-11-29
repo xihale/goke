@@ -77,6 +77,8 @@ sealed interface Route {
 
     @Serializable data object Grades : Route
 
+    @Serializable data object Exams : Route
+
     @Serializable data object PhysicalTest : Route
 
     @Serializable data object Classroom : Route

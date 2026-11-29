@@ -95,6 +95,7 @@ import app.goke.ui.screens.CourseEditScreen
 import app.goke.ui.screens.CourseSelectionScreen
 import app.goke.ui.screens.DataScreen
 import app.goke.ui.screens.EditTimetableScreen
+import app.goke.ui.screens.ExamsScreen
 import app.goke.ui.screens.GradesScreen
 import app.goke.ui.screens.HistoryScreen
 import app.goke.ui.screens.HotWaterBillsScreen
@@ -872,6 +873,10 @@ private fun RouteContent(
 
         Route.Grades -> {
             GradesScreen(onBack)
+        }
+
+        Route.Exams -> {
+            ExamsScreen(onBack)
         }
 
         Route.PhysicalTest -> {

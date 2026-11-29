@@ -97,6 +97,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.goke.BuildConfig
 import app.goke.R
+import app.goke.core.agenda.ExamSchedule
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.TzcsParse
 import app.goke.core.todo.QuickAddConfig
@@ -142,6 +143,7 @@ import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.DeleteSweep
+import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.Grade
@@ -328,6 +330,7 @@ fun SettingsScreen() {
                     item(key = "campus_section", contentType = "form_section") {
                         FormSection(stringResource(R.string.me_hub_campus_section)) {
                             GradesNavRow { nav.push(Route.Grades) }
+                            ExamsNavRow { nav.push(Route.Exams) }
                             PhysicalTestNavRow { nav.push(Route.PhysicalTest) }
                             NavRow(
                                 stringResource(R.string.classroom_title),
@@ -939,6 +942,38 @@ private fun GradesNavRow(onOpen: () -> Unit) {
         stringResource(R.string.grades_title),
         null,
         Icons.Rounded.Grade,
+        trailing = trailing,
+        onClick = onOpen,
+    )
+}
+
+@Composable
+private fun ExamsNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val snap by app.repo.snapshot.collectAsState()
+    val st by app.settings.flow.collectAsState()
+    val gradesState by app.jxfw.gradesState.collectAsState()
+    val upcomingCount =
+        remember(snap, st.deferredExamKeys, st.dismissedAutoDeferredExamKeys, gradesState.grades) {
+            ExamSchedule
+                .build(
+                    snap = snap,
+                    now = java.time.LocalDateTime.now(),
+                    grades = gradesState.grades,
+                    manualDeferredKeys = st.deferredExamKeys,
+                    dismissedAutoDeferredKeys = st.dismissedAutoDeferredExamKeys,
+                    semesterId = snap.currentSemester?.id,
+                ).upcoming
+                .size
+        }
+    val trailing =
+        upcomingCount.takeIf { it > 0 }?.let {
+            stringResource(R.string.exams_nav_upcoming, it)
+        }
+    NavRow(
+        stringResource(R.string.exams_title),
+        null,
+        Icons.Rounded.Event,
         trailing = trailing,
         onClick = onOpen,
     )
