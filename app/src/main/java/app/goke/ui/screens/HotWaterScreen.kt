@@ -606,6 +606,7 @@ internal fun HotWaterErrorCode.errorStringRes(): Int =
         HotWaterErrorCode.BLUETOOTH_DISABLED -> R.string.hotwater_err_bt_disabled
         HotWaterErrorCode.DEVICE_NOT_FOUND -> R.string.hotwater_err_device_not_found
         HotWaterErrorCode.DEVICE_DISABLED -> R.string.hotwater_err_device_disabled
+        HotWaterErrorCode.INSUFFICIENT_BALANCE -> R.string.hotwater_err_insufficient_balance
         HotWaterErrorCode.AUTH_FAILED -> R.string.hotwater_err_auth_failed
         HotWaterErrorCode.NETWORK_ERROR -> R.string.hotwater_err_network
         HotWaterErrorCode.BLE_ERROR -> R.string.hotwater_err_ble

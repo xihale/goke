@@ -1456,6 +1456,7 @@
     <string name="hotwater_err_bt_disabled">请先开启手机蓝牙</string>
     <string name="hotwater_err_device_not_found">未搜索到宿舍水表，请靠近后重试</string>
     <string name="hotwater_err_device_disabled">当前水表设备未启用或已停用</string>
+    <string name="hotwater_err_insufficient_balance">当前余额不足（¥0.00），请先充值后再开水</string>
     <string name="hotwater_err_auth_failed">账号或水表鉴权失败</string>
     <string name="hotwater_err_network">网络请求失败，请稍后重试</string>
     <string name="hotwater_err_ble">蓝牙通信失败，请重试</string>
