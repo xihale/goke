@@ -6,22 +6,36 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
+import app.goke.DeepLinks
 import app.goke.R
+import app.goke.core.todo.TodoWidgetRange
 
 /** 待办小组件的列表数据源（RemoteViews 集合）。 */
 class TodoWidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext, intent.data?.getBooleanQueryParameter("compact", false) == true)
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
+        val data = intent.data
+        val widgetId = data?.lastPathSegment?.toIntOrNull()
+        val compact = data?.getBooleanQueryParameter("compact", false) == true
+        val uriRange =
+            data
+                ?.getQueryParameter("range")
+                ?.let { runCatching { TodoWidgetRange.valueOf(it) }.getOrNull() }
+        return Factory(applicationContext, widgetId, compact, uriRange)
+    }
 
     private class Factory(
         private val ctx: Context,
+        private val widgetId: Int?,
         private val compact: Boolean,
+        private val uriRange: TodoWidgetRange?,
     ) : RemoteViewsFactory {
         private var rows = emptyList<TodoWidgetProvider.Row>()
 
         override fun onCreate() {}
 
         override fun onDataSetChanged() {
-            rows = TodoWidgetProvider.rows(ctx)
+            val range = widgetId?.let { TodoWidgetPrefs.getRange(ctx, it) } ?: uriRange ?: TodoWidgetRange.TODAY
+            rows = TodoWidgetProvider.rows(ctx, range = range)
         }
 
         override fun onDestroy() {}
@@ -35,7 +49,7 @@ class TodoWidgetService : RemoteViewsService() {
 
         override fun getLoadingView(): RemoteViews? = null
 
-        override fun getViewTypeCount(): Int = 1
+        override fun getViewTypeCount(): Int = 2
 
         override fun getItemId(position: Int): Long =
             rows
@@ -53,6 +67,14 @@ class TodoWidgetService : RemoteViewsService() {
             r: TodoWidgetProvider.Row,
             compact: Boolean = false,
         ): RemoteViews {
+            if (r.isMoreFooter) {
+                val v = RemoteViews(ctx.packageName, R.layout.widget_todo_more_item)
+                v.setTextViewText(R.id.item_more_text, r.title)
+                val openList = Intent().putExtra(TodoWidgetProvider.EXTRA_URI, DeepLinks.todoUri().toString())
+                v.setOnClickFillInIntent(R.id.item_more_root, openList)
+                v.setOnClickFillInIntent(R.id.item_more_text, openList)
+                return v
+            }
             val v = RemoteViews(ctx.packageName, R.layout.widget_todo_item)
             v.setViewPadding(
                 R.id.item_root,

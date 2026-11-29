@@ -14,8 +14,8 @@ import android.view.View
 import android.widget.RemoteViews
 import app.goke.DeepLinks
 import app.goke.R
-import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
+import app.goke.core.todo.TodoWidgetRange
 import app.goke.gokeApp
 import app.goke.ui.dueLabel
 import java.time.LocalDateTime
@@ -64,6 +64,13 @@ class TodoWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onDeleted(
+        context: Context,
+        appWidgetIds: IntArray,
+    ) {
+        TodoWidgetPrefs.deleteAll(context, appWidgetIds)
+    }
+
     data class Row(
         val id: String,
         val title: String,
@@ -75,7 +82,10 @@ class TodoWidgetProvider : AppWidgetProvider() {
         val listName: String? = null,
         val hasRemind: Boolean = false,
         val repeating: Boolean = false,
-    )
+        val moreCount: Int = 0,
+    ) {
+        val isMoreFooter: Boolean get() = moreCount > 0
+    }
 
     companion object {
         const val EXTRA_OP = "op"
@@ -83,7 +93,36 @@ class TodoWidgetProvider : AppWidgetProvider() {
         const val EXTRA_URI = "uri"
         const val OP_DONE = "done"
         const val OP_OPEN = "open"
-        private const val MAX_ROWS = 40
+        internal const val MAX_ROWS = 40
+        private const val MORE_ROW_ID = "__widget_todo_more__"
+
+        internal fun rangeLabelRes(range: TodoWidgetRange): Int =
+            when (range) {
+                TodoWidgetRange.TODAY -> R.string.widget_todo_range_today
+                TodoWidgetRange.THIS_WEEK -> R.string.widget_todo_range_week
+                TodoWidgetRange.THIS_MONTH -> R.string.widget_todo_range_month
+            }
+
+        internal fun emptyTextRes(range: TodoWidgetRange): Int =
+            when (range) {
+                TodoWidgetRange.TODAY -> R.string.widget_todo_empty
+                TodoWidgetRange.THIS_WEEK -> R.string.widget_todo_empty_week
+                TodoWidgetRange.THIS_MONTH -> R.string.widget_todo_empty_month
+            }
+
+        fun refreshWidget(
+            ctx: Context,
+            appWidgetId: Int,
+        ) {
+            val mgr = AppWidgetManager.getInstance(ctx)
+            mgr.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(ctx, mgr, appWidgetId) { size ->
+                    build(ctx, appWidgetId, size = size)
+                },
+            )
+            mgr.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
+        }
 
         fun refreshAll(ctx: Context) {
             val mgr = AppWidgetManager.getInstance(ctx)
@@ -116,47 +155,72 @@ class TodoWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        /** 当前该显示的行：先逾期、再今天（均只取未完成的顶层待办）。 */
+        /** 当前该显示的行：逾期 + 指定范围内的未完成顶层待办；超出 [MAX_ROWS] 时末尾追加「还有 N 项」。 */
         fun rows(
             ctx: Context,
             now: LocalDateTime = LocalDateTime.now(),
-        ): List<Row> {
+            range: TodoWidgetRange = TodoWidgetRange.TODAY,
+        ): List<Row> = loadRows(ctx, now, range).first
+
+        private fun loadRows(
+            ctx: Context,
+            now: LocalDateTime,
+            range: TodoWidgetRange,
+        ): Pair<List<Row>, Int> {
             val app = ctx.gokeApp
-            if (!app.repo.ready.value) return emptyList()
+            if (!app.repo.ready.value) return emptyList<Row>() to 0
             val snap =
                 app.repo.snapshot.value
                     .live()
-            val overdue = TaskLogic.filter(snap.tasks, SmartList.OVERDUE, now).filter { !it.done }
-            val today = TaskLogic.filter(snap.tasks, SmartList.TODAY, now).filter { !it.done && it !in overdue }
+            val allInRange = TaskLogic.forWidgetRange(snap.tasks, range, now)
+            val totalCount = allInRange.size
             val listNames = snap.lists.associate { it.id to it.name }
             val date = now.toLocalDate()
-            return (overdue + today).take(MAX_ROWS).map { t ->
-                val due = TaskLogic.effectiveDue(t, snap.currentSemester, snap.courses, snap.exceptions, now)
-                val code = WidgetKit.parcelCode(t)
-                val cleanTitle = if (code != null) WidgetKit.cleanTitleWithCode(ctx, t) else t.title
-                Row(
-                    id = t.id,
-                    title = cleanTitle,
-                    code = code,
-                    // 快递行已有取件码胶囊占宽，省略行尾时间以免把驿站名挤成两字
-                    due = if (code != null) null else due?.let { ctx.dueLabel(it, t.dueHasTime, date) },
-                    priority = t.priority,
-                    overdue = t in overdue,
-                    note =
-                        if (code != null) {
-                            null
-                        } else {
-                            t.note
-                                .lineSequence()
-                                .map { it.trim() }
-                                .firstOrNull { it.isNotEmpty() }
-                                ?.take(80)
-                        },
-                    listName = t.listId?.let { listNames[it] } ?: ctx.getString(R.string.bucket_inbox),
-                    hasRemind = t.effectiveRemindMinutes.isNotEmpty(),
-                    repeating = t.repeat != null,
-                )
-            }
+            val items =
+                allInRange.take(MAX_ROWS).map { t ->
+                    val due = TaskLogic.effectiveDue(t, snap.currentSemester, snap.courses, snap.exceptions, now)
+                    val code = WidgetKit.parcelCode(t)
+                    val cleanTitle = if (code != null) WidgetKit.cleanTitleWithCode(ctx, t) else t.title
+                    Row(
+                        id = t.id,
+                        title = cleanTitle,
+                        code = code,
+                        // 快递行已有取件码胶囊占宽，省略行尾时间以免把驿站名挤成两字
+                        due = if (code != null) null else due?.let { ctx.dueLabel(it, t.dueHasTime, date) },
+                        priority = t.priority,
+                        overdue = TaskLogic.isOverdue(t, now),
+                        note =
+                            if (code != null) {
+                                null
+                            } else {
+                                t.note
+                                    .lineSequence()
+                                    .map { it.trim() }
+                                    .firstOrNull { it.isNotEmpty() }
+                                    ?.take(80)
+                            },
+                        listName = t.listId?.let { listNames[it] } ?: ctx.getString(R.string.bucket_inbox),
+                        hasRemind = t.effectiveRemindMinutes.isNotEmpty(),
+                        repeating = t.repeat != null,
+                    )
+                }
+            val overflow = totalCount - MAX_ROWS
+            val finalRows =
+                if (overflow > 0) {
+                    items +
+                        Row(
+                            id = MORE_ROW_ID,
+                            title = ctx.getString(R.string.widget_todo_more, overflow),
+                            code = null,
+                            due = null,
+                            priority = 0,
+                            overdue = false,
+                            moreCount = overflow,
+                        )
+                } else {
+                    items
+                }
+            return finalRows to totalCount
         }
 
         internal fun build(
@@ -170,10 +234,13 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
                 return NextWidgetProvider.build(ctx, snap, app.settings.value, now, size)
             }
+            val range = TodoWidgetPrefs.getRange(ctx, widgetId)
             val views = RemoteViews(ctx.packageName, R.layout.widget_todo)
-            val count = rows(ctx, now).size
+            val (_, count) = loadRows(ctx, now, range)
             views.setTextViewText(R.id.widget_title, ctx.getString(R.string.tab_todo))
             views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 14f else 15f)
+            views.setTextViewText(R.id.widget_range, ctx.getString(rangeLabelRes(range)))
+            views.setTextViewText(R.id.widget_empty, ctx.getString(emptyTextRes(range)))
             views.setViewPadding(
                 R.id.widget_header,
                 WidgetKit.dp(ctx, if (size.compactWidth) 12 else 16),
@@ -195,7 +262,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(
                 R.id.widget_list,
                 Intent(ctx, TodoWidgetService::class.java)
-                    .setData(Uri.parse("goke://widget/todo/$widgetId?compact=${size.compactWidth}")),
+                    .setData(Uri.parse("goke://widget/todo/$widgetId?compact=${size.compactWidth}&range=${range.name}")),
             )
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
             views.setPendingIntentTemplate(

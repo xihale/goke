@@ -27,6 +27,7 @@ import app.goke.core.model.TaskList
 import app.goke.core.parcel.ParcelInfo
 import app.goke.core.sync.CalendarTaskLink
 import app.goke.core.sync.CourseExportLink
+import app.goke.core.todo.TodoWidgetRange
 import app.goke.core.util.Ids
 import app.goke.data.Settings
 import app.goke.data.SettingsStore
@@ -44,6 +45,7 @@ import app.goke.widget.ScheduleWidgetProvider
 import app.goke.widget.ScheduleWidgetService
 import app.goke.widget.TodayWidgetProvider
 import app.goke.widget.TodayWidgetService
+import app.goke.widget.TodoWidgetPrefs
 import app.goke.widget.TodoWidgetProvider
 import app.goke.widget.TodoWidgetService
 import app.goke.widget.WidgetKit
@@ -966,6 +968,68 @@ class WidgetsAndCalendarSyncTest {
             shadowApp.nextStartedActivity?.component?.className,
         )
     }
+
+    @Test
+    fun todoWidgetPrefsRangeFilteringAndOverflowFooter(): Unit =
+        runBlocking {
+            app.repo.load()
+            // 1. Per-widgetId prefs isolation + onDeleted cleanup
+            assertEquals(TodoWidgetRange.TODAY, TodoWidgetPrefs.getRange(app, 701))
+            TodoWidgetPrefs.setRange(app, 701, TodoWidgetRange.THIS_WEEK)
+            TodoWidgetPrefs.setRange(app, 702, TodoWidgetRange.THIS_MONTH)
+            assertEquals(TodoWidgetRange.THIS_WEEK, TodoWidgetPrefs.getRange(app, 701))
+            assertEquals(TodoWidgetRange.THIS_MONTH, TodoWidgetPrefs.getRange(app, 702))
+            TodoWidgetProvider().onDeleted(app, intArrayOf(701))
+            assertEquals(TodoWidgetRange.TODAY, TodoWidgetPrefs.getRange(app, 701))
+            assertEquals(TodoWidgetRange.THIS_MONTH, TodoWidgetPrefs.getRange(app, 702))
+
+            // 2. Range filtering & header label
+            val today = LocalDate.of(2026, 10, 21) // 周三
+            val now = today.atTime(9, 0)
+            val ts = System.currentTimeMillis()
+            val tToday = Task(id = Ids.next(), title = "今日待办", due = today.atTime(18, 0), dueHasTime = true)
+            val tWeek = Task(id = Ids.next(), title = "周六待办", due = today.plusDays(3).atTime(18, 0), dueHasTime = true)
+            val tMonth = Task(id = Ids.next(), title = "月底待办", due = LocalDate.of(2026, 10, 30).atTime(18, 0), dueHasTime = true)
+            val tNextMonth = Task(id = Ids.next(), title = "下月待办", due = LocalDate.of(2026, 11, 2).atTime(18, 0), dueHasTime = true)
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(tToday, tWeek, tMonth, tNextMonth), "seed-range", ts))
+
+            assertEquals(listOf("今日待办"), TodoWidgetProvider.rows(app, now, TodoWidgetRange.TODAY).map { it.title })
+            assertEquals(listOf("今日待办", "周六待办"), TodoWidgetProvider.rows(app, now, TodoWidgetRange.THIS_WEEK).map { it.title })
+            assertEquals(listOf("今日待办", "周六待办", "月底待办"), TodoWidgetProvider.rows(app, now, TodoWidgetRange.THIS_MONTH).map { it.title })
+
+            val monthHost = FrameLayout(app)
+            val monthView = TodoWidgetProvider.build(app, 702, now).apply(app, monthHost)
+            assertEquals("本月", monthView.findViewById<TextView>(R.id.widget_range).text.toString())
+            assertEquals("3", monthView.findViewById<TextView>(R.id.widget_count).text.toString())
+
+            // 3. Overflow footer row "还有 N 项" when > MAX_ROWS
+            val extraTasks =
+                (1..42).map { i ->
+                    Task(
+                        id = Ids.next(),
+                        title = "批量任务 $i",
+                        due = today.atTime(12, 0).plusMinutes(i.toLong()),
+                        dueHasTime = true,
+                    )
+                }
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, extraTasks, "seed-overflow", ts + 1))
+
+            val overflowRows = TodoWidgetProvider.rows(app, now, TodoWidgetRange.TODAY)
+            // 1 (tToday) + 42 (extraTasks) = 43 total -> 40 task rows + 1 footer row ("还有 3 项")
+            assertEquals(TodoWidgetProvider.MAX_ROWS + 1, overflowRows.size)
+            val footer = overflowRows.last()
+            assertTrue(footer.isMoreFooter)
+            assertEquals(3, footer.moreCount)
+            assertEquals("还有 3 项", footer.title)
+
+            val footerView = TodoWidgetService.itemView(app, footer).apply(app, FrameLayout(app))
+            assertEquals("还有 3 项", footerView.findViewById<TextView>(R.id.item_more_text).text.toString())
+
+            val countHost = FrameLayout(app)
+            val countView = TodoWidgetProvider.build(app, 701, now).apply(app, countHost)
+            assertEquals("43", countView.findViewById<TextView>(R.id.widget_count).text.toString())
+            assertEquals("当天", countView.findViewById<TextView>(R.id.widget_range).text.toString())
+        }
 }
 
 private object TestUtilCompat {

@@ -15,6 +15,9 @@ import java.time.LocalDateTime
 
 enum class SmartList { TODAY, PLANNED, ALL, DONE, OVERDUE }
 
+/** 桌面待办小组件的显示时间范围。 */
+enum class TodoWidgetRange { TODAY, THIS_WEEK, THIS_MONTH }
+
 /** 待办时间线的分区，顺序即显示顺序。 */
 enum class Bucket { OVERDUE, TODAY, TOMORROW, THIS_WEEK, LATER, INBOX, DONE }
 
@@ -73,6 +76,46 @@ object TaskLogic {
                 SmartList.OVERDUE -> top.filter { isOverdue(it, now) }
             }
         return list.sortedWith(compareBy<Task>({ it.done }, { it.due == null }, { it.due }, { -it.priority }, { it.sortOrder }))
+    }
+
+    /**
+     * 桌面待办小组件按显示范围过滤未完成顶层任务：
+     * - [TodoWidgetRange.TODAY]：逾期 + 今天（含截止/开始/时间块在今天）；
+     * - [TodoWidgetRange.THIS_WEEK]：逾期 + 本周（周一至周日）内；
+     * - [TodoWidgetRange.THIS_MONTH]：逾期 + 本月内。
+     * 按「逾期优先 → 截止时间升序（无截止沉底）→ 优先级降序 → sortOrder」排序。
+     */
+    fun forWidgetRange(
+        tasks: List<Task>,
+        range: TodoWidgetRange,
+        now: LocalDateTime,
+    ): List<Task> {
+        val today = now.toLocalDate()
+        val endDate =
+            when (range) {
+                TodoWidgetRange.TODAY -> today
+                TodoWidgetRange.THIS_WEEK -> endOfWeek(today)
+                TodoWidgetRange.THIS_MONTH -> today.withDayOfMonth(today.lengthOfMonth())
+            }
+        return topLevel(tasks)
+            .filter { t ->
+                if (t.done) return@filter false
+                if (isOverdue(t, now)) return@filter true
+                val due = dueDate(t)
+                if (due != null && !due.isBefore(today) && !due.isAfter(endDate)) return@filter true
+                val start = t.startDate
+                if (start != null && !start.isBefore(today) && !start.isAfter(endDate)) return@filter true
+                val block = t.blockStart?.toLocalDate()
+                block != null && !block.isBefore(today) && !block.isAfter(endDate)
+            }.sortedWith(
+                compareBy<Task>(
+                    { !isOverdue(it, now) },
+                    { it.due == null },
+                    { it.due },
+                    { -it.priority },
+                    { it.sortOrder },
+                ),
+            )
     }
 
     /** 任务落在哪个分区。[due] 传「生效截止」（已考虑下节课前）。 */
