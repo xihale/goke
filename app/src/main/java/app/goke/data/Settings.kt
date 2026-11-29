@@ -14,6 +14,8 @@ enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 enum class UpdateInterval { STARTUP, DAILY, WEEKLY, OFF }
 
+enum class WallpaperScaleMode { CROP, FIT, STRETCH }
+
 /** 课表网格课程块与待办时间块的外观样式配置；默认值与原生薄荷课表视觉 100% 一致。 */
 data class TimetableCardStyle(
     val cornerRadiusDp: Float = DEFAULT_CORNER_RADIUS_DP,
@@ -24,12 +26,30 @@ data class TimetableCardStyle(
     val rowHeightDp: Float = DEFAULT_ROW_HEIGHT_DP,
     val wallpaperUpdatedAt: Long = 0L,
     val wallpaperDim: Float = DEFAULT_WALLPAPER_DIM,
+    val wallpaperScaleMode: WallpaperScaleMode = WallpaperScaleMode.CROP,
+    val wallpaperScale: Float = DEFAULT_WALLPAPER_SCALE,
+    val wallpaperOffsetX: Float = 0f,
+    val wallpaperOffsetY: Float = 0f,
     val showRoom: Boolean = true,
     val showGridLines: Boolean = false,
     val showOtherWeekCourses: Boolean = false,
 ) {
     val hasWallpaper: Boolean get() = wallpaperUpdatedAt > 0L
     val isDefault: Boolean get() = this == Default
+    val hasWallpaperTransform: Boolean
+        get() =
+            wallpaperScaleMode != WallpaperScaleMode.CROP ||
+                kotlin.math.abs(wallpaperScale - DEFAULT_WALLPAPER_SCALE) > 0.001f ||
+                kotlin.math.abs(wallpaperOffsetX) > 0.001f ||
+                kotlin.math.abs(wallpaperOffsetY) > 0.001f
+
+    fun resetWallpaperTransform(): TimetableCardStyle =
+        copy(
+            wallpaperScaleMode = WallpaperScaleMode.CROP,
+            wallpaperScale = DEFAULT_WALLPAPER_SCALE,
+            wallpaperOffsetX = 0f,
+            wallpaperOffsetY = 0f,
+        )
 
     fun normalized(): TimetableCardStyle =
         copy(
@@ -41,6 +61,9 @@ data class TimetableCardStyle(
             rowHeightDp = rowHeightDp.coerceIn(MIN_ROW_HEIGHT_DP, MAX_ROW_HEIGHT_DP),
             wallpaperDim = wallpaperDim.coerceIn(MIN_WALLPAPER_DIM, MAX_WALLPAPER_DIM),
             wallpaperUpdatedAt = wallpaperUpdatedAt.coerceAtLeast(0L),
+            wallpaperScale = wallpaperScale.coerceIn(MIN_WALLPAPER_SCALE, MAX_WALLPAPER_SCALE),
+            wallpaperOffsetX = wallpaperOffsetX.coerceIn(MIN_WALLPAPER_OFFSET, MAX_WALLPAPER_OFFSET),
+            wallpaperOffsetY = wallpaperOffsetY.coerceIn(MIN_WALLPAPER_OFFSET, MAX_WALLPAPER_OFFSET),
         )
 
     companion object {
@@ -71,6 +94,13 @@ data class TimetableCardStyle(
         const val MIN_WALLPAPER_DIM = 0f
         const val MAX_WALLPAPER_DIM = 0.70f
         const val DEFAULT_WALLPAPER_DIM = 0.18f
+
+        const val MIN_WALLPAPER_SCALE = 0.5f
+        const val MAX_WALLPAPER_SCALE = 4.0f
+        const val DEFAULT_WALLPAPER_SCALE = 1.0f
+
+        const val MIN_WALLPAPER_OFFSET = -1.5f
+        const val MAX_WALLPAPER_OFFSET = 1.5f
 
         val Default = TimetableCardStyle()
     }
@@ -243,6 +273,13 @@ class SettingsStore(
                 rowHeightDp = sp.getFloat("timetableCardRowHeightDp", dStyle.rowHeightDp),
                 wallpaperUpdatedAt = sp.getLong("timetableWallpaperUpdatedAt", dStyle.wallpaperUpdatedAt),
                 wallpaperDim = sp.getFloat("timetableWallpaperDim", dStyle.wallpaperDim),
+                wallpaperScaleMode =
+                    runCatching {
+                        WallpaperScaleMode.valueOf(sp.getString("timetableWallpaperScaleMode", dStyle.wallpaperScaleMode.name)!!)
+                    }.getOrDefault(dStyle.wallpaperScaleMode),
+                wallpaperScale = sp.getFloat("timetableWallpaperScale", dStyle.wallpaperScale),
+                wallpaperOffsetX = sp.getFloat("timetableWallpaperOffsetX", dStyle.wallpaperOffsetX),
+                wallpaperOffsetY = sp.getFloat("timetableWallpaperOffsetY", dStyle.wallpaperOffsetY),
                 showRoom = sp.getBoolean("timetableShowRoom", dStyle.showRoom),
                 showGridLines = sp.getBoolean("timetableShowGridLines", dStyle.showGridLines),
                 showOtherWeekCourses = sp.getBoolean("timetableShowOtherWeekCourses", dStyle.showOtherWeekCourses),
@@ -337,6 +374,10 @@ class SettingsStore(
             .putFloat("timetableCardRowHeightDp", style.rowHeightDp)
             .putLong("timetableWallpaperUpdatedAt", style.wallpaperUpdatedAt)
             .putFloat("timetableWallpaperDim", style.wallpaperDim)
+            .putString("timetableWallpaperScaleMode", style.wallpaperScaleMode.name)
+            .putFloat("timetableWallpaperScale", style.wallpaperScale)
+            .putFloat("timetableWallpaperOffsetX", style.wallpaperOffsetX)
+            .putFloat("timetableWallpaperOffsetY", style.wallpaperOffsetY)
             .putBoolean("timetableShowRoom", style.showRoom)
             .putBoolean("timetableShowGridLines", style.showGridLines)
             .putBoolean("timetableShowOtherWeekCourses", style.showOtherWeekCourses)

@@ -42,6 +42,11 @@ class SettingsStoreTimetableStyleTest {
         assertEquals(60f, style.rowHeightDp, 0.001f)
         assertEquals(0L, style.wallpaperUpdatedAt)
         assertEquals(0.18f, style.wallpaperDim, 0.001f)
+        assertEquals(WallpaperScaleMode.CROP, style.wallpaperScaleMode)
+        assertEquals(1.0f, style.wallpaperScale, 0.001f)
+        assertEquals(0f, style.wallpaperOffsetX, 0.001f)
+        assertEquals(0f, style.wallpaperOffsetY, 0.001f)
+        assertFalse(style.hasWallpaperTransform)
         assertTrue(style.showRoom)
         assertFalse(style.showGridLines)
         assertFalse(style.showOtherWeekCourses)
@@ -59,6 +64,10 @@ class SettingsStoreTimetableStyleTest {
                 rowHeightDp = 74f,
                 wallpaperUpdatedAt = 1_732_000_000_000L,
                 wallpaperDim = 0.35f,
+                wallpaperScaleMode = WallpaperScaleMode.STRETCH,
+                wallpaperScale = 1.65f,
+                wallpaperOffsetX = 0.25f,
+                wallpaperOffsetY = -0.30f,
                 showRoom = false,
                 showGridLines = true,
                 showOtherWeekCourses = true,
@@ -68,9 +77,11 @@ class SettingsStoreTimetableStyleTest {
         writer.update { it.copy(timetableCardStyle = custom) }
         assertFalse(writer.value.timetableCardStyle.isDefault)
         assertTrue(writer.value.timetableCardStyle.hasWallpaper)
+        assertTrue(writer.value.timetableCardStyle.hasWallpaperTransform)
 
         val reloaded = SettingsStore(context).value.timetableCardStyle
         assertEquals(custom, reloaded)
+        assertFalse(reloaded.resetWallpaperTransform().hasWallpaperTransform)
     }
 
     @Test
@@ -88,6 +99,9 @@ class SettingsStoreTimetableStyleTest {
                         rowHeightDp = 20f,
                         wallpaperUpdatedAt = -100L,
                         wallpaperDim = 0.99f,
+                        wallpaperScale = 12f,
+                        wallpaperOffsetX = -5f,
+                        wallpaperOffsetY = 5f,
                     ),
             )
         }
@@ -100,11 +114,15 @@ class SettingsStoreTimetableStyleTest {
         assertEquals(TimetableCardStyle.MIN_ROW_HEIGHT_DP, clamped.rowHeightDp, 0.001f)
         assertEquals(0L, clamped.wallpaperUpdatedAt)
         assertEquals(TimetableCardStyle.MAX_WALLPAPER_DIM, clamped.wallpaperDim, 0.001f)
+        assertEquals(TimetableCardStyle.MAX_WALLPAPER_SCALE, clamped.wallpaperScale, 0.001f)
+        assertEquals(TimetableCardStyle.MIN_WALLPAPER_OFFSET, clamped.wallpaperOffsetX, 0.001f)
+        assertEquals(TimetableCardStyle.MAX_WALLPAPER_OFFSET, clamped.wallpaperOffsetY, 0.001f)
 
         context
             .getSharedPreferences("settings", Context.MODE_PRIVATE)
             .edit()
             .putString("timetableCardColorMode", "BROKEN_MODE")
+            .putString("timetableWallpaperScaleMode", "BROKEN_SCALE_MODE")
             .putFloat("timetableCardCornerRadiusF", -5f)
             .putFloat("timetableCardOpacity", 5.0f)
             .putFloat("timetableCardRowHeightDp", 150f)
@@ -114,6 +132,7 @@ class SettingsStoreTimetableStyleTest {
         assertEquals(TimetableCardStyle.MIN_CORNER_RADIUS_DP, recovered.cornerRadiusDp, 0.001f)
         assertEquals(TimetableCardStyle.MAX_CARD_OPACITY, recovered.cardOpacity, 0.001f)
         assertEquals(TimetableCardStyle.MAX_ROW_HEIGHT_DP, recovered.rowHeightDp, 0.001f)
+        assertEquals(WallpaperScaleMode.CROP, recovered.wallpaperScaleMode)
     }
 
     @Test

@@ -352,6 +352,12 @@
     <string name="timetable_wallpaper">课表背景图</string>
     <string name="timetable_wallpaper_pick">选择图片</string>
     <string name="timetable_wallpaper_change">更换图片</string>
+    <string name="timetable_wallpaper_adjust">调整</string>
+    <string name="timetable_wallpaper_adjust_title">调整背景图</string>
+    <string name="timetable_wallpaper_adjust_hint">拖动调整位置 · 双指缩放</string>
+    <string name="timetable_wallpaper_mode_crop">铺满裁切</string>
+    <string name="timetable_wallpaper_mode_fit">完整显示</string>
+    <string name="timetable_wallpaper_mode_stretch">拉伸填充</string>
     <string name="timetable_wallpaper_remove">移除背景图</string>
     <string name="timetable_wallpaper_dim">背景遮罩</string>
     <string name="timetable_show_room">显示教室</string>

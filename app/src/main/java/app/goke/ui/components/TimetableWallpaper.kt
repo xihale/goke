@@ -15,11 +15,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import app.goke.data.TimetableCardStyle
+import app.goke.data.WallpaperScaleMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -42,9 +45,12 @@ suspend fun importTimetableWallpaper(
         runCatching {
             val resolver = context.contentResolver
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                ?: return@runCatching null
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            val openedBounds =
+                resolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                    true
+                } ?: false
+            if (!openedBounds || bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
 
             val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, MAX_WALLPAPER_DIM_PX)
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
@@ -127,12 +133,29 @@ fun TimetableWallpaperLayer(
     if (!style.hasWallpaper) return
     val bitmap = rememberTimetableWallpaper(style.wallpaperUpdatedAt) ?: return
     val scrimColor = MaterialTheme.colorScheme.background.copy(alpha = style.wallpaperDim.coerceIn(TimetableCardStyle.MIN_WALLPAPER_DIM, TimetableCardStyle.MAX_WALLPAPER_DIM))
-    Box(modifier.fillMaxSize()) {
+    val contentScale =
+        when (style.wallpaperScaleMode) {
+            WallpaperScaleMode.CROP -> ContentScale.Crop
+            WallpaperScaleMode.FIT -> ContentScale.Fit
+            WallpaperScaleMode.STRETCH -> ContentScale.FillBounds
+        }
+    val scale = style.wallpaperScale.coerceIn(TimetableCardStyle.MIN_WALLPAPER_SCALE, TimetableCardStyle.MAX_WALLPAPER_SCALE)
+    val offsetX = style.wallpaperOffsetX.coerceIn(TimetableCardStyle.MIN_WALLPAPER_OFFSET, TimetableCardStyle.MAX_WALLPAPER_OFFSET)
+    val offsetY = style.wallpaperOffsetY.coerceIn(TimetableCardStyle.MIN_WALLPAPER_OFFSET, TimetableCardStyle.MAX_WALLPAPER_OFFSET)
+    Box(modifier.fillMaxSize().clipToBounds()) {
         Image(
             bitmap = bitmap,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            contentScale = contentScale,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offsetX * size.width
+                        translationY = offsetY * size.height
+                    },
         )
         Box(
             Modifier
