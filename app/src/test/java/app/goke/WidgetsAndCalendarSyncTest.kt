@@ -1028,7 +1028,7 @@ class WidgetsAndCalendarSyncTest {
             val countHost = FrameLayout(app)
             val countView = TodoWidgetProvider.build(app, 701, now).apply(app, countHost)
             assertEquals("43", countView.findViewById<TextView>(R.id.widget_count).text.toString())
-            assertEquals("当天", countView.findViewById<TextView>(R.id.widget_range).text.toString())
+            assertEquals("今日", countView.findViewById<TextView>(R.id.widget_range).text.toString())
         }
 }
 
