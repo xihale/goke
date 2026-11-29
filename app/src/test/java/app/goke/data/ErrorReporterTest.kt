@@ -14,6 +14,7 @@ import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.ui.GokeRoot
+import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -137,5 +138,114 @@ class ErrorReporterTest {
         rule.onNodeWithText(app.getString(R.string.close)).performClick()
         rule.waitForIdle()
         assertNull(app.errors.pendingModal.value)
+    }
+
+    @Test
+    fun `兜底错误报告包含网络信息、额外上下文、脱敏 URL 与面包屑并过滤敏感字段`() {
+        val payload =
+            ErrorReporter.buildCopyPayload(
+                errorSummary = "未能建立教务系统会话 (url=https://user:pass@jxfw.gdut.edu.cn:8443/login?ticket=ST-123&token=secret#frag)",
+                reports = emptyList(),
+                extraContext =
+                    mapOf(
+                        "source" to "Jxfw",
+                        "kind" to "PROTOCOL",
+                        "portal" to "https://jxfw.gdut.edu.cn/index?foo=bar",
+                        "password" to "should-never-appear",
+                        "cookie" to "JSESSIONID=abc",
+                        "raw" to "http=401 ticket=ST-999 hasTicket=true",
+                    ),
+                recentBreadcrumbs = listOf("12:00:01.000 [Jxfw] GET https://auth.gdut.edu.cn/login?service=abc"),
+                networkSummary = "WIFI (validated)",
+            )
+
+        assertTrue(payload.contains("=== Goke Error Report (Fallback) ==="))
+        assertTrue(payload.contains("version="))
+        assertTrue(payload.contains("device="))
+        assertTrue(payload.contains("sdk="))
+        assertTrue(payload.contains("network=WIFI (validated)"))
+        assertTrue(payload.contains("source=Jxfw"))
+        assertTrue(payload.contains("kind=PROTOCOL"))
+        assertTrue(payload.contains("portal=https://jxfw.gdut.edu.cn/index"))
+        assertTrue(payload.contains("https://jxfw.gdut.edu.cn:8443/login"))
+        assertTrue(payload.contains("hasTicket=true"))
+        assertTrue(payload.contains("=== Recent Breadcrumbs ==="))
+        assertTrue(payload.contains("https://auth.gdut.edu.cn/login"))
+
+        // Privacy assertions: no userinfo, query params, fragments, or secrets
+        assertFalse(payload.contains("user:pass"))
+        assertFalse(payload.contains("ST-123"))
+        assertFalse(payload.contains("ST-999"))
+        assertFalse(payload.contains("secret"))
+        assertFalse(payload.contains("foo=bar"))
+        assertFalse(payload.contains("service=abc"))
+        assertFalse(payload.contains("should-never-appear"))
+        assertFalse(payload.contains("JSESSIONID=abc"))
+    }
+
+    @Test
+    fun `命中已有 ErrorReport 时通过 raw 或包装文案匹配并附加非重复上下文`() {
+        val reporter = ErrorReporter { 1_700_000_002_000L }
+        reporter.attach(ctx)
+        reporter.breadcrumb("Jxfw", "login attempt 1/2")
+        reporter.record("Jxfw", IllegalStateException("未能建立教务系统会话 (http=401)"), fatal = false)
+
+        val reports = reporter.reports.value
+        val payload =
+            ErrorReporter.buildCopyPayload(
+                errorSummary = "网络请求失败（未能建立教务系统会话 (http=401)）",
+                reports = reports,
+                extraContext =
+                    mapOf(
+                        "source" to "Jxfw",
+                        "kind" to "PROTOCOL",
+                        "portal" to "https://jxfw.gdut.edu.cn/sso?ticket=ST-777",
+                        "raw" to "未能建立教务系统会话 (http=401)",
+                    ),
+            )
+
+        assertTrue(payload.contains("=== Goke Error Report ==="))
+        assertTrue(payload.contains("IllegalStateException: 未能建立教务系统会话 (http=401)"))
+        assertTrue(payload.contains("login attempt 1/2"))
+        assertTrue(payload.contains("=== Extra Context ==="))
+        assertTrue(payload.contains("kind=PROTOCOL"))
+        assertTrue(payload.contains("portal=https://jxfw.gdut.edu.cn/sso"))
+        assertFalse(payload.contains("ST-777"))
+        // Should not duplicate source or raw already present in matched report
+        assertFalse(payload.contains("source=Jxfw"))
+        assertFalse(payload.contains("raw=未能建立教务系统会话"))
+    }
+
+    @Test
+    fun `CopyErrorButton 点击后兜底复制附带 reporter 面包屑与额外上下文`() {
+        app.errors.breadcrumb("Jxfw", "post_cas redirect failed")
+        rule.setContent {
+            val st by app.settings.flow.collectAsState()
+            GokeTheme(st) {
+                CopyErrorButton(
+                    errorSummary = "未能建立教务系统会话",
+                    reports = emptyList(),
+                    extraContext = mapOf("source" to "Jxfw", "kind" to "PROTOCOL"),
+                    reporter = app.errors,
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(app.getString(R.string.error_modal_copy)).performClick()
+        rule.waitForIdle()
+
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val copied =
+            cm.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString()
+                .orEmpty()
+        assertTrue(copied.contains("=== Goke Error Report (Fallback) ==="))
+        assertTrue(copied.contains("source=Jxfw"))
+        assertTrue(copied.contains("kind=PROTOCOL"))
+        assertTrue(copied.contains("=== Recent Breadcrumbs ==="))
+        assertTrue(copied.contains("post_cas redirect failed"))
     }
 }

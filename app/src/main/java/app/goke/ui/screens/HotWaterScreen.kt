@@ -224,7 +224,23 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 )
                                 if (state.errorCode == HotWaterErrorCode.NETWORK_ERROR || state.errorCode == HotWaterErrorCode.BLE_ERROR) {
                                     val reports by app.errors.reports.collectAsState()
-                                    CopyErrorButton(errorSummary = errMsg, reports = reports)
+                                    val extraContext =
+                                        remember(bindMode, state.errorCode, state.phase, state.errorDetail) {
+                                            buildMap {
+                                                put("source", "HotWater")
+                                                put("stage", "bind")
+                                                put("bindMode", bindMode.name)
+                                                put("code", state.errorCode.name)
+                                                put("phase", state.phase.name)
+                                                if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
+                                            }
+                                        }
+                                    CopyErrorButton(
+                                        errorSummary = errMsg,
+                                        reports = reports,
+                                        extraContext = extraContext,
+                                        reporter = app.errors,
+                                    )
                                 }
                             }
 
@@ -375,7 +391,23 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 )
                                 if (state.errorCode == HotWaterErrorCode.NETWORK_ERROR || state.errorCode == HotWaterErrorCode.BLE_ERROR) {
                                     val reports by app.errors.reports.collectAsState()
-                                    CopyErrorButton(errorSummary = errMsg, reports = reports)
+                                    val extraContext =
+                                        remember(state.errorCode, state.phase, hasBlePerm, state.errorDetail) {
+                                            buildMap {
+                                                put("source", "HotWater")
+                                                put("stage", "control")
+                                                put("code", state.errorCode.name)
+                                                put("phase", state.phase.name)
+                                                put("hasBlePerm", hasBlePerm.toString())
+                                                if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
+                                            }
+                                        }
+                                    CopyErrorButton(
+                                        errorSummary = errMsg,
+                                        reports = reports,
+                                        extraContext = extraContext,
+                                        reporter = app.errors,
+                                    )
                                 }
                             }
 

@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,6 +82,26 @@ class ErrorReporter(
             breadcrumbs.addLast(line)
         }
     }
+
+    /** 返回最近面包屑的线程安全快照，供复制错误报告兜底路径附带上下文。 */
+    fun recentBreadcrumbs(): List<String> = synchronized(lock) { breadcrumbs.toList() }
+
+    /** 返回当前网络状态摘要（未 attach 时为 "unknown"）。 */
+    fun networkSummary(): String = currentNetworkSummary()
+
+    /** 构建未命中 ErrorReport 时的兜底诊断文本，包含环境、网络、额外上下文与最近面包屑。 */
+    fun formatFallbackDetail(
+        errorSummary: String,
+        extraContext: Map<String, String> = emptyMap(),
+        recentBreadcrumbs: List<String> = recentBreadcrumbs(),
+        networkSummary: String? = currentNetworkSummary(),
+    ): String =
+        Companion.formatFallbackDetail(
+            errorSummary = errorSummary,
+            extraContext = extraContext,
+            recentBreadcrumbs = recentBreadcrumbs,
+            networkSummary = networkSummary,
+        )
 
     fun record(
         source: String,
@@ -266,6 +287,204 @@ class ErrorReporter(
         private const val MAX_REPORTS = 20
         private const val MAX_BREADCRUMBS = 40
         private const val MAX_STACK_CHARS = 24_000
+        private const val MAX_CONTEXT_VALUE_CHARS = 500
         private const val DEDUP_WINDOW_MS = 1_500L
+        private const val MIN_NORMALIZED_MATCH_LEN = 6
+
+        private val URL_REGEX = Regex("""https?://[^\s,;)}\]]+""", RegexOption.IGNORE_CASE)
+        private val SECRET_KV_REGEX =
+            Regex(
+                """\b(password|passwd|pwd|cookie|set-cookie|token|authorization|ticket)\s*([:=])\s*[^\s,;]+""",
+                RegexOption.IGNORE_CASE,
+            )
+        private val SENSITIVE_KEY_REGEX =
+            Regex("""(password|passwd|pwd|cookie|token|secret|authorization)""", RegexOption.IGNORE_CASE)
+        private val PAREN_CONTENT_REGEX = Regex("""[（(]([^()（）]+)[）)]""")
+
+        internal fun isSensitiveContextKey(key: String): Boolean = SENSITIVE_KEY_REGEX.containsMatchIn(key)
+
+        /** 将 URL 脱敏为 `scheme://host[:port]/path`，剥离 userinfo、query 与 fragment。 */
+        internal fun redactUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return ""
+            return runCatching {
+                val uri = URI(trimmed)
+                val scheme = uri.scheme?.lowercase(Locale.US)
+                val host = uri.host
+                if (!scheme.isNullOrBlank() && !host.isNullOrBlank()) {
+                    val portPart = if (uri.port != -1) ":${uri.port}" else ""
+                    val pathPart = uri.rawPath.orEmpty()
+                    "$scheme://$host$portPart$pathPart"
+                } else {
+                    trimmed.substringBefore('?').substringBefore('#')
+                }
+            }.getOrElse {
+                trimmed.substringBefore('?').substringBefore('#')
+            }
+        }
+
+        internal fun sanitizeDiagnosticValue(raw: String): String {
+            val singleLine = raw.replace('\r', ' ').replace('\n', ' ').trim()
+            if (singleLine.isEmpty()) return ""
+            val urlsRedacted = URL_REGEX.replace(singleLine) { match -> redactUrl(match.value) }
+            val secretsRedacted =
+                SECRET_KV_REGEX.replace(urlsRedacted) { match ->
+                    "${match.groupValues[1]}${match.groupValues[2]}<redacted>"
+                }
+            return secretsRedacted.take(MAX_CONTEXT_VALUE_CHARS)
+        }
+
+        internal fun findMatchingReport(
+            errorSummary: String,
+            reports: List<ErrorReport>,
+            extraContext: Map<String, String> = emptyMap(),
+        ): ErrorReport? {
+            if (reports.isEmpty()) return null
+            val raw = extraContext["raw"]?.trim()?.takeIf { it.isNotBlank() }
+            val summary = errorSummary.trim().takeIf { it.isNotBlank() }
+            val primaryNeedles = listOfNotNull(raw, summary).distinct()
+            for (needle in primaryNeedles) {
+                reports.firstOrNull { needle in it.detail || needle in it.summary }?.let { return it }
+            }
+
+            val sourceHint = extraContext["source"]?.trim()?.takeIf { it.isNotBlank() }
+            val scopedReports =
+                if (sourceHint != null) {
+                    reports.filter { it.source.equals(sourceHint, ignoreCase = true) }.ifEmpty { reports }
+                } else {
+                    reports
+                }
+
+            val derivedNeedles =
+                primaryNeedles
+                    .flatMap { extractNormalizedCandidates(it) }
+                    .distinct()
+                    .filter { it.length >= MIN_NORMALIZED_MATCH_LEN }
+            for (needle in derivedNeedles) {
+                scopedReports.firstOrNull { needle in it.detail || needle in it.summary }?.let { return it }
+            }
+
+            for (report in scopedReports) {
+                val coreMsg = report.summary.substringAfter(": ", "").trim()
+                if (coreMsg.length >= MIN_NORMALIZED_MATCH_LEN &&
+                    primaryNeedles.any { needle ->
+                        needle.contains(coreMsg) || (needle.length >= MIN_NORMALIZED_MATCH_LEN && coreMsg.contains(needle))
+                    }
+                ) {
+                    return report
+                }
+            }
+            return null
+        }
+
+        internal fun buildCopyPayload(
+            errorSummary: String,
+            reports: List<ErrorReport>,
+            extraContext: Map<String, String> = emptyMap(),
+            recentBreadcrumbs: List<String> = emptyList(),
+            networkSummary: String? = null,
+        ): String {
+            val matched = findMatchingReport(errorSummary, reports, extraContext)
+            if (matched != null) {
+                val base = matched.detail.trimEnd()
+                val extraLines =
+                    sanitizedExtraEntries(extraContext).filter { (k, v) ->
+                        !isAlreadyPresentInDetail(base, k, v)
+                    }
+                if (extraLines.isEmpty()) return base
+                return buildString {
+                    appendLine(base)
+                    appendLine()
+                    appendLine("=== Extra Context ===")
+                    extraLines.forEach { (k, v) -> appendLine("$k=$v") }
+                }.trimEnd()
+            }
+            return formatFallbackDetail(
+                errorSummary = errorSummary,
+                extraContext = extraContext,
+                recentBreadcrumbs = recentBreadcrumbs,
+                networkSummary = networkSummary,
+            )
+        }
+
+        internal fun formatFallbackDetail(
+            errorSummary: String,
+            extraContext: Map<String, String> = emptyMap(),
+            recentBreadcrumbs: List<String> = emptyList(),
+            networkSummary: String? = null,
+        ): String {
+            val abi =
+                Build.SUPPORTED_ABIS
+                    ?.firstOrNull()
+                    .orEmpty()
+                    .ifBlank { "unknown" }
+            val device =
+                "${Build.MANUFACTURER.orEmpty()} ${Build.MODEL.orEmpty()}"
+                    .trim()
+                    .ifBlank { "unknown" }
+            val cleanError = sanitizeDiagnosticValue(errorSummary)
+            val extraLines = sanitizedExtraEntries(extraContext)
+            val cleanNetwork = networkSummary?.trim()?.takeIf { it.isNotBlank() }
+            val cleanCrumbs = recentBreadcrumbs.map { sanitizeDiagnosticValue(it) }.filter { it.isNotBlank() }
+
+            return buildString {
+                appendLine("=== Goke Error Report (Fallback) ===")
+                appendLine("version=v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}, ${BuildConfig.BUILD_TYPE})")
+                appendLine("device=$device ($abi)")
+                appendLine("sdk=${Build.VERSION.SDK_INT} (Android ${Build.VERSION.RELEASE.orEmpty()})")
+                if (cleanNetwork != null) {
+                    appendLine("network=$cleanNetwork")
+                }
+                appendLine("error=$cleanError")
+                extraLines.forEach { (k, v) ->
+                    appendLine("$k=$v")
+                }
+                if (cleanCrumbs.isNotEmpty()) {
+                    appendLine()
+                    appendLine("=== Recent Breadcrumbs ===")
+                    cleanCrumbs.forEach { appendLine(it) }
+                }
+            }.trimEnd()
+        }
+
+        private fun sanitizedExtraEntries(extraContext: Map<String, String>): List<Pair<String, String>> =
+            extraContext.entries.mapNotNull { (rawKey, rawVal) ->
+                val key = rawKey.trim()
+                if (key.isEmpty() || isSensitiveContextKey(key)) return@mapNotNull null
+                val cleanVal = sanitizeDiagnosticValue(rawVal)
+                if (cleanVal.isEmpty()) return@mapNotNull null
+                key to cleanVal
+            }
+
+        private fun isAlreadyPresentInDetail(
+            detail: String,
+            key: String,
+            value: String,
+        ): Boolean {
+            if (key.equals("source", ignoreCase = true) && detail.contains("Source: $value", ignoreCase = true)) {
+                return true
+            }
+            if (key.equals("raw", ignoreCase = true) && detail.contains(value)) {
+                return true
+            }
+            return detail.contains("$key=$value") || detail.contains("$key: $value", ignoreCase = true)
+        }
+
+        private fun extractNormalizedCandidates(text: String): List<String> =
+            buildList {
+                val firstLine =
+                    text
+                        .lineSequence()
+                        .firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                if (firstLine.isNotEmpty() && firstLine != text) add(firstLine)
+                val beforeParen = firstLine.substringBefore('（').substringBefore('(').trim()
+                if (beforeParen.isNotEmpty() && beforeParen != firstLine) add(beforeParen)
+                PAREN_CONTENT_REGEX.findAll(text).forEach { m ->
+                    val inner = m.groupValues[1].trim()
+                    if (inner.isNotEmpty()) add(inner)
+                }
+            }
     }
 }

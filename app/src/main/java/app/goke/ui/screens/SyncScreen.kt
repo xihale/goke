@@ -282,7 +282,25 @@ private fun SystemCalendarSection() {
                 state.lastError?.let { err ->
                     Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
                     val reports by app.errors.reports.collectAsState()
-                    CopyErrorButton(errorSummary = err, reports = reports)
+                    val extraContext =
+                        remember(state.prefs.enabled, state.prefs.exportCourses, state.prefs.selectedCalendarIds.size) {
+                            buildMap {
+                                put("source", "SystemCalendarSync")
+                                put("enabled", state.prefs.enabled.toString())
+                                put("exportCourses", state.prefs.exportCourses.toString())
+                                put(
+                                    "selectedCalendars",
+                                    state.prefs.selectedCalendarIds.size
+                                        .toString(),
+                                )
+                            }
+                        }
+                    CopyErrorButton(
+                        errorSummary = err,
+                        reports = reports,
+                        extraContext = extraContext,
+                        reporter = app.errors,
+                    )
                 }
             }
         }

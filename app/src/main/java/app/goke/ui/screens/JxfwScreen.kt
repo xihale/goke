@@ -136,6 +136,7 @@ internal fun JxfwErrorGuidance(
             kind == JxfwException.Kind.NETWORK ||
             kind == JxfwException.Kind.PROTOCOL ||
             kind == JxfwException.Kind.OTHER
+    val host = app.jxfw.portalHost
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (isUnexpected) {
             SelectionContainer {
@@ -147,7 +148,21 @@ internal fun JxfwErrorGuidance(
                 )
             }
             val reports by app.errors.reports.collectAsState()
-            CopyErrorButton(errorSummary = msg, reports = reports)
+            val extraContext =
+                remember(kind, raw, host) {
+                    buildMap {
+                        put("source", "Jxfw")
+                        kind?.name?.let { put("kind", it) }
+                        if (host.isNotBlank()) put("portal", host)
+                        if (!raw.isNullOrBlank()) put("raw", raw)
+                    }
+                }
+            CopyErrorButton(
+                errorSummary = msg,
+                reports = reports,
+                extraContext = extraContext,
+                reporter = app.errors,
+            )
         } else {
             Text(
                 msg,
@@ -156,7 +171,6 @@ internal fun JxfwErrorGuidance(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        val host = app.jxfw.portalHost
         if ((kind == JxfwException.Kind.CAPTCHA || kind == JxfwException.Kind.SMS) && host.isNotBlank()) {
             TextButton(
                 onClick = {

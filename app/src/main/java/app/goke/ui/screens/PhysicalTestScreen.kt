@@ -178,6 +178,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                         allowCopy =
                             tzcsState.lastErrorKind == TzcsException.Kind.PROTOCOL ||
                                 tzcsState.lastErrorKind == TzcsException.Kind.OTHER,
+                        errorKind = tzcsState.lastErrorKind,
                     )
                 }
             }
@@ -310,8 +311,10 @@ private fun TzcsLoginPanel(
     var captchaBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var captchaLoading by remember { mutableStateOf(false) }
     var captchaError by remember { mutableStateOf<String?>(null) }
+    var captchaErrorKind by remember { mutableStateOf<TzcsException.Kind?>(null) }
     var captchaErrorUnexpected by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var localErrorKind by remember { mutableStateOf<TzcsException.Kind?>(null) }
     var localErrorUnexpected by remember { mutableStateOf(false) }
     var localBusy by remember { mutableStateOf(false) }
 
@@ -325,6 +328,7 @@ private fun TzcsLoginPanel(
         if (!captchaLoading) {
             captchaLoading = true
             captchaError = null
+            captchaErrorKind = null
             captchaErrorUnexpected = false
             scope.launch {
                 app.tzcs
@@ -336,6 +340,7 @@ private fun TzcsLoginPanel(
                         }
                     }.onFailure { err ->
                         val te = err as? TzcsException
+                        captchaErrorKind = te?.kind
                         if (te != null && te.kind != TzcsException.Kind.NETWORK) {
                             captchaError = te.message?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.tzcs_err_unknown)
                             captchaErrorUnexpected = te.kind == TzcsException.Kind.PROTOCOL || te.kind == TzcsException.Kind.OTHER
@@ -411,7 +416,21 @@ private fun TzcsLoginPanel(
                     )
                 }
                 val reports by app.errors.reports.collectAsState()
-                CopyErrorButton(errorSummary = submitError, reports = reports)
+                val activeKind = if (localError != null) localErrorKind else state.lastErrorKind
+                val extraContext =
+                    remember(activeKind) {
+                        buildMap {
+                            put("source", "Tzcs")
+                            put("stage", "login")
+                            activeKind?.name?.let { put("kind", it) }
+                        }
+                    }
+                CopyErrorButton(
+                    errorSummary = submitError,
+                    reports = reports,
+                    extraContext = extraContext,
+                    reporter = app.errors,
+                )
             } else {
                 Text(
                     submitError,
@@ -431,7 +450,20 @@ private fun TzcsLoginPanel(
                     )
                 }
                 val reports by app.errors.reports.collectAsState()
-                CopyErrorButton(errorSummary = captchaError!!, reports = reports)
+                val extraContext =
+                    remember(captchaErrorKind) {
+                        buildMap {
+                            put("source", "Tzcs")
+                            put("stage", "captcha")
+                            captchaErrorKind?.name?.let { put("kind", it) }
+                        }
+                    }
+                CopyErrorButton(
+                    errorSummary = captchaError!!,
+                    reports = reports,
+                    extraContext = extraContext,
+                    reporter = app.errors,
+                )
             } else {
                 Text(
                     captchaError!!,
@@ -447,6 +479,7 @@ private fun TzcsLoginPanel(
             onClick = {
                 localBusy = true
                 localError = null
+                localErrorKind = null
                 localErrorUnexpected = false
                 scope.launch {
                     app.tzcs
@@ -459,6 +492,7 @@ private fun TzcsLoginPanel(
                         }.onFailure { err ->
                             val te = err as? TzcsException
                             localError = err.message
+                            localErrorKind = te?.kind
                             localErrorUnexpected = te == null || te.kind == TzcsException.Kind.PROTOCOL || te.kind == TzcsException.Kind.OTHER
                             vercode = ""
                             reloadCaptcha()
@@ -661,6 +695,7 @@ private fun TzcsErrorBanner(
     message: String,
     isNetworkError: Boolean = false,
     allowCopy: Boolean = false,
+    errorKind: TzcsException.Kind? = null,
 ) {
     val campusHint = stringResource(R.string.tzcs_campus_net_hint)
     val app = LocalApp.current
@@ -675,7 +710,20 @@ private fun TzcsErrorBanner(
                     )
                 }
                 val reports by app.errors.reports.collectAsState()
-                CopyErrorButton(errorSummary = message, reports = reports)
+                val extraContext =
+                    remember(errorKind) {
+                        buildMap {
+                            put("source", "Tzcs")
+                            put("stage", "fetch")
+                            errorKind?.name?.let { put("kind", it) }
+                        }
+                    }
+                CopyErrorButton(
+                    errorSummary = message,
+                    reports = reports,
+                    extraContext = extraContext,
+                    reporter = app.errors,
+                )
             } else {
                 Text(
                     message,
