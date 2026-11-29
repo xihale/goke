@@ -294,7 +294,7 @@ class ErrorReporter(
         private val URL_REGEX = Regex("""https?://[^\s,;)}\]]+""", RegexOption.IGNORE_CASE)
         private val SECRET_KV_REGEX =
             Regex(
-                """\b(password|passwd|pwd|cookie|set-cookie|token|authorization|ticket)\s*([:=])\s*[^\s,;]+""",
+                """\b(password|passwd|pwd|cookie|set-cookie|token|authorization|ticket)\s*([:=])\s*([^\s,;)\]}]+)""",
                 RegexOption.IGNORE_CASE,
             )
         private val SENSITIVE_KEY_REGEX =
@@ -329,7 +329,14 @@ class ErrorReporter(
             val urlsRedacted = URL_REGEX.replace(singleLine) { match -> redactUrl(match.value) }
             val secretsRedacted =
                 SECRET_KV_REGEX.replace(urlsRedacted) { match ->
-                    "${match.groupValues[1]}${match.groupValues[2]}<redacted>"
+                    val key = match.groupValues[1]
+                    val sep = match.groupValues[2]
+                    val value = match.groupValues[3]
+                    if (key.equals("ticket", ignoreCase = true) && value.equals("present", ignoreCase = true)) {
+                        match.value
+                    } else {
+                        "$key$sep<redacted>"
+                    }
                 }
             return secretsRedacted.take(MAX_CONTEXT_VALUE_CHARS)
         }

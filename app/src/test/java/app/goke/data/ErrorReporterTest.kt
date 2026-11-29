@@ -248,4 +248,46 @@ class ErrorReporterTest {
         assertTrue(copied.contains("=== Recent Breadcrumbs ==="))
         assertTrue(copied.contains("post_cas redirect failed"))
     }
+
+    @Test
+    fun `ticket=present 安全标记在兜底与命中去重路径中均完整保留且不吞噬后续状态码`() {
+        val diagnostic =
+            "未能建立教务系统会话 [phase=post_cas, attempt=2/2, hops=GET jxfw.gdut.edu.cn/sso(ticket=present)->302]"
+
+        // Fallback path preserves (ticket=present)->302 verbatim while still redacting real ticket values without eating )->302
+        val fallback =
+            ErrorReporter.buildCopyPayload(
+                errorSummary = diagnostic,
+                reports = emptyList(),
+                extraContext =
+                    mapOf(
+                        "source" to "Jxfw",
+                        "raw" to "$diagnostic (ticket=ST-secret-value)->302",
+                    ),
+            )
+        assertTrue(fallback.contains("(ticket=present)->302"))
+        assertTrue(fallback.contains("(ticket=<redacted>)->302"))
+        assertFalse(fallback.contains("ST-secret-value"))
+
+        // Matched report path: sanitized raw matches report.detail so raw is NOT duplicated under Extra Context
+        val reporter = ErrorReporter { 1_700_000_003_000L }
+        reporter.attach(ctx)
+        reporter.record("Jxfw", IllegalStateException(diagnostic), fatal = false)
+        val matchedPayload =
+            ErrorReporter.buildCopyPayload(
+                errorSummary = diagnostic,
+                reports = reporter.reports.value,
+                extraContext =
+                    mapOf(
+                        "source" to "Jxfw",
+                        "kind" to "PROTOCOL",
+                        "raw" to diagnostic,
+                    ),
+            )
+        assertTrue(matchedPayload.contains("(ticket=present)->302"))
+        assertTrue(matchedPayload.contains("=== Extra Context ==="))
+        assertTrue(matchedPayload.contains("kind=PROTOCOL"))
+        assertFalse(matchedPayload.contains("raw="))
+        assertFalse(matchedPayload.contains("source=Jxfw"))
+    }
 }
