@@ -109,7 +109,7 @@ jobs:
           python3 scripts/check_ui_rules.py
 
       - name: Format and unit tests
-        run: ./gradlew spotlessCheck :core:test :app:testDebugUnitTest --stacktrace
+        run: ./gradlew spotlessCheck :core:test :app:testDirectDebugUnitTest --stacktrace
 
       - name: Upload test reports on failure
         if: failure()
@@ -143,11 +143,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleDirectDebug --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: goke-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/direct/debug/app-direct-debug.apk
           retention-days: 7

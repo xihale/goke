@@ -68,7 +68,7 @@ jobs:
           python3 scripts/check_ui_rules.py
 
       - name: Format and unit tests
-        run: ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDebugUnitTest --stacktrace
+        run: ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest --stacktrace
 
       - name: Upload test reports on failure
         if: failure()
@@ -167,7 +167,7 @@ jobs:
           SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :app:assembleDirectRelease --stacktrace
 
       - name: Prepare release asset
         id: meta
@@ -175,7 +175,7 @@ jobs:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           VERSION="${TAG_NAME#v}"
-          src="app/build/outputs/apk/release/app-release.apk"
+          src="app/build/outputs/apk/direct/release/app-direct-release.apk"
           if [ ! -f "$src" ]; then
             echo "::error::缺少构建产物: $src"
             exit 1
@@ -193,7 +193,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: goke-${{ steps.meta.outputs.version }}-mapping
-          path: app/build/outputs/mapping/release/mapping.txt
+          path: app/build/outputs/mapping/directRelease/mapping.txt
           if-no-files-found: ignore
           retention-days: 90
 
