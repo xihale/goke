@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import app.goke.BuildConfig
 import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.model.Course
@@ -463,7 +464,8 @@ fun ParcelScreen(onBack: () -> Unit) {
                                 valueColor = if (granted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
                                 onClick = { if (!granted) openListenerSettings() },
                             )
-                            if (hasTelephony) {
+                            val showSmsRow = hasTelephony && !BuildConfig.STORE_BUILD
+                            if (showSmsRow) {
                                 ValueRow(
                                     stringResource(R.string.parcel_sms_perm),
                                     stringResource(if (smsGranted) R.string.settings_perm_allowed else R.string.parcel_grant),
@@ -477,7 +479,7 @@ fun ParcelScreen(onBack: () -> Unit) {
                                     },
                                 )
                             }
-                            val showRestrictedCard = !granted || (hasTelephony && !smsGranted)
+                            val showRestrictedCard = !granted || (showSmsRow && !smsGranted)
                             if (showRestrictedCard) {
                                 MintCard {
                                     Text(

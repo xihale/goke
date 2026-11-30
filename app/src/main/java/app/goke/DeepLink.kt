@@ -36,11 +36,6 @@ sealed interface DeepLink {
     data object HotWater : DeepLink
 
     data object JxfwNotices : DeepLink
-
-    /** 打开校园快传并预填 6 位取件码。 */
-    data class DropReceive(
-        val code: String,
-    ) : DeepLink
 }
 
 object DeepLinks {

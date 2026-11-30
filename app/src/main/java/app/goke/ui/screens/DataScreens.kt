@@ -1,5 +1,6 @@
 package app.goke.ui.screens
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -30,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +57,8 @@ import app.goke.core.importer.IcsCalendar
 import app.goke.core.importer.IcsImporter
 import app.goke.core.importer.IcsParser
 import app.goke.core.importer.ImportPlanner
+import app.goke.core.importer.ShiftCsvImporter
+import app.goke.core.importer.ShiftMatchSource
 import app.goke.core.importer.XlsxTimetableImporter
 import app.goke.core.model.Semester
 import app.goke.core.time.SemesterCalendar
@@ -67,9 +71,11 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ChangeList
+import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.FormSection
+import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
@@ -276,7 +282,7 @@ private sealed interface ImportState {
         val text: String?,
     ) : ImportState
 
-    enum class Kind { XLSX, ICS }
+    enum class Kind { XLSX, ICS, SHIFT_CSV }
 }
 
 private fun readName(
@@ -293,15 +299,20 @@ fun ImportScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val snap = liveSnapshot()
+    val settings = settingsState()
+    val shareState by app.timetableShare.state.collectAsState()
     val sem = snap.currentSemester
     var state by remember { mutableStateOf<ImportState>(if (uri == null) ImportState.Pick else ImportState.Loading) }
     var fileName by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(IcsMode.COURSES) }
     var useSuggestedWeek1 by remember { mutableStateOf(false) }
+    var showPasteShift by remember { mutableStateOf(false) }
+    var pasteShiftText by remember { mutableStateOf("") }
 
     fun load(u: Uri) {
         state = ImportState.Loading
@@ -316,7 +327,14 @@ fun ImportScreen(
                             if (isZip) {
                                 ImportState.Ready(ImportState.Kind.XLSX, bytes, null)
                             } else {
-                                ImportState.Ready(ImportState.Kind.ICS, bytes, bytes.toString(Charsets.UTF_8))
+                                val text = bytes.toString(Charsets.UTF_8)
+                                val kind =
+                                    if (ShiftCsvImporter.looksLikeShiftCsv(text)) {
+                                        ImportState.Kind.SHIFT_CSV
+                                    } else {
+                                        ImportState.Kind.ICS
+                                    }
+                                ImportState.Ready(kind, bytes, text)
                             }
                     }
                 }
@@ -360,14 +378,33 @@ fun ImportScreen(
                             picker.launch(
                                 arrayOf(
                                     "text/calendar",
+                                    "text/csv",
+                                    "text/comma-separated-values",
                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                     "application/octet-stream",
                                     "*/*",
                                 ),
                             )
                         },
-                        secondaryLabel = stringResource(R.string.timetable_import_jxfw),
-                        onSecondary = { nav.push(Route.Jxfw) },
+                        secondaryLabel = stringResource(R.string.shift_import_clipboard),
+                        onSecondary = {
+                            val clip =
+                                ctx
+                                    .getSystemService(ClipboardManager::class.java)
+                                    ?.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(ctx)
+                                    ?.toString()
+                                    .orEmpty()
+                            if (ShiftCsvImporter.looksLikeShiftCsv(clip)) {
+                                fileName = ctx.getString(R.string.shift_clipboard_source)
+                                state = ImportState.Ready(ImportState.Kind.SHIFT_CSV, ByteArray(0), clip)
+                            } else {
+                                pasteShiftText = clip
+                                showPasteShift = true
+                            }
+                        },
                     )
                 }
 
@@ -382,6 +419,113 @@ fun ImportScreen(
                 }
 
                 is ImportState.Ready -> {
+                    if (s.kind == ImportState.Kind.SHIFT_CSV) {
+                        val parsed = remember(s, sem) { ShiftCsvImporter.parse(s.text.orEmpty(), sem) }
+                        if (parsed == null) {
+                            MintCard(color = MaterialTheme.colorScheme.errorContainer) {
+                                Text(
+                                    stringResource(R.string.shift_parse_failed),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        } else {
+                            val initialMatch =
+                                remember(parsed, settings.shiftPersonName, shareState.displayName) {
+                                    ShiftCsvImporter.matchPerson(parsed.people, settings.shiftPersonName, shareState.displayName)
+                                }
+                            var selectedPerson by remember(parsed) { mutableStateOf(initialMatch?.name) }
+                            var matchSource by remember(parsed) { mutableStateOf(initialMatch?.source) }
+                            val courseTitle = stringResource(R.string.shift_course_name)
+                            val shiftPlan =
+                                remember(parsed, selectedPerson, snap, sem, courseTitle) {
+                                    selectedPerson?.let { person ->
+                                        ShiftCsvImporter.planForPerson(
+                                            schedule = parsed,
+                                            person = person,
+                                            snapshot = snap,
+                                            semester = sem,
+                                            now = System.currentTimeMillis(),
+                                            courseTitle = courseTitle,
+                                            description = ctx.getString(R.string.shift_import_desc, person),
+                                        )
+                                    }
+                                }
+
+                            MintCard {
+                                Text(fileName.ifBlank { stringResource(R.string.import_file) }, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    stringResource(R.string.import_kind_shift_csv),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            FormSection(stringResource(R.string.shift_who_are_you)) {
+                                ChipChoice(
+                                    options =
+                                        parsed.people.map { name ->
+                                            name to stringResource(R.string.shift_person_chip, name, parsed.shiftCounts[name] ?: 0)
+                                        },
+                                    selected = selectedPerson,
+                                    onSelect = {
+                                        selectedPerson = it
+                                        matchSource = null
+                                    },
+                                )
+                                val hintRes =
+                                    when (matchSource) {
+                                        ShiftMatchSource.REMEMBERED -> R.string.shift_matched_remembered
+                                        ShiftMatchSource.SHARE_NAME -> R.string.shift_matched_share_name
+                                        ShiftMatchSource.ONLY_ONE, null -> null
+                                    }
+                                if (hintRes != null) {
+                                    Text(
+                                        stringResource(hintRes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            if (shiftPlan != null && selectedPerson != null) {
+                                shiftPlan.dateRange?.let { (first, last) ->
+                                    val range = ctx.getString(R.string.fmt_range_md, first.monthValue, first.dayOfMonth, last.monthValue, last.dayOfMonth)
+                                    Text(
+                                        stringResource(R.string.shift_summary_range, range, shiftPlan.shiftCount),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (shiftPlan.skippedDates.isNotEmpty()) {
+                                    Text(
+                                        stringResource(R.string.shift_skipped_out_of_semester, shiftPlan.skippedDates.size),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                if (shiftPlan.changeSet.isEmpty) {
+                                    Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            val person = selectedPerson ?: return@Button
+                                            app.settings.update { it.copy(shiftPersonName = person) }
+                                            app.advanced.stagePreview(shiftPlan.changeSet, showOnTimetable = true)
+                                            nav.tab = Tab.TIMETABLE
+                                            nav.clearToRoot()
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
+                                }
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = { state = ImportState.Pick },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.import_pick_again)) }
+                        return@Column
+                    }
                     var committed by remember(s) { mutableStateOf(false) }
                     val now = System.currentTimeMillis()
                     val cal: IcsCalendar? =
@@ -504,6 +648,35 @@ fun ImportScreen(
                 }
             }
         }
+    }
+    if (showPasteShift) {
+        MintAlertDialog(
+            onDismissRequest = { showPasteShift = false },
+            title = { Text(stringResource(R.string.shift_paste_title)) },
+            text = {
+                OutlinedTextField(
+                    value = pasteShiftText,
+                    onValueChange = { pasteShiftText = it },
+                    placeholder = { Text(stringResource(R.string.shift_paste_hint)) },
+                    minLines = 5,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = pasteShiftText.isNotBlank(),
+                    onClick = {
+                        showPasteShift = false
+                        fileName = ctx.getString(R.string.shift_clipboard_source)
+                        state = ImportState.Ready(ImportState.Kind.SHIFT_CSV, ByteArray(0), pasteShiftText)
+                    },
+                ) { Text(stringResource(R.string.shift_parse)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteShift = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }
 

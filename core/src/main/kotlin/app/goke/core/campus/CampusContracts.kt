@@ -290,12 +290,6 @@ interface HotWaterAdapter {
     suspend fun toggleValve(): HotWaterOpResult
 }
 
-/** 校园资料库与快传（DropRelay）可选默认地址：公开构建为空，私有适配器模块可按需注入校园内网默认地址。 */
-data class CampusDropRelayDefaults(
-    val shareUrl: String = "",
-    val dropUrl: String = "",
-)
-
 /** 私有适配器工厂契约（由私有模块通过固定类名实现，开源构建缺失时自动回退至桩实现）。 */
 interface CampusAdapterFactory {
     fun createJxfw(
@@ -312,6 +306,4 @@ interface CampusAdapterFactory {
         context: Any,
         host: CampusHost,
     ): HotWaterAdapter
-
-    fun dropRelayDefaults(): CampusDropRelayDefaults = CampusDropRelayDefaults()
 }

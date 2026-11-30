@@ -13,7 +13,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import app.goke.core.campus.DropRelayLogic
 import app.goke.data.DarkMode
 import app.goke.notify.ReminderAlertService
 import app.goke.ui.GokeRoot
@@ -87,17 +86,6 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         if (intent.hasExtra(ReminderAlertService.EXTRA_STOP_ALERT_ID)) {
             ReminderAlertService.stop(this, intent.getIntExtra(ReminderAlertService.EXTRA_STOP_ALERT_ID, 0))
-        }
-        if (intent.action == android.content.Intent.ACTION_SEND &&
-            intent.type?.startsWith("text/plain") == true &&
-            !intent.hasExtra(android.content.Intent.EXTRA_STREAM)
-        ) {
-            val sharedText = intent.getStringExtra(android.content.Intent.EXTRA_TEXT).orEmpty()
-            val dropCode = DropRelayLogic.extractDropCodeFromUrl(sharedText, gokeApp.dropRelay.effectiveDropUrl())
-            if (dropCode != null) {
-                gokeApp.links.value = DeepLink.DropReceive(dropCode)
-                return
-            }
         }
         DeepLinks.parse(intent)?.let {
             gokeApp.links.value = it

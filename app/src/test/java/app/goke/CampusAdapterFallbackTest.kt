@@ -188,9 +188,5 @@ class CampusAdapterFallbackTest {
             assertEquals(HotWaterErrorCode.UNSUPPORTED, hwRes.errorCode)
             val ordersRes = hw.fetchOrders(all = false)
             assertTrue(ordersRes is app.goke.hotwater.HotWaterApiResult.Err)
-
-            val dropDefaults = UnavailableCampusAdapterFactory.dropRelayDefaults()
-            assertEquals("", dropDefaults.shareUrl)
-            assertEquals("", dropDefaults.dropUrl)
         }
 }

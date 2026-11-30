@@ -59,6 +59,8 @@ import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -204,6 +206,7 @@ import app.goke.ui.icons.Inventory2
 import app.goke.ui.icons.IosShare
 import app.goke.ui.icons.Link
 import app.goke.ui.icons.StickyNote2
+import app.goke.ui.icons.UploadFile
 import app.goke.ui.icons.Visibility
 import app.goke.ui.icons.VisibilityOff
 import app.goke.ui.liveSnapshot
@@ -426,6 +429,7 @@ fun TimetableScreen() {
     var parcelSheet by remember { mutableStateOf<Pair<LocalDate, List<Task>>?>(null) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showWeekPicker by remember { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
     var emptyBannerDismissed by rememberSaveable { mutableStateOf(false) }
 
     // 启动后延迟开放预加载：初始为 0 避免冷/温启同步测量相邻周导致 TTID 回退；首屏稳定后切为 1 保障切周流畅度
@@ -557,7 +561,27 @@ fun TimetableScreen() {
                         }
                     }
                 }
-                IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                Box {
+                    IconButton(onClick = { showAddMenu = true }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                    DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.new_course)) },
+                            leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                            onClick = {
+                                showAddMenu = false
+                                nav.push(Route.CourseEdit(null))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.timetable_import_shift_or_file)) },
+                            leadingIcon = { Icon(Icons.Rounded.UploadFile, null) },
+                            onClick = {
+                                showAddMenu = false
+                                nav.push(Route.Import(null))
+                            },
+                        )
+                    }
+                }
                 IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
                 IconButton(onClick = { nav.push(Route.EditTimetable) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.edit_timetable)) }
             }
@@ -725,6 +749,7 @@ fun TimetableScreen() {
                         cardStyle = settings.timetableCardStyle,
                         otherWeekCourses = otherWeekCourses,
                         reschedulePicking = pickingRescheduleFor != null,
+                        inPreview = previewCs != null,
                         courseTodoCounts = courseTodoCounts,
                         onClick = { cell ->
                             val picking = pickingRescheduleFor
@@ -993,7 +1018,12 @@ private fun PreviewBanner(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.preview_mode), style = MaterialTheme.typography.labelLarge)
+            Text(
+                cs.description.ifBlank { stringResource(R.string.preview_mode) },
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("+${cs.addCount}", color = colors.added, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                 Text("~${cs.modifyCount}", color = colors.modified, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
@@ -1027,6 +1057,7 @@ internal fun WeekGrid(
     bottomInset: Dp = NavListInset,
     otherWeekCourses: List<Course> = emptyList(),
     reschedulePicking: Boolean = false,
+    inPreview: Boolean = false,
     courseTodoCounts: Map<Pair<String, Int>, Int> = emptyMap(),
     onClick: (TimetableCell) -> Unit = {},
     onOpenTask: (String) -> Unit = {},
@@ -1734,7 +1765,14 @@ internal fun WeekGrid(
                             Modifier
                                 .absoluteOffset(timeColW + colW * (o.date.dayOfWeek.value - 1) + offsetX, top)
                                 .width(blockW)
-                                .height(blockH),
+                                .height(blockH)
+                                .then(
+                                    when {
+                                        inPreview && cell.kind == CellKind.NORMAL -> Modifier.graphicsLayer { alpha = 0.32f }
+                                        inPreview && cell.kind != CellKind.REMOVED -> Modifier.zIndex(1f)
+                                        else -> Modifier
+                                    },
+                                ),
                         onClick = { if (reschedulePicking || slot.overlap <= 1) onClick(cell) else onSlotClick(slotEntries[ci].orEmpty()) },
                     )
                 }
@@ -1803,6 +1841,7 @@ internal fun WeekGrid(
                         modifier =
                             Modifier
                                 .absoluteOffset(timeColW + colW * (s.dayOfWeek.value - 1) + offsetX, tbox.top)
+                                .then(if (inPreview) Modifier.graphicsLayer { alpha = 0.32f } else Modifier)
                                 .width(blockW)
                                 .height(blockH),
                         onClick = {

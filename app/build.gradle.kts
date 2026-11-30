@@ -152,6 +152,20 @@ android {
         versionName = appVersion.first
         // benchmark 变体置 true：只用来在首启时塞一份可滚动数据（BenchSeed），release/debug 下被常量折叠
         buildConfigField("boolean", "BENCHMARK", "false")
+        buildConfigField("boolean", "STORE_BUILD", "false")
+    }
+
+    flavorDimensions += "channel"
+    productFlavors {
+        create("direct") {
+            dimension = "channel"
+            isDefault = true
+            buildConfigField("boolean", "STORE_BUILD", "false")
+        }
+        create("store") {
+            dimension = "channel"
+            buildConfigField("boolean", "STORE_BUILD", "true")
+        }
     }
 
     androidResources {

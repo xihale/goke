@@ -742,51 +742,6 @@ fun CourseEditScreen(
                     remember(snap.tasks, snap.courses, origin) {
                         TaskLogic.forCourse(snap.tasks, snap.courses, origin)
                     }
-                val app = LocalApp.current
-                val dropRelayState by app.dropRelay.state.collectAsState()
-                val matchedResources =
-                    remember(dropRelayState.index, origin.name) {
-                        app.dropRelay.matchingFilesForCourse(origin.name)
-                    }
-                if (matchedResources.isNotEmpty()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .heightIn(min = 48.dp)
-                            .mintClickable(pressedScale = 0.98f) {
-                                nav.push(Route.CampusResources(initialTab = 0, initialQuery = origin.name))
-                            }.padding(horizontal = 4.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.droprelay_course_resources),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Tag(
-                            text = stringResource(R.string.droprelay_course_resources_count, matchedResources.size),
-                            bg = MaterialTheme.colorScheme.primaryContainer,
-                            fg = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
                 SectionLabel(
                     stringResource(R.string.course_todos),
                     trailing = related.size.takeIf { it > 0 }?.toString(),

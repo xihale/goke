@@ -163,14 +163,14 @@ data class Settings(
     val quickRemindMinutesList: List<Int> = QuickAddConfig.DEFAULT_REMIND_MINUTES,
     val quickRemindPersistentMinutesList: List<Int> = QuickAddConfig.DEFAULT_REMIND_MINUTES,
     val quickRemindBangPersistent: Boolean = true,
-    /** 自托管 DropRelay 资料库地址（公开仓默认空，私有构建可回退校园默认地址）。 */
-    val dropRelayShareUrl: String = "",
-    /** 自托管 DropRelay 快传地址（公开仓默认空，私有构建可回退校园默认地址）。 */
-    val dropRelayDropUrl: String = "",
     /** 用户在考试安排页手动标记为缓考的场次键。 */
     val deferredExamKeys: Set<String> = emptySet(),
     /** 用户在考试安排页手动取消自动缓考识别的场次键。 */
     val dismissedAutoDeferredExamKeys: Set<String> = emptySet(),
+    /** 用户是否已同意《隐私政策》（国内商店渠道包在同意前禁止网络请求与敏感权限触发）。 */
+    val privacyAccepted: Boolean = false,
+    /** 上次排班导入选择的人员姓名，下次自动选中。 */
+    val shiftPersonName: String = "",
 ) {
     val quickAddConfig: QuickAddConfig
         get() =
@@ -331,10 +331,10 @@ class SettingsStore(
             quickRemindMinutesList = readMinutesList("quickRemindMinutesList", d.quickRemindMinutesList),
             quickRemindPersistentMinutesList = readMinutesList("quickRemindPersistentMinutesList", d.quickRemindPersistentMinutesList),
             quickRemindBangPersistent = sp.getBoolean("quickRemindBangPersistent", d.quickRemindBangPersistent),
-            dropRelayShareUrl = (sp.getString("dropRelayShareUrl", d.dropRelayShareUrl) ?: d.dropRelayShareUrl).trim(),
-            dropRelayDropUrl = (sp.getString("dropRelayDropUrl", d.dropRelayDropUrl) ?: d.dropRelayDropUrl).trim(),
             deferredExamKeys = sp.getStringSet("deferredExamKeys", emptySet()).orEmpty().toSet(),
             dismissedAutoDeferredExamKeys = sp.getStringSet("dismissedAutoDeferredExamKeys", emptySet()).orEmpty().toSet(),
+            privacyAccepted = sp.getBoolean("privacyAccepted", d.privacyAccepted),
+            shiftPersonName = sp.getString("shiftPersonName", d.shiftPersonName) ?: d.shiftPersonName,
         )
     }
 
@@ -419,10 +419,10 @@ class SettingsStore(
             .putString("quickRemindMinutesList", n.quickRemindMinutesList.joinToString(","))
             .putString("quickRemindPersistentMinutesList", n.quickRemindPersistentMinutesList.joinToString(","))
             .putBoolean("quickRemindBangPersistent", n.quickRemindBangPersistent)
-            .putString("dropRelayShareUrl", n.dropRelayShareUrl.trim())
-            .putString("dropRelayDropUrl", n.dropRelayDropUrl.trim())
             .putStringSet("deferredExamKeys", n.deferredExamKeys.toSet())
             .putStringSet("dismissedAutoDeferredExamKeys", n.dismissedAutoDeferredExamKeys.toSet())
+            .putBoolean("privacyAccepted", n.privacyAccepted)
+            .putString("shiftPersonName", n.shiftPersonName.trim())
             .apply()
         _flow.value = n
     }

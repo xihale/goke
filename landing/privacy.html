@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工课 — 隐私政策</title>
+  <meta name="description" content="工课（app.goke）隐私政策与个人信息保护说明">
+  <meta name="theme-color" content="#F2F7F5">
+  <link rel="icon" href="./assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-in">
+      <a class="brand" href="./index.html" aria-label="工课首页">
+        <img src="./assets/logo.svg" alt="" width="28" height="28">
+        <span>工课</span>
+      </a>
+      <nav class="topnav" aria-label="页面导航">
+        <a href="./index.html">返回首页</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="wrap section">
+    <article class="card">
+      <h1>工课隐私政策</h1>
+      <p class="lead">生效日期：2026 年 11 月 30 日 · 最近更新：2026 年 11 月 30 日</p>
+      <p><strong>工课</strong>（包名：<code>app.goke</code>，以下简称“本应用”）由个人开发者开发并维护，是一款面向高校学生的本地优先课表与日程管理工具。本应用无商业广告、无第三方商业统计或推送 SDK，不会出售或向第三方提供您的个人信息。</p>
+
+      <h2>一、我们收集与处理的个人信息范围</h2>
+      <p>在您点击《隐私政策》弹窗中的「同意并继续」之前，本应用不会发起任何网络请求，也不会读取任何设备标识或系统权限信息。</p>
+      <ul>
+        <li><strong>本地课表、待办与日程数据</strong>：您手动录入或通过 ICS / Excel（.xlsx）文件导入的课程、考试、倒计时、待办与提醒配置默认仅保存在您的设备本地数据库中，不会自动上传至任何服务器。</li>
+        <li><strong>自建云端同步（可选功能）</strong>：仅当您在设置中主动填写自托管同步服务器地址并登录账号时，本应用才会将您的数据通过网络与您指定的服务器同步。</li>
+        <li><strong>教务信息导入（可选功能）</strong>：仅当您主动输入教务系统账号密码并触发同步时，本应用才会直接与校园教务服务通信以拉取您的个人课表、成绩或空教室信息；凭据仅使用系统安全存储保存在本地设备中。</li>
+        <li><strong>系统日历双向同步（可选功能）</strong>：仅当您在设置中开启系统日历同步后，本应用才会读取和写入您指定日历账户中的课程与日程事件。</li>
+        <li><strong>取件码识别（可选功能）</strong>：当您在商店版本中开启取件识别并授权通知监听权限时，本应用仅在本地设备离线匹配快递取件通知中的取件码与驿站名称并生成待办，不会上传通知原文；您也可仅通过系统分享或手动粘贴文本使用该功能。</li>
+      </ul>
+
+      <h2>二、系统权限使用说明（按需动态申请）</h2>
+      <p>本应用绝不在首次启动时一次性索取权限，所有敏感权限均仅在您主动触发对应功能时申请；拒绝非必要权限不影响课表浏览与待办管理等核心功能。</p>
+      <ul>
+        <li><strong>网络权限（INTERNET）</strong>：用于自建云端同步、局域网 Web 管理与本地 MCP 服务、以及您主动触发的课表/教务同步。</li>
+        <li><strong>通知权限（POST_NOTIFICATIONS）</strong>：用于课程上课前提醒、待办截止提醒与每日日程摘要通知。</li>
+        <li><strong>精确闹钟权限（SCHEDULE_EXACT_ALARM）</strong>：用于确保上课前和待办准点提醒按时触发。</li>
+        <li><strong>日历读写权限（READ_CALENDAR / WRITE_CALENDAR）</strong>：仅在您主动开启“系统日历同步”时用于同步课程与日程事件。</li>
+        <li><strong>勿扰模式权限（ACCESS_NOTIFICATION_POLICY）</strong>：仅在您主动开启“上课时段自动静音”时用于切换系统勿扰状态。</li>
+        <li><strong>蓝牙权限（BLUETOOTH_SCAN / BLUETOOTH_CONNECT，含 Android 11 及以下兼容定位权限）</strong>：仅在您主动使用近场蓝牙硬件控制功能时用于扫描与连接指定外设，Android 12 及以上版本已声明 <code>neverForLocation</code>，不用于定位追踪。</li>
+        <li><strong>忽略电池优化（REQUEST_IGNORE_BATTERY_OPTIMIZATIONS）</strong>：仅在您于可靠性设置中主动引导开启后台保活时使用，以减少提醒被系统冻结的概率。</li>
+        <li><strong>开机自启与唤醒（RECEIVE_BOOT_COMPLETED / WAKE_LOCK / VIBRATE）</strong>：用于在设备重启后自动恢复您已设定的课程与待办提醒闹钟，以及长按/拖拽交互触觉反馈。</li>
+      </ul>
+
+      <h2>三、信息存储、保护与删除</h2>
+      <ul>
+        <li><strong>存储位置</strong>：本地数据全部存储于应用私有沙箱目录；敏感凭据使用 Android Keystore 加密保存。</li>
+        <li><strong>数据删除</strong>：您可随时在应用内删除单条课程/待办、使用“数据管理”清空本地数据，或直接卸载本应用以彻底清除所有本地数据；若您使用了自建同步服务，可在同步设置中清除或注销远端数据。</li>
+      </ul>
+
+      <h2>四、未成年人保护</h2>
+      <p>本应用主要面向高校学生及成年用户，不主动面向未满 14 周岁的未成年人收集个人信息。</p>
+
+      <h2>五、隐私政策更新与联系方式</h2>
+      <p>如本应用功能或权限发生重大变更，我们将同步更新本页面并在应用内提示。如您对本隐私政策有任何疑问、建议或数据删除请求，请通过开发者联系方式或项目主页与我们联系：</p>
+      <ul>
+        <li>应用名称：工课（<code>app.goke</code>）</li>
+        <li>开发者联系方式：<a href="mailto:xihale@xeed.ink">xihale@xeed.ink</a></li>
+        <li>隐私政策在线地址：<a href="https://goke.xeed.ink/privacy.html">https://goke.xeed.ink/privacy.html</a></li>
+      </ul>
+    </article>
+  </main>
+</body>
+</html>

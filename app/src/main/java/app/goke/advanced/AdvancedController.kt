@@ -2,7 +2,6 @@ package app.goke.advanced
 
 import app.goke.GokeApp
 import app.goke.core.change.ChangeSet
-import app.goke.core.model.Source
 import app.goke.core.util.Ids
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,7 +60,7 @@ class AdvancedController(
         _state.value = AdvancedState()
         notifyConsumed(cs.id)
         app.scope.launch {
-            val committed = app.repo.commit(cs.copy(id = Ids.next(), source = Source.CODE))
+            val committed = app.repo.commit(cs.copy(id = Ids.next()))
             onDone(committed)
         }
     }

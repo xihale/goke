@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import app.goke.BuildConfig
 import app.goke.DeepLink
 import app.goke.GokeApp
 import app.goke.R
@@ -89,7 +90,6 @@ import app.goke.ui.screens.AboutScreen
 import app.goke.ui.screens.AppearanceScreen
 import app.goke.ui.screens.CalendarScreen
 import app.goke.ui.screens.CalendarSyncScreen
-import app.goke.ui.screens.CampusResourcesScreen
 import app.goke.ui.screens.ClassroomScreen
 import app.goke.ui.screens.CourseEditScreen
 import app.goke.ui.screens.CourseSelectionScreen
@@ -152,7 +152,8 @@ fun GokeRoot(
     val ready by app.repo.ready.collectAsState()
     val settings by app.settings.flow.collectAsState()
     val pendingUpdate =
-        if (ready &&
+        if (!BuildConfig.STORE_BUILD &&
+            ready &&
             settings.pendingUpdateVersion.isNotBlank() &&
             settings.dismissedUpdateVersion != settings.pendingUpdateVersion &&
             app.updateChecker.isNewerThanCurrent(settings.pendingUpdateVersion)
@@ -250,10 +251,6 @@ fun GokeRoot(
                 nav.push(Route.JxfwNotices)
             }
 
-            is DeepLink.DropReceive -> {
-                nav.push(Route.CampusResources(initialTab = 1, initialCode = l.code))
-            }
-
             is DeepLink.Add -> {
                 val lines = l.text.lines().count { it.isNotBlank() }
                 if (lines > 1) {
@@ -303,9 +300,50 @@ fun GokeRoot(
                     }
                 }
 
+                val needsPrivacyConsent = BuildConfig.STORE_BUILD && ready && !settings.privacyAccepted
                 val pendingError by app.errors.pendingModal.collectAsState()
                 val activeError = pendingError
-                if (activeError != null) {
+                if (needsPrivacyConsent) {
+                    val context = LocalContext.current
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = {},
+                        properties =
+                            androidx.compose.ui.window.DialogProperties(
+                                dismissOnBackPress = false,
+                                dismissOnClickOutside = false,
+                            ),
+                        title = { Text(stringResource(R.string.privacy_dialog_title)) },
+                        text = {
+                            androidx.compose.foundation.layout.Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.privacy_dialog_body),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                androidx.compose.material3.TextButton(
+                                    onClick = { openExternalUrl(context, UpdateChecker.PRIVACY_URL) },
+                                ) {
+                                    Text(stringResource(R.string.privacy_dialog_read_full))
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.Button(
+                                onClick = { app.settings.update { it.copy(privacyAccepted = true) } },
+                            ) {
+                                Text(stringResource(R.string.privacy_dialog_agree))
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { (context as? android.app.Activity)?.finish() },
+                            ) {
+                                Text(stringResource(R.string.privacy_dialog_decline))
+                            }
+                        },
+                    )
+                } else if (activeError != null) {
                     ErrorReportDialog(
                         report = activeError,
                         onDismiss = { app.errors.dismissPending() },
@@ -893,15 +931,6 @@ private fun RouteContent(
 
         Route.Reliability -> {
             ReliabilityScreen(onBack)
-        }
-
-        is Route.CampusResources -> {
-            CampusResourcesScreen(
-                initialTab = route.initialTab,
-                initialQuery = route.initialQuery,
-                initialCode = route.initialCode,
-                onBack = onBack,
-            )
         }
 
         is Route.Import -> {

@@ -119,15 +119,6 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             isTopLevel = true,
         ),
         SettingsSearchSpec(
-            id = "campus_resources",
-            titleRes = R.string.droprelay_title,
-            sectionRes = R.string.me_hub_campus_section,
-            keywordsRes = R.string.droprelay_settings_kw,
-            icon = Icons.Rounded.FolderOpen,
-            route = Route.CampusResources(),
-            isTopLevel = true,
-        ),
-        SettingsSearchSpec(
             id = "grades",
             titleRes = R.string.grades_title,
             sectionRes = R.string.me_hub_campus_section,

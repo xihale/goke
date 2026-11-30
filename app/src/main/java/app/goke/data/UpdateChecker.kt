@@ -381,6 +381,7 @@ class UpdateChecker(
 
     companion object {
         const val LANDING_URL = "https://goke.xeed.ink"
+        const val PRIVACY_URL = "https://goke.xeed.ink/privacy.html"
         const val PROJECT_URL = "https://github.com/xihale/goke"
         private const val RELEASES_MANIFEST_URL = "https://goke.xeed.ink/downloads/latest.json"
         private const val UPDATES_DIR = "updates"

@@ -87,12 +87,6 @@ sealed interface Route {
 
     @Serializable data object Reliability : Route
 
-    @Serializable data class CampusResources(
-        val initialTab: Int = 0,
-        val initialQuery: String = "",
-        val initialCode: String = "",
-    ) : Route
-
     /** uri 为空表示先让用户选择文件。 */
     @Serializable data class Import(
         val uri: String?,

@@ -36,7 +36,6 @@ import app.goke.data.SecretStore
 import app.goke.data.SettingsStore
 import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
-import app.goke.droprelay.DropRelayManager
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
@@ -99,8 +98,6 @@ open class GokeApp : Application() {
         private set
     lateinit var timetableShare: TimetableShareManager
         private set
-    lateinit var dropRelay: DropRelayManager
-        private set
     lateinit var updateChecker: UpdateChecker
         private set
     lateinit var feedback: app.goke.ui.FeedbackEngine
@@ -146,7 +143,6 @@ open class GokeApp : Application() {
         jxfw = adapterFactory.createJxfw(this, campusHost)
         tzcs = adapterFactory.createTzcs(this, campusHost)
         hotWater = adapterFactory.createHotWater(this, campusHost)
-        dropRelay = DropRelayManager(this, settings, adapterFactory.dropRelayDefaults(), errors)
 
         timetableShare =
             TimetableShareManager(
@@ -166,7 +162,6 @@ open class GokeApp : Application() {
                 jxfw.hydrate()
                 tzcs.hydrate()
                 hotWater.hydrate()
-                dropRelay.hydrate()
                 PeriodicSync.cancelLegacyCloudSync(this@GokeApp)
                 updateChecker.clearStalePendingUpdate(cacheDir)
                 Notifications.ensureChannels(this@GokeApp)
@@ -176,18 +171,25 @@ open class GokeApp : Application() {
             // 首次进入前台时按周期静默检测更新（小组件 / 闹钟拉起的后台进程不碰网络）
             launch(Dispatchers.IO) {
                 uiActive.first { it }
-                runCatching { updateChecker.maybeAutoCheck() }
+                if (!BuildConfig.STORE_BUILD) {
+                    runCatching { updateChecker.maybeAutoCheck() }
+                }
             }
             // 回到前台才做系统日历监听与教务抓取；后台拉起的进程（小组件 tick / 开机）不碰网络
             launch {
                 uiActive.collect { active ->
                     calendarSync.updateObserving(active)
                     if (active) {
+                        val networkAllowed = !BuildConfig.STORE_BUILD || settings.value.privacyAccepted
                         calendarSync.requestSync(1200)
-                        launch { jxfw.catchUp() }
+                        if (networkAllowed) {
+                            launch { jxfw.catchUp() }
+                        }
                         if (settings.value.parcelEnabled) {
                             launch(Dispatchers.IO) {
-                                ParcelCapture.scanRecentSmsInbox(this@GokeApp)
+                                if (!BuildConfig.STORE_BUILD) {
+                                    ParcelCapture.scanRecentSmsInbox(this@GokeApp)
+                                }
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                                     !ParcelListenerService.isConnected &&
                                     NotificationManagerCompat.getEnabledListenerPackages(this@GokeApp).contains(packageName)
