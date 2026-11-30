@@ -1,44 +1,64 @@
 # CLAUDE.md — Goke（工课）工程入口
 
-> 本文件仅保留事实来源索引、技术栈概览、工程硬红线与高频命令。设计规范、架构细节与测试指南已分别拆至对应文档。
+> 本文件（`AGENTS.md` 软链指向此处）仅保留事实来源索引、跨端技术栈、简约工程红线与高频命令。设计规范、架构细节与测试指南已拆至对应文档。
 
 ## 1. 事实来源与文档导航
 
-冲突时优先级：**实际代码 > `DESIGN.md` > `docs/*`**。
+冲突时优先级：**实际代码 > `DESIGN.md` > `CODEMAP.md` > `docs/*`**。
 
-- **代码地图与模块索引**：[CODEMAP.md](CODEMAP.md)（入口、端能力差异、高频文件与检索守则）
-- **设计系统与 UI 约束**：[DESIGN.md](DESIGN.md)（Token 真源、视觉层级、组件库索引、图标/资产、无障碍与改设计检查清单）
+- **代码地图与模块索引**：[CODEMAP.md](CODEMAP.md)（Android/iOS/私仓/Web 模块、入口路由、大文件清单与命令速查）
+- **设计系统与 UI 约束**：[DESIGN.md](DESIGN.md)（薄荷 Token 真源、双端原生简约哲学、组件库索引与改设计检查清单）
 - **工程结构与导航路由**：[docs/architecture.md](docs/architecture.md)（模块划分、目录树、状态流、屏幕 ↔ 文件映射）
-- **构建、测试与 Benchmark**：[docs/testing.md](docs/testing.md)（单测、Robolectric 截图、Spotless、E2E、Macrobenchmark）
-- **依赖与选型记录**：[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)（版本以 [gradle/libs.versions.toml](gradle/libs.versions.toml) 为准）
+- **构建、测试与 Benchmark**：[docs/testing.md](docs/testing.md)（JVM/Robolectric 截图、Spotless、SwiftPM、Macrobenchmark）
+- **依赖与选型记录**：[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)（Android 版本以 [gradle/libs.versions.toml](gradle/libs.versions.toml) 为准）
 - **需求与决策背景**：[docs/specs/README.md](docs/specs/README.md)、`docs/adr/*`
 
-## 2. 技术栈速查
+## 2. 跨端技术栈速查
 
-| 层 | 选型 | 位置 |
+| 层 | 选型与约束 | 位置 |
 |---|---|---|
-| Android UI | Jetpack Compose + Material 3 Expressive + `material-kolor` | `app/src/main/java/app/goke/ui/` |
-| 导航 | 状态驱动返回栈（`SnapshotStateList<BackEntry>` + `RouteStackHost` + `navigationevent` 作用域隔离） | `ui/Nav.kt`、`ui/GokeRoot.kt` |
-| 图标 | `material-icons-core` + [GokeIcons.kt](app/src/main/java/app/goke/ui/icons/GokeIcons.kt)（矢量，不落地位图） | 各组件 `Icons.*` |
-| 构建与格式 | Gradle KTS + AGP + Kotlin + Spotless / ktlint | `build.gradle.kts`、`.editorconfig` |
-| 测试 | `:core` JUnit 5；`:app` Robolectric + JUnit 4；`:benchmark` Macrobenchmark | `docs/testing.md` |
+| Android UI | Jetpack Compose + Material 3 Expressive + `material-kolor`；`compileSdk=37`/`minSdk=26`/`targetSdk=36`；`direct` / `store` 双 flavor；6 个 `RemoteViews` 小组件 | `app/src/main/java/app/goke/ui/`、`widget/` |
+| iOS UI | Swift 6（严格并发）+ 纯原生 SwiftUI（iOS 17+，按 `#available(iOS 18/26)` 门控）；`GokeTheme.native` / `NativeKit`；5 小组件 + ControlWidget + 灵动岛 | `ios/GokeApp/`、`ios/GokeShared/`、`ios/GokeWidgetExtension/` |
+| 共享核心与私仓适配 | Android `:core`（纯 Kotlin JVM）& iOS `GokeCore`（纯 Swift 6 + SQLite WAL）；可选私仓 `:adapters` & `adapters/ios/GokeAdapters/` 通过 `CampusContracts` / `GOKE_HAS_PRIVATE_ADAPTERS` 隔离 | `core/`、`ios/GokeCore/`、`ios/GokeAdapterLoader/`、`adapters/` |
+| Web / LAN Web | Android 内嵌 `LanWebServer.kt`（`:17531`）+ 零构建静态官网 `landing/`（含 `altstore.json`） | `app/src/main/java/app/goke/lanweb/`、`landing/` |
+| 构建、测试与 CI | Gradle KTS + Spotless/ktlint + JUnit 5/Robolectric/Macrobenchmark；XcodeGen（`ios/project.yml`）+ SwiftPM/xtool（`ios/Package.swift`）；Python 校验脚本；GitHub Actions（`ci.yml`/`release.yml`/`ios.yml`/`ios-release.yml`） | `build.gradle.kts`、`ios/`、`scripts/`、`.github/workflows/` |
 
-## 3. 核心工程红线
+## 3. 核心工程红线（以简约为主）
 
-1. **设计系统与组件规范遵循 [DESIGN.md](DESIGN.md)**：业务代码禁止硬编码 `Color(0xFF…)`；可点区域统一使用 `mintClickable` / `mintPressable`（严禁裸 `.clickable`）；点击不振动，触觉仅用于长按/拖拽/滑动提交；修改薄荷主题 Token 须同步 `Theme.kt` ↔ 小组件 `colors.xml`（含 `values-night`）。
-2. **无 ViewModel**：状态经 `LocalApp` / `LocalActions` / `LocalNav` 与参数下传；写操作统一走 `Actions.commit(ChangeSet)`，不得绕过或污染撤销链。
-3. **导航与返回红线（详见 [docs/architecture.md](docs/architecture.md)）**：所有二级页统一定义在 `Route` sealed interface 并经 `GokeRoot.RouteStackHost` 穷尽分发，禁止引入 `NavHost` / `ModalHost` 或旁路根级 `BackHandler`；子页 `BackHandler` 仅用于页内瞬态（抽屉/筛选/未保存放弃确认），必须带 `enabled = <条件>` 且绝不允许无放弃路径的校验死锁；新增 `Route` 须同步加入 `AllRoutesNavigationTest`。遵守 Ponytail 组件原则：二级页骨架统一用 `MintScreen`，底部抽屉统一用 `MintBottomSheet`，仅当确需自定义时须在 KDoc 与 `docs/architecture.md` 写明理由。
-4. **文案外部化**：所有用户可见文案放在 `app/src/main/res/values/strings.xml`，禁止在 Kotlin 代码里写死中文字符串；改完运行 `check_strings.py` 校验。
-5. **Web 端零外链与 CSP**：无 CDN、无外链字体/图片；遵守 `script-src 'self'; style-src 'self'`，禁止内联样式与字符串拼 HTML。
-6. **依赖与资产登记**：新增第三方库或矢量插图许可证须登记到 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)。
-7. **发版与更新日志**：每次打 `v*` tag 发版前，须先在 [CHANGELOG.md](CHANGELOG.md) 顶部补充对应版本（`## v<semver> (YYYY-MM-DD)`）面向用户的简洁中文更新日志（纯文本友好，供 GitHub Release 与应用内更新弹窗共用），提交后再打 tag 推送；CI 会在构建前强校验并提取该段作为 Release 正文。
+1. **简约设计与原生优先（遵循 [DESIGN.md](DESIGN.md)）**：
+   - 坚持「以简约为主、一屏一事、无冗余装饰」，双端统一品牌薄荷色（`#2E776C` / `#7CCDBA`）与 8 套植物系课程色板；普通点击**不振动**，触觉仅用于长按/拖拽/滑动提交。
+   - **Android**：业务代码严禁硬编码 `Color(0xFF…)` 与裸 `.clickable`，可点区域统一用 `mintClickable` / `mintPressable`；遵循 Ponytail 原则，二级页骨架优先用 `MintScreen`，底部抽屉优先用 `MintBottomSheet`（确需自定义须在 KDoc 与 `docs/architecture.md` 说明）。
+   - **iOS**：坚持原生 SwiftUI（`GokeTheme.native`、`NativeKit`、系统 `TabView`/`List`/`Form`/工具栏 `+`），不强搬 Android 纸感画布、主题色盘或 Material FAB。
+   - 修改薄荷或课程 Token 须同步 Android `Theme.kt`、小组件 `values{,-night}/colors.xml`、iOS `GokeTheme.swift`（含 `AccentColor.colorset`）及 `landing/styles.css`。
+2. **双端无 ViewModel & 统一 `ChangeSet` 提交链**：
+   - Android 经 `LocalApp` / `LocalActions` / `LocalNav` 下传状态，UI 写操作统一走 `Actions.commit(ChangeSet)`（后台/小组件等待 `repo.ready` 后调 `repo.commit`）；iOS 经 `@MainActor @Observable`（`.environment`）下传，写操作统一走 `ActionDispatcher.commit(_:)` -> `RepositoryActor`。严禁绕过提交链或污染撤销历史。
+   - **导航路由穷尽分发，拒绝重型封装**：Android 二级页统一定义在 `Route` sealed interface 并经 `GokeRoot.RouteStackHost` 穷尽分发，禁用 `NavHost` / `ModalHost` 或旁路根级 `BackHandler`；子页 `BackHandler` 仅用于页内瞬态（抽屉/筛选/放弃确认），须带 `enabled = <条件>` 且绝不允许无放弃路径的死锁。iOS 统一经 `AppRouter`（`GokeRoute` / `GokeSheet` + 每 Tab 独立 `NavigationPath`）分发。
+3. **文案与资源规范**：
+   - **Android**：所有用户可见文案外置 `app/src/main/res/values/strings.xml`，禁止在 Kotlin 中写死中文，改完必须运行 `python3 scripts/check_strings.py` 校验。
+   - **iOS**：现行用户可见文案直接内联简体中文（无 `.strings` / `.xcstrings`）。
+   - 新增第三方库或矢量资产许可证须登记到 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)。
+4. **安全、私仓隔离与 Web 零外链**：
+   - 敏感凭据（Token/密码/Cookie）仅存系统安全存储（Android `SecretStore` Keystore AES-256-GCM / iOS `KeychainStore`），非敏感配置存 `SettingsStore` / `AppSettingsStore`。
+   - 逆向校园协议实现仅放私仓 `adapters/`，公仓只保留 `CampusContracts` 契约与 `UnavailableCampusAdapters` 降级回退。
+   - `landing/` 与 Android `lanweb/` 坚持零构建、零 CDN、零外链字体/图片；LAN Web 严格遵守 CSP（`script-src 'self'; style-src 'self'`，禁止内联样式与字符串拼 HTML）。
+5. **发版与 CI 门禁**：
+   - **Android `v*` 发版**：打 tag 前须先在 [CHANGELOG.md](CHANGELOG.md) 顶部补充 `## v<semver> (YYYY-MM-DD)` 面向用户的简洁中文更新日志（纯文本友好，供 GitHub Release 与应用内更新弹窗共用），CI 会用 `scripts/extract_changelog.py` 强校验并提取。
+   - **iOS `ios-v*` 发版**：须通过 `scripts/sync_ios_version.py` 同步 `Info.plist` 与 `project.yml` 版本，并由 `scripts/generate_altstore_source.py` 更新 `landing/altstore.json`。
 
 ## 4. 高频命令
 
 ```bash
-./gradlew :app:testDebugUnitTest           # Robolectric 冒烟 + 截图 app/build/shots/
-./gradlew :app:assembleDebug               # 构建 Debug APK
+# Android 构建、测试与规范检查
+./gradlew :core:test                       # :core JUnit 5 JVM 单测
+./gradlew :app:testDebugUnitTest           # :app Robolectric 冒烟 + 截图 app/build/shots/
+./gradlew :app:assembleDebug               # 构建全部 Debug APK（单变体：assembleDirectDebug / assembleStoreDebug）
 ./gradlew spotlessCheck                    # ktlint 检查（spotlessApply 自动修复）
-python3 scripts/check_strings.py --unused  # 字符串资源检查
+python3 scripts/check_strings.py --unused  # Android 字符串资源检查
 python3 scripts/check_ui_rules.py          # Compose / 小组件 UI 规范检查
+
+# iOS 测试、构建与版本同步
+(cd ios/GokeCore && swift test)            # GokeCore 纯 Swift 6 单测（Linux/macOS）
+(cd ios/GokeAdapterLoader && swift test)   # 适配器边界单测
+python3 scripts/sync_ios_version.py --check # 校验 iOS 版本与 git tag 一致（--write 写入）
+(cd ios && xtool dev)                      # Linux 下构建/侧载 iOS 包（macOS CI 用 xcodegen generate）
 ```
