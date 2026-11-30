@@ -9,9 +9,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.CopyOnWriteArrayList
 
+data class PreviewPersonSwitcher(
+    val people: List<String>,
+    val selected: String,
+    val onSelect: (String) -> Unit,
+)
+
 data class AdvancedState(
     val changeSet: ChangeSet? = null,
     val previewOnTimetable: Boolean = false,
+    val personSwitcher: PreviewPersonSwitcher? = null,
 )
 
 /**
@@ -34,8 +41,14 @@ class AdvancedController(
     fun stagePreview(
         changeSet: ChangeSet,
         showOnTimetable: Boolean = true,
+        personSwitcher: PreviewPersonSwitcher? = null,
     ) {
-        _state.value = AdvancedState(changeSet = changeSet, previewOnTimetable = showOnTimetable && !changeSet.isEmpty)
+        _state.value =
+            AdvancedState(
+                changeSet = changeSet,
+                previewOnTimetable = showOnTimetable && (!changeSet.isEmpty || personSwitcher != null),
+                personSwitcher = personSwitcher,
+            )
     }
 
     fun discard() {

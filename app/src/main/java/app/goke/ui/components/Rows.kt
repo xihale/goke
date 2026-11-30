@@ -170,7 +170,8 @@ fun AgendaRow(
                 when (e.kind) {
                     EventKind.EXAM -> examDisplay?.badgeFull ?: stringResource(R.string.kind_exam)
                     EventKind.COUNTDOWN -> stringResource(R.string.kind_countdown)
-                    else -> null
+                    EventKind.SHIFT -> stringResource(R.string.shift_course_name)
+                    EventKind.NORMAL -> null
                 }
             RowShell(
                 modifier = modifier,
@@ -541,6 +542,7 @@ fun EventDetailSheet(
         when (e.kind) {
             EventKind.EXAM -> stringResource(R.string.kind_exam)
             EventKind.COUNTDOWN -> stringResource(R.string.kind_countdown)
+            EventKind.SHIFT -> stringResource(R.string.shift_course_name)
             EventKind.NORMAL -> null
         }
 

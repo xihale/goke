@@ -1065,6 +1065,51 @@ private val iosShareIcon by gokeIcon("Rounded.IosShare") {
 val Icons.Rounded.IosShare: ImageVector
     get() = iosShareIcon
 
+private val iosImportIcon by gokeIcon("Rounded.IosImport") {
+    solidPath {
+        moveTo(18.0f, 8.0f)
+        horizontalLineToRelative(-2.0f)
+        curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+        verticalLineToRelative(0.0f)
+        curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+        horizontalLineToRelative(2.0f)
+        verticalLineToRelative(11.0f)
+        horizontalLineTo(6.0f)
+        verticalLineTo(10.0f)
+        horizontalLineToRelative(2.0f)
+        curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+        verticalLineToRelative(0.0f)
+        curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+        horizontalLineTo(6.0f)
+        curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+        verticalLineToRelative(11.0f)
+        curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+        horizontalLineToRelative(12.0f)
+        curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+        verticalLineTo(10.0f)
+        curveTo(20.0f, 8.9f, 19.1f, 8.0f, 18.0f, 8.0f)
+        close()
+    }
+    solidPath {
+        moveTo(12.0f, 1.5f)
+        curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+        verticalLineTo(12.5f)
+        horizontalLineTo(9.21f)
+        curveToRelative(-0.45f, 0.0f, -0.67f, 0.54f, -0.35f, 0.85f)
+        lineToRelative(2.79f, 2.79f)
+        curveToRelative(0.2f, 0.2f, 0.51f, 0.2f, 0.71f, 0.0f)
+        lineToRelative(2.79f, -2.79f)
+        curveToRelative(0.31f, -0.31f, 0.09f, -0.85f, -0.35f, -0.85f)
+        horizontalLineTo(13.0f)
+        verticalLineTo(2.5f)
+        curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+        close()
+    }
+}
+
+val Icons.Rounded.IosImport: ImageVector
+    get() = iosImportIcon
+
 private val laptopMacIcon by gokeIcon("Rounded.LaptopMac") {
     solidPath {
         moveTo(20.0f, 18.0f)
@@ -2391,3 +2436,33 @@ private val stickyNote2Icon by gokeIcon("Rounded.StickyNote2") {
 
 val Icons.Rounded.StickyNote2: ImageVector
     get() = stickyNote2Icon
+
+private val workIcon by gokeIcon("Rounded.Work") {
+    solidPath {
+        moveTo(20.0f, 6.0f)
+        horizontalLineToRelative(-4.0f)
+        verticalLineTo(4.0f)
+        curveToRelative(0.0f, -1.11f, -0.89f, -2.0f, -2.0f, -2.0f)
+        horizontalLineToRelative(-4.0f)
+        curveToRelative(-1.11f, 0.0f, -2.0f, 0.89f, -2.0f, 2.0f)
+        verticalLineToRelative(2.0f)
+        horizontalLineTo(4.0f)
+        curveToRelative(-1.11f, 0.0f, -1.99f, 0.89f, -1.99f, 2.0f)
+        lineTo(2.0f, 19.0f)
+        curveToRelative(0.0f, 1.11f, 0.89f, 2.0f, 2.0f, 2.0f)
+        horizontalLineToRelative(16.0f)
+        curveToRelative(1.11f, 0.0f, 2.0f, -0.89f, 2.0f, -2.0f)
+        verticalLineTo(8.0f)
+        curveToRelative(0.0f, -1.11f, -0.89f, -2.0f, -2.0f, -2.0f)
+        close()
+        moveTo(14.0f, 6.0f)
+        horizontalLineToRelative(-4.0f)
+        verticalLineTo(4.0f)
+        horizontalLineToRelative(4.0f)
+        verticalLineToRelative(2.0f)
+        close()
+    }
+}
+
+val Icons.Rounded.Work: ImageVector
+    get() = workIcon

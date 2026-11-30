@@ -121,6 +121,7 @@ import app.goke.ui.screens.TodoScreen
 import app.goke.ui.screens.TrashScreen
 import app.goke.ui.screens.UpdateAvailableDialog
 import app.goke.ui.screens.WidgetsScreen
+import app.goke.ui.screens.WorkStudyScreen
 import app.goke.ui.screens.openExternalUrl
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
@@ -871,6 +872,10 @@ private fun RouteContent(
 
         Route.HotWaterBills -> {
             HotWaterBillsScreen(onBack)
+        }
+
+        Route.WorkStudy -> {
+            WorkStudyScreen(onBack)
         }
 
         Route.Mcp -> {

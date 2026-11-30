@@ -2566,6 +2566,7 @@ private fun OverlayEventCard(
         when (event.kind) {
             EventKind.EXAM -> stringResource(R.string.kind_exam)
             EventKind.COUNTDOWN -> stringResource(R.string.kind_countdown)
+            EventKind.SHIFT -> stringResource(R.string.shift_course_name)
             EventKind.NORMAL -> null
         }
 

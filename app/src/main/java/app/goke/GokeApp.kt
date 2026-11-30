@@ -22,6 +22,7 @@ import app.goke.core.campus.JxfwStrings
 import app.goke.core.campus.TzcsAdapter
 import app.goke.core.campus.TzcsStrings
 import app.goke.core.campus.UnavailableCampusAdapterFactory
+import app.goke.core.campus.WorkStudyAdapter
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.Unify
 import app.goke.core.jxfw.JxfwNotice
@@ -53,6 +54,7 @@ import app.goke.widget.ParcelWidgetProvider
 import app.goke.widget.ScheduleWidgetProvider
 import app.goke.widget.TodayWidgetProvider
 import app.goke.widget.TodoWidgetProvider
+import app.goke.workstudy.WorkStudySyncManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -95,6 +97,10 @@ open class GokeApp : Application() {
     lateinit var tzcs: TzcsAdapter
         private set
     lateinit var hotWater: HotWaterAdapter
+        private set
+    lateinit var workStudy: WorkStudyAdapter
+        private set
+    lateinit var workStudySync: WorkStudySyncManager
         private set
     lateinit var timetableShare: TimetableShareManager
         private set
@@ -143,6 +149,20 @@ open class GokeApp : Application() {
         jxfw = adapterFactory.createJxfw(this, campusHost)
         tzcs = adapterFactory.createTzcs(this, campusHost)
         hotWater = adapterFactory.createHotWater(this, campusHost)
+        workStudy = adapterFactory.createWorkStudy(this, campusHost)
+        workStudySync =
+            WorkStudySyncManager(
+                workStudy = workStudy,
+                settingsProvider = { settings.value },
+                snapshotProvider = { repo.snapshot.value },
+                hasCredentials = {
+                    !getSharedPreferences("jxfw", Context.MODE_PRIVATE).getString("user", null).isNullOrBlank() &&
+                        !secrets.jxfwPassword().isNullOrBlank()
+                },
+                networkAllowed = { !BuildConfig.STORE_BUILD || settings.value.privacyAccepted },
+                courseTitle = { getString(R.string.shift_course_name) },
+                scope = scope,
+            )
 
         timetableShare =
             TimetableShareManager(
@@ -156,12 +176,14 @@ open class GokeApp : Application() {
         updateChecker = UpdateChecker(settings)
         scope.launch {
             loadJob.join()
+            workStudySync.seedBaseline(repo.snapshot.value)
             // 通知渠道 / 快捷方式 / 规则预热 / Keystore 校验与过期缓存清理放到首屏读库之后，不与首帧抢 IO 和 Binder
             launch(Dispatchers.IO) {
                 parcelRules.preload()
                 jxfw.hydrate()
                 tzcs.hydrate()
                 hotWater.hydrate()
+                workStudy.hydrate()
                 PeriodicSync.cancelLegacyCloudSync(this@GokeApp)
                 updateChecker.clearStalePendingUpdate(cacheDir)
                 Notifications.ensureChannels(this@GokeApp)
@@ -220,9 +242,10 @@ open class GokeApp : Application() {
                     .distinctUntilChanged()
                     .collect { HotWaterArrearsWorker.follow(this@GokeApp, it) }
             }
-            // 本地数据有变化后，稍后触发系统日历对账
+            // 本地数据有变化后，稍后触发系统日历对账与勤工俭学本地 → 云端双向同步钩子
             launch {
                 repo.snapshot.collect { snap ->
+                    workStudySync.onLocalSnapshotChanged(snap)
                     if (uiActive.value) {
                         calendarSync.onLocalSnapshotChanged(snap)
                     }

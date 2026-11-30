@@ -1,0 +1,232 @@
+package app.goke.workstudy
+
+import app.goke.core.campus.WorkStudyAdapter
+import app.goke.core.campus.WorkStudyBrief
+import app.goke.core.campus.WorkStudyPhase
+import app.goke.core.campus.WorkStudyState
+import app.goke.core.campus.WorkStudyTimesheetItem
+import app.goke.core.model.Course
+import app.goke.core.model.CourseException
+import app.goke.core.model.EventKind
+import app.goke.core.model.ExceptionType
+import app.goke.core.model.PeriodTime
+import app.goke.core.model.Semester
+import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
+import app.goke.core.workstudy.PlannedTimesheetEntry
+import app.goke.core.workstudy.WorkStudyLogic
+import app.goke.data.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalTime
+
+class WorkStudySyncManagerTest {
+    private val periods =
+        listOf(
+            PeriodTime(1, LocalTime.of(8, 30), LocalTime.of(9, 15)),
+            PeriodTime(2, LocalTime.of(9, 20), LocalTime.of(10, 5)),
+            PeriodTime(3, LocalTime.of(10, 25), LocalTime.of(11, 10)),
+            PeriodTime(4, LocalTime.of(11, 15), LocalTime.of(12, 0)),
+            PeriodTime(5, LocalTime.of(13, 45), LocalTime.of(14, 30)),
+            PeriodTime(6, LocalTime.of(14, 35), LocalTime.of(15, 20)),
+            PeriodTime(7, LocalTime.of(15, 25), LocalTime.of(16, 5)),
+        )
+
+    private val sem =
+        Semester(
+            id = "s1",
+            name = "2026秋",
+            week1Monday = LocalDate.of(2026, 9, 7),
+            totalWeeks = 20,
+            periods = periods,
+        )
+
+    @Test
+    fun localAddSyncsMonotonicallyOnlyWhenLocalExceedsCloudAndNeverDeletesRemote() =
+        runBlocking {
+            val adapter = FakeWorkStudyAdapter()
+            // 远端已有 2026-12-02 (2.0h)，不能被本地新增覆盖
+            adapter.remoteByMonth["2026-12"] =
+                mutableListOf(
+                    WorkStudyTimesheetItem("r-dec02", "job1", "2026-12-02", listOf("09:00 - 11:00"), "well", 2.0),
+                )
+
+            var currentSnap = Snapshot(semesters = listOf(sem))
+            val settings = Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f)
+            val manager =
+                WorkStudySyncManager(
+                    workStudy = adapter,
+                    settingsProvider = { settings },
+                    snapshotProvider = { currentSnap },
+                    hasCredentials = { true },
+                    networkAllowed = { true },
+                    courseTitle = { "排班" },
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    todayProvider = { LocalDate.of(2026, 12, 10) },
+                    debounceMs = 0L,
+                )
+            manager.seedBaseline(currentSnap)
+
+            // 1. 本地新增 EventKind.SHIFT 排班（具体岗位名）：12/2（远端已有）、12/4 早晚两班（远端缺失且 <= today）、12/18（未来排班）
+            val cWed =
+                Course("c-wed", sem.id, "图书馆助理", dayOfWeek = 3, startPeriod = 3, endPeriod = 4, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            val cFriAm =
+                Course("c-fri-am", sem.id, "图书馆助理", dayOfWeek = 5, startPeriod = 3, endPeriod = 4, weeks = setOf(13, 15), source = Source.IMPORT, kind = EventKind.SHIFT)
+            val cFriPm =
+                Course("c-fri-pm", sem.id, "图书馆助理", dayOfWeek = 5, startPeriod = 5, endPeriod = 7, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            currentSnap = currentSnap.copy(courses = listOf(cWed, cFriAm, cFriPm))
+            manager.onLocalSnapshotChanged(currentSnap)
+            manager.flushPendingLocalChanges()
+
+            // 本地截至今天 ~5.5h > 云端 2.0h：仅补报缺失的 2026-12-04，绝不覆盖 2026-12-02，也不报送未来的 2026-12-18
+            assertEquals(listOf("2026-12-04"), adapter.submittedDates)
+            assertEquals(listOf("09:00 - 11:00"), adapter.remoteByMonth["2026-12"]!!.single { it.workDate == "2026-12-02" }.timeSequence)
+            assertTrue(adapter.deletedIds.isEmpty())
+
+            // 2. 请假取消 12/2 的排班 → 严格单调追加，绝不自动删除远端 r-dec02
+            val cancelWed = CourseException("ex2", "c-wed", 13, ExceptionType.CANCEL)
+            currentSnap = currentSnap.copy(exceptions = listOf(cancelWed))
+            manager.onLocalSnapshotChanged(currentSnap)
+            manager.flushPendingLocalChanges()
+            assertTrue(adapter.deletedIds.isEmpty())
+
+            // 3. 远端工时已 >= 本地总工时时，即使本地新增某天排班也不得推送
+            adapter.submittedDates.clear()
+            adapter.remoteByMonth["2026-12"]!!.add(
+                WorkStudyTimesheetItem("r-extra", "job1", "2026-12-01", listOf("08:00 - 18:00"), "well", 10.0),
+            )
+            val cThu =
+                Course("c-thu", sem.id, "图书馆助理", dayOfWeek = 4, startPeriod = 3, endPeriod = 4, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            currentSnap = currentSnap.copy(courses = currentSnap.courses + cThu)
+            manager.onLocalSnapshotChanged(currentSnap)
+            manager.flushPendingLocalChanges()
+            assertTrue(adapter.submittedDates.isEmpty())
+        }
+
+    @Test
+    fun skipsAllNetworkCallsWhenCredentialsMissing() =
+        runBlocking {
+            val adapter = FakeWorkStudyAdapter()
+            var currentSnap = Snapshot(semesters = listOf(sem))
+            val manager =
+                WorkStudySyncManager(
+                    workStudy = adapter,
+                    settingsProvider = { Settings() },
+                    snapshotProvider = { currentSnap },
+                    hasCredentials = { false },
+                    networkAllowed = { true },
+                    courseTitle = { "排班" },
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    todayProvider = { LocalDate.of(2026, 12, 30) },
+                    debounceMs = 0L,
+                )
+            manager.seedBaseline(currentSnap)
+            val c = Course("c1", sem.id, "图书馆助理", dayOfWeek = 3, startPeriod = 3, endPeriod = 4, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            currentSnap = currentSnap.copy(courses = listOf(c))
+            manager.onLocalSnapshotChanged(currentSnap)
+            manager.flushPendingLocalChanges()
+
+            assertEquals(0, adapter.fetchCount)
+            assertTrue(adapter.submittedDates.isEmpty())
+            assertTrue(adapter.deletedIds.isEmpty())
+        }
+
+    private class FakeWorkStudyAdapter : WorkStudyAdapter {
+        override val isSupported: Boolean = true
+        private val _state = MutableStateFlow(WorkStudyState(jobApplicationId = "job1", jobName = "图书馆助理"))
+        override val state: StateFlow<WorkStudyState> = _state.asStateFlow()
+
+        val remoteByMonth = LinkedHashMap<String, MutableList<WorkStudyTimesheetItem>>()
+        val submittedDates = mutableListOf<String>()
+        val deletedIds = mutableListOf<String>()
+        var fetchCount = 0
+        private var nextRemoteId = 1
+
+        override fun hydrate() = Unit
+
+        override fun refresh(
+            month: String,
+            jobApplicationId: String,
+        ) {
+            runBlocking { fetchMonth(month, jobApplicationId, updateActiveState = true) }
+        }
+
+        override suspend fun fetchMonth(
+            month: String,
+            jobApplicationId: String,
+            updateActiveState: Boolean,
+        ): Result<List<WorkStudyTimesheetItem>> {
+            fetchCount++
+            val items = remoteByMonth[month].orEmpty().toList()
+            if (updateActiveState) {
+                val hours = items.sumOf { it.workingHours }
+                _state.value =
+                    _state.value.copy(
+                        month = month,
+                        items = items,
+                        brief = WorkStudyBrief(items.size, 23.7, hours, hours * 23.7),
+                        phase = WorkStudyPhase.IDLE,
+                        lastSyncAt = fetchCount.toLong(),
+                    )
+            }
+            return Result.success(items)
+        }
+
+        override fun submitEntries(
+            month: String,
+            jobApplicationId: String,
+            entries: List<PlannedTimesheetEntry>,
+            localTotalHours: Double,
+            onDone: (Result<Int>) -> Unit,
+        ) {
+            val list = remoteByMonth.getOrPut(month) { mutableListOf() }
+            val remoteHours = list.sumOf { it.workingHours }
+            if (!WorkStudyLogic.canPushToCloud(localTotalHours, remoteHours)) {
+                onDone(Result.success(0))
+                return
+            }
+            val existing = list.map { it.workDate }.toMutableSet()
+            var count = 0
+            for (e in entries) {
+                if (e.workDate in existing) continue
+                submittedDates += e.workDate
+                existing += e.workDate
+                list +=
+                    WorkStudyTimesheetItem(
+                        id = "sub-${nextRemoteId++}",
+                        jobApplicationId = jobApplicationId,
+                        workDate = e.workDate,
+                        timeSequence = e.timeSequence,
+                        evaluation = e.evaluation,
+                        workingHours = e.hours,
+                    )
+                count++
+            }
+            onDone(Result.success(count))
+        }
+
+        override fun deleteEntry(
+            month: String,
+            jobApplicationId: String,
+            id: String,
+            onDone: (Result<Unit>) -> Unit,
+        ) {
+            deletedIds += id
+            remoteByMonth[month]?.removeAll { it.id == id }
+            onDone(Result.success(Unit))
+        }
+
+        override fun clearError() = Unit
+    }
+}

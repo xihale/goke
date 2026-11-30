@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.goke.R
+import app.goke.advanced.PreviewPersonSwitcher
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.Unify
@@ -57,8 +58,8 @@ import app.goke.core.importer.IcsCalendar
 import app.goke.core.importer.IcsImporter
 import app.goke.core.importer.IcsParser
 import app.goke.core.importer.ImportPlanner
+import app.goke.core.importer.ParsedShiftSchedule
 import app.goke.core.importer.ShiftCsvImporter
-import app.goke.core.importer.ShiftMatchSource
 import app.goke.core.importer.XlsxTimetableImporter
 import app.goke.core.model.Semester
 import app.goke.core.time.SemesterCalendar
@@ -282,7 +283,7 @@ private sealed interface ImportState {
         val text: String?,
     ) : ImportState
 
-    enum class Kind { XLSX, ICS, SHIFT_CSV }
+    enum class Kind { XLSX, ICS, SHIFT_CSV, SHIFT_XLSX }
 }
 
 private fun readName(
@@ -311,8 +312,6 @@ fun ImportScreen(
     var fileName by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(IcsMode.COURSES) }
     var useSuggestedWeek1 by remember { mutableStateOf(false) }
-    var showPasteShift by remember { mutableStateOf(false) }
-    var pasteShiftText by remember { mutableStateOf("") }
 
     fun load(u: Uri) {
         state = ImportState.Loading
@@ -322,10 +321,16 @@ fun ImportScreen(
                     runCatching {
                         val name = readName(ctx, u)
                         val bytes = ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() }
-                        val isZip = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+                        val isZip = ShiftCsvImporter.isZipBytes(bytes)
                         name to
                             if (isZip) {
-                                ImportState.Ready(ImportState.Kind.XLSX, bytes, null)
+                                val kind =
+                                    if (ShiftCsvImporter.looksLikeShiftXlsx(bytes)) {
+                                        ImportState.Kind.SHIFT_XLSX
+                                    } else {
+                                        ImportState.Kind.XLSX
+                                    }
+                                ImportState.Ready(kind, bytes, null)
                             } else {
                                 val text = bytes.toString(Charsets.UTF_8)
                                 val kind =
@@ -346,7 +351,10 @@ fun ImportScreen(
         }
     }
     LaunchedEffect(uri) { if (uri != null) load(Uri.parse(uri)) }
+    val pickerMimes = arrayOf("text/calendar", "text/csv", "text/comma-separated-values", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream", "*/*")
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) load(u) }
+    // 从课表「课表文件」进来时直接弹出系统选择器，不再先看一页空状态
+    LaunchedEffect(Unit) { if (uri == null && sem != null) picker.launch(pickerMimes) }
 
     MintScreen(title = stringResource(R.string.import_file), onBack = onBack) {
         Column(
@@ -375,35 +383,7 @@ fun ImportScreen(
                         icon = Icons.Rounded.UploadFile,
                         actionLabel = stringResource(R.string.import_pick),
                         onAction = {
-                            picker.launch(
-                                arrayOf(
-                                    "text/calendar",
-                                    "text/csv",
-                                    "text/comma-separated-values",
-                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    "application/octet-stream",
-                                    "*/*",
-                                ),
-                            )
-                        },
-                        secondaryLabel = stringResource(R.string.shift_import_clipboard),
-                        onSecondary = {
-                            val clip =
-                                ctx
-                                    .getSystemService(ClipboardManager::class.java)
-                                    ?.primaryClip
-                                    ?.takeIf { it.itemCount > 0 }
-                                    ?.getItemAt(0)
-                                    ?.coerceToText(ctx)
-                                    ?.toString()
-                                    .orEmpty()
-                            if (ShiftCsvImporter.looksLikeShiftCsv(clip)) {
-                                fileName = ctx.getString(R.string.shift_clipboard_source)
-                                state = ImportState.Ready(ImportState.Kind.SHIFT_CSV, ByteArray(0), clip)
-                            } else {
-                                pasteShiftText = clip
-                                showPasteShift = true
-                            }
+                            picker.launch(pickerMimes)
                         },
                     )
                 }
@@ -419,9 +399,29 @@ fun ImportScreen(
                 }
 
                 is ImportState.Ready -> {
-                    if (s.kind == ImportState.Kind.SHIFT_CSV) {
-                        val parsed = remember(s, sem) { ShiftCsvImporter.parse(s.text.orEmpty(), sem) }
-                        if (parsed == null) {
+                    if (s.kind == ImportState.Kind.SHIFT_CSV || s.kind == ImportState.Kind.SHIFT_XLSX) {
+                        var parsed by remember(s, sem) { mutableStateOf<ParsedShiftSchedule?>(null) }
+                        var parseDone by remember(s, sem) { mutableStateOf(false) }
+                        LaunchedEffect(s, sem) {
+                            parseDone = false
+                            parsed =
+                                withContext(Dispatchers.Default) {
+                                    if (s.kind == ImportState.Kind.SHIFT_XLSX) {
+                                        ShiftCsvImporter.parseXlsx(s.bytes, sem)
+                                    } else {
+                                        ShiftCsvImporter.parse(s.text.orEmpty(), sem)
+                                    }
+                                }
+                            parseDone = true
+                        }
+                        if (!parseDone) {
+                            Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
+                                CircularProgressIndicator()
+                            }
+                            return@Column
+                        }
+                        val schedule = parsed
+                        if (schedule == null) {
                             MintCard(color = MaterialTheme.colorScheme.errorContainer) {
                                 Text(
                                     stringResource(R.string.shift_parse_failed),
@@ -431,92 +431,44 @@ fun ImportScreen(
                             }
                         } else {
                             val initialMatch =
-                                remember(parsed, settings.shiftPersonName, shareState.displayName) {
-                                    ShiftCsvImporter.matchPerson(parsed.people, settings.shiftPersonName, shareState.displayName)
-                                }
-                            var selectedPerson by remember(parsed) { mutableStateOf(initialMatch?.name) }
-                            var matchSource by remember(parsed) { mutableStateOf(initialMatch?.source) }
-                            val courseTitle = stringResource(R.string.shift_course_name)
-                            val shiftPlan =
-                                remember(parsed, selectedPerson, snap, sem, courseTitle) {
-                                    selectedPerson?.let { person ->
-                                        ShiftCsvImporter.planForPerson(
-                                            schedule = parsed,
-                                            person = person,
-                                            snapshot = snap,
-                                            semester = sem,
-                                            now = System.currentTimeMillis(),
-                                            courseTitle = courseTitle,
-                                            description = ctx.getString(R.string.shift_import_desc, person),
-                                        )
-                                    }
+                                remember(schedule, settings.shiftPersonName, shareState.displayName) {
+                                    ShiftCsvImporter.matchPerson(schedule.people, settings.shiftPersonName, shareState.displayName)
                                 }
 
-                            MintCard {
-                                Text(fileName.ifBlank { stringResource(R.string.import_file) }, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    stringResource(R.string.import_kind_shift_csv),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            fun stageForPerson(person: String) = stageShiftPreview(ctx, app, nav, schedule, person, sem, fileName = fileName)
+
+                            // 已有记忆姓名 / 课表分享名匹配 / 仅 1 人时，直接进课表高亮预览（顶栏仍可一键切换人员）
+                            LaunchedEffect(schedule, initialMatch) {
+                                if (initialMatch != null) {
+                                    stageForPerson(initialMatch.name)
+                                }
                             }
 
-                            FormSection(stringResource(R.string.shift_who_are_you)) {
-                                ChipChoice(
-                                    options =
-                                        parsed.people.map { name ->
-                                            name to stringResource(R.string.shift_person_chip, name, parsed.shiftCounts[name] ?: 0)
-                                        },
-                                    selected = selectedPerson,
-                                    onSelect = {
-                                        selectedPerson = it
-                                        matchSource = null
-                                    },
-                                )
-                                val hintRes =
-                                    when (matchSource) {
-                                        ShiftMatchSource.REMEMBERED -> R.string.shift_matched_remembered
-                                        ShiftMatchSource.SHARE_NAME -> R.string.shift_matched_share_name
-                                        ShiftMatchSource.ONLY_ONE, null -> null
-                                    }
-                                if (hintRes != null) {
+                            if (initialMatch == null) {
+                                MintCard {
+                                    Text(fileName.ifBlank { stringResource(R.string.import_file) }, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        stringResource(hintRes),
+                                        stringResource(
+                                            if (s.kind == ImportState.Kind.SHIFT_XLSX) {
+                                                R.string.import_kind_shift_xlsx
+                                            } else {
+                                                R.string.import_kind_shift_csv
+                                            },
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                            }
 
-                            if (shiftPlan != null && selectedPerson != null) {
-                                shiftPlan.dateRange?.let { (first, last) ->
-                                    val range = ctx.getString(R.string.fmt_range_md, first.monthValue, first.dayOfMonth, last.monthValue, last.dayOfMonth)
-                                    Text(
-                                        stringResource(R.string.shift_summary_range, range, shiftPlan.shiftCount),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                FormSection(stringResource(R.string.shift_who_are_you)) {
+                                    ChipChoice<String?>(
+                                        options =
+                                            schedule.people.map { name ->
+                                                name to stringResource(R.string.shift_person_chip, name, schedule.shiftCounts[name] ?: 0)
+                                            },
+                                        selected = null,
+                                        onSelect = { it?.let(::stageForPerson) },
                                     )
-                                }
-                                if (shiftPlan.skippedDates.isNotEmpty()) {
-                                    Text(
-                                        stringResource(R.string.shift_skipped_out_of_semester, shiftPlan.skippedDates.size),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                                if (shiftPlan.changeSet.isEmpty) {
-                                    Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            val person = selectedPerson ?: return@Button
-                                            app.settings.update { it.copy(shiftPersonName = person) }
-                                            app.advanced.stagePreview(shiftPlan.changeSet, showOnTimetable = true)
-                                            nav.tab = Tab.TIMETABLE
-                                            nav.clearToRoot()
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
                                 }
                             }
                         }
@@ -618,6 +570,20 @@ fun ImportScreen(
                         if (cs != null) {
                             if (cs.isEmpty) {
                                 Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
+                            } else if (s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES) {
+                                Text(
+                                    stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Button(
+                                    onClick = {
+                                        app.advanced.stagePreview(cs, showOnTimetable = true)
+                                        nav.tab = Tab.TIMETABLE
+                                        nav.clearToRoot()
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
                             } else {
                                 Text(stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 ChangeList(cs, snap)
@@ -648,35 +614,6 @@ fun ImportScreen(
                 }
             }
         }
-    }
-    if (showPasteShift) {
-        MintAlertDialog(
-            onDismissRequest = { showPasteShift = false },
-            title = { Text(stringResource(R.string.shift_paste_title)) },
-            text = {
-                OutlinedTextField(
-                    value = pasteShiftText,
-                    onValueChange = { pasteShiftText = it },
-                    placeholder = { Text(stringResource(R.string.shift_paste_hint)) },
-                    minLines = 5,
-                    maxLines = 8,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = pasteShiftText.isNotBlank(),
-                    onClick = {
-                        showPasteShift = false
-                        fileName = ctx.getString(R.string.shift_clipboard_source)
-                        state = ImportState.Ready(ImportState.Kind.SHIFT_CSV, ByteArray(0), pasteShiftText)
-                    },
-                ) { Text(stringResource(R.string.shift_parse)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPasteShift = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
     }
 }
 

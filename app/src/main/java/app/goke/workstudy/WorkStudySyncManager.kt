@@ -1,0 +1,194 @@
+package app.goke.workstudy
+
+import app.goke.core.campus.WorkStudyAdapter
+import app.goke.core.model.Snapshot
+import app.goke.core.workstudy.LocalShiftDelta
+import app.goke.core.workstudy.PlannedTimesheetEntry
+import app.goke.core.workstudy.WorkStudyLogic
+import app.goke.data.Settings
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.YearMonth
+import kotlin.coroutines.resume
+
+/**
+ * 勤工俭学本地优先同步引擎（仅支持本地 → 云端增量推送，绝不从云端覆盖本地课表）：
+ * - 监听 [app.goke.data.Repository.snapshot] 中排班课程（`EventKind.SHIFT` 或旧版「排班」）的变化，
+ *   防抖后在 IO 线程串行执行：先实时拉取远端该月最新工时；
+ * - 严格推送闸门：仅当本月截至今天的本地工时严格大于云端工时（`localHours > cloudHours + 1e-4`）时，
+ *   才补报缺失日期（绝不覆盖已有远端日期）；
+ * - 当本地某天排班被彻底清空（请假取消/删除课程）且远端存在记录时，删除对应远端条目。
+ */
+class WorkStudySyncManager(
+    private val workStudy: WorkStudyAdapter,
+    private val settingsProvider: () -> Settings,
+    private val snapshotProvider: () -> Snapshot,
+    private val hasCredentials: () -> Boolean,
+    private val networkAllowed: () -> Boolean,
+    private val courseTitle: () -> String,
+    private val scope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val todayProvider: () -> LocalDate = { LocalDate.now() },
+    private val debounceMs: Long = DEFAULT_DEBOUNCE_MS,
+) {
+    private val stateLock = Any()
+    private val syncMutex = Mutex()
+
+    private var lastObservedSnapshot: Snapshot? = null
+    private val pendingAdded = linkedSetOf<LocalDate>()
+    private val pendingEmptied = linkedSetOf<LocalDate>()
+    private var debounceJob: Job? = null
+
+    /** 冷启动读库完成后写入初始基线，避免启动时把历史排班误判为新增变更。 */
+    fun seedBaseline(snapshot: Snapshot) {
+        synchronized(stateLock) {
+            lastObservedSnapshot = snapshot
+        }
+    }
+
+    /** 响应本地仓库快照更新：仅当排班发生实际增减时，防抖触发本地 → 云端增量同步。 */
+    fun onLocalSnapshotChanged(snapshot: Snapshot) {
+        val prev =
+            synchronized(stateLock) {
+                val p = lastObservedSnapshot
+                if (p == null) {
+                    lastObservedSnapshot = snapshot
+                    return
+                }
+                if (p === snapshot) return
+                lastObservedSnapshot = snapshot
+                p
+            }
+        if (!workStudy.isSupported) return
+        val delta = WorkStudyLogic.diffLocalShiftSnapshots(prev, snapshot, courseTitle())
+        if (delta.isEmpty) return
+
+        synchronized(stateLock) {
+            for (d in delta.addedDates) {
+                pendingEmptied.remove(d)
+                pendingAdded.add(d)
+            }
+            for (d in delta.emptiedDates) {
+                pendingAdded.remove(d)
+                pendingEmptied.add(d)
+            }
+            debounceJob?.cancel()
+            debounceJob =
+                scope.launch(ioDispatcher) {
+                    if (debounceMs > 0L) delay(debounceMs)
+                    flushPendingLocalChanges()
+                }
+        }
+    }
+
+    /** 立即冲刷待同步的本地增量变更到云端（严格串行、静默容错、仅本地工时 > 云端工时才推送、绝不覆盖远端已有日期）。 */
+    suspend fun flushPendingLocalChanges() {
+        val delta =
+            synchronized(stateLock) {
+                if (pendingAdded.isEmpty() && pendingEmptied.isEmpty()) return
+                val copy =
+                    LocalShiftDelta(
+                        addedDates = pendingAdded.toSet(),
+                        emptiedDates = pendingEmptied.toSet(),
+                    )
+                pendingAdded.clear()
+                pendingEmptied.clear()
+                copy
+            }
+        withContext(ioDispatcher) {
+            if (!canSync()) return@withContext
+            workStudy.hydrate()
+            syncMutex.withLock {
+                val st = settingsProvider()
+                val today = todayProvider()
+                val title = courseTitle()
+                for (month in delta.affectedMonths.sorted()) {
+                    val hasPushableAdded = delta.addedDates.any { YearMonth.from(it) == month && !it.isAfter(today) }
+                    if (!hasPushableAdded) continue
+
+                    val monthStr = month.toString()
+                    val activeMonth = workStudy.state.value.month
+                    val updateActive = activeMonth.isEmpty() || activeMonth == monthStr
+                    val requestedJobId =
+                        st.workStudyJobId.trim().ifEmpty {
+                            workStudy.state.value.jobApplicationId
+                                .trim()
+                        }
+
+                    val remoteItems =
+                        workStudy
+                            .fetchMonth(monthStr, requestedJobId, updateActiveState = updateActive)
+                            .getOrNull() ?: continue
+
+                    val wsNow = workStudy.state.value
+                    val hourlyWage =
+                        wsNow.brief
+                            ?.takeIf { wsNow.month == monthStr }
+                            ?.hourlyWage
+                            ?.takeIf { it > 0.0 } ?: st.workStudyHourlyWage.toDouble()
+                    val remoteTotalHours =
+                        wsNow.brief
+                            ?.takeIf { wsNow.month == monthStr }
+                            ?.workingHours ?: remoteItems.sumOf { it.workingHours }
+                    val currentSnapshot = snapshotProvider()
+                    val summary =
+                        WorkStudyLogic.summarizeMonth(
+                            snapshot = currentSnapshot,
+                            month = month,
+                            hourlyWage = hourlyWage,
+                            courseTitle = title,
+                            onePeriodOneHour = st.workStudyOnePeriodOneHour,
+                        )
+                    val localHoursUpToToday =
+                        summary.shifts
+                            .filter { !it.date.isAfter(today) }
+                            .sumOf { it.hours }
+                    if (!WorkStudyLogic.canPushToCloud(localHoursUpToToday, remoteTotalHours)) continue
+                    val plan =
+                        WorkStudyLogic.planLocalToCloudSync(
+                            snapshot = currentSnapshot,
+                            month = month,
+                            delta = delta,
+                            remoteItems = remoteItems,
+                            hourlyWage = hourlyWage,
+                            onePeriodOneHour = st.workStudyOnePeriodOneHour,
+                            today = today,
+                            courseTitle = title,
+                            remoteTotalHours = remoteTotalHours,
+                        )
+                    if (plan.toSubmit.isEmpty()) continue
+
+                    val resolvedJobId = st.workStudyJobId.trim().ifEmpty { wsNow.jobApplicationId.trim() }
+                    submitEntriesAwait(monthStr, resolvedJobId, plan.toSubmit, localHoursUpToToday)
+                }
+            }
+        }
+    }
+
+    private fun canSync(): Boolean = workStudy.isSupported && networkAllowed() && hasCredentials()
+
+    private suspend fun submitEntriesAwait(
+        month: String,
+        jobApplicationId: String,
+        entries: List<PlannedTimesheetEntry>,
+        localTotalHours: Double,
+    ): Result<Int> =
+        suspendCancellableCoroutine { cont ->
+            workStudy.submitEntries(month, jobApplicationId, entries, localTotalHours) { result ->
+                if (cont.isActive) cont.resume(result)
+            }
+        }
+
+    companion object {
+        private const val DEFAULT_DEBOUNCE_MS = 600L
+    }
+}

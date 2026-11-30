@@ -171,6 +171,14 @@ data class Settings(
     val privacyAccepted: Boolean = false,
     /** 上次排班导入选择的人员姓名，下次自动选中。 */
     val shiftPersonName: String = "",
+    /** 勤工俭学默认时薪（元/小时），用于本地排班预估薪酬。 */
+    val workStudyHourlyWage: Float = 23.7f,
+    /** 勤工俭学岗位申请 ID（`job_application_id`），留空时自动从学工系统获取。 */
+    val workStudyJobId: String = "",
+    /** 勤工俭学自动补齐模式下的月度目标工时（小时）。 */
+    val workStudyTargetHours: Float = 40f,
+    /** 勤工俭学排班是否按 1 节 = 1 小时折算（特殊岗位手动开启，默认按实际节次时长）。 */
+    val workStudyOnePeriodOneHour: Boolean = false,
 ) {
     val quickAddConfig: QuickAddConfig
         get() =
@@ -335,6 +343,10 @@ class SettingsStore(
             dismissedAutoDeferredExamKeys = sp.getStringSet("dismissedAutoDeferredExamKeys", emptySet()).orEmpty().toSet(),
             privacyAccepted = sp.getBoolean("privacyAccepted", d.privacyAccepted),
             shiftPersonName = sp.getString("shiftPersonName", d.shiftPersonName) ?: d.shiftPersonName,
+            workStudyHourlyWage = sp.getFloat("workStudyHourlyWage", d.workStudyHourlyWage).coerceIn(0f, 500f),
+            workStudyJobId = runCatching { sp.getString("workStudyJobId", d.workStudyJobId) }.getOrNull()?.trim().orEmpty(),
+            workStudyTargetHours = sp.getFloat("workStudyTargetHours", d.workStudyTargetHours).coerceIn(1f, 200f),
+            workStudyOnePeriodOneHour = sp.getBoolean("workStudyOnePeriodOneHour", d.workStudyOnePeriodOneHour),
         )
     }
 
@@ -423,6 +435,10 @@ class SettingsStore(
             .putStringSet("dismissedAutoDeferredExamKeys", n.dismissedAutoDeferredExamKeys.toSet())
             .putBoolean("privacyAccepted", n.privacyAccepted)
             .putString("shiftPersonName", n.shiftPersonName.trim())
+            .putFloat("workStudyHourlyWage", n.workStudyHourlyWage.coerceIn(0f, 500f))
+            .putString("workStudyJobId", n.workStudyJobId.trim())
+            .putFloat("workStudyTargetHours", n.workStudyTargetHours.coerceIn(1f, 200f))
+            .putBoolean("workStudyOnePeriodOneHour", n.workStudyOnePeriodOneHour)
             .apply()
         _flow.value = n
     }

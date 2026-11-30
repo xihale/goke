@@ -12,6 +12,7 @@ import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.model.Snapshot
+import app.goke.core.workstudy.PlannedTimesheetEntry
 import app.goke.hotwater.HotWaterApiResult
 import app.goke.hotwater.HotWaterOpResult
 import app.goke.hotwater.HotWaterOrderPage
@@ -290,6 +291,83 @@ interface HotWaterAdapter {
     suspend fun toggleValve(): HotWaterOpResult
 }
 
+/** 勤工俭学同步/提交阶段状态。 */
+enum class WorkStudyPhase {
+    IDLE,
+    LOADING,
+    SUBMITTING,
+    ERROR,
+}
+
+/** 勤工俭学单条已报送工时记录。 */
+data class WorkStudyTimesheetItem(
+    val id: String,
+    val jobApplicationId: String,
+    val workDate: String,
+    val timeSequence: List<String>,
+    val evaluation: String,
+    val workingHours: Double,
+)
+
+/** 勤工俭学月度工时与薪酬摘要。 */
+data class WorkStudyBrief(
+    val workDays: Int,
+    val hourlyWage: Double,
+    val workingHours: Double,
+    val wage: Double,
+)
+
+/** 勤工俭学页面订阅的不可变状态快照。 */
+data class WorkStudyState(
+    val month: String = "",
+    val jobApplicationId: String = "",
+    val jobName: String = "",
+    val studentName: String = "",
+    val studentNumber: String = "",
+    val items: List<WorkStudyTimesheetItem> = emptyList(),
+    val brief: WorkStudyBrief? = null,
+    val phase: WorkStudyPhase = WorkStudyPhase.IDLE,
+    val message: String? = null,
+    val lastSyncAt: Long? = null,
+)
+
+/** 勤工俭学工时报送 UI 门面接口：开源构建回退为桩实现，完整协议实现位于私有模块。 */
+interface WorkStudyAdapter {
+    val isSupported: Boolean
+    val state: StateFlow<WorkStudyState>
+
+    fun hydrate()
+
+    fun refresh(
+        month: String,
+        jobApplicationId: String = "",
+    )
+
+    /** 挂起拉取指定月份远端工时（可选是否覆写当前界面展示月份），供本地 → 云端增量同步与工时核对使用。 */
+    suspend fun fetchMonth(
+        month: String,
+        jobApplicationId: String = "",
+        updateActiveState: Boolean = true,
+    ): Result<List<WorkStudyTimesheetItem>>
+
+    fun submitEntries(
+        month: String,
+        jobApplicationId: String,
+        entries: List<PlannedTimesheetEntry>,
+        localTotalHours: Double,
+        onDone: (Result<Int>) -> Unit = {},
+    )
+
+    fun deleteEntry(
+        month: String,
+        jobApplicationId: String,
+        id: String,
+        onDone: (Result<Unit>) -> Unit = {},
+    )
+
+    fun clearError()
+}
+
 /** 私有适配器工厂契约（由私有模块通过固定类名实现，开源构建缺失时自动回退至桩实现）。 */
 interface CampusAdapterFactory {
     fun createJxfw(
@@ -306,4 +384,9 @@ interface CampusAdapterFactory {
         context: Any,
         host: CampusHost,
     ): HotWaterAdapter
+
+    fun createWorkStudy(
+        context: Any,
+        host: CampusHost,
+    ): WorkStudyAdapter = UnavailableCampusAdapterFactory.createWorkStudy(context, host)
 }

@@ -72,6 +72,7 @@ import app.goke.ui.icons.Terminal
 import app.goke.ui.icons.Tune
 import app.goke.ui.icons.WaterDrop
 import app.goke.ui.icons.Widgets
+import app.goke.ui.icons.Work
 import app.goke.ui.theme.MintTheme
 
 private val SettingsSearchBarShape = RoundedCornerShape(14.dp)
@@ -170,6 +171,15 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             keywordsRes = R.string.settings_search_kw_hotwater,
             icon = Icons.Rounded.WaterDrop,
             route = Route.HotWater,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
+            id = "work_study",
+            titleRes = R.string.work_study_title,
+            sectionRes = R.string.me_hub_campus_section,
+            keywordsRes = R.string.settings_search_kw_work_study,
+            icon = Icons.Rounded.Work,
+            route = Route.WorkStudy,
             isTopLevel = true,
         ),
         SettingsSearchSpec(

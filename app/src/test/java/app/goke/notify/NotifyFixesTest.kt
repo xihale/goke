@@ -43,6 +43,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 @RunWith(RobolectricTestRunner::class)
@@ -873,5 +874,56 @@ class NotifyFixesTest {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
             ),
         )
+    }
+
+    @Test
+    fun shiftCourseGetsExamLevelImportantRemindersEvenWhenNormalCourseRemindersOff() {
+        val now = LocalDateTime.of(2026, 9, 7, 8, 0)
+        val sem =
+            app.repo.snapshot.value.currentSemester!!
+                .copy(week1Monday = LocalDate.of(2026, 9, 7))
+        val shiftCourse =
+            Course(
+                id = "c-shift",
+                semesterId = sem.id,
+                name = "图书馆助理",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 5,
+                endPeriod = 7,
+                weeks = setOf(1),
+                kind = EventKind.SHIFT,
+                source = Source.IMPORT,
+            )
+        val normalCourse =
+            Course(
+                id = "c-normal",
+                semesterId = sem.id,
+                name = "高等数学",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1),
+                kind = EventKind.NORMAL,
+                source = Source.IMPORT,
+            )
+        runBlocking {
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(sem, shiftCourse, normalCourse), "seed shift", 1L))
+        }
+
+        val st =
+            app.settings.value.copy(
+                remindCourse = false,
+                remindExam = true,
+                examRemindMinutesList = listOf(30, 1440),
+                examRemindPersistent = true,
+            )
+        val reminders = ReminderScheduler.compute(app, app.repo.snapshot.value, st, now)
+
+        assertTrue(reminders.none { it.courseId == normalCourse.id })
+        val shiftReminders = reminders.filter { it.courseId == shiftCourse.id }
+        assertTrue(shiftReminders.isNotEmpty())
+        assertTrue(shiftReminders.all { it.important })
+        assertTrue(shiftReminders.all { it.title == "图书馆助理" })
+        assertTrue(shiftReminders.any { it.persistent })
     }
 }

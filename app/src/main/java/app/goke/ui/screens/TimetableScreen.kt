@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,8 +60,6 @@ import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -133,6 +132,7 @@ import androidx.compose.ui.zIndex
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.CellKind
+import app.goke.core.agenda.PreviewConflict
 import app.goke.core.agenda.TimetableCell
 import app.goke.core.agenda.TimetableDiff
 import app.goke.core.change.Change
@@ -168,6 +168,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
+import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.CourseNoteBox
 import app.goke.ui.components.CourseProgressAxis
@@ -203,8 +204,11 @@ import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.GridView
 import app.goke.ui.icons.Image
 import app.goke.ui.icons.Inventory2
+import app.goke.ui.icons.IosImport
 import app.goke.ui.icons.IosShare
 import app.goke.ui.icons.Link
+import app.goke.ui.icons.Schedule
+import app.goke.ui.icons.School
 import app.goke.ui.icons.StickyNote2
 import app.goke.ui.icons.UploadFile
 import app.goke.ui.icons.Visibility
@@ -427,9 +431,10 @@ fun TimetableScreen() {
     // 同一时段多条安排：先列出让人挑，再进各自的详情
     var slotPick by remember { mutableStateOf<List<SlotEntry>?>(null) }
     var parcelSheet by remember { mutableStateOf<Pair<LocalDate, List<Task>>?>(null) }
+    var showImportSheet by remember { mutableStateOf(false) }
+    var showShiftImport by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showWeekPicker by remember { mutableStateOf(false) }
-    var showAddMenu by remember { mutableStateOf(false) }
     var emptyBannerDismissed by rememberSaveable { mutableStateOf(false) }
 
     // 启动后延迟开放预加载：初始为 0 避免冷/温启同步测量相邻周导致 TTID 回退；首屏稳定后切为 1 保障切周流畅度
@@ -442,9 +447,13 @@ fun TimetableScreen() {
     // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，课表叠加显示新增 / 修改 / 删除
     val previewCs = if (adv.previewOnTimetable) adv.changeSet else null
     val afterSnap = remember(previewCs, snap) { previewCs?.let { snap.apply(it, 0).live() } }
+    val previewConflicts =
+        remember(snap, afterSnap) {
+            if (afterSnap != null) TimetableDiff.previewConflicts(snap, afterSnap) else emptyList()
+        }
 
     // 抽屉展开时隐藏底栏与撤销条，避免与应用内轻量抽屉重叠
-    val sheetOpen = selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null || showExportSheet || showWeekPicker
+    val sheetOpen = selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null || showImportSheet || showExportSheet || showWeekPicker
     DisposableEffect(sheetOpen) {
         if (sheetOpen) nav.composerOpen = true
         onDispose { if (sheetOpen) nav.composerOpen = false }
@@ -561,27 +570,8 @@ fun TimetableScreen() {
                         }
                     }
                 }
-                Box {
-                    IconButton(onClick = { showAddMenu = true }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
-                    DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.new_course)) },
-                            leadingIcon = { Icon(Icons.Rounded.Add, null) },
-                            onClick = {
-                                showAddMenu = false
-                                nav.push(Route.CourseEdit(null))
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.timetable_import_shift_or_file)) },
-                            leadingIcon = { Icon(Icons.Rounded.UploadFile, null) },
-                            onClick = {
-                                showAddMenu = false
-                                nav.push(Route.Import(null))
-                            },
-                        )
-                    }
-                }
+                IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
                 IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
                 IconButton(onClick = { nav.push(Route.EditTimetable) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.edit_timetable)) }
             }
@@ -593,7 +583,16 @@ fun TimetableScreen() {
             ) {
                 previewCs?.let {
                     PreviewBanner(
-                        it,
+                        cs = it,
+                        conflicts = previewConflicts,
+                        personSwitcher = adv.personSwitcher,
+                        onJumpToWeek = { targetWeek ->
+                            if (targetWeek in 1..sem.totalWeeks) {
+                                scope.launch {
+                                    if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
+                                }
+                            }
+                        },
                         onApply = {
                             app.advanced.apply {
                                 actions.feedback(FeedbackEvent.SUCCESS)
@@ -840,6 +839,23 @@ fun TimetableScreen() {
                 reschedulePrefill = null
             },
         )
+        TimetableImportSheet(
+            visible = showImportSheet,
+            onDismiss = { showImportSheet = false },
+            onImportJxfw = {
+                showImportSheet = false
+                nav.push(Route.Jxfw)
+            },
+            onImportFile = {
+                showImportSheet = false
+                nav.push(Route.Import(null))
+            },
+            onImportShift = {
+                showImportSheet = false
+                showShiftImport = true
+            },
+        )
+        if (showShiftImport) ShiftImportSheet(onDismiss = { showShiftImport = false })
         TimetableExportSheet(
             visible = showExportSheet,
             onDismiss = { showExportSheet = false },
@@ -1004,34 +1020,135 @@ private fun ParcelDaySheet(
 @Composable
 private fun PreviewBanner(
     cs: ChangeSet,
+    conflicts: List<PreviewConflict> = emptyList(),
+    personSwitcher: app.goke.advanced.PreviewPersonSwitcher? = null,
+    onJumpToWeek: (Int) -> Unit = {},
     onApply: () -> Unit,
     onDiscard: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     val colors = MintTheme.colors
-    Row(
+    val labelStyle = MaterialTheme.typography.labelMedium
+    var conflictsExpanded by remember(cs.id, conflicts.size) { mutableStateOf(false) }
+    Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                cs.description.ifBlank { stringResource(R.string.preview_mode) },
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("+${cs.addCount}", color = colors.added, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                Text("~${cs.modifyCount}", color = colors.modified, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                Text("−${cs.removeCount}", color = colors.removed, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    cs.description.ifBlank { stringResource(R.string.preview_mode) },
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("+${cs.addCount}", color = colors.added, fontWeight = FontWeight.Bold, style = labelStyle)
+                    if (cs.modifyCount > 0) Text("~${cs.modifyCount}", color = colors.modified, fontWeight = FontWeight.Bold, style = labelStyle)
+                    if (cs.removeCount > 0) Text("−${cs.removeCount}", color = colors.removed, fontWeight = FontWeight.Bold, style = labelStyle)
+                }
+            }
+            TextButton(onClick = onDiscard) { Text(stringResource(R.string.discard)) }
+            Button(onClick = onApply, enabled = !cs.isEmpty) { Text(stringResource(R.string.apply_changes)) }
+        }
+        if (conflicts.isNotEmpty()) {
+            val shown = if (conflictsExpanded) conflicts else conflicts.take(3)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.conflictBg)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "⚠ " + stringResource(R.string.preview_conflicts_header, conflicts.size),
+                        color = colors.removed,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (conflicts.size > 3) {
+                        Text(
+                            text =
+                                if (conflictsExpanded) {
+                                    stringResource(R.string.preview_conflicts_collapse)
+                                } else {
+                                    stringResource(R.string.preview_conflicts_expand, conflicts.size)
+                                },
+                            color = colors.removed,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .mintClickable(role = Role.Button) { conflictsExpanded = !conflictsExpanded }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 128.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    shown.forEach { conflict ->
+                        val periodStr =
+                            if (conflict.startPeriod == conflict.endPeriod) {
+                                "${conflict.startPeriod}"
+                            } else {
+                                "${conflict.startPeriod}-${conflict.endPeriod}"
+                            }
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.preview_conflict_item,
+                                    conflict.week,
+                                    ctx.weekdayShort(conflict.dayOfWeek),
+                                    periodStr,
+                                    conflict.existingName,
+                                ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .mintClickable(role = Role.Button) { onJumpToWeek(conflict.week) }
+                                    .padding(vertical = 1.dp),
+                        )
+                    }
+                }
             }
         }
-        TextButton(onClick = onDiscard) { Text(stringResource(R.string.discard)) }
-        Button(onClick = onApply, enabled = !cs.isEmpty) { Text(stringResource(R.string.apply_changes)) }
+        if (personSwitcher != null && personSwitcher.people.size > 1) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                personSwitcher.people.forEach { person ->
+                    ChipPill(
+                        label = person,
+                        on = person == personSwitcher.selected,
+                        onClick = { personSwitcher.onSelect(person) },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1742,6 +1859,16 @@ internal fun WeekGrid(
                         }
                     val hPad = if (isWide) 6.dp else 4.5.dp
                     val contentWidthPx = with(gridDensity) { (blockW - hPad * 2).toPx().toInt().coerceAtLeast(1) }
+                    val isPreviewConflict =
+                        inPreview &&
+                            (cell.kind == CellKind.ADDED || cell.kind == CellKind.MODIFIED) &&
+                            cells.any { other ->
+                                other.kind == CellKind.NORMAL &&
+                                    other.occ.course.id != o.course.id &&
+                                    other.occ.date == o.date &&
+                                    other.occ.startPeriod <= o.endPeriod &&
+                                    o.startPeriod <= other.occ.endPeriod
+                            }
                     CourseBlock(
                         cell = cell,
                         showTeacher = showTeacher,
@@ -1749,6 +1876,7 @@ internal fun WeekGrid(
                         interactive = interactive,
                         overlap = slot.overlap,
                         stacked = slot.stacked,
+                        isPreviewConflict = isPreviewConflict,
                         todoCount = todoCount,
                         wide = isWide,
                         phase = phase,
@@ -2578,6 +2706,7 @@ private fun CourseBlock(
     /** 同时段块数；>1 时卡片底角显示叠放计数，点开由这张正面卡列出全部。 */
     overlap: Int,
     stacked: Boolean = false,
+    isPreviewConflict: Boolean = false,
     todoCount: Int = 0,
     /** 块宽是否 ≥64dp（宽列加「@」前缀区分教室）。由调用方按已知的块宽传入，
      *  不再每个块起一个 BoxWithConstraints 子组合（一页 30 块 = 30 次 subcompose）。 */
@@ -2602,11 +2731,12 @@ private fun CourseBlock(
     val rows = (o.endPeriod - o.startPeriod + 1).coerceAtLeast(1)
     val isRemoved = cell.kind == CellKind.REMOVED
     val borderColor =
-        when (cell.kind) {
-            CellKind.ADDED -> colors.added
-            CellKind.MODIFIED -> colors.modified
-            CellKind.REMOVED -> colors.removed
-            CellKind.NORMAL -> Color.Transparent
+        when {
+            isPreviewConflict -> colors.removed
+            cell.kind == CellKind.ADDED -> colors.added
+            cell.kind == CellKind.MODIFIED -> colors.modified
+            cell.kind == CellKind.REMOVED -> colors.removed
+            else -> Color.Transparent
         }
     val textFg = if (isRemoved) colors.removed else rememberCourseProgressFg(palette.activeFg, phase)
     val stateDesc =
@@ -2654,6 +2784,7 @@ private fun CourseBlock(
             val ctx = LocalContext.current
             val roomText = remember(o.room, ctx) { if (o.room.isNotBlank()) ctx.formatRooms(o.room) else "" }
             val examFallback = stringResource(R.string.kind_exam)
+            val shiftBadge = stringResource(R.string.shift_course_name)
             val seatSuffix = stringResource(R.string.widget_exam_seat_suffix)
             val examDisplay =
                 if (o.course.isExam) {
@@ -2661,6 +2792,7 @@ private fun CourseBlock(
                 } else {
                     null
                 }
+            val isShift = o.course.isShift && examDisplay == null
             val seatText =
                 if (o.course.isExam) {
                     remember(o.course.note, seatSuffix) { JxfwSync.extractExamSeat(o.course.note)?.let { "$it$seatSuffix" } }
@@ -2668,8 +2800,9 @@ private fun CourseBlock(
                     null
                 }
             val displayTitle = examDisplay?.title ?: o.course.name
+            val hasBadge = examDisplay != null || isShift
             val titleMaxLines =
-                if (examDisplay != null) {
+                if (hasBadge) {
                     when {
                         rows >= 3 -> 4
                         rows == 2 -> 3
@@ -2684,19 +2817,29 @@ private fun CourseBlock(
                 }
             val fittedTitle = rememberFittedTimetableTitle(displayTitle, titleStyle, titleMaxLines, contentWidthPx, textMeasurer)
             val titleSemantics =
-                if (examDisplay != null || fittedTitle.text != displayTitle) {
+                if (hasBadge || fittedTitle.text != displayTitle) {
                     Modifier.clearAndSetSemantics {
                         text = AnnotatedString(displayTitle)
-                        if (examDisplay != null) contentDescription = "${examDisplay.badgeFull} ${examDisplay.title}"
+                        if (examDisplay != null) {
+                            contentDescription = "${examDisplay.badgeFull} ${examDisplay.title}"
+                        } else if (isShift) {
+                            contentDescription = "$shiftBadge $displayTitle"
+                        }
                     }
                 } else {
                     Modifier
                 }
-            val vPad = if (rows == 1 && examDisplay != null) 4.dp else 6.dp
+            val vPad = if (rows == 1 && hasBadge) 4.dp else 6.dp
             val hPad = if (wide) 6.dp else 4.5.dp
             Column(Modifier.fillMaxSize().padding(horizontal = hPad, vertical = vPad)) {
                 Column(Modifier.weight(1f)) {
-                    if (examDisplay != null) {
+                    if (examDisplay != null || isShift) {
+                        val badgeLabel =
+                            if (examDisplay != null) {
+                                if (wide) examDisplay.badgeFull else examDisplay.badgeShort
+                            } else {
+                                shiftBadge
+                            }
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(999.dp))
@@ -2704,7 +2847,7 @@ private fun CourseBlock(
                                 .padding(horizontal = 4.5.dp, vertical = 1.dp),
                         ) {
                             Text(
-                                if (wide) examDisplay.badgeFull else examDisplay.badgeShort,
+                                badgeLabel,
                                 color = textFg,
                                 style = roomStyle.copy(fontSize = 9.sp, lineHeight = 10.sp),
                                 fontWeight = FontWeight.Bold,
@@ -3904,6 +4047,48 @@ private fun StepperCircleButton(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Medium,
                 color = scheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimetableImportSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onImportJxfw: () -> Unit,
+    onImportFile: () -> Unit,
+    onImportShift: () -> Unit,
+) {
+    if (!visible) return
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                stringResource(R.string.timetable_import_sheet_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            NavRow(
+                title = stringResource(R.string.import_jw),
+                icon = Icons.Rounded.School,
+                onClick = onImportJxfw,
+            )
+            NavRow(
+                title = stringResource(R.string.timetable_import_file),
+                icon = Icons.Rounded.UploadFile,
+                onClick = onImportFile,
+            )
+            NavRow(
+                title = stringResource(R.string.timetable_import_shift),
+                icon = Icons.Rounded.Schedule,
+                onClick = onImportShift,
             )
         }
     }

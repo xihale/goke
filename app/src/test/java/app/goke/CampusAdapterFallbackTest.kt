@@ -6,6 +6,7 @@ import app.goke.core.campus.CampusVault
 import app.goke.core.campus.JxfwStrings
 import app.goke.core.campus.TzcsStrings
 import app.goke.core.campus.UnavailableCampusAdapterFactory
+import app.goke.core.campus.WorkStudyPhase
 import app.goke.core.change.ChangeSet
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.JxfwNotice
@@ -188,5 +189,18 @@ class CampusAdapterFallbackTest {
             assertEquals(HotWaterErrorCode.UNSUPPORTED, hwRes.errorCode)
             val ordersRes = hw.fetchOrders(all = false)
             assertTrue(ordersRes is app.goke.hotwater.HotWaterApiResult.Err)
+
+            val ws = UnavailableCampusAdapterFactory.createWorkStudy(Unit, stubHost)
+            assertFalse(ws.isSupported)
+            ws.refresh("2026-10", "job1")
+            assertEquals(WorkStudyPhase.ERROR, ws.state.value.phase)
+            ws.clearError()
+            assertEquals(WorkStudyPhase.IDLE, ws.state.value.phase)
+            var submitResult: Result<Int>? = null
+            ws.submitEntries("2026-10", "job1", emptyList(), localTotalHours = 0.0) { submitResult = it }
+            assertTrue(submitResult?.isFailure == true)
+            var deleteResult: Result<Unit>? = null
+            ws.deleteEntry("2026-10", "job1", "row42") { deleteResult = it }
+            assertTrue(deleteResult?.isFailure == true)
         }
 }

@@ -354,11 +354,13 @@ class ReminderScheduler(
                         is CourseItem -> {
                             val c = item.occ.course
                             val isExam = c.isExam
-                            val enabled = if (isExam) st.remindExam else st.remindCourse
+                            val isShift = c.isShift
+                            val isHighPriority = isExam || isShift
+                            val enabled = if (isHighPriority) st.remindExam else st.remindCourse
                             val minutesList =
                                 if (!enabled) {
                                     emptyList()
-                                } else if (isExam) {
+                                } else if (isHighPriority) {
                                     c.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
                                 } else {
                                     c.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
@@ -370,7 +372,7 @@ class ReminderScheduler(
                                         .takeIf { it.isNotEmpty() }
                                 val teacher = c.teacher.trim().takeIf { st.showTeacher && it.isNotEmpty() }
                                 val weekDetail =
-                                    if (isExam) {
+                                    if (isHighPriority) {
                                         CourseNotes
                                             .summaryForWeek(c.note, item.occ.originalWeek)
                                             .replace("\n", " · ")
@@ -398,7 +400,7 @@ class ReminderScheduler(
                                     }
                                 for (minutes in minutesList) {
                                     val persistent =
-                                        if (isExam) {
+                                        if (isHighPriority) {
                                             c.remindPersistent || (st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES)
                                         } else {
                                             c.remindPersistent
@@ -410,7 +412,7 @@ class ReminderScheduler(
                                             text = text,
                                             key = "c${c.id}${item.occ.start}:$minutes",
                                             persistent = persistent,
-                                            important = isExam,
+                                            important = isHighPriority,
                                             courseId = c.id,
                                             courseDate = item.occ.date,
                                             courseStartPeriod = item.occ.startPeriod,
@@ -423,16 +425,17 @@ class ReminderScheduler(
                         is EventItem -> {
                             val e = item.event
                             val isExam = e.kind == EventKind.EXAM
-                            val enabled = (isExam && st.remindExam) || st.remindEvent
-                            val minutesList = if (isExam) e.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else e.effectiveRemindMinutes
+                            val isHighPriority = isExam || e.kind == EventKind.SHIFT
+                            val enabled = (isHighPriority && st.remindExam) || st.remindEvent
+                            val minutesList = if (isHighPriority) e.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else e.effectiveRemindMinutes
                             if (minutesList.isNotEmpty() && enabled && !(item.allDay && item.start.toLocalDate() != date)) {
                                 val base = if (item.allDay) date.atTime(ALL_DAY_REMIND_AT) else item.start
                                 val text = if (item.allDay) ctx.getString(R.string.all_day) else "%02d:%02d".format(item.start.hour, item.start.minute)
                                 val fullText = text + (e.location.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
                                 val title = if (isExam && !e.title.contains("考")) ctx.getString(R.string.remind_exam_title, e.title) else e.title
                                 for (minutes in minutesList) {
-                                    val persistent = isExam && st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES
-                                    out += Reminder(base.minusMinutes(minutes.toLong()), title, fullText, "e${e.id}${item.start}:$minutes", persistent = persistent, important = isExam)
+                                    val persistent = isHighPriority && st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES
+                                    out += Reminder(base.minusMinutes(minutes.toLong()), title, fullText, "e${e.id}${item.start}:$minutes", persistent = persistent, important = isHighPriority)
                                 }
                             }
                         }

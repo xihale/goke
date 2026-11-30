@@ -36,6 +36,7 @@ object Unify {
                 when (e.kind) {
                     EventKind.EXAM -> add("考试")
                     EventKind.COUNTDOWN -> add("倒数日")
+                    EventKind.SHIFT -> add("排班")
                     EventKind.NORMAL -> Unit
                 }
                 val cat = e.category.trim()

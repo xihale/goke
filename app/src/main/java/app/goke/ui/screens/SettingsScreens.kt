@@ -102,6 +102,7 @@ import app.goke.core.agenda.ExamSchedule
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.TzcsParse
 import app.goke.core.todo.QuickAddConfig
+import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.DarkMode
 import app.goke.data.DownloadError
 import app.goke.data.InstallLaunchResult
@@ -161,6 +162,7 @@ import app.goke.ui.icons.Terminal
 import app.goke.ui.icons.Tune
 import app.goke.ui.icons.WaterDrop
 import app.goke.ui.icons.Widgets
+import app.goke.ui.icons.Work
 import app.goke.ui.liveSnapshot
 import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
@@ -171,6 +173,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
+import java.time.YearMonth
 import java.util.Locale
 import kotlin.math.roundToInt
 import android.provider.Settings as AndroidSettings
@@ -369,6 +372,7 @@ fun SettingsScreen() {
                                 Icons.Rounded.WaterDrop,
                                 trailing = hwTrailing,
                             ) { nav.push(Route.HotWater) }
+                            WorkStudyNavRow { nav.push(Route.WorkStudy) }
                             NavRow(
                                 stringResource(R.string.parcel_title),
                                 null,
@@ -979,6 +983,56 @@ private fun PhysicalTestNavRow(onOpen: () -> Unit) {
         stringResource(R.string.tzcs_title),
         null,
         Icons.Rounded.FitnessCenter,
+        trailing = trailing,
+        onClick = onOpen,
+    )
+}
+
+@Composable
+private fun WorkStudyNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val snap by app.repo.snapshot.collectAsState()
+    val st by app.settings.flow.collectAsState()
+    val wsState by app.workStudy.state.collectAsState()
+    val currentMonth = remember { YearMonth.now() }
+    val currentMonthStr = currentMonth.toString()
+    val syncedBrief = wsState.brief?.takeIf { wsState.month == currentMonthStr }
+    val hourlyWage = syncedBrief?.hourlyWage?.takeIf { it > 0.0 } ?: st.workStudyHourlyWage.toDouble()
+    val summary =
+        remember(snap, currentMonth, hourlyWage, st.workStudyOnePeriodOneHour) {
+            WorkStudyLogic.summarizeMonth(
+                snapshot = snap,
+                month = currentMonth,
+                hourlyWage = hourlyWage,
+                onePeriodOneHour = st.workStudyOnePeriodOneHour,
+            )
+        }
+    val trailing =
+        when {
+            summary.totalHours > 0.0 -> {
+                stringResource(
+                    R.string.work_study_nav_summary,
+                    formatWorkStudyHours(summary.totalHours),
+                    formatWorkStudyYuan(summary.estimatedWage),
+                )
+            }
+
+            syncedBrief != null && syncedBrief.workingHours > 0.0 -> {
+                stringResource(
+                    R.string.work_study_nav_summary,
+                    formatWorkStudyHours(syncedBrief.workingHours),
+                    formatWorkStudyYuan(syncedBrief.wage),
+                )
+            }
+
+            else -> {
+                null
+            }
+        }
+    NavRow(
+        stringResource(R.string.work_study_title),
+        null,
+        Icons.Rounded.Work,
         trailing = trailing,
         onClick = onOpen,
     )

@@ -17,7 +17,7 @@ enum class Source { MANUAL, CODE, AI, IMPORT, PARCEL }
 enum class Freq { DAILY, WEEKLY, MONTHLY, YEARLY }
 
 @Serializable
-enum class EventKind { NORMAL, EXAM, COUNTDOWN }
+enum class EventKind { NORMAL, EXAM, COUNTDOWN, SHIFT }
 
 @Serializable
 enum class ExceptionType { CANCEL, RESCHEDULE }
@@ -101,6 +101,9 @@ data class Course(
 
     val isExam: Boolean
         get() = kind == EventKind.EXAM
+
+    val isShift: Boolean
+        get() = kind == EventKind.SHIFT
 
     override fun withMeta(
         updatedAt: Long,

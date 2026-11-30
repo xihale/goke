@@ -3,6 +3,7 @@ package app.goke.core.importer
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.model.Course
+import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
@@ -44,14 +45,23 @@ data class ShiftPlan(
 )
 
 /**
- * 排班 CSV / 制表符表格导入器。
- * 支持多周重复表头格式（如 `节次\星期,周二 12/1,周三 12/2,...` 后接 `1..N` 节次行），
+ * 排班表导入器（支持 `.xlsx` Excel 表格与 CSV / 制表符文本）。
+ * 支持单表多周重复表头与多工作表按周分表、合并单元格跨节展开、文本日期与 Excel 序列日期，
  * 合并同一人同一天的连续节次，并按所选人员生成非破坏性课表 [ChangeSet]。
  */
 object ShiftCsvImporter {
-    private val DATE_RE = Regex("(?:(\\d{4})[/\\-.])?(\\d{1,2})[/\\-.月](\\d{1,2})日?")
+    private val EXCEL_EPOCH: LocalDate = LocalDate.of(1899, 12, 30)
+    private const val MIN_EXCEL_SERIAL: Long = 36526L // 2000-01-01
+    private const val MAX_EXCEL_SERIAL: Long = 73050L // 2099-12-31
+    private val EXCEL_SERIAL_RE = Regex("^(\\d{5})(?:\\.\\d+)?$")
+    private val DATE_RE = Regex("(?:(\\d{4})[/\\-.年])?(\\d{1,2})[/\\-.月](\\d{1,2})[日号]?")
+    private val NON_PERIOD_DATE_HINT_RE = Regex("[/月.年]|\\d{4}")
+    private val PERIOD_RANGE_RE = Regex("^\\D*(\\d{1,2})\\s*[-~～—–至到]\\s*(\\d{1,2})(?!\\s*[:：])")
     private val PERIOD_RE = Regex("^\\D*(\\d+)")
-    private val PERSON_SPLIT_RE = Regex("[/、,&，;；]+")
+    private val PERSON_SPLIT_RE = Regex("[/、,&，;；\\r\\n]+")
+    private val CLOCK_RANGE_RE = Regex("\\d{1,2}:\\d{2}\\s*[-–~]\\s*\\d{1,2}:\\d{2}")
+    private val WEEK_SHEET_RE = Regex("^第\\d+周$")
+    private val ROOM_HINT_RE = Regex("(\\d|[教实楼室馆厅场区号]|\\b[A-Za-z]-?\\d)")
     private val WEEKDAY_MAP =
         mapOf(
             "一" to DayOfWeek.MONDAY,
@@ -65,6 +75,14 @@ object ShiftCsvImporter {
         )
     private val WEEKDAY_RE = Regex("(?:星期|周)([一二三四五六日天])")
 
+    private data class RawSlot(
+        val date: LocalDate,
+        val period: Int,
+        val person: String,
+    )
+
+    fun isZipBytes(bytes: ByteArray): Boolean = bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+
     fun looksLikeShiftCsv(text: String): Boolean {
         val rows = parseRows(text)
         if (rows.size < 2) return false
@@ -72,15 +90,142 @@ object ShiftCsvImporter {
         var hasPeriodRow = false
         for (row in rows) {
             if (row.size < 2) continue
-            val dateCols = row.drop(1).count { DATE_RE.containsMatchIn(it.trim()) }
+            val dateCols = row.drop(1).count { looksLikeDateCell(it) }
             if (dateCols >= 2) {
                 hasHeader = true
-            } else if (hasHeader && parsePeriod(row[0]) != null) {
+            } else if (hasHeader && parsePeriods(row[0]) != null) {
                 hasPeriodRow = true
                 break
             }
         }
         return hasHeader && hasPeriodRow
+    }
+
+    /**
+     * 判断 `.xlsx` 字节是否为排班表（排除常规多行「课程+教室」课表导出文件）。
+     */
+    fun looksLikeShiftXlsx(bytes: ByteArray): Boolean {
+        if (!isZipBytes(bytes)) return false
+        val sheets = XlsxReader.read(bytes).value ?: return false
+        if (sheets.isEmpty()) return false
+
+        var hasShiftStructure = false
+        var hasClockPeriodLabels = false
+        val dataCells = mutableListOf<String>()
+
+        for (sheet in sheets) {
+            val maxRow = maxOf(sheet.maxRow, sheet.merges.maxOfOrNull { it.r2 } ?: 0)
+            val maxCol = maxOf(sheet.maxCol, sheet.merges.maxOfOrNull { it.c2 } ?: 0)
+            if (maxRow < 2 || maxCol < 2) continue
+
+            var dateCols = emptyList<Int>()
+            var headerRow = 0
+            var firstDateCol = 2
+
+            for (r in 1..maxRow) {
+                val foundCols = mutableListOf<Int>()
+                val distinctTokens = mutableSetOf<String>()
+                for (c in 1..maxCol) {
+                    val text = rawHeaderText(sheet, r, c)
+                    if (looksLikeDateCell(text)) {
+                        foundCols += c
+                        distinctTokens += text.trim()
+                    }
+                }
+                if (foundCols.size >= 2 && distinctTokens.size >= 2) {
+                    dateCols = foundCols
+                    headerRow = r
+                    firstDateCol = foundCols.first()
+                    continue
+                }
+                if (dateCols.isEmpty()) continue
+
+                val labelRaw = findLabelCellText(sheet, r, firstDateCol)
+                if (labelRaw != null && CLOCK_RANGE_RE.containsMatchIn(labelRaw)) {
+                    hasClockPeriodLabels = true
+                }
+                if (parseRowPeriods(sheet, r, firstDateCol) == null) continue
+                hasShiftStructure = true
+
+                for (col in dateCols) {
+                    val cell = resolveDataCellText(sheet, r, col, headerRow, firstDateCol)
+                    if (cell.isNotEmpty()) dataCells += cell
+                }
+            }
+        }
+
+        if (!hasShiftStructure || dataCells.isEmpty()) return false
+        if (dataCells.any { it.contains("───") }) return false
+        if (sheets.size >= 8 && sheets.all { WEEK_SHEET_RE.matches(it.name.trim()) } && hasClockPeriodLabels) {
+            return false
+        }
+        val courseLikeCount = dataCells.count { looksLikeCourseCard(it) }
+        if (courseLikeCount * 2 >= dataCells.size) return false
+        return true
+    }
+
+    fun parseXlsx(
+        bytes: ByteArray,
+        semester: Semester,
+    ): ParsedShiftSchedule? {
+        if (!isZipBytes(bytes)) return null
+        val sheets = XlsxReader.read(bytes).value ?: return null
+        return parseXlsxSheets(sheets, semester)
+    }
+
+    internal fun parseXlsxSheets(
+        sheets: List<XlsxSheet>,
+        semester: Semester,
+    ): ParsedShiftSchedule? {
+        if (sheets.isEmpty()) return null
+        val semStart = semester.week1Monday.with(DayOfWeek.MONDAY)
+        val semEnd = semStart.plusWeeks(semester.totalWeeks.toLong()).minusDays(1)
+        val semMid = semStart.plusDays(semester.totalWeeks * 7L / 2)
+
+        val raw = mutableListOf<RawSlot>()
+        val firstOrder = LinkedHashMap<String, Int>()
+
+        for (sheet in sheets) {
+            val maxRow = maxOf(sheet.maxRow, sheet.merges.maxOfOrNull { it.r2 } ?: 0)
+            val maxCol = maxOf(sheet.maxCol, sheet.merges.maxOfOrNull { it.c2 } ?: 0)
+            if (maxRow < 2 || maxCol < 2) continue
+
+            var colDates = emptyMap<Int, LocalDate>()
+            var headerRow = 0
+            var firstDateCol = 2
+
+            for (r in 1..maxRow) {
+                val headerDates = LinkedHashMap<Int, LocalDate>()
+                for (c in 1..maxCol) {
+                    val text = rawHeaderText(sheet, r, c)
+                    if (text.isEmpty()) continue
+                    val aboveHint = if (r > 1) rawHeaderText(sheet, r - 1, c) else null
+                    val date = parseHeaderDate(text, semStart, semEnd, semMid, aboveHint) ?: continue
+                    headerDates[c] = date
+                }
+                if (headerDates.size >= 2 && headerDates.values.distinct().size >= 2) {
+                    colDates = headerDates
+                    headerRow = r
+                    firstDateCol = headerDates.keys.min()
+                    continue
+                }
+                if (colDates.isEmpty()) continue
+                val periods = parseRowPeriods(sheet, r, firstDateCol) ?: continue
+                for ((col, date) in colDates) {
+                    val cell = resolveDataCellText(sheet, r, col, headerRow, firstDateCol)
+                    if (cell.isEmpty()) continue
+                    for (part in cell.split(PERSON_SPLIT_RE)) {
+                        val person = part.trim()
+                        if (person.isEmpty()) continue
+                        firstOrder.putIfAbsent(person, firstOrder.size)
+                        for (p in periods) {
+                            raw += RawSlot(date, p, person)
+                        }
+                    }
+                }
+            }
+        }
+        return buildSchedule(raw, firstOrder)
     }
 
     fun parse(
@@ -92,12 +237,6 @@ object ShiftCsvImporter {
         val semStart = semester.week1Monday.with(DayOfWeek.MONDAY)
         val semEnd = semStart.plusWeeks(semester.totalWeeks.toLong()).minusDays(1)
         val semMid = semStart.plusDays(semester.totalWeeks * 7L / 2)
-
-        data class RawSlot(
-            val date: LocalDate,
-            val period: Int,
-            val person: String,
-        )
 
         val raw = mutableListOf<RawSlot>()
         val firstOrder = LinkedHashMap<String, Int>()
@@ -111,7 +250,7 @@ object ShiftCsvImporter {
                 continue
             }
             if (colDates.isEmpty()) continue
-            val period = parsePeriod(row[0]) ?: continue
+            val periods = parsePeriods(row[0]) ?: continue
             for ((col, date) in colDates) {
                 val cell = row.getOrNull(col)?.trim().orEmpty()
                 if (cell.isEmpty()) continue
@@ -119,10 +258,19 @@ object ShiftCsvImporter {
                     val person = part.trim()
                     if (person.isEmpty()) continue
                     firstOrder.putIfAbsent(person, firstOrder.size)
-                    raw += RawSlot(date, period, person)
+                    for (p in periods) {
+                        raw += RawSlot(date, p, person)
+                    }
                 }
             }
         }
+        return buildSchedule(raw, firstOrder)
+    }
+
+    private fun buildSchedule(
+        raw: List<RawSlot>,
+        firstOrder: LinkedHashMap<String, Int>,
+    ): ParsedShiftSchedule? {
         if (raw.isEmpty()) return null
 
         // 合并同一人同一天的连续节次
@@ -182,6 +330,25 @@ object ShiftCsvImporter {
         return null
     }
 
+    /** 解析排班课程名称优先级：岗位名 > 导入文件名去后缀 > 兜底名（如「勤工俭学」）。 */
+    fun resolveShiftTitle(
+        jobName: String,
+        fileName: String,
+        fallback: String,
+    ): String {
+        val job = jobName.trim()
+        if (job.isNotEmpty()) return job
+        val rawFile = fileName.trim().substringAfterLast('/').substringAfterLast('\\')
+        val stem =
+            if (rawFile.contains('.')) {
+                rawFile.substringBeforeLast('.').trim()
+            } else {
+                rawFile.trim()
+            }
+        if (stem.isNotEmpty()) return stem
+        return fallback.trim().ifEmpty { "勤工俭学" }
+    }
+
     /** 为所选人员生成非破坏性变更集：不删除已有课程，仅新增或向同位置已有排班合并周次。 */
     fun planForPerson(
         schedule: ParsedShiftSchedule,
@@ -222,7 +389,7 @@ object ShiftCsvImporter {
                 it.deletedAt == null &&
                     it.semesterId == semester.id &&
                     it.source == Source.IMPORT &&
-                    it.name == courseTitle
+                    (it.isShift || it.name == courseTitle)
             }
         val colorIndex = existingShifts.firstOrNull()?.colorIndex ?: ((courseTitle.hashCode() and 0x7fffffff) % Palette.SIZE)
         val changes = mutableListOf<Change>()
@@ -233,8 +400,8 @@ object ShiftCsvImporter {
                 }
             if (match != null) {
                 val mergedWeeks = match.weeks + weeks
-                if (mergedWeeks != match.weeks) {
-                    changes += Change.Modify(match, match.copy(weeks = mergedWeeks))
+                if (mergedWeeks != match.weeks || !match.isShift) {
+                    changes += Change.Modify(match, match.copy(weeks = mergedWeeks, kind = EventKind.SHIFT))
                 }
             } else {
                 changes +=
@@ -250,6 +417,7 @@ object ShiftCsvImporter {
                             colorIndex = colorIndex,
                             source = Source.IMPORT,
                             updatedAt = now,
+                            kind = EventKind.SHIFT,
                         ),
                     )
             }
@@ -284,8 +452,11 @@ object ShiftCsvImporter {
         semStart: LocalDate,
         semEnd: LocalDate,
         semMid: LocalDate,
+        weekdayHint: String? = null,
     ): LocalDate? {
         val s = raw.trim()
+        if (s.isEmpty()) return null
+        parseExcelSerialDate(s)?.let { return it }
         val m = DATE_RE.find(s) ?: return null
         val yearStr = m.groupValues[1]
         val month = m.groupValues[2].toIntOrNull() ?: return null
@@ -295,8 +466,7 @@ object ShiftCsvImporter {
             return runCatching { LocalDate.of(yearStr.toInt(), month, day) }.getOrNull()
         }
         val expectedDow =
-            WEEKDAY_RE
-                .find(s)
+            (WEEKDAY_RE.find(s) ?: weekdayHint?.let { WEEKDAY_RE.find(it) })
                 ?.groupValues
                 ?.get(1)
                 ?.let { WEEKDAY_MAP[it] }
@@ -313,15 +483,126 @@ object ShiftCsvImporter {
         )
     }
 
-    private fun parsePeriod(raw: String): Int? {
+    private fun parseExcelSerialDate(raw: String): LocalDate? {
+        val m = EXCEL_SERIAL_RE.matchEntire(raw.trim()) ?: return null
+        val serial = m.groupValues[1].toLongOrNull() ?: return null
+        if (serial !in MIN_EXCEL_SERIAL..MAX_EXCEL_SERIAL) return null
+        return EXCEL_EPOCH.plusDays(serial)
+    }
+
+    private fun looksLikeDateCell(raw: String): Boolean {
         val s = raw.trim()
-        if (s.isEmpty() || DATE_RE.containsMatchIn(s)) return null
-        return PERIOD_RE
-            .find(s)
-            ?.groupValues
-            ?.get(1)
-            ?.toIntOrNull()
-            ?.takeIf { it in 1..20 }
+        if (s.isEmpty()) return false
+        if (parseExcelSerialDate(s) != null) return true
+        val m = DATE_RE.find(s) ?: return false
+        val month = m.groupValues[2].toIntOrNull() ?: return false
+        val day = m.groupValues[3].toIntOrNull() ?: return false
+        if (month !in 1..12 || day !in 1..31) return false
+        val year = m.groupValues[1].toIntOrNull() ?: 2024
+        return runCatching { LocalDate.of(year, month, day) }.isSuccess
+    }
+
+    private fun looksLikeCourseCard(cell: String): Boolean {
+        val lines =
+            cell
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toList()
+        if (lines.size < 2) return false
+        if (lines.size >= 3) {
+            return lines.any { ROOM_HINT_RE.containsMatchIn(it) || it.length >= 4 }
+        }
+        return lines.drop(1).any { ROOM_HINT_RE.containsMatchIn(it) }
+    }
+
+    private fun rawHeaderText(
+        sheet: XlsxSheet,
+        r: Int,
+        c: Int,
+    ): String {
+        val m = sheet.mergeAt(r, c)
+        if (m != null && (m.r1 != r || m.c1 != c)) return ""
+        return sheet.text(r, c).trim()
+    }
+
+    private fun findLabelCellText(
+        sheet: XlsxSheet,
+        r: Int,
+        firstDateCol: Int,
+    ): String? {
+        for (c in (firstDateCol - 1).coerceAtLeast(1) downTo 1) {
+            val m = sheet.mergeAt(r, c)
+            if (m != null && m.c2 >= firstDateCol) return null
+            val raw = if (m != null) sheet.text(m.r1, m.c1) else sheet.text(r, c)
+            if (raw.isNotBlank()) return raw
+        }
+        return null
+    }
+
+    private fun parseRowPeriods(
+        sheet: XlsxSheet,
+        r: Int,
+        firstDateCol: Int,
+    ): IntRange? {
+        for (c in (firstDateCol - 1).coerceAtLeast(1) downTo 1) {
+            val m = sheet.mergeAt(r, c)
+            if (m != null && m.c2 >= firstDateCol) return null
+            val raw = if (m != null) sheet.text(m.r1, m.c1) else sheet.text(r, c)
+            val range = parsePeriods(raw) ?: continue
+            if (m != null && m.r2 > m.r1) {
+                val span = m.r2 - m.r1 + 1
+                val count = range.last - range.first + 1
+                if (span == count) {
+                    val p = range.first + (r - m.r1)
+                    return p..p
+                }
+            }
+            return range
+        }
+        return null
+    }
+
+    private fun resolveDataCellText(
+        sheet: XlsxSheet,
+        r: Int,
+        col: Int,
+        headerRow: Int,
+        firstDateCol: Int,
+    ): String {
+        val m = sheet.mergeAt(r, col)
+        if (m != null) {
+            if (m.r1 <= headerRow || m.c1 < firstDateCol) return ""
+            return sheet.text(m.r1, m.c1).trim()
+        }
+        return sheet.text(r, col).trim()
+    }
+
+    private fun parsePeriods(raw: String): IntRange? {
+        val first =
+            raw
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotEmpty() } ?: return null
+        if (parseExcelSerialDate(first) != null ||
+            NON_PERIOD_DATE_HINT_RE.containsMatchIn(first) ||
+            WEEKDAY_RE.containsMatchIn(first)
+        ) {
+            return null
+        }
+        PERIOD_RANGE_RE.find(first)?.let { m ->
+            val a = m.groupValues[1].toIntOrNull()
+            val b = m.groupValues[2].toIntOrNull()
+            return if (a != null && b != null && a in 1..20 && b in a..20) a..b else null
+        }
+        val single =
+            PERIOD_RE
+                .find(first)
+                ?.groupValues
+                ?.get(1)
+                ?.toIntOrNull()
+                ?.takeIf { it in 1..20 } ?: return null
+        return single..single
     }
 
     private fun parseRows(text: String): List<List<String>> {

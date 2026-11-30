@@ -13,6 +13,7 @@ import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.jxfw.XkFailureKind
+import app.goke.core.workstudy.PlannedTimesheetEntry
 import app.goke.hotwater.HotWaterApiResult
 import app.goke.hotwater.HotWaterErrorCode
 import app.goke.hotwater.HotWaterOpResult
@@ -49,6 +50,11 @@ object UnavailableCampusAdapterFactory : CampusAdapterFactory {
         context: Any,
         host: CampusHost,
     ): HotWaterAdapter = UnavailableHotWaterAdapter()
+
+    override fun createWorkStudy(
+        context: Any,
+        host: CampusHost,
+    ): WorkStudyAdapter = UnavailableWorkStudyAdapter()
 }
 
 private class UnavailableJxfwAdapter(
@@ -329,4 +335,86 @@ private class UnavailableHotWaterAdapter : HotWaterAdapter {
     ): HotWaterApiResult<HotWaterOrderPage> = HotWaterApiResult.Err(HotWaterErrorCode.UNSUPPORTED)
 
     override suspend fun toggleValve(): HotWaterOpResult = unsupportedOp()
+}
+
+private class UnavailableWorkStudyAdapter : WorkStudyAdapter {
+    override val isSupported: Boolean = false
+    private val _state = MutableStateFlow(WorkStudyState())
+    override val state: StateFlow<WorkStudyState> = _state.asStateFlow()
+
+    override fun hydrate() = Unit
+
+    override fun refresh(
+        month: String,
+        jobApplicationId: String,
+    ) {
+        _state.update {
+            it.copy(
+                month = month,
+                jobApplicationId = jobApplicationId,
+                phase = WorkStudyPhase.ERROR,
+                message = UNSUPPORTED_MESSAGE,
+            )
+        }
+    }
+
+    override suspend fun fetchMonth(
+        month: String,
+        jobApplicationId: String,
+        updateActiveState: Boolean,
+    ): Result<List<WorkStudyTimesheetItem>> {
+        if (updateActiveState) {
+            refresh(month, jobApplicationId)
+        }
+        return Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+    }
+
+    override fun submitEntries(
+        month: String,
+        jobApplicationId: String,
+        entries: List<PlannedTimesheetEntry>,
+        localTotalHours: Double,
+        onDone: (Result<Int>) -> Unit,
+    ) {
+        _state.update {
+            it.copy(
+                month = month,
+                jobApplicationId = jobApplicationId,
+                phase = WorkStudyPhase.ERROR,
+                message = UNSUPPORTED_MESSAGE,
+            )
+        }
+        onDone(Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE)))
+    }
+
+    override fun deleteEntry(
+        month: String,
+        jobApplicationId: String,
+        id: String,
+        onDone: (Result<Unit>) -> Unit,
+    ) {
+        _state.update {
+            it.copy(
+                month = month,
+                jobApplicationId = jobApplicationId,
+                phase = WorkStudyPhase.ERROR,
+                message = UNSUPPORTED_MESSAGE,
+            )
+        }
+        onDone(Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE)))
+    }
+
+    override fun clearError() {
+        _state.update { cur ->
+            if (cur.phase == WorkStudyPhase.ERROR) {
+                cur.copy(phase = WorkStudyPhase.IDLE, message = null)
+            } else {
+                cur.copy(message = null)
+            }
+        }
+    }
+
+    companion object {
+        private const val UNSUPPORTED_MESSAGE = "Work-study adapter is unavailable in open-source build"
+    }
 }

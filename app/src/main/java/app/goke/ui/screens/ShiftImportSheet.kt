@@ -1,0 +1,290 @@
+package app.goke.ui.screens
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.goke.GokeApp
+import app.goke.R
+import app.goke.advanced.PreviewPersonSwitcher
+import app.goke.core.importer.ParsedShiftSchedule
+import app.goke.core.importer.ShiftCsvImporter
+import app.goke.core.model.Semester
+import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Nav
+import app.goke.ui.Route
+import app.goke.ui.Tab
+import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.mintClickable
+import app.goke.ui.liveSnapshot
+import app.goke.ui.settingsState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 把 [person] 的排班暂存为课表预览（已有课程淡化、排班高亮），并回到课表。 */
+internal fun stageShiftPreview(
+    ctx: Context,
+    app: GokeApp,
+    nav: Nav,
+    schedule: ParsedShiftSchedule,
+    person: String,
+    semester: Semester,
+    fileName: String = "",
+) {
+    val shiftTitle =
+        ShiftCsvImporter.resolveShiftTitle(
+            jobName = app.workStudy.state.value.jobName,
+            fileName = fileName,
+            fallback = ctx.getString(R.string.work_study_title),
+        )
+    val plan =
+        ShiftCsvImporter.planForPerson(
+            schedule = schedule,
+            person = person,
+            snapshot = app.repo.snapshot.value,
+            semester = semester,
+            now = System.currentTimeMillis(),
+            courseTitle = shiftTitle,
+            description = ctx.getString(R.string.shift_import_desc, person),
+        )
+    app.settings.update { it.copy(shiftPersonName = person) }
+    app.advanced.stagePreview(
+        changeSet = plan.changeSet,
+        showOnTimetable = true,
+        personSwitcher =
+            PreviewPersonSwitcher(
+                people = schedule.people,
+                selected = person,
+                onSelect = { next -> stageShiftPreview(ctx, app, nav, schedule, next, semester, fileName) },
+            ),
+    )
+    nav.tab = Tab.TIMETABLE
+    nav.clearToRoot()
+}
+
+private fun queryDocumentDisplayName(
+    ctx: Context,
+    uri: Uri,
+): String =
+    runCatching {
+        ctx.contentResolver
+            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+        ?.takeIf { it.isNotBlank() }
+        ?: uri.lastPathSegment.orEmpty()
+
+private fun readClipboardText(ctx: Context): String =
+    ctx
+        .getSystemService(ClipboardManager::class.java)
+        ?.primaryClip
+        ?.takeIf { it.itemCount > 0 }
+        ?.getItemAt(0)
+        ?.coerceToText(ctx)
+        ?.toString()
+        .orEmpty()
+
+/**
+ * 导入排班一步到位：粘贴剪贴板或选 CSV → 认出你是谁（记忆名 / 分享名 / 仅 1 人则直接跳过）→
+ * 回到课表高亮预览。多人且未匹配时只多一步「你是谁？」。
+ */
+@Composable
+fun ShiftImportSheet(onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val app = LocalApp.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    val sem = liveSnapshot().currentSemester
+    val settings = settingsState()
+    val shareState by app.timetableShare.state.collectAsState()
+    var parsed by remember { mutableStateOf<ParsedShiftSchedule?>(null) }
+    var parsedFileName by remember { mutableStateOf("") }
+    var failed by remember { mutableStateOf(false) }
+    var parsing by remember { mutableStateOf(false) }
+    val clipDetected = remember { ShiftCsvImporter.looksLikeShiftCsv(readClipboardText(ctx)) }
+
+    fun acceptSchedule(
+        schedule: ParsedShiftSchedule?,
+        fileName: String = "",
+    ) {
+        if (sem == null || schedule == null) {
+            failed = true
+            return
+        }
+        failed = false
+        val match = ShiftCsvImporter.matchPerson(schedule.people, settings.shiftPersonName, shareState.displayName)
+        if (match != null) {
+            onDismiss()
+            stageShiftPreview(ctx, app, nav, schedule, match.name, sem, fileName = fileName)
+        } else {
+            parsedFileName = fileName
+            parsed = schedule
+        }
+    }
+
+    fun acceptText(text: String) {
+        acceptSchedule(sem?.let { ShiftCsvImporter.parse(text, it) })
+    }
+
+    val picker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? ->
+            if (u != null) {
+                scope.launch {
+                    parsing = true
+                    try {
+                        val (fileName, bytes) =
+                            withContext(Dispatchers.IO) {
+                                val name = queryDocumentDisplayName(ctx, u)
+                                val data =
+                                    runCatching { ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() } }
+                                        .getOrNull()
+                                name to data
+                            }
+                        val schedule =
+                            if (bytes == null || sem == null) {
+                                null
+                            } else {
+                                withContext(Dispatchers.Default) {
+                                    if (ShiftCsvImporter.isZipBytes(bytes)) {
+                                        ShiftCsvImporter.parseXlsx(bytes, sem)
+                                    } else {
+                                        ShiftCsvImporter.parse(bytes.toString(Charsets.UTF_8), sem)
+                                    }
+                                }
+                            }
+                        acceptSchedule(schedule, fileName = fileName)
+                    } finally {
+                        parsing = false
+                    }
+                }
+            }
+        }
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val schedule = parsed
+            when {
+                sem == null -> {
+                    Text(stringResource(R.string.import_no_semester), style = MaterialTheme.typography.bodyMedium)
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            nav.push(Route.EditTimetable)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.timetable_create_semester)) }
+                }
+
+                schedule != null -> {
+                    Text(
+                        stringResource(R.string.shift_who_are_you),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Column(
+                        Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        schedule.people.forEach { name ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .mintClickable {
+                                        onDismiss()
+                                        stageShiftPreview(ctx, app, nav, schedule, name, sem, fileName = parsedFileName)
+                                    }.padding(horizontal = 4.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(
+                                    stringResource(R.string.shift_count_label, schedule.shiftCounts[name] ?: 0),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    Text(
+                        stringResource(R.string.timetable_import_shift),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        stringResource(if (clipDetected) R.string.shift_clip_detected else R.string.shift_import_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (failed) {
+                        Text(
+                            stringResource(R.string.shift_parse_failed),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Button(
+                        enabled = !parsing,
+                        onClick = { acceptText(readClipboardText(ctx)) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text(stringResource(R.string.shift_paste_title)) }
+                    FilledTonalButton(
+                        enabled = !parsing,
+                        onClick = {
+                            picker.launch(
+                                arrayOf(
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "text/csv",
+                                    "text/comma-separated-values",
+                                    "text/plain",
+                                    "application/octet-stream",
+                                    "*/*",
+                                ),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text(stringResource(R.string.shift_pick_file)) }
+                }
+            }
+        }
+    }
+}
