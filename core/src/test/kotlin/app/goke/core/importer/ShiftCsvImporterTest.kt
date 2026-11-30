@@ -412,7 +412,7 @@ class ShiftCsvImporterTest {
     @Test
     fun resolveShiftTitlePriorityAndPreviewConflicts() {
         assertEquals("图书馆助理", ShiftCsvImporter.resolveShiftTitle("图书馆助理", "12月排班.xlsx", "勤工俭学"))
-        assertEquals("图书馆12月排班", ShiftCsvImporter.resolveShiftTitle("", "图书馆12月排班.xlsx", "勤工俭学"))
+        assertEquals("勤工俭学", ShiftCsvImporter.resolveShiftTitle("", "图书馆12月排班.xlsx", "勤工俭学"))
         assertEquals("勤工俭学", ShiftCsvImporter.resolveShiftTitle("", "", "勤工俭学"))
 
         val parsed = ShiftCsvImporter.parse(sampleCsv, sem)!!

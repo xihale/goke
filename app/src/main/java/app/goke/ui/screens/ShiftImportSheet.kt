@@ -36,9 +36,14 @@ import androidx.compose.ui.unit.dp
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.advanced.PreviewPersonSwitcher
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.importer.ParsedShiftSchedule
 import app.goke.core.importer.ShiftCsvImporter
 import app.goke.core.model.Semester
+import app.goke.core.model.Source
+import app.goke.core.util.Ids
+import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Nav
@@ -49,8 +54,11 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.YearMonth
 
 /** 把 [person] 的排班暂存为课表预览（已有课程淡化、排班高亮），并回到课表。 */
 internal fun stageShiftPreview(
@@ -62,11 +70,15 @@ internal fun stageShiftPreview(
     semester: Semester,
     fileName: String = "",
 ) {
+    val fallbackTitle = ctx.getString(R.string.work_study_title)
+    val cachedJobName =
+        app.workStudy.state.value.jobName
+            .trim()
     val shiftTitle =
         ShiftCsvImporter.resolveShiftTitle(
-            jobName = app.workStudy.state.value.jobName,
+            jobName = cachedJobName,
             fileName = fileName,
-            fallback = ctx.getString(R.string.work_study_title),
+            fallback = fallbackTitle,
         )
     val plan =
         ShiftCsvImporter.planForPerson(
@@ -91,6 +103,53 @@ internal fun stageShiftPreview(
     )
     nav.tab = Tab.TIMETABLE
     nav.clearToRoot()
+
+    // 若岗位名尚未获取，后台触发一次刷新；拿到真实岗位名后自动更新预览或已落库的兜底排班名称
+    if (cachedJobName.isEmpty() && app.workStudy.isSupported) {
+        val month = YearMonth.now().toString()
+        val jobId =
+            app.settings.flow.value.workStudyJobId
+                .trim()
+        app.workStudy.refresh(month, jobId)
+        app.scope.launch {
+            val resolved =
+                withTimeoutOrNull(20_000L) {
+                    app.workStudy.state
+                        .first { it.jobName.isNotBlank() }
+                        .jobName
+                        .trim()
+                } ?: return@launch
+            if (resolved == fallbackTitle) return@launch
+            val curAdv = app.advanced.state.value
+            val switcher = curAdv.personSwitcher
+            if (curAdv.previewOnTimetable && switcher != null) {
+                stageShiftPreview(ctx, app, nav, schedule, switcher.selected, semester, fileName)
+            } else {
+                val now = System.currentTimeMillis()
+                val toRename =
+                    app.repo.snapshot.value
+                        .live()
+                        .courses
+                        .filter { c ->
+                            c.semesterId == semester.id &&
+                                c.isShift &&
+                                (c.name == fallbackTitle || c.name == WorkStudyLogic.DEFAULT_COURSE_TITLE)
+                        }
+                if (toRename.isNotEmpty()) {
+                    val changes = toRename.map { c -> Change.Modify(c, c.copy(name = resolved, updatedAt = now)) }
+                    app.repo.commit(
+                        ChangeSet(
+                            id = Ids.next(),
+                            description = resolved,
+                            source = Source.IMPORT,
+                            createdAt = now,
+                            changes = changes,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 }
 
 private fun queryDocumentDisplayName(

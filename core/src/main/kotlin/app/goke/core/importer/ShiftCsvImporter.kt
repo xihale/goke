@@ -330,22 +330,14 @@ object ShiftCsvImporter {
         return null
     }
 
-    /** 解析排班课程名称优先级：岗位名 > 导入文件名去后缀 > 兜底名（如「勤工俭学」）。 */
+    /** 解析排班课程名称优先级：岗位名 > 兜底名（如「勤工俭学」）；不使用导入文件名。 */
     fun resolveShiftTitle(
         jobName: String,
-        fileName: String,
-        fallback: String,
+        @Suppress("UNUSED_PARAMETER") fileName: String = "",
+        fallback: String = "勤工俭学",
     ): String {
         val job = jobName.trim()
         if (job.isNotEmpty()) return job
-        val rawFile = fileName.trim().substringAfterLast('/').substringAfterLast('\\')
-        val stem =
-            if (rawFile.contains('.')) {
-                rawFile.substringBeforeLast('.').trim()
-            } else {
-                rawFile.trim()
-            }
-        if (stem.isNotEmpty()) return stem
         return fallback.trim().ifEmpty { "勤工俭学" }
     }
 
