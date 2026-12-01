@@ -113,19 +113,23 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     var loadingMonth by remember { mutableStateOf<String?>(null) }
 
     val effectiveJobId = settings.workStudyJobId.trim().ifEmpty { wsState.jobApplicationId.trim() }
-    val isSameMonth = wsState.month == selectedMonthStr
+    val monthCache = wsState.monthCache(selectedMonthStr)
     val hourlyWage =
-        wsState.brief
-            ?.takeIf { isSameMonth }
+        monthCache
+            ?.brief
             ?.hourlyWage
             ?.takeIf { it > 0.0 } ?: settings.workStudyHourlyWage.toDouble()
     val remoteHours =
-        if (isSameMonth && wsState.lastSyncAt != null) {
-            wsState.brief?.workingHours ?: wsState.items.sumOf { it.workingHours }
-        } else {
-            null
+        monthCache?.let { cache ->
+            cache.brief?.workingHours ?: cache.items.sumOf { it.workingHours }
+        }
+    val remoteWage =
+        monthCache?.let { cache ->
+            cache.brief?.wage?.takeIf { it > 0.0 }
+                ?: remoteHours?.let { it * hourlyWage }
         }
     val isBusy = wsState.phase == WorkStudyPhase.LOADING || wsState.phase == WorkStudyPhase.SUBMITTING
+    val isOffline = wsState.phase == WorkStudyPhase.ERROR
 
     fun requestRefresh(
         month: String,
@@ -136,17 +140,17 @@ fun WorkStudyScreen(onBack: () -> Unit) {
         app.workStudy.refresh(month, jobId)
     }
 
-    // 首次进入或切换月份时自动平滑核对云端工时与时薪（绝不覆写本地课表）；不依赖错误状态，绝不死循环重试。
+    // 首次进入或切换月份时自动平滑核对云端工时与时薪（绝不覆写本地课表）；失败时静默回退到按月离线缓存。
     LaunchedEffect(selectedMonthStr, app.workStudy.isSupported) {
         if (!app.workStudy.isSupported) return@LaunchedEffect
         app.workStudy.hydrate()
         val cur = app.workStudy.state.value
         val hydratedJobId = settings.workStudyJobId.trim().ifEmpty { cur.jobApplicationId.trim() }
+        val cached = cur.monthCache(selectedMonthStr)
         val isFresh =
-            cur.month == selectedMonthStr &&
-                cur.lastSyncAt != null &&
+            cached != null &&
                 cur.phase == WorkStudyPhase.IDLE &&
-                (System.currentTimeMillis() - (cur.lastSyncAt ?: 0L)) < REMOTE_FRESH_MS
+                (System.currentTimeMillis() - cached.lastSyncAt) < REMOTE_FRESH_MS
         if (!isFresh && !(cur.phase == WorkStudyPhase.LOADING && loadingMonth == selectedMonthStr)) {
             requestRefresh(selectedMonthStr, hydratedJobId)
         }
@@ -237,31 +241,27 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                     summary = summary,
                     cloudSupported = app.workStudy.isSupported,
                     remoteHours = remoteHours,
+                    remoteWage = remoteWage,
                     isCheckingCloud = isBusy,
-                    hasCloudError = wsState.phase == WorkStudyPhase.ERROR,
+                    isOffline = isOffline,
                 )
             }
 
             if (app.workStudy.isSupported) {
                 item(key = "sync") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            enabled = wsState.phase != WorkStudyPhase.SUBMITTING && summary.shifts.isNotEmpty(),
-                            onClick = { showPush = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) {
-                            if (wsState.phase == WorkStudyPhase.SUBMITTING) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            } else {
-                                Text(stringResource(R.string.work_study_push), maxLines = 1)
-                            }
-                        }
-                        wsState.message?.takeIf { wsState.phase == WorkStudyPhase.ERROR }?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Button(
+                        enabled = wsState.phase != WorkStudyPhase.SUBMITTING && summary.shifts.isNotEmpty(),
+                        onClick = { showPush = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        if (wsState.phase == WorkStudyPhase.SUBMITTING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Text(stringResource(R.string.work_study_push), maxLines = 1)
                         }
                     }
                 }
@@ -385,21 +385,28 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     }
 }
 
-/** 单张安静的汇总卡：左「已上工」右「预计」，底部一行直观对比云端总工时与本地统计。 */
+/** 单张安静的汇总卡：左「已上工」右「预计」，底部一行直观对比云端/离线总工时与本地统计。 */
 @Composable
 private fun WorkStudySummaryCard(
     summary: WorkStudyMonthSummary,
     cloudSupported: Boolean,
     remoteHours: Double?,
+    remoteWage: Double?,
     isCheckingCloud: Boolean,
-    hasCloudError: Boolean,
+    isOffline: Boolean,
 ) {
+    val hasLocalData = summary.shifts.isNotEmpty()
+    val useRemoteForWorked = summary.workedHours <= WorkStudyLogic.HOURS_EPSILON && remoteHours != null
+    val workedHours = if (useRemoteForWorked) remoteHours else summary.workedHours
+    val workedWage = if (useRemoteForWorked) (remoteWage ?: 0.0) else summary.workedWage
+
     MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             SummaryColumn(
                 label = stringResource(R.string.work_study_worked_label),
-                wage = summary.workedWage,
-                hours = summary.workedHours,
+                wage = workedWage,
+                hours = workedHours,
+                hasData = true,
                 emphasized = true,
                 modifier = Modifier.weight(1f),
             )
@@ -407,11 +414,12 @@ private fun WorkStudySummaryCard(
                 label = stringResource(R.string.work_study_estimated_label),
                 wage = summary.estimatedWage,
                 hours = summary.totalHours,
+                hasData = hasLocalData,
                 emphasized = false,
                 modifier = Modifier.weight(1f),
             )
         }
-        val showCloudRow = cloudSupported && (isCheckingCloud || remoteHours != null || hasCloudError)
+        val showCloudRow = cloudSupported && (isCheckingCloud || remoteHours != null || isOffline)
         if (showCloudRow) {
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -435,25 +443,67 @@ private fun WorkStudySummaryCard(
                 remoteHours != null -> {
                     val diff = remember(summary, remoteHours) { WorkStudyLogic.compareWithRemote(summary, remoteHours) }
                     val statusText =
-                        if (diff.isMatched) {
-                            stringResource(R.string.work_study_cloud_matched, formatWorkStudyHours(diff.remoteHours))
-                        } else {
-                            stringResource(
-                                R.string.work_study_cloud_diff,
-                                formatWorkStudyHours(diff.remoteHours),
-                                formatWorkStudyHours(diff.localHours),
-                            )
+                        when {
+                            isOffline && !hasLocalData -> {
+                                stringResource(
+                                    R.string.work_study_cloud_offline_only,
+                                    formatWorkStudyHours(remoteHours),
+                                )
+                            }
+
+                            isOffline && diff.isMatched -> {
+                                stringResource(
+                                    R.string.work_study_cloud_offline_matched,
+                                    formatWorkStudyHours(diff.remoteHours),
+                                )
+                            }
+
+                            isOffline -> {
+                                stringResource(
+                                    R.string.work_study_cloud_offline_diff,
+                                    formatWorkStudyHours(diff.remoteHours),
+                                    formatWorkStudyHours(diff.localHours),
+                                )
+                            }
+
+                            !hasLocalData -> {
+                                stringResource(
+                                    R.string.work_study_cloud_only,
+                                    formatWorkStudyHours(remoteHours),
+                                )
+                            }
+
+                            diff.isMatched -> {
+                                stringResource(
+                                    R.string.work_study_cloud_matched,
+                                    formatWorkStudyHours(diff.remoteHours),
+                                )
+                            }
+
+                            else -> {
+                                stringResource(
+                                    R.string.work_study_cloud_diff,
+                                    formatWorkStudyHours(diff.remoteHours),
+                                    formatWorkStudyHours(diff.localHours),
+                                )
+                            }
+                        }
+                    val statusColor =
+                        when {
+                            isOffline -> MaterialTheme.colorScheme.onSurfaceVariant
+                            !hasLocalData || diff.isMatched -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.tertiary
                         }
                     Text(
                         statusText,
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = if (diff.isMatched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                        color = statusColor,
                     )
                 }
 
-                hasCloudError -> {
+                isOffline -> {
                     Text(
-                        stringResource(R.string.work_study_cloud_unverified),
+                        stringResource(R.string.work_study_cloud_offline_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -468,23 +518,34 @@ private fun SummaryColumn(
     label: String,
     wage: Double,
     hours: Double,
+    hasData: Boolean,
     emphasized: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            stringResource(R.string.work_study_wage_value, formatWorkStudyYuan(wage)),
-            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.SemiBold,
-            color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
-        Text(
-            stringResource(R.string.work_study_hours_value, formatWorkStudyHours(hours)),
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (hasData) {
+            Text(
+                stringResource(R.string.work_study_wage_value, formatWorkStudyYuan(wage)),
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                stringResource(R.string.work_study_hours_value, formatWorkStudyHours(hours)),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                stringResource(R.string.work_study_no_data),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -506,10 +567,10 @@ private fun WorkStudyPushSheet(
     val ctx = LocalContext.current
     val monthStr = remember(summary.month) { summary.month.toString() }
     val openedAt = remember(monthStr) { System.currentTimeMillis() }
-    val lastSyncAt = wsState.lastSyncAt
+    val monthCache = wsState.monthCache(monthStr)
+    val lastSyncAt = monthCache?.lastSyncAt
     val isRemoteFresh =
-        wsState.month == monthStr &&
-            lastSyncAt != null &&
+        lastSyncAt != null &&
             wsState.phase == WorkStudyPhase.IDLE &&
             (openedAt - lastSyncAt) < REMOTE_FRESH_MS
 
@@ -524,13 +585,21 @@ private fun WorkStudyPushSheet(
     val today = remember { LocalDate.now() }
 
     val existingDates =
-        remember(isRemoteFresh, wsState.items) {
-            if (isRemoteFresh) wsState.items.map { it.workDate.trim() }.toSet() else emptySet()
+        remember(isRemoteFresh, monthCache) {
+            if (isRemoteFresh) {
+                monthCache
+                    ?.items
+                    .orEmpty()
+                    .map { it.workDate.trim() }
+                    .toSet()
+            } else {
+                emptySet()
+            }
         }
     val cloudHours =
-        remember(isRemoteFresh, wsState.brief, wsState.items) {
-            if (isRemoteFresh) {
-                wsState.brief?.workingHours ?: wsState.items.sumOf { it.workingHours }
+        remember(isRemoteFresh, monthCache) {
+            if (isRemoteFresh && monthCache != null) {
+                monthCache.brief?.workingHours ?: monthCache.items.sumOf { it.workingHours }
             } else {
                 0.0
             }

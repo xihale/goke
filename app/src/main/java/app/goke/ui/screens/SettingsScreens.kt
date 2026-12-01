@@ -994,9 +994,12 @@ private fun WorkStudyNavRow(onOpen: () -> Unit) {
     val snap by app.repo.snapshot.collectAsState()
     val st by app.settings.flow.collectAsState()
     val wsState by app.workStudy.state.collectAsState()
+    LaunchedEffect(app.workStudy.isSupported) {
+        if (app.workStudy.isSupported) app.workStudy.hydrate()
+    }
     val currentMonth = remember { YearMonth.now() }
     val currentMonthStr = currentMonth.toString()
-    val syncedBrief = wsState.brief?.takeIf { wsState.month == currentMonthStr }
+    val syncedBrief = wsState.monthCache(currentMonthStr)?.brief
     val hourlyWage = syncedBrief?.hourlyWage?.takeIf { it > 0.0 } ?: st.workStudyHourlyWage.toDouble()
     val summary =
         remember(snap, currentMonth, hourlyWage, st.workStudyOnePeriodOneHour) {

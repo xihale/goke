@@ -317,6 +317,14 @@ data class WorkStudyBrief(
     val wage: Double,
 )
 
+/** 单月云端勤工俭学工时缓存快照。 */
+data class WorkStudyMonthCache(
+    val month: String,
+    val items: List<WorkStudyTimesheetItem> = emptyList(),
+    val brief: WorkStudyBrief? = null,
+    val lastSyncAt: Long,
+)
+
 /** 勤工俭学页面订阅的不可变状态快照。 */
 data class WorkStudyState(
     val month: String = "",
@@ -329,7 +337,22 @@ data class WorkStudyState(
     val phase: WorkStudyPhase = WorkStudyPhase.IDLE,
     val message: String? = null,
     val lastSyncAt: Long? = null,
-)
+    val cachedMonths: Map<String, WorkStudyMonthCache> = emptyMap(),
+) {
+    /** 读取指定月份的云端缓存（兼容仅含顶层月份字段的旧快照）。 */
+    fun monthCache(targetMonth: String): WorkStudyMonthCache? =
+        cachedMonths[targetMonth]
+            ?: if (month == targetMonth && lastSyncAt != null) {
+                WorkStudyMonthCache(
+                    month = month,
+                    items = items,
+                    brief = brief,
+                    lastSyncAt = lastSyncAt,
+                )
+            } else {
+                null
+            }
+}
 
 /** 勤工俭学工时报送 UI 门面接口：开源构建回退为桩实现，完整协议实现位于私有模块。 */
 interface WorkStudyAdapter {

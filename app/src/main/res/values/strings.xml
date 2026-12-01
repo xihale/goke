@@ -1628,10 +1628,15 @@
     <string name="work_study_next_month">下个月</string>
     <string name="work_study_worked_label">已上工</string>
     <string name="work_study_estimated_label">预计</string>
+    <string name="work_study_no_data">无数据</string>
     <string name="work_study_cloud_checking">正在核对云端工时…</string>
     <string name="work_study_cloud_matched">与云端一致 · %1$sh</string>
     <string name="work_study_cloud_diff">云端 %1$sh · 本地 %2$sh</string>
-    <string name="work_study_cloud_unverified">尚未核对云端工时</string>
+    <string name="work_study_cloud_only">云端已报 %1$sh</string>
+    <string name="work_study_cloud_offline_only">离线数据 · 云端 %1$sh</string>
+    <string name="work_study_cloud_offline_matched">离线数据 · 与云端一致 · %1$sh</string>
+    <string name="work_study_cloud_offline_diff">离线数据 · 云端 %1$sh · 本地 %2$sh</string>
+    <string name="work_study_cloud_offline_empty">离线 · 暂无云端缓存</string>
     <string name="work_study_refresh_action">核对云端工时</string>
     <string name="work_study_push">报送本月工时</string>
     <string name="work_study_push_title">报送 %1$d 月工时</string>
