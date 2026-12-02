@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import app.goke.BuildConfig
 import app.goke.R
 import app.goke.advanced.PreviewPersonSwitcher
 import app.goke.core.change.Change
@@ -163,14 +164,17 @@ fun DataScreen(onBack: () -> Unit) {
             }
             item(key = "export") {
                 FormSection(stringResource(R.string.section_export)) {
-                    NavRow(
-                        stringResource(R.string.timetable_export_quick_share),
-                        null,
-                        Icons.Rounded.IosShare,
-                        trailing = stringResource(R.string.share_experimental_tag),
-                        enabled = !busy,
-                    ) {
-                        nav.push(Route.TimetableShare)
+                    // 商店渠道禁用在线课表分享入口
+                    if (!BuildConfig.STORE_BUILD) {
+                        NavRow(
+                            stringResource(R.string.timetable_export_quick_share),
+                            null,
+                            Icons.Rounded.IosShare,
+                            trailing = stringResource(R.string.share_experimental_tag),
+                            enabled = !busy,
+                        ) {
+                            nav.push(Route.TimetableShare)
+                        }
                     }
                     NavRow(
                         stringResource(R.string.timetable_export_xlsx),

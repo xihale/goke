@@ -899,7 +899,12 @@ private fun RouteContent(
         }
 
         Route.TimetableShare -> {
-            TimetableShareScreen(onBack)
+            // 商店渠道防御性拦截：分享页入口已全部隐藏，误入时直接返回
+            if (BuildConfig.STORE_BUILD) {
+                onBack()
+            } else {
+                TimetableShareScreen(onBack)
+            }
         }
 
         Route.CalendarSync -> {

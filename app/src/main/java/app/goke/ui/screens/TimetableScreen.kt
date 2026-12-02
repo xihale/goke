@@ -129,6 +129,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import app.goke.BuildConfig
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.CellKind
@@ -864,7 +865,9 @@ fun TimetableScreen() {
             week = pager.currentPage + 1,
             onQuickShare = {
                 showExportSheet = false
-                nav.push(Route.TimetableShare)
+                if (!BuildConfig.STORE_BUILD) {
+                    nav.push(Route.TimetableShare)
+                }
             },
         )
         WeekPickerSheet(
@@ -4152,14 +4155,17 @@ private fun TimetableExportSheet(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-            NavRow(
-                title = stringResource(R.string.timetable_export_quick_share),
-                icon = Icons.Rounded.Cloud,
-                trailing = stringResource(R.string.share_experimental_tag),
-                enabled = !busy,
-                onClick = onQuickShare,
-            )
-            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            // 商店渠道禁用在线课表分享（需向开发者服务器上传姓名/学号/课表），仅保留本地导出
+            if (!BuildConfig.STORE_BUILD) {
+                NavRow(
+                    title = stringResource(R.string.timetable_export_quick_share),
+                    icon = Icons.Rounded.Cloud,
+                    trailing = stringResource(R.string.share_experimental_tag),
+                    enabled = !busy,
+                    onClick = onQuickShare,
+                )
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            }
             NavRow(
                 title = stringResource(R.string.timetable_export_xlsx),
                 icon = Icons.Rounded.GridView,
