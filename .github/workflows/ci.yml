@@ -151,3 +151,46 @@ jobs:
           name: goke-debug
           path: app/build/outputs/apk/direct/debug/app-direct-debug.apk
           retention-days: 7
+
+  store-compliance:
+    # 大陆商店渠道合规守卫：storeRelease 必须零 :adapters 适配器、零商店禁用权限才能出包；
+    # CI 故意不挂载私有 adapters 仓库，用临时 keytool 签名验证“无适配器”状态也能通过守卫并完成打包。
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build storeRelease with compliance guard
+        env:
+          SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/ci-compliance.keystore
+          SIGNING_KEYSTORE_PASSWORD: ci-store-compliance
+          SIGNING_KEY_ALIAS: ci-compliance
+          SIGNING_KEY_PASSWORD: ci-store-compliance
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/ci-compliance.keystore" \
+            -storepass ci-store-compliance \
+            -keypass ci-store-compliance \
+            -alias ci-compliance \
+            -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=Goke CI Store Compliance, O=ci"
+          ./gradlew :app:assembleStoreRelease --stacktrace
+
+      - name: Print storeRelease merged permissions
+        run: |
+          MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
+          echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
+          grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u
