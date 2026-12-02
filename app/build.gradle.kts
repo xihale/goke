@@ -317,8 +317,10 @@ composeCompiler {
 
 dependencies {
     implementation(project(":core"))
+    // 私有适配器只允许进 direct 渠道（GitHub 直装）；store 渠道（大陆商店包）绝不挂载，
+    // 缺失时由 GokeApp.loadCampusAdapterFactory 反射降级为 UnavailableCampusAdapterFactory。
     if (rootProject.file("adapters/build.gradle.kts").exists()) {
-        implementation(project(":adapters"))
+        add("directImplementation", project(":adapters"))
     }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
@@ -346,3 +348,58 @@ dependencies {
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.ui.test.junit4)
 }
+
+// ── 大陆商店渠道（store flavor）合规守卫 ──────────────────────────────────────────────
+// store 包必须满足：① 运行时 classpath 零 :adapters 私有适配器；② 合并 Manifest 零商店禁用
+// 权限（短信 / 自安装 / 蓝牙 / 定位），口径见 goke-compliance/03《权限与数据收集清单》。
+// AGP 9 下变体配置是懒创建的，不能在配置期 getByName：配置期仅建立关联（兼容 Configuration
+// Cache，doLast 闭包只捕获局部变量），实际解析与校验均在执行期完成。
+tasks
+    .matching { it.name == "assembleStoreRelease" || it.name == "bundleStoreRelease" }
+    .configureEach {
+        val forbiddenPermissions =
+            listOf(
+                "android.permission.RECEIVE_SMS",
+                "android.permission.READ_SMS",
+                "android.permission.REQUEST_INSTALL_PACKAGES",
+                "android.permission.BLUETOOTH_SCAN",
+                "android.permission.BLUETOOTH_CONNECT",
+                "android.permission.BLUETOOTH_ADMIN",
+                "android.permission.BLUETOOTH",
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.ACCESS_COARSE_LOCATION",
+            )
+        val runtimeClasspath = objects.fileCollection()
+        configurations
+            .matching { it.name == "storeReleaseRuntimeClasspath" }
+            .configureEach { runtimeClasspath.from(this) }
+        val mergedManifestDir = layout.buildDirectory.dir("intermediates/merged_manifest")
+
+        doLast {
+            val adaptersLeak =
+                runtimeClasspath
+                    .filter { "adapters" in it.absolutePath }
+                    .map { it.absolutePath }
+            if (adaptersLeak.isNotEmpty()) {
+                throw GradleException("store 渠道混入私有适配器依赖，拒绝出包：$adaptersLeak")
+            }
+            val mergedManifests =
+                mergedManifestDir
+                    .get()
+                    .asFile
+                    .walkTopDown()
+                    .filter { it.isFile && it.name == "AndroidManifest.xml" && it.path.contains("storeRelease") }
+                    .toList()
+            if (mergedManifests.isEmpty()) {
+                throw GradleException("未找到 storeRelease 合并 Manifest，无法完成商店合规校验")
+            }
+            val leaked =
+                forbiddenPermissions.filter { permission -> mergedManifests.any { permission in it.readText() } }
+            if (leaked.isNotEmpty()) {
+                throw GradleException(
+                    "storeRelease 合并 Manifest 含商店禁用权限，拒绝出包：$leaked；" +
+                        "请核对 app/src/store/AndroidManifest.xml 的 tools:node=\"remove\" 清单",
+                )
+            }
+        }
+    }
