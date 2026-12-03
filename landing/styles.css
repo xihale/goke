@@ -324,16 +324,18 @@ code {
 .w-card {
   position: relative;
   border: 0; padding: 0; background: transparent;
-  border-radius: 22px; overflow: hidden;
+  border-radius: var(--w-radius-x, 22px) / var(--w-radius-y, 22px); overflow: hidden;
   box-shadow: 0 22px 46px -16px rgba(14, 44, 38, 0.24), 0 4px 14px -4px rgba(14, 44, 38, 0.10);
   transition: transform 280ms var(--ease-spring), box-shadow 260ms var(--ease);
 }
 .w-card img { width: 100%; height: auto; display: block; }
-.w-card--next     { grid-column: 3 / 11; }
-.w-card--schedule { grid-column: 1 / 5; }
-.w-card--today    { grid-column: 5 / 9; }
-.w-card--parcel   { grid-column: 9 / 13; }
-.w-card--todo     { grid-column: 5 / 9; }
+/* 截图的圆角已烘焙进素材 alpha（约 72px / 2x），卡片圆角须按素材宽度等比缩放；
+   x/y 分别取占卡片宽高的百分比，两轴换算成像素后相等，描边才能贴住圆角 */
+.w-card--next     { grid-column: 3 / 11; --w-radius-x: 7.0588%; --w-radius-y: 35.2941%; }
+.w-card--schedule { grid-column: 1 / 5;  --w-radius-x: 7.5%;    --w-radius-y: 11.4286%; }
+.w-card--today    { grid-column: 5 / 9;  --w-radius-x: 7.5%;    --w-radius-y: 8.8889%; }
+.w-card--parcel   { grid-column: 9 / 13; --w-radius-x: 9.2308%; --w-radius-y: 12.9730%; }
+.w-card--todo     { grid-column: 5 / 9;  --w-radius-x: 9.2308%; --w-radius-y: 10.2128%; }
 
 .w-card.is-focus, .w-card:hover {
   transform: translateY(-4px);
