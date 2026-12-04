@@ -74,6 +74,16 @@ object ParcelPlaceHighlight {
         return collectMerged(FALLBACK_REGEX, text)
     }
 
+    /**
+     * 仅提取 [text] 中的重点取件地址片段并用空格连接（供空间受限的桌面小组件直接显示）；
+     * 若不含可识别的重点位置词，则回退返回裁剪后的原文本。
+     */
+    fun extractKeyLocation(text: String): String {
+        val spans = findHighlights(text)
+        if (spans.isEmpty()) return text.trim()
+        return spans.joinToString(" ") { it.slice(text) }
+    }
+
     private fun collectMerged(
         regex: Regex,
         text: String,

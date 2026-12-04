@@ -74,6 +74,7 @@ import app.goke.core.agenda.CourseItem
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
@@ -82,7 +83,6 @@ import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
-import app.goke.ui.components.parcelPlaceAnnotatedString
 import app.goke.ui.dueLabel
 import app.goke.ui.hm
 import app.goke.ui.liveSnapshot
@@ -1224,7 +1224,7 @@ private fun PreviewParcelRow(
                 }
             }
             Text(
-                parcelPlaceAnnotatedString(place = place),
+                ParcelPlaceHighlight.extractKeyLocation(place),
                 style = typography.bodySmall,
                 color = scheme.onSurface,
                 maxLines = 1,

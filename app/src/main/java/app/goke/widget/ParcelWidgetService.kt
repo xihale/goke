@@ -64,7 +64,7 @@ class ParcelWidgetService : RemoteViewsService() {
             v.setTextViewTextSize(R.id.parcel_item_code, TypedValue.COMPLEX_UNIT_SP, if (compact) 14f else 15f)
             v.setTextViewTextSize(R.id.parcel_item_place, TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 13f)
             v.setTextViewText(R.id.parcel_item_code, r.code)
-            v.setTextViewText(R.id.parcel_item_place, WidgetKit.highlightParcelPlace(ctx, r.place))
+            v.setTextViewText(R.id.parcel_item_place, WidgetKit.shortParcelPlace(r.place))
             if (!compact && !r.due.isNullOrBlank()) {
                 v.setViewVisibility(R.id.parcel_item_due, View.VISIBLE)
                 v.setTextViewText(R.id.parcel_item_due, r.due)

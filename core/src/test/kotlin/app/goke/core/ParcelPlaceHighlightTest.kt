@@ -76,4 +76,13 @@ class ParcelPlaceHighlightTest {
         assertTrue(span.endExclusive <= text.length)
         assertEquals("西区11号丰巢柜前代收点", span.slice(text))
     }
+
+    @Test
+    fun extractKeyLocationReturnsOnlyHighlightOrFallback() {
+        assertEquals("西区左侧3号丰巢", ParcelPlaceHighlight.extractKeyLocation("梅苑西区左侧3号丰巢"))
+        assertEquals("左侧1号蜂巢柜前", ParcelPlaceHighlight.extractKeyLocation("梅苑三饭左侧1号蜂巢柜前"))
+        assertEquals("西区11号丰巢柜前代收点", ParcelPlaceHighlight.extractKeyLocation("梅苑西区11号丰巢柜前代收点 · 递管家"))
+        assertEquals("顺丰", ParcelPlaceHighlight.extractKeyLocation("  顺丰  "))
+        assertEquals("", ParcelPlaceHighlight.extractKeyLocation("   "))
+    }
 }
