@@ -11,9 +11,9 @@ data class QuickAddConfig(
     val remindKeyword: String = DEFAULT_REMIND_KEYWORD,
     /** 命中普通「提醒」时的默认提前分钟列表（自动去重排序，空则回退到 [DEFAULT_REMIND_MINUTES]）。 */
     val remindMinutesList: List<Int> = DEFAULT_REMIND_MINUTES,
-    /** 命中「提醒!」/「提醒！」时的提前分钟列表（空则沿用 [effectiveRemindMinutes]）。 */
+    /** 命中「提醒!」/「提醒！」/「重要提醒」/「持续提醒」时的提前分钟列表（空则沿用 [effectiveRemindMinutes]）。 */
     val persistentRemindMinutesList: List<Int> = DEFAULT_REMIND_MINUTES,
-    /** 「提醒!」/「提醒！」是否开启持续提醒（一直响，直到完成或关掉）。 */
+    /** 「提醒!」/「提醒！」/「重要提醒」/「持续提醒」是否开启持续提醒（一直响，直到完成或关掉）。 */
     val bangPersistent: Boolean = true,
 ) {
     val normalizedKeyword: String get() = remindKeyword.trim()
@@ -186,17 +186,20 @@ object QuickAdd {
         val kw = config.normalizedKeyword
         if (kw.isNotEmpty()) {
             val escKw = Regex.escape(kw)
+            val kwPattern = "(?:重要提醒|持续提醒|$escKw)"
+
+            fun isPersistentAlias(tokenText: String): Boolean = tokenText.contains("重要提醒") || tokenText.contains("持续提醒")
             val prefixRegex =
                 Regex(
-                    "${REMIND_LB}(提前\\s*(?:(半)\\s*(?:小时|时)|${DUR_NUM}\\s*${DUR_UNIT})\\s*${escKw}${REMIND_BANG})${REMIND_RB}",
+                    "${REMIND_LB}(提前\\s*(?:(半)\\s*(?:小时|时)|${DUR_NUM}\\s*${DUR_UNIT})\\s*$kwPattern${REMIND_BANG})${REMIND_RB}",
                     RegexOption.IGNORE_CASE,
                 )
             val suffixRegex =
                 Regex(
-                    "${REMIND_LB}(${escKw}\\s*(?:(半)\\s*(?:小时|时)|${DUR_NUM}\\s*${DUR_UNIT})${REMIND_BANG})${REMIND_RB}",
+                    "${REMIND_LB}($kwPattern\\s*(?:(半)\\s*(?:小时|时)|${DUR_NUM}\\s*${DUR_UNIT})${REMIND_BANG})${REMIND_RB}",
                     RegexOption.IGNORE_CASE,
                 )
-            val standaloneRegex = Regex("${REMIND_LB}(${escKw}${REMIND_BANG})${REMIND_RB}")
+            val standaloneRegex = Regex("${REMIND_LB}($kwPattern${REMIND_BANG})${REMIND_RB}")
 
             fun consumeOffsetPattern(regex: Regex) {
                 var from = 0
@@ -214,7 +217,8 @@ object QuickAdd {
                         continue
                     }
                     remindOffsets += mins
-                    if (m.groupValues[6].isNotEmpty() && config.bangPersistent) {
+                    val hasBang = m.groupValues[6].isNotEmpty() || isPersistentAlias(m.groupValues[2])
+                    if (hasBang && config.bangPersistent) {
                         remindPersistent = true
                     }
                     text = eatRange(text, tokenRange, QuickTokenKind.REMIND)
@@ -227,7 +231,7 @@ object QuickAdd {
 
             while (true) {
                 val m = standaloneRegex.find(text) ?: break
-                val hasBang = m.groupValues[3].isNotEmpty()
+                val hasBang = m.groupValues[3].isNotEmpty() || isPersistentAlias(m.groupValues[2])
                 if (hasBang) {
                     remindOffsets += config.effectivePersistentRemindMinutes
                     if (config.bangPersistent) remindPersistent = true

@@ -36,6 +36,59 @@ class QuickAddReminderAndTimeTest {
     }
 
     @Test
+    fun persistentAliasesImportantAndContinuousRemind() {
+        val important = QuickAdd.parse("明天下午3点 开会 重要提醒", now)
+        assertEquals("开会", important.title)
+        assertEquals(listOf(0, 15), important.remindMinutesList)
+        assertTrue(important.remindPersistent)
+        assertTrue(important.tokens.contains(QuickToken("重要提醒", QuickTokenKind.REMIND)))
+
+        val continuous = QuickAdd.parse("明天下午3点 开会 持续提醒", now)
+        assertEquals("开会", continuous.title)
+        assertEquals(listOf(0, 15), continuous.remindMinutesList)
+        assertTrue(continuous.remindPersistent)
+        assertTrue(continuous.tokens.contains(QuickToken("持续提醒", QuickTokenKind.REMIND)))
+
+        val prefixOffset = QuickAdd.parse("提前15分钟重要提醒 交作业", now)
+        assertEquals("交作业", prefixOffset.title)
+        assertEquals(listOf(15), prefixOffset.remindMinutesList)
+        assertTrue(prefixOffset.remindPersistent)
+        assertTrue(prefixOffset.tokens.contains(QuickToken("提前15分钟重要提醒", QuickTokenKind.REMIND)))
+
+        val suffixOffset = QuickAdd.parse("交作业 持续提醒30分钟", now)
+        assertEquals("交作业", suffixOffset.title)
+        assertEquals(listOf(30), suffixOffset.remindMinutesList)
+        assertTrue(suffixOffset.remindPersistent)
+        assertTrue(suffixOffset.tokens.contains(QuickToken("持续提醒30分钟", QuickTokenKind.REMIND)))
+
+        val mixedWithPlain = QuickAdd.parse("交作业 重要提醒 提醒", now)
+        assertEquals("交作业", mixedWithPlain.title)
+        assertEquals(listOf(0, 15), mixedWithPlain.remindMinutesList)
+        assertTrue(mixedWithPlain.remindPersistent)
+        assertEquals(
+            listOf(QuickToken("重要提醒", QuickTokenKind.REMIND), QuickToken("提醒", QuickTokenKind.REMIND)),
+            mixedWithPlain.tokens,
+        )
+
+        val priorityColocated = QuickAdd.parse("买牛奶 持续提醒!高", now)
+        assertEquals("买牛奶", priorityColocated.title)
+        assertEquals(3, priorityColocated.priority)
+        assertEquals(listOf(0, 15), priorityColocated.remindMinutesList)
+        assertTrue(priorityColocated.remindPersistent)
+
+        val boundaryNoMatch = QuickAdd.parse("设置重要提醒 持续提醒小明", now)
+        assertEquals("设置重要提醒 持续提醒小明", boundaryNoMatch.title)
+        assertTrue(boundaryNoMatch.remindMinutesList.isEmpty())
+        assertFalse(boundaryNoMatch.remindPersistent)
+
+        val cfg = QuickAddConfig(persistentRemindMinutesList = listOf(10, 0), bangPersistent = false)
+        val noPersistent = QuickAdd.parse("交作业 重要提醒", now, cfg)
+        assertEquals("交作业", noPersistent.title)
+        assertEquals(listOf(0, 10), noPersistent.remindMinutesList)
+        assertFalse(noPersistent.remindPersistent)
+    }
+
+    @Test
     fun customQuickAddConfig() {
         val cfg =
             QuickAddConfig(
