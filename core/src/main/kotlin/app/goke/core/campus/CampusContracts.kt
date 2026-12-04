@@ -12,6 +12,8 @@ import app.goke.core.jxfw.EvalSubmission
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwPlan
+import app.goke.core.jxfw.JxfwSliderChallenge
+import app.goke.core.jxfw.JxfwSliderTrack
 import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
@@ -186,6 +188,13 @@ interface JxfwAdapter {
 
     suspend fun refreshGrades(termCode: String = ""): Result<List<JxfwGrade>>
 
+    /**
+     * 走门户「成绩单申请」补齐被未评教隐藏的成绩。
+     *
+     * 每次调用都会在教务生成一条申请实例（只发起、不提交），因此只能在用户明确点击时调用。
+     */
+    suspend fun refreshGradesViaTranscript(): Result<List<JxfwGrade>>
+
     suspend fun refreshNotices(notify: Boolean = false): Result<List<JxfwNotice>>
 
     fun markNoticeRead(id: String)
@@ -203,6 +212,21 @@ interface JxfwAdapter {
     suspend fun enrollCourse(item: XkCourseItem): Result<XkActionResult>
 
     suspend fun dropCourse(item: XkCourseItem): Result<XkActionResult>
+
+    /**
+     * 准备登录会话并按需返回滑块拼图验证码挑战。
+     *
+     * 服务端判定当前账号无需验证码时返回 `null`，调用方可直接 [login]；
+     * 返回挑战时须先 [verifyLoginCaptcha] 通过，再调用 [login]（会复用这里准备好的会话）。
+     */
+    suspend fun prepareLoginCaptcha(username: String): Result<JxfwSliderChallenge?>
+
+    /** 提交滑块拖动轨迹完成校验；[canvasLength] / [moveLength] / [tracks] 口径同官方脚本。 */
+    suspend fun verifyLoginCaptcha(
+        canvasLength: Int,
+        moveLength: Int,
+        tracks: List<JxfwSliderTrack>,
+    ): Result<Boolean>
 
     suspend fun loadEvaluations(): Result<List<EvalItem>>
 

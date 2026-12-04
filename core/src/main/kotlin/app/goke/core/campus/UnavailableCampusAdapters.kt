@@ -13,6 +13,8 @@ import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwNoticeSource
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.JxfwPlan
+import app.goke.core.jxfw.JxfwSliderChallenge
+import app.goke.core.jxfw.JxfwSliderTrack
 import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
@@ -178,6 +180,12 @@ private class UnavailableJxfwAdapter(
         return Result.failure(err)
     }
 
+    override suspend fun refreshGradesViaTranscript(): Result<List<JxfwGrade>> {
+        val err = unsupported()
+        _gradesState.update { it.copy(busy = false, lastError = err.message, lastErrorKind = err.kind) }
+        return Result.failure(err)
+    }
+
     override suspend fun refreshNotices(notify: Boolean): Result<List<JxfwNotice>> {
         val err = unsupported()
         _noticesState.update { it.copy(busy = false, lastError = err.message, lastErrorKind = err.kind) }
@@ -207,6 +215,14 @@ private class UnavailableJxfwAdapter(
     override suspend fun enrollCourse(item: XkCourseItem): Result<XkActionResult> = Result.success(XkActionResult.Failure(reason = host.jxfwStrings.errUnsupported, kind = XkFailureKind.OTHER))
 
     override suspend fun dropCourse(item: XkCourseItem): Result<XkActionResult> = Result.success(XkActionResult.Failure(reason = host.jxfwStrings.errUnsupported, kind = XkFailureKind.OTHER))
+
+    override suspend fun prepareLoginCaptcha(username: String): Result<JxfwSliderChallenge?> = Result.failure(unsupported())
+
+    override suspend fun verifyLoginCaptcha(
+        canvasLength: Int,
+        moveLength: Int,
+        tracks: List<JxfwSliderTrack>,
+    ): Result<Boolean> = Result.failure(unsupported())
 
     override suspend fun loadEvaluations(): Result<List<EvalItem>> {
         val err = unsupported()

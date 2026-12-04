@@ -103,6 +103,7 @@ fun GradesScreen(onBack: () -> Unit) {
         onBack = onBack,
         onOpenJxfw = { nav.push(Route.Jxfw) },
         onRefresh = onRefresh,
+        onOpenEval = { grade -> nav.push(Route.Evaluation(courseName = grade.name)) },
     )
 }
 
@@ -113,6 +114,8 @@ internal fun GradesContent(
     onBack: () -> Unit,
     onOpenJxfw: () -> Unit,
     onRefresh: () -> Unit,
+    /** 未评教课程跳到教评页并尝试直接打开该科问卷。 */
+    onOpenEval: (JxfwGrade) -> Unit,
 ) {
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
@@ -311,6 +314,7 @@ internal fun GradesContent(
                         showTerm = activeTerm == null,
                         excluded = excluded,
                         superseded = superseded,
+                        onOpenEval = { onOpenEval(grade) },
                         onToggleExclude = {
                             val key = grade.filterKey
                             excludedKeys =
@@ -424,12 +428,6 @@ private fun GradesSummaryCard(
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            stringResource(R.string.grades_disclaimer),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -457,12 +455,14 @@ private fun GradeRow(
     showTerm: Boolean,
     excluded: Boolean,
     superseded: Boolean = false,
+    onOpenEval: () -> Unit,
     onToggleExclude: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val dash = stringResource(R.string.grades_dash)
     val isDeferred = JxfwParse.isDeferredGrade(grade)
     val isUngraded = JxfwParse.isUngradedGrade(grade)
+    val unevaluated = grade.unevaluated
     val metaParts =
         remember(grade, ctx) {
             buildList {
@@ -477,6 +477,7 @@ private fun GradeRow(
         }
     val scoreText =
         when {
+            unevaluated -> stringResource(R.string.grades_unevaluated_tag)
             isDeferred -> stringResource(R.string.grades_deferred)
             isUngraded -> dash
             else -> grade.score.ifBlank { dash }
@@ -554,6 +555,17 @@ private fun GradeRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                    )
+                } else if (unevaluated) {
+                    Text(
+                        stringResource(R.string.grades_go_eval),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        modifier =
+                            Modifier
+                                .padding(vertical = 4.dp)
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onOpenEval),
                     )
                 } else if (!isDeferred && !isUngraded) {
                     grade.gpa?.let { gpa ->

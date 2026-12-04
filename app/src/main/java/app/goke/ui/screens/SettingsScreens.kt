@@ -352,7 +352,7 @@ fun SettingsScreen() {
                                 stringResource(R.string.eval_title),
                                 null,
                                 Icons.Rounded.Edit,
-                            ) { nav.push(Route.Evaluation) }
+                            ) { nav.push(Route.Evaluation()) }
                             val hwState by app.hotWater.state.collectAsState()
                             val hwTrailing =
                                 when {
@@ -379,6 +379,7 @@ fun SettingsScreen() {
                                 trailing = hwTrailing,
                             ) { nav.push(Route.HotWater) }
                             WorkStudyNavRow { nav.push(Route.WorkStudy) }
+                            TranscriptNavRow()
                             NavRow(
                                 stringResource(R.string.parcel_title),
                                 null,

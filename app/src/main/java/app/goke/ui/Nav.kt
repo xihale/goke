@@ -87,7 +87,10 @@ sealed interface Route {
 
     @Serializable data object CourseSelection : Route
 
-    @Serializable data object Evaluation : Route
+    /** [courseName] 非空表示从成绩页「去评教」跳进来，命中唯一同名课程时直接打开问卷。 */
+    @Serializable data class Evaluation(
+        val courseName: String? = null,
+    ) : Route
 
     @Serializable data object Reliability : Route
 

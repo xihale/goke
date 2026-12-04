@@ -17,6 +17,8 @@ data class JxfwGrade(
     val studyMode: String = "",
     val examType: String = "",
     val status: String = "",
+    /** 教务标记为「未评教」（`wpj=1`）：成绩被服务端隐藏，评教后才会返回。 */
+    val unevaluated: Boolean = false,
 ) {
     val filterKey: String get() = "$term|$code|$name"
 }

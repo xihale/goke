@@ -940,8 +940,8 @@ private fun RouteContent(
             CourseSelectionScreen(onBack)
         }
 
-        Route.Evaluation -> {
-            EvaluationScreen(onBack)
+        is Route.Evaluation -> {
+            EvaluationScreen(onBack, targetCourseName = route.courseName)
         }
 
         Route.Reliability -> {

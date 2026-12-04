@@ -44,7 +44,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +56,8 @@ import app.goke.core.jxfw.EvalLogic
 import app.goke.core.jxfw.EvalPreset
 import app.goke.core.jxfw.EvalSubmission
 import app.goke.core.jxfw.JxfwParse
+import app.goke.core.jxfw.JxfwSliderChallenge
+import app.goke.core.jxfw.JxfwSliderTrack
 import app.goke.jxfw.JxfwEvaluationState
 import app.goke.jxfw.JxfwException
 import app.goke.ui.FeedbackEvent
@@ -71,6 +72,7 @@ import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintDialog
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.SliderCaptchaSheet
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.School
@@ -81,7 +83,11 @@ import kotlin.math.roundToInt
 
 /** 「教评」：教师评价列表、一键提交与单门逐项微调。 */
 @Composable
-fun EvaluationScreen(onBack: () -> Unit) {
+fun EvaluationScreen(
+    onBack: () -> Unit,
+    /** 从成绩页「去评教」带过来的课程名；命中唯一同名课程时直接打开问卷。 */
+    targetCourseName: String? = null,
+) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val nav = LocalNav.current
@@ -95,14 +101,92 @@ fun EvaluationScreen(onBack: () -> Unit) {
     var activeForm by remember { mutableStateOf<EvalForm?>(null) }
     var formLoading by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
+    var pendingResubmit by remember { mutableStateOf<Pair<EvalForm, EvalSubmission>?>(null) }
     var selectedPreset by rememberSaveable { mutableStateOf(EvalPreset.EXCELLENT) }
     var showBatchConfirm by remember { mutableStateOf(false) }
     var batchComment by rememberSaveable { mutableStateOf("") }
+
+    var captchaVisible by remember { mutableStateOf(false) }
+    var captchaChallenge by remember { mutableStateOf<JxfwSliderChallenge?>(null) }
+    var captchaLoading by remember { mutableStateOf(false) }
+    var captchaVerifying by remember { mutableStateOf(false) }
+    var captchaError by remember { mutableStateOf<String?>(null) }
 
     val onRefresh: () -> Unit = {
         scope.launch {
             app.jxfw.loadEvaluations()
         }
+    }
+
+    val captchaFailedText = stringResource(R.string.jxfw_captcha_failed)
+
+    /**
+     * 拉取一张新的滑块挑战图；[keepError] 为真时保留上一次校验失败的提示。
+     * 服务端判定无需验证码（挑战为 null）时直接重试加载教评。
+     */
+    val prepareCaptcha: (Boolean) -> Unit = { keepError ->
+        scope.launch {
+            captchaLoading = true
+            app.jxfw
+                .prepareLoginCaptcha(jxfwState.username.orEmpty())
+                .onSuccess { challenge ->
+                    captchaLoading = false
+                    captchaChallenge = challenge
+                    if (!keepError) captchaError = null
+                    if (challenge == null) {
+                        captchaVisible = false
+                        captchaError = null
+                        app.jxfw.loadEvaluations()
+                    } else {
+                        captchaVisible = true
+                    }
+                }.onFailure { err ->
+                    captchaLoading = false
+                    captchaError = err.message
+                    captchaVisible = true
+                }
+        }
+    }
+
+    val onStartCaptcha: () -> Unit = {
+        captchaChallenge = null
+        captchaError = null
+        captchaLoading = true
+        captchaVisible = true
+        prepareCaptcha(false)
+    }
+
+    val onCaptchaSubmit: (Int, Int, List<JxfwSliderTrack>) -> Unit = { canvasLength, moveLength, tracks ->
+        scope.launch {
+            captchaVerifying = true
+            app.jxfw
+                .verifyLoginCaptcha(canvasLength, moveLength, tracks)
+                .onSuccess { passed ->
+                    captchaVerifying = false
+                    if (passed) {
+                        captchaVisible = false
+                        captchaChallenge = null
+                        captchaError = null
+                        app.jxfw.loadEvaluations()
+                    } else {
+                        // 一次挑战只能校验一次，换一张新图再试。
+                        captchaError = captchaFailedText
+                        prepareCaptcha(true)
+                    }
+                }.onFailure { err ->
+                    captchaVerifying = false
+                    captchaError = err.message
+                    prepareCaptcha(true)
+                }
+        }
+    }
+
+    val onCaptchaDismiss: () -> Unit = {
+        captchaVisible = false
+        captchaChallenge = null
+        captchaLoading = false
+        captchaVerifying = false
+        captchaError = null
     }
 
     LaunchedEffect(jxfwState.loggedIn) {
@@ -112,7 +196,7 @@ fun EvaluationScreen(onBack: () -> Unit) {
     }
 
     val onOpenItem: (EvalItem) -> Unit = { item ->
-        if (!item.evaluated && !evalState.batchRunning && evalState.submittingPdm == null) {
+        if (!evalState.batchRunning && evalState.submittingPdm == null) {
             activeItem = item
             activeForm = null
             formError = null
@@ -131,6 +215,28 @@ fun EvaluationScreen(onBack: () -> Unit) {
         }
     }
 
+    // 从成绩页「去评教」跳进来：命中唯一同名课程就直接打开问卷，其余情况只提示并停在列表。
+    var autoOpened by remember { mutableStateOf(false) }
+    var autoLoadTried by remember { mutableStateOf(false) }
+    LaunchedEffect(targetCourseName, evalState.items, evalState.loading) {
+        val target = targetCourseName ?: return@LaunchedEffect
+        if (autoOpened || evalState.loading) return@LaunchedEffect
+        if (evalState.items.isEmpty()) {
+            if (!autoLoadTried && jxfwState.loggedIn && evalState.lastError == null) {
+                autoLoadTried = true
+                app.jxfw.loadEvaluations()
+            }
+            return@LaunchedEffect
+        }
+        autoOpened = true
+        val matches = evalState.items.filter { it.courseName == target }
+        when {
+            matches.size == 1 -> onOpenItem(matches.first())
+            matches.isEmpty() -> actions.toast(ctx.getString(R.string.eval_course_not_found_toast, target))
+            else -> actions.toast(ctx.getString(R.string.eval_course_ambiguous_toast, matches.size, target))
+        }
+    }
+
     EvaluationContent(
         loggedIn = jxfwState.loggedIn,
         evalState = evalState,
@@ -141,6 +247,7 @@ fun EvaluationScreen(onBack: () -> Unit) {
         onRefresh = onRefresh,
         onRequestBatch = { showBatchConfirm = true },
         onOpenItem = onOpenItem,
+        onStartCaptcha = onStartCaptcha,
     )
 
     if (showBatchConfirm) {
@@ -170,6 +277,38 @@ fun EvaluationScreen(onBack: () -> Unit) {
         )
     }
 
+    if (captchaVisible) {
+        SliderCaptchaSheet(
+            challenge = captchaChallenge,
+            loading = captchaLoading,
+            verifying = captchaVerifying,
+            error = captchaError,
+            onSubmit = onCaptchaSubmit,
+            onRefresh = { prepareCaptcha(false) },
+            onDismiss = onCaptchaDismiss,
+        )
+    }
+
+    val submitNow: (EvalForm, EvalSubmission) -> Unit = { form, submission ->
+        scope.launch {
+            app.jxfw
+                .submitEvaluation(form, submission)
+                .onSuccess {
+                    actions.feedback(FeedbackEvent.SUCCESS)
+                    actions.toast(
+                        ctx.getString(
+                            if (form.item.evaluated) R.string.eval_resubmit_done_toast else R.string.eval_single_done_toast,
+                        ),
+                    )
+                    activeItem = null
+                    activeForm = null
+                    formError = null
+                }.onFailure { err ->
+                    formError = err.message
+                }
+        }
+    }
+
     activeItem?.let { item ->
         EvaluationDetailSheet(
             item = item,
@@ -187,19 +326,23 @@ fun EvaluationScreen(onBack: () -> Unit) {
                 }
             },
             onSubmit = { form, submission ->
-                scope.launch {
-                    app.jxfw
-                        .submitEvaluation(form, submission)
-                        .onSuccess {
-                            actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(ctx.getString(R.string.eval_single_done_toast))
-                            activeItem = null
-                            activeForm = null
-                            formError = null
-                        }.onFailure { err ->
-                            formError = err.message
-                        }
+                if (form.item.evaluated) {
+                    // 覆盖已有评价前先确认，避免误触把原评价冲掉
+                    pendingResubmit = form to submission
+                } else {
+                    submitNow(form, submission)
                 }
+            },
+        )
+    }
+
+    pendingResubmit?.let { (form, submission) ->
+        ResubmitConfirmDialog(
+            courseName = submission.item.courseName,
+            onDismiss = { pendingResubmit = null },
+            onConfirm = {
+                pendingResubmit = null
+                submitNow(form, submission)
             },
         )
     }
@@ -216,6 +359,7 @@ internal fun EvaluationContent(
     onRefresh: () -> Unit,
     onRequestBatch: () -> Unit,
     onOpenItem: (EvalItem) -> Unit,
+    onStartCaptcha: () -> Unit,
 ) {
     val pendingItems = remember(evalState.items) { evalState.items.filter { !it.evaluated } }
     val doneItems = remember(evalState.items) { evalState.items.filter { it.evaluated } }
@@ -266,6 +410,8 @@ internal fun EvaluationContent(
             return@MintScreen
         }
 
+        val hasError = evalState.lastError != null
+
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -282,16 +428,19 @@ internal fun EvaluationContent(
                 }
             }
 
-            if (evalState.lastError != null) {
+            if (hasError) {
                 item(key = "error") {
                     EvalErrorBanner(
                         evalState = evalState,
+                        showTitle = evalState.items.isEmpty(),
                         onOpenJxfw = onOpenJxfw,
+                        onRefresh = onRefresh,
+                        onStartCaptcha = onStartCaptcha,
                     )
                 }
             }
 
-            if (evalState.items.isEmpty() && !evalState.loading) {
+            if (evalState.items.isEmpty() && !evalState.loading && !hasError) {
                 item(key = "empty") {
                     EmptyState(
                         title = stringResource(R.string.eval_empty_title),
@@ -335,8 +484,8 @@ internal fun EvaluationContent(
                     EvalItemRow(
                         item = item,
                         submitting = false,
-                        enabled = false,
-                        onClick = {},
+                        enabled = !evalState.batchRunning && evalState.submittingPdm == null,
+                        onClick = { onOpenItem(item) },
                     )
                 }
             }
@@ -429,16 +578,46 @@ private fun EvalSummaryCard(
 @Composable
 private fun EvalErrorBanner(
     evalState: JxfwEvaluationState,
+    showTitle: Boolean,
     onOpenJxfw: () -> Unit,
+    onRefresh: () -> Unit,
+    onStartCaptcha: () -> Unit,
 ) {
     MintCard(color = MintTheme.colors.conflictBg) {
+        if (showTitle) {
+            Text(
+                stringResource(R.string.eval_error_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
         JxfwErrorGuidance(evalState.lastErrorKind, evalState.lastError)
-        if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
+        ) {
+            if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
+                TextButton(
+                    onClick = onOpenJxfw,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.eval_relogin_jxfw))
+                }
+            }
+            if (evalState.lastErrorKind == JxfwException.Kind.CAPTCHA) {
+                TextButton(
+                    onClick = onStartCaptcha,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.jxfw_captcha_action))
+                }
+            }
             TextButton(
-                onClick = onOpenJxfw,
+                onClick = onRefresh,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text(stringResource(R.string.eval_relogin_jxfw))
+                Text(stringResource(R.string.xk_retry))
             }
         }
     }
@@ -457,8 +636,7 @@ private fun EvalItemRow(
             .joinToString(" · ")
 
     MintCard(
-        modifier = Modifier.alpha(if (item.evaluated) 0.62f else 1f),
-        onClick = if (enabled && !item.evaluated) onClick else null,
+        onClick = if (enabled) onClick else null,
     ) {
         Row(
             Modifier.fillMaxWidth(),
@@ -553,6 +731,48 @@ private fun BatchConfirmDialog(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.eval_submit))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResubmitConfirmDialog(
+    courseName: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    MintDialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                stringResource(R.string.eval_resubmit_confirm_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                stringResource(R.string.eval_resubmit_confirm_body, courseName),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+                Button(
+                    onClick = onConfirm,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.eval_resubmit))
                 }
             }
         }
@@ -787,7 +1007,7 @@ private fun EvaluationDetailSheet(
                         } else {
                             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
-                            Text(stringResource(R.string.eval_submit))
+                            Text(stringResource(if (item.evaluated) R.string.eval_resubmit else R.string.eval_submit))
                         }
                     }
                 }

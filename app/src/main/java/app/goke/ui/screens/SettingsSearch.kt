@@ -171,7 +171,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             sectionRes = R.string.me_hub_campus_section,
             keywordsRes = R.string.settings_search_kw_eval,
             icon = Icons.Rounded.Edit,
-            route = Route.Evaluation,
+            route = Route.Evaluation(),
             isTopLevel = true,
         ),
         SettingsSearchSpec(

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.util.Log
 import app.goke.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -77,6 +78,7 @@ class ErrorReporter(
     ) {
         val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date(clock()))
         val line = "$time [$tag] ${message.replace('\n', ' ').take(240)}"
+        if (BuildConfig.DEBUG) Log.i(BREADCRUMB_LOG_TAG, line)
         synchronized(lock) {
             if (breadcrumbs.size >= MAX_BREADCRUMBS) breadcrumbs.removeFirst()
             breadcrumbs.addLast(line)
@@ -284,6 +286,7 @@ class ErrorReporter(
 
     companion object {
         private const val FILE_NAME = "error_reports.json"
+        private const val BREADCRUMB_LOG_TAG = "GokeCrumb"
         private const val MAX_REPORTS = 20
         private const val MAX_BREADCRUMBS = 40
         private const val MAX_STACK_CHARS = 24_000
