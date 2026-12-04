@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -385,6 +386,12 @@ private fun AccountPanel(
             subtitle = stringResource(R.string.xk_jxfw_entry_desc),
             icon = Icons.Rounded.Checklist,
             onClick = { nav.push(Route.CourseSelection) },
+        )
+        NavRow(
+            title = stringResource(R.string.eval_title),
+            subtitle = stringResource(R.string.eval_jxfw_entry_desc),
+            icon = Icons.Rounded.Edit,
+            onClick = { nav.push(Route.Evaluation) },
         )
         NavRow(
             title = stringResource(R.string.jxfw_notices_title),

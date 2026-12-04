@@ -49,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -347,6 +348,11 @@ fun SettingsScreen() {
                                 null,
                                 Icons.Rounded.Checklist,
                             ) { nav.push(Route.CourseSelection) }
+                            NavRow(
+                                stringResource(R.string.eval_title),
+                                null,
+                                Icons.Rounded.Edit,
+                            ) { nav.push(Route.Evaluation) }
                             val hwState by app.hotWater.state.collectAsState()
                             val hwTrailing =
                                 when {

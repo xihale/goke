@@ -3,6 +3,11 @@ package app.goke.core.campus
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.ClassroomOccupancy
 import app.goke.core.jxfw.ClassroomRoom
+import app.goke.core.jxfw.EvalBatchResult
+import app.goke.core.jxfw.EvalForm
+import app.goke.core.jxfw.EvalItem
+import app.goke.core.jxfw.EvalPreset
+import app.goke.core.jxfw.EvalSubmission
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwNoticeSource
@@ -22,6 +27,7 @@ import app.goke.hotwater.HotWaterPhase
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterState
 import app.goke.jxfw.JxfwCourseSelectionState
+import app.goke.jxfw.JxfwEvaluationState
 import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwGradesState
 import app.goke.jxfw.JxfwNoticesState
@@ -67,6 +73,7 @@ private class UnavailableJxfwAdapter(
     private val _gradesState = MutableStateFlow(JxfwGradesState())
     private val _noticesState = MutableStateFlow(JxfwNoticesState())
     private val _xkState = MutableStateFlow(JxfwCourseSelectionState())
+    private val _evalState = MutableStateFlow(JxfwEvaluationState())
 
     private var cachedBuildings: List<ClassroomBuilding> = emptyList()
     private val cachedRooms = mutableMapOf<String, List<ClassroomRoom>>()
@@ -76,6 +83,7 @@ private class UnavailableJxfwAdapter(
     override val gradesState: StateFlow<JxfwGradesState> = _gradesState.asStateFlow()
     override val noticesState: StateFlow<JxfwNoticesState> = _noticesState.asStateFlow()
     override val xkState: StateFlow<JxfwCourseSelectionState> = _xkState.asStateFlow()
+    override val evalState: StateFlow<JxfwEvaluationState> = _evalState.asStateFlow()
 
     override fun hydrate() = Unit
 
@@ -200,6 +208,24 @@ private class UnavailableJxfwAdapter(
 
     override suspend fun dropCourse(item: XkCourseItem): Result<XkActionResult> = Result.success(XkActionResult.Failure(reason = host.jxfwStrings.errUnsupported, kind = XkFailureKind.OTHER))
 
+    override suspend fun loadEvaluations(): Result<List<EvalItem>> {
+        val err = unsupported()
+        _evalState.update { it.copy(loading = false, lastError = err.message, lastErrorKind = err.kind) }
+        return Result.failure(err)
+    }
+
+    override suspend fun loadEvaluationForm(item: EvalItem): Result<EvalForm> = Result.failure(unsupported())
+
+    override suspend fun submitEvaluation(
+        form: EvalForm,
+        submission: EvalSubmission,
+    ): Result<Unit> = Result.failure(unsupported())
+
+    override suspend fun submitAllEvaluations(
+        preset: EvalPreset,
+        comment: String,
+    ): Result<EvalBatchResult> = Result.failure(unsupported())
+
     override suspend fun fetchClassroomBuildings(forceRefresh: Boolean): List<ClassroomBuilding> {
         if (!forceRefresh && cachedBuildings.isNotEmpty()) return cachedBuildings
         throw unsupported()
@@ -229,6 +255,7 @@ private class UnavailableJxfwAdapter(
         weekOccupancy: Map<Pair<String, LocalDate>, Map<LocalDate, List<ClassroomOccupancy>>>,
         gradesState: JxfwGradesState?,
         noticesState: JxfwNoticesState?,
+        evalState: JxfwEvaluationState?,
     ) {
         _state.value = state
         cachedBuildings = buildings
@@ -241,6 +268,9 @@ private class UnavailableJxfwAdapter(
         }
         if (noticesState != null) {
             _noticesState.value = noticesState
+        }
+        if (evalState != null) {
+            _evalState.value = evalState
         }
     }
 }

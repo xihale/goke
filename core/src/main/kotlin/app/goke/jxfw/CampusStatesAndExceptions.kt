@@ -1,5 +1,6 @@
 package app.goke.jxfw
 
+import app.goke.core.jxfw.EvalItem
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwNoticeSource
@@ -123,6 +124,23 @@ data class JxfwCourseSelectionState(
     /** 是否还有更多可选课程分页。 */
     val hasMore: Boolean
         get() = !reachedEnd && available.size < availableTotal
+}
+
+/** 教评状态（进程内只读/提交状态，不入 Repository/Sync）。 */
+data class JxfwEvaluationState(
+    val term: String = "",
+    val items: List<EvalItem> = emptyList(),
+    val loading: Boolean = false,
+    val submittingPdm: String? = null,
+    val batchDone: Int = 0,
+    val batchTotal: Int = 0,
+    val fetchedAt: Long? = null,
+    val lastError: String? = null,
+    val lastErrorKind: JxfwException.Kind? = null,
+) {
+    val batchRunning: Boolean get() = batchTotal > 0
+    val pendingCount: Int get() = items.count { !it.evaluated }
+    val doneCount: Int get() = items.count { it.evaluated }
 }
 
 /** 体测平台访问错误。[kind] 供 UI 决定提示与交互（如刷新验证码）。 */

@@ -4,6 +4,11 @@ import app.goke.core.change.ChangeSet
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.ClassroomOccupancy
 import app.goke.core.jxfw.ClassroomRoom
+import app.goke.core.jxfw.EvalBatchResult
+import app.goke.core.jxfw.EvalForm
+import app.goke.core.jxfw.EvalItem
+import app.goke.core.jxfw.EvalPreset
+import app.goke.core.jxfw.EvalSubmission
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwPlan
@@ -21,6 +26,7 @@ import app.goke.hotwater.HotWaterState
 import app.goke.hotwater.HotWaterTaskCopy
 import app.goke.hotwater.HotWaterVault
 import app.goke.jxfw.JxfwCourseSelectionState
+import app.goke.jxfw.JxfwEvaluationState
 import app.goke.jxfw.JxfwGradesState
 import app.goke.jxfw.JxfwNoticesState
 import app.goke.jxfw.JxfwState
@@ -142,6 +148,7 @@ interface JxfwAdapter {
     val gradesState: StateFlow<JxfwGradesState>
     val noticesState: StateFlow<JxfwNoticesState>
     val xkState: StateFlow<JxfwCourseSelectionState>
+    val evalState: StateFlow<JxfwEvaluationState>
 
     fun hydrate()
 
@@ -197,6 +204,20 @@ interface JxfwAdapter {
 
     suspend fun dropCourse(item: XkCourseItem): Result<XkActionResult>
 
+    suspend fun loadEvaluations(): Result<List<EvalItem>>
+
+    suspend fun loadEvaluationForm(item: EvalItem): Result<EvalForm>
+
+    suspend fun submitEvaluation(
+        form: EvalForm,
+        submission: EvalSubmission,
+    ): Result<Unit>
+
+    suspend fun submitAllEvaluations(
+        preset: EvalPreset,
+        comment: String = "",
+    ): Result<EvalBatchResult>
+
     suspend fun fetchClassroomBuildings(forceRefresh: Boolean = false): List<ClassroomBuilding>
 
     suspend fun fetchClassroomRooms(
@@ -217,6 +238,7 @@ interface JxfwAdapter {
         weekOccupancy: Map<Pair<String, LocalDate>, Map<LocalDate, List<ClassroomOccupancy>>> = emptyMap(),
         gradesState: JxfwGradesState? = null,
         noticesState: JxfwNoticesState? = null,
+        evalState: JxfwEvaluationState? = null,
     )
 }
 

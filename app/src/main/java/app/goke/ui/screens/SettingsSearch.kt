@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -162,6 +163,15 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             keywordsRes = R.string.settings_search_kw_course_selection,
             icon = Icons.Rounded.Checklist,
             route = Route.CourseSelection,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
+            id = "evaluation",
+            titleRes = R.string.eval_title,
+            sectionRes = R.string.me_hub_campus_section,
+            keywordsRes = R.string.settings_search_kw_eval,
+            icon = Icons.Rounded.Edit,
+            route = Route.Evaluation,
             isTopLevel = true,
         ),
         SettingsSearchSpec(
