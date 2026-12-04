@@ -356,11 +356,16 @@ class ReminderScheduler(
                             val isExam = c.isExam
                             val isShift = c.isShift
                             val isHighPriority = isExam || isShift
-                            val enabled = if (isHighPriority) st.remindExam else st.remindCourse
+                            val enabled =
+                                when {
+                                    isExam -> st.remindExam
+                                    isShift -> st.remindExam || st.remindCourse
+                                    else -> st.remindCourse
+                                }
                             val minutesList =
                                 if (!enabled) {
                                     emptyList()
-                                } else if (isHighPriority) {
+                                } else if (isExam) {
                                     c.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
                                 } else {
                                     c.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
@@ -425,9 +430,15 @@ class ReminderScheduler(
                         is EventItem -> {
                             val e = item.event
                             val isExam = e.kind == EventKind.EXAM
-                            val isHighPriority = isExam || e.kind == EventKind.SHIFT
-                            val enabled = (isHighPriority && st.remindExam) || st.remindEvent
-                            val minutesList = if (isHighPriority) e.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else e.effectiveRemindMinutes
+                            val isShift = e.kind == EventKind.SHIFT
+                            val isHighPriority = isExam || isShift
+                            val enabled = (isHighPriority && st.remindExam) || (isShift && st.remindCourse) || st.remindEvent
+                            val minutesList =
+                                when {
+                                    isExam -> e.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
+                                    isShift -> e.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
+                                    else -> e.effectiveRemindMinutes
+                                }
                             if (minutesList.isNotEmpty() && enabled && !(item.allDay && item.start.toLocalDate() != date)) {
                                 val base = if (item.allDay) date.atTime(ALL_DAY_REMIND_AT) else item.start
                                 val text = if (item.allDay) ctx.getString(R.string.all_day) else "%02d:%02d".format(item.start.hour, item.start.minute)

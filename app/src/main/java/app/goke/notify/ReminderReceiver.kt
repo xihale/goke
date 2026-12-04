@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.Intent
 import app.goke.GokeApp
 import app.goke.core.model.Snapshot
+import app.goke.core.recurrence.CourseExpander
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(
@@ -15,13 +17,17 @@ class ReminderReceiver : BroadcastReceiver() {
     ) {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: return
         val taskId = intent.getStringExtra(EXTRA_TASK_ID)
+        val courseId = intent.getStringExtra(EXTRA_COURSE_ID)
         val app = context.applicationContext as? GokeApp
-        if (taskId == null || app == null) {
+        if ((taskId == null && courseId == null) || app == null) {
             dispatch(context, intent, title, taskId)
             return
         }
+        val courseDate = intent.getStringExtra(EXTRA_COURSE_DATE)
+        val courseStartPeriod = intent.getIntExtra(EXTRA_COURSE_START_PERIOD, -1).takeIf { it > 0 }
+        val courseEndPeriod = intent.getIntExtra(EXTRA_COURSE_END_PERIOD, -1).takeIf { it > 0 }
         if (app.repo.ready.value) {
-            if (shouldFireTaskReminder(app.repo.snapshot.value, taskId)) {
+            if (shouldFire(app.repo.snapshot.value, taskId, courseId, courseDate, courseStartPeriod, courseEndPeriod)) {
                 dispatch(context, intent, title, taskId)
             }
             return
@@ -30,7 +36,7 @@ class ReminderReceiver : BroadcastReceiver() {
         app.scope.launch {
             try {
                 app.repo.ready.first { it }
-                if (shouldFireTaskReminder(app.repo.snapshot.value, taskId)) {
+                if (shouldFire(app.repo.snapshot.value, taskId, courseId, courseDate, courseStartPeriod, courseEndPeriod)) {
                     dispatch(context, intent, title, taskId)
                 }
             } finally {
@@ -96,12 +102,44 @@ class ReminderReceiver : BroadcastReceiver() {
         )
     }
 
+    private fun shouldFire(
+        snap: Snapshot,
+        taskId: String?,
+        courseId: String?,
+        courseDate: String?,
+        courseStartPeriod: Int?,
+        courseEndPeriod: Int?,
+    ): Boolean {
+        if (taskId != null && !shouldFireTaskReminder(snap, taskId)) return false
+        if (courseId != null && !shouldFireCourseReminder(snap, courseId, courseDate, courseStartPeriod, courseEndPeriod)) return false
+        return true
+    }
+
     private fun shouldFireTaskReminder(
         snap: Snapshot,
         taskId: String,
     ): Boolean {
         val task = snap.tasks.firstOrNull { it.id == taskId } ?: return false
         return task.deletedAt == null && !task.done && !task.dropped
+    }
+
+    private fun shouldFireCourseReminder(
+        snap: Snapshot,
+        courseId: String,
+        courseDate: String?,
+        startPeriod: Int?,
+        endPeriod: Int?,
+    ): Boolean {
+        val live = snap.live()
+        val course = live.courses.firstOrNull { it.id == courseId } ?: return false
+        val date = courseDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return true
+        val sem = live.semesters.firstOrNull { it.id == course.semesterId } ?: live.currentSemester ?: return false
+        val occs = CourseExpander.occurrences(sem, listOf(course), live.exceptions, date, date)
+        return occs.any { occ ->
+            occ.date == date &&
+                (startPeriod == null || occ.startPeriod == startPeriod) &&
+                (endPeriod == null || occ.endPeriod == endPeriod)
+        }
     }
 
     companion object {

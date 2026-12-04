@@ -23,7 +23,10 @@ import app.goke.SmokeTestApp
 import app.goke.core.agenda.Agenda
 import app.goke.core.change.Edits
 import app.goke.core.model.Course
+import app.goke.core.model.CourseException
+import app.goke.core.model.Event
 import app.goke.core.model.EventKind
+import app.goke.core.model.ExceptionType
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.data.Settings
@@ -914,16 +917,213 @@ class NotifyFixesTest {
             app.settings.value.copy(
                 remindCourse = false,
                 remindExam = true,
-                examRemindMinutesList = listOf(30, 1440),
+                courseRemindMinutesList = listOf(15),
+                examRemindMinutesList = listOf(60, 1440),
                 examRemindPersistent = true,
             )
         val reminders = ReminderScheduler.compute(app, app.repo.snapshot.value, st, now)
 
         assertTrue(reminders.none { it.courseId == normalCourse.id })
         val shiftReminders = reminders.filter { it.courseId == shiftCourse.id }
-        assertTrue(shiftReminders.isNotEmpty())
+        assertEquals(1, shiftReminders.size)
+        val period5Start = sem.periods.first { it.index == 5 }.start
+        assertEquals(now.toLocalDate().atTime(period5Start).minusMinutes(15), shiftReminders.single().triggerAt)
         assertTrue(shiftReminders.all { it.important })
         assertTrue(shiftReminders.all { it.title == "图书馆助理" })
         assertTrue(shiftReminders.any { it.persistent })
+    }
+
+    @Test
+    fun shiftCourseAndEventDoNotFireAtExamLeadTimesLike24HoursBefore() {
+        // 周一 08:00：排班在周二第 5-7 节，默认考试提醒为 [60, 1440]（含提前 24 小时），课程提醒为 [15]
+        val monday = LocalDate.of(2026, 9, 7)
+        val now = monday.atTime(8, 0)
+        val sem =
+            app.repo.snapshot.value.currentSemester!!
+                .copy(week1Monday = monday)
+        val shiftCourse =
+            Course(
+                id = "c-shift-tue",
+                semesterId = sem.id,
+                name = "勤工俭学",
+                dayOfWeek = DayOfWeek.TUESDAY.value,
+                startPeriod = 5,
+                endPeriod = 7,
+                weeks = setOf(1),
+                kind = EventKind.SHIFT,
+                source = Source.IMPORT,
+            )
+        val shiftEvent =
+            Event(
+                id = "e-shift-wed",
+                title = "临时值班",
+                start = monday.plusDays(2).atTime(14, 0),
+                end = monday.plusDays(2).atTime(16, 0),
+                kind = EventKind.SHIFT,
+                source = Source.MANUAL,
+            )
+        runBlocking {
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(sem, shiftCourse, shiftEvent), "seed shifts", 1L))
+        }
+
+        val st =
+            app.settings.value.copy(
+                remindCourse = false,
+                remindExam = true,
+                courseRemindMinutesList = listOf(15),
+                examRemindMinutesList = listOf(60, 1440),
+            )
+        val reminders = ReminderScheduler.compute(app, app.repo.snapshot.value, st, now)
+
+        val courseShiftReminders = reminders.filter { it.courseId == shiftCourse.id }
+        val period5Start = sem.periods.first { it.index == 5 }.start
+        val tuesdayStart = monday.plusDays(1).atTime(period5Start)
+        assertEquals(
+            "Shift course must only fire at course lead time (15m before), never 60m or 24h earlier",
+            listOf(tuesdayStart.minusMinutes(15)),
+            courseShiftReminders.map { it.triggerAt },
+        )
+
+        val eventShiftReminders = reminders.filter { it.key.startsWith("e${shiftEvent.id}") }
+        assertEquals(
+            "Shift event must only fire at course lead time (15m before), never 60m or 24h earlier",
+            listOf(shiftEvent.start.minusMinutes(15)),
+            eventShiftReminders.map { it.triggerAt },
+        )
+    }
+
+    @Test
+    fun cancelledDeletedOrRescheduledShiftReminderIsDroppedByReceiver() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val monday = LocalDate.of(2026, 9, 7)
+        val sem =
+            app.repo.snapshot.value.currentSemester!!
+                .copy(week1Monday = monday)
+
+        val cancelledShift =
+            Course(
+                id = "c-shift-cancelled",
+                semesterId = sem.id,
+                name = "图书馆助理",
+                dayOfWeek = DayOfWeek.MONDAY.value,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1, 2),
+                kind = EventKind.SHIFT,
+                source = Source.IMPORT,
+            )
+        val cancelEx =
+            CourseException(
+                id = "ex-cancel-shift",
+                courseId = cancelledShift.id,
+                week = 1,
+                type = ExceptionType.CANCEL,
+            )
+        val movedShift =
+            Course(
+                id = "c-shift-moved",
+                semesterId = sem.id,
+                name = "实验室助理",
+                dayOfWeek = DayOfWeek.MONDAY.value,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1),
+                kind = EventKind.SHIFT,
+                source = Source.IMPORT,
+            )
+        val moveEx =
+            CourseException(
+                id = "ex-move-shift",
+                courseId = movedShift.id,
+                week = 1,
+                type = ExceptionType.RESCHEDULE,
+                newDayOfWeek = DayOfWeek.WEDNESDAY.value,
+                newStartPeriod = 7,
+                newEndPeriod = 8,
+            )
+        val activeShift =
+            Course(
+                id = "c-shift-active",
+                semesterId = sem.id,
+                name = "机房值班",
+                dayOfWeek = DayOfWeek.MONDAY.value,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1),
+                kind = EventKind.SHIFT,
+                source = Source.IMPORT,
+            )
+        runBlocking {
+            app.repo.commit(
+                Edits.saveAll(
+                    app.repo.snapshot.value,
+                    listOf(sem, cancelledShift, cancelEx, movedShift, moveEx, activeShift),
+                    "seed shift states",
+                    1L,
+                ),
+            )
+        }
+
+        val receiver = ReminderReceiver()
+        // 1. 请假取消的班次：旧闹钟触发时必须拦截
+        receiver.onReceive(
+            app,
+            Intent(app, ReminderReceiver::class.java)
+                .putExtra(ReminderReceiver.EXTRA_TITLE, cancelledShift.name)
+                .putExtra(ReminderReceiver.EXTRA_TEXT, "14:00")
+                .putExtra(ReminderReceiver.EXTRA_ID, 9201)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_ID, cancelledShift.id)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_DATE, monday.toString())
+                .putExtra(ReminderReceiver.EXTRA_COURSE_START_PERIOD, 5)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_END_PERIOD, 6)
+                .putExtra(ReminderReceiver.EXTRA_IMPORTANT, true),
+        )
+        assertNull("cancelled shift must not post notification", shadowOf(nm).getNotification(9201))
+
+        // 2. 已调班的旧时间槽：必须拦截
+        receiver.onReceive(
+            app,
+            Intent(app, ReminderReceiver::class.java)
+                .putExtra(ReminderReceiver.EXTRA_TITLE, movedShift.name)
+                .putExtra(ReminderReceiver.EXTRA_TEXT, "10:25")
+                .putExtra(ReminderReceiver.EXTRA_ID, 9202)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_ID, movedShift.id)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_DATE, monday.toString())
+                .putExtra(ReminderReceiver.EXTRA_COURSE_START_PERIOD, 3)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_END_PERIOD, 4)
+                .putExtra(ReminderReceiver.EXTRA_IMPORTANT, true),
+        )
+        assertNull("rescheduled shift old slot must not post notification", shadowOf(nm).getNotification(9202))
+
+        // 3. 已删除/不存在的排班：必须拦截
+        receiver.onReceive(
+            app,
+            Intent(app, ReminderReceiver::class.java)
+                .putExtra(ReminderReceiver.EXTRA_TITLE, "已删排班")
+                .putExtra(ReminderReceiver.EXTRA_TEXT, "14:00")
+                .putExtra(ReminderReceiver.EXTRA_ID, 9203)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_ID, "c-shift-deleted")
+                .putExtra(ReminderReceiver.EXTRA_COURSE_DATE, monday.toString())
+                .putExtra(ReminderReceiver.EXTRA_COURSE_START_PERIOD, 5)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_END_PERIOD, 6)
+                .putExtra(ReminderReceiver.EXTRA_IMPORTANT, true),
+        )
+        assertNull("deleted shift must not post notification", shadowOf(nm).getNotification(9203))
+
+        // 4. 仍在生效的排班：正常弹出
+        receiver.onReceive(
+            app,
+            Intent(app, ReminderReceiver::class.java)
+                .putExtra(ReminderReceiver.EXTRA_TITLE, activeShift.name)
+                .putExtra(ReminderReceiver.EXTRA_TEXT, "08:00")
+                .putExtra(ReminderReceiver.EXTRA_ID, 9204)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_ID, activeShift.id)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_DATE, monday.toString())
+                .putExtra(ReminderReceiver.EXTRA_COURSE_START_PERIOD, 1)
+                .putExtra(ReminderReceiver.EXTRA_COURSE_END_PERIOD, 2)
+                .putExtra(ReminderReceiver.EXTRA_IMPORTANT, true),
+        )
+        assertNotNull("active shift must post notification", shadowOf(nm).getNotification(9204))
     }
 }

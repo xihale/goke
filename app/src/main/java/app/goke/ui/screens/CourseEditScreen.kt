@@ -476,7 +476,23 @@ fun CourseEditScreen(
     val defaultRemindSummary =
         stringResource(
             R.string.remind_follow_default,
-            if (settings.remindCourse) remindSummaryLabel(settings.effectiveCourseRemindMinutes) else stringResource(R.string.none),
+            when (kind) {
+                EventKind.EXAM -> {
+                    if (settings.remindExam) remindSummaryLabel(settings.effectiveExamRemindMinutes) else stringResource(R.string.none)
+                }
+
+                EventKind.SHIFT -> {
+                    if (settings.remindExam || settings.remindCourse) {
+                        remindSummaryLabel(settings.effectiveCourseRemindMinutes)
+                    } else {
+                        stringResource(R.string.none)
+                    }
+                }
+
+                else -> {
+                    if (settings.remindCourse) remindSummaryLabel(settings.effectiveCourseRemindMinutes) else stringResource(R.string.none)
+                }
+            },
         )
 
     MintScreen(
