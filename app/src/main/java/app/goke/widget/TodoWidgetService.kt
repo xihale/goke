@@ -97,7 +97,7 @@ class TodoWidgetService : RemoteViewsService() {
                 v.setTextViewText(R.id.item_code, r.code)
                 v.setViewVisibility(R.id.item_title, View.GONE)
                 v.setViewVisibility(R.id.item_note, View.VISIBLE)
-                v.setTextViewText(R.id.item_note, r.title)
+                v.setTextViewText(R.id.item_note, WidgetKit.highlightParcelPlace(ctx, r.title))
                 v.setViewVisibility(R.id.item_due, View.GONE)
             } else {
                 v.setViewVisibility(R.id.item_code, View.GONE)

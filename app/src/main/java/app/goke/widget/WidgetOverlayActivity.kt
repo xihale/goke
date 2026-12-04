@@ -162,6 +162,7 @@ import app.goke.ui.components.TimeDialSheet
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.mintPressScale
+import app.goke.ui.components.parcelPlaceAnnotatedString
 import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.dueLabel
 import app.goke.ui.formatAllRooms
@@ -1294,7 +1295,7 @@ private fun OverlayParcelCard(
 
         val extraLocation = task.extra["location"]?.trim().orEmpty()
         Text(
-            place,
+            parcelPlaceAnnotatedString(place = place),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Medium,
             color = scheme.onSurface,
@@ -1302,7 +1303,7 @@ private fun OverlayParcelCard(
         )
         if (extraLocation.isNotEmpty() && !place.contains(extraLocation)) {
             Text(
-                extraLocation,
+                parcelPlaceAnnotatedString(place = extraLocation),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),

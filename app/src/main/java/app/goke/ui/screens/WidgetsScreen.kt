@@ -82,6 +82,7 @@ import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.parcelPlaceAnnotatedString
 import app.goke.ui.dueLabel
 import app.goke.ui.hm
 import app.goke.ui.liveSnapshot
@@ -1222,7 +1223,13 @@ private fun PreviewParcelRow(
                     )
                 }
             }
-            Text(place, style = typography.bodySmall, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                parcelPlaceAnnotatedString(place = place),
+                style = typography.bodySmall,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

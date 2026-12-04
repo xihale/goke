@@ -115,7 +115,7 @@ class TodayWidgetService : RemoteViewsService() {
             if (r.code != null) {
                 v.setTextViewText(R.id.today_item_title, r.code)
                 v.setViewVisibility(R.id.today_item_sub, View.VISIBLE)
-                v.setTextViewText(R.id.today_item_sub, r.title)
+                v.setTextViewText(R.id.today_item_sub, WidgetKit.highlightParcelPlace(ctx, r.title))
             } else {
                 v.setTextViewText(R.id.today_item_title, r.title)
                 val timeSpan =

@@ -5,9 +5,15 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
@@ -21,6 +27,7 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
 import java.time.Duration
@@ -336,6 +343,24 @@ internal object WidgetKit {
                 .replace("取件", "")
                 .trim(' ', '·', '-', '—', ':', '：')
         return stripped.ifEmpty { ctx.getString(R.string.widget_parcel_station) }
+    }
+
+    /** 桌面小组件用：高亮快递取件地址中的重点位置（如「左侧3号丰巢」「11号丰巢柜前代收点」）。 */
+    fun highlightParcelPlace(
+        ctx: Context,
+        place: String,
+    ): CharSequence {
+        val spans = ParcelPlaceHighlight.findHighlights(place)
+        if (spans.isEmpty()) return place
+        val fg = ctx.getColor(R.color.widget_pill_fg)
+        val bg = ctx.getColor(R.color.widget_pill_bg)
+        return SpannableString(place).apply {
+            for (s in spans) {
+                setSpan(ForegroundColorSpan(fg), s.start, s.endExclusive, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(BackgroundColorSpan(bg), s.start, s.endExclusive, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StyleSpan(Typeface.BOLD), s.start, s.endExclusive, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
     }
 
     fun mainActivityIntent(

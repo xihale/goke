@@ -76,6 +76,7 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.time.CourseProgress
 import app.goke.core.time.TimePhase
 import app.goke.core.util.HtmlEntities
@@ -342,10 +343,22 @@ fun TaskRow(
         Column(Modifier.weight(1f)) {
             if (code != null) {
                 ParcelCodeHeadline(code = code, done = task.done, copyEnabled = true, alpha = rowAlpha)
-                val detail = listOfNotNull(task.parcelLabel(), subtitle).filter { it.isNotBlank() }.joinToString(" · ")
-                if (detail.isNotEmpty()) {
+                val station = task.parcelLabel()?.takeIf { it.isNotBlank() }
+                val sub = subtitle?.takeIf { it.isNotBlank() }
+                if (station != null || sub != null) {
+                    val detailText =
+                        if (station != null) {
+                            parcelPlaceAnnotatedString(
+                                place = station,
+                                done = task.done,
+                                alpha = rowAlpha,
+                                suffix = sub?.let { " · $it" },
+                            )
+                        } else {
+                            AnnotatedString(sub.orEmpty())
+                        }
                     Text(
-                        detail,
+                        detailText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = rowAlpha),
                         maxLines = 1,
@@ -429,6 +442,51 @@ fun Task.parcelLabel(): String? {
         .replace(code, "")
         .replace("取件", "")
         .trim(' ', '·', '-', '—', ':', '：')
+}
+
+/**
+ * 将快递取件地点字符串中可识别的重点位置（如「左侧3号丰巢」「11号丰巢柜前代收点」「南门岗亭旁丰巢柜」）
+ * 以主题主色容器底 + 半粗字体高亮，便于一眼扫视定位；已完成态自动退灰不抢焦点。
+ * [suffix] 可选拼接后续次要信息（如截止时间、列表名），保持普通样式不被误高亮。
+ */
+@Composable
+fun parcelPlaceAnnotatedString(
+    place: String,
+    done: Boolean = false,
+    alpha: Float = if (done) 0.45f else 1f,
+    suffix: String? = null,
+): AnnotatedString {
+    val scheme = MaterialTheme.colorScheme
+    val highlightStyle =
+        if (done) {
+            SpanStyle(
+                color = scheme.onSurfaceVariant.copy(alpha = alpha),
+                fontWeight = FontWeight.Medium,
+            )
+        } else {
+            SpanStyle(
+                color = scheme.onPrimaryContainer.copy(alpha = alpha),
+                background = scheme.primaryContainer.copy(alpha = 0.65f * alpha),
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    return remember(place, suffix, highlightStyle) {
+        val spans = ParcelPlaceHighlight.findHighlights(place)
+        buildAnnotatedString {
+            var cursor = 0
+            for (s in spans) {
+                if (s.start > cursor) append(place.substring(cursor, s.start))
+                withStyle(highlightStyle) {
+                    append(place.substring(s.start, s.endExclusive))
+                }
+                cursor = s.endExclusive
+            }
+            if (cursor < place.length) append(place.substring(cursor))
+            if (!suffix.isNullOrEmpty()) {
+                append(suffix)
+            }
+        }
+    }
 }
 
 fun copyParcelCode(

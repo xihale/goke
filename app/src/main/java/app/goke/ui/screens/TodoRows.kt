@@ -67,6 +67,7 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.parcelCode
 import app.goke.ui.components.parcelLabel
+import app.goke.ui.components.parcelPlaceAnnotatedString
 import app.goke.ui.dueLabel
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.ExpandMore
@@ -387,7 +388,7 @@ fun TodoLine(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
                         if (station != null) {
                             Text(
-                                "$station · ",
+                                parcelPlaceAnnotatedString(place = station, done = isDone, suffix = " · "),
                                 style = bodySmall,
                                 color = onSurfaceVariant,
                                 maxLines = 1,
@@ -411,6 +412,21 @@ fun TodoLine(
                             )
                         }
                     }
+                } else if (station != null) {
+                    val rest = listOfNotNull(dueText, meta.takeIf { it.isNotEmpty() }).joinToString(" · ")
+                    Text(
+                        parcelPlaceAnnotatedString(
+                            place = station,
+                            done = isDone,
+                            alpha = if (isDone) doneAlpha else 1f,
+                            suffix = rest.takeIf { it.isNotEmpty() }?.let { " · $it" },
+                        ),
+                        style = bodySmall,
+                        color = subColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 1.dp),
+                    )
                 } else {
                     Text(
                         model.subtitleText,
