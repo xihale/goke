@@ -32,10 +32,19 @@
         "privacy": {
           "NSBluetoothAlwaysUsageDescription": "Goke 需要使用蓝牙连接宿舍水表，以支持一键开关热水与查询阀门状态。",
           "NSCalendarsFullAccessUsageDescription": "Goke 需要完全访问系统日历，以实现课程与待办事项的双向同步。",
-          "NSLocalNetworkUsageDescription": "Goke 需要访问校园局域网，以连接校园资料库、课表快传与内网服务。"
+          "NSLocalNetworkUsageDescription": "Goke 需要访问校园局域网，以连接课表快传与内网服务。"
         }
       },
       "versions": [
+        {
+          "version": "0.0.1",
+          "buildVersion": "12030",
+          "date": "2026-12-04T15:18:38Z",
+          "localizedDescription": "## What's Changed\n* fix(landing): 组件选中描边按素材圆角对齐 by @Hill-1024 in https://github.com/xihale/goke/pull/7\n\n## New Contributors\n* @Hill-1024 made their first contribution in https://github.com/xihale/goke/pull/7\n\n**Full Changelog**: https://github.com/xihale/goke/compare/v0.0.1-beta.32...ios-v0.0.1-beta.3",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.3/goke-v0.0.1-beta.3-ios-unsigned.ipa",
+          "size": 5916837,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.0.1",
           "buildVersion": "12020",
