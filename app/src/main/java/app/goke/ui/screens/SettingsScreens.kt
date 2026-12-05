@@ -926,9 +926,22 @@ private fun CampusHubCard(onOpen: () -> Unit) {
 private fun GradesNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val gradesState by app.jxfw.gradesState.collectAsState()
+    // 与成绩页同一口径：有培养方案时只汇总方案命中的课程，抓不到方案时保持全课程。
+    val planCodes = gradesState.plan?.courseCodes.orEmpty()
     val summary =
-        remember(gradesState.grades) {
-            if (gradesState.grades.isNotEmpty()) JxfwParse.summarizeGrades(gradesState.grades) else null
+        remember(gradesState.grades, planCodes) {
+            if (gradesState.grades.isEmpty()) {
+                null
+            } else {
+                val counted =
+                    if (planCodes.isEmpty()) {
+                        gradesState.grades
+                    } else {
+                        val keys = JxfwParse.countedGradeKeys(planCodes, gradesState.grades)
+                        gradesState.grades.filter { it.filterKey in keys }
+                    }
+                JxfwParse.summarizeGrades(counted)
+            }
         }
     val trailing =
         summary?.weightedGpa?.let {

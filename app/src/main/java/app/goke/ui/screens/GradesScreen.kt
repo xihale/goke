@@ -121,9 +121,30 @@ internal fun GradesContent(
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
     var excludedCategories by remember { mutableStateOf(emptySet<String>()) }
 
-    val terms =
-        remember(gradesState.grades) {
+    // 口径对齐教务官方成绩单：只汇总当前专业培养方案命中的课程；抓不到方案时保持全课程口径、不分组。
+    val planCodes = gradesState.plan?.courseCodes.orEmpty()
+    val grouping = planCodes.isNotEmpty()
+    val countedKeys =
+        remember(gradesState.grades, planCodes) {
+            if (grouping) {
+                JxfwParse.countedGradeKeys(planCodes, gradesState.grades)
+            } else {
+                gradesState.grades.mapTo(LinkedHashSet()) { it.filterKey }
+            }
+        }
+    val currentGrades =
+        remember(gradesState.grades, countedKeys) {
+            gradesState.grades.filter { it.filterKey in countedKeys }
+        }
+    val excludedGrades =
+        remember(gradesState.grades, countedKeys) {
             gradesState.grades
+                .filter { it.filterKey !in countedKeys }
+                .sortedByDescending { it.term }
+        }
+    val terms =
+        remember(currentGrades) {
+            currentGrades
                 .asSequence()
                 .map { it.term }
                 .filter { it.isNotBlank() }
@@ -132,13 +153,30 @@ internal fun GradesContent(
                 .toList()
         }
     val activeTerm = selectedTerm?.takeIf { it in terms }
+    val excludedVisible =
+        remember(excludedGrades, activeTerm) {
+            if (activeTerm == null) excludedGrades else excludedGrades.filter { it.term == activeTerm }
+        }
+    // 「转专业前」= 不在当前专业培养方案内、且不是公共选修课的课程（只可能是转专业前在原专业修的）。
+    val preTransferKeys =
+        remember(gradesState.grades, planCodes) {
+            if (grouping) JxfwParse.preTransferGradeKeys(planCodes, gradesState.grades) else emptySet()
+        }
+    val preTransferVisible =
+        remember(excludedVisible, preTransferKeys) {
+            excludedVisible.filter { it.filterKey in preTransferKeys }
+        }
+    val otherExcludedVisible =
+        remember(excludedVisible, preTransferKeys) {
+            excludedVisible.filter { it.filterKey !in preTransferKeys }
+        }
     val termGrades =
-        remember(gradesState.grades, activeTerm) {
+        remember(currentGrades, activeTerm) {
             val base =
                 if (activeTerm == null) {
-                    gradesState.grades
+                    currentGrades
                 } else {
-                    gradesState.grades.filter { it.term == activeTerm }
+                    currentGrades.filter { it.term == activeTerm }
                 }
             base.sortedByDescending { it.term }
         }
@@ -325,6 +363,59 @@ internal fun GradesContent(
                                 }
                         },
                     )
+                }
+
+                // 不计入汇总的课程行照常渲染在计入课程之后：其中「转专业前」的课带一个标题，其余（未通过 / 重修旧记录）不带。
+                if (grouping && excludedVisible.isNotEmpty()) {
+                    if (preTransferVisible.isNotEmpty()) {
+                        item(key = "pre-transfer-header") {
+                            SectionLabel(
+                                stringResource(R.string.grades_pre_transfer_section, preTransferVisible.size),
+                            )
+                        }
+                        itemsIndexed(
+                            preTransferVisible,
+                            key = { index, g -> "pre|$index|${g.filterKey}" },
+                        ) { _, grade ->
+                            GradeRow(
+                                grade = grade,
+                                showTerm = true,
+                                excluded = grade.filterKey in excludedKeys,
+                                superseded = grade.filterKey in supersededKeys,
+                                onOpenEval = { onOpenEval(grade) },
+                                onToggleExclude = {
+                                    val key = grade.filterKey
+                                    excludedKeys =
+                                        if (key in excludedKeys) {
+                                            excludedKeys - key
+                                        } else {
+                                            excludedKeys + key
+                                        }
+                                },
+                            )
+                        }
+                    }
+                    itemsIndexed(
+                        otherExcludedVisible,
+                        key = { index, g -> "excluded|$index|${g.filterKey}" },
+                    ) { _, grade ->
+                        GradeRow(
+                            grade = grade,
+                            showTerm = true,
+                            excluded = grade.filterKey in excludedKeys,
+                            superseded = grade.filterKey in supersededKeys,
+                            onOpenEval = { onOpenEval(grade) },
+                            onToggleExclude = {
+                                val key = grade.filterKey
+                                excludedKeys =
+                                    if (key in excludedKeys) {
+                                        excludedKeys - key
+                                    } else {
+                                        excludedKeys + key
+                                    }
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -4,6 +4,7 @@ import app.goke.core.jxfw.EvalItem
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwNoticeSource
+import app.goke.core.jxfw.JxfwStudyPlan
 import app.goke.core.jxfw.TzcsParse
 import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.jxfw.XkCourseItem
@@ -67,6 +68,8 @@ data class JxfwGradesState(
     val busy: Boolean = false,
     val lastError: String? = null,
     val lastErrorKind: JxfwException.Kind? = null,
+    /** 当前专业培养方案只读快照（仅本机缓存；用于按官方成绩单口径汇总）。 */
+    val plan: JxfwStudyPlan? = null,
 )
 
 /** 本地教务通知缓存与刷新状态（仅本机只读缓存，不入 Repository/Sync）。 */
