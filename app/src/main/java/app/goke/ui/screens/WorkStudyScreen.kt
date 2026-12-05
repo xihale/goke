@@ -100,6 +100,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     val snap by app.repo.snapshot.collectAsState()
     val settings by app.settings.flow.collectAsState()
     val wsState by app.workStudy.state.collectAsState()
+    val notice by app.workStudyNotice.collectAsState()
 
     var selectedMonthStr by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val selectedMonth =
@@ -134,8 +135,10 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     fun requestRefresh(
         month: String,
         jobId: String = effectiveJobId,
+        clearNotice: Boolean = true,
     ) {
         loadingMonth = month
+        if (clearNotice) app.workStudyNotice.value = null
         app.workStudy.clearError()
         app.workStudy.refresh(month, jobId)
     }
@@ -152,7 +155,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 cur.phase == WorkStudyPhase.IDLE &&
                 (System.currentTimeMillis() - cached.lastSyncAt) < REMOTE_FRESH_MS
         if (!isFresh && !(cur.phase == WorkStudyPhase.LOADING && loadingMonth == selectedMonthStr)) {
-            requestRefresh(selectedMonthStr, hydratedJobId)
+            requestRefresh(selectedMonthStr, hydratedJobId, clearNotice = false)
         }
     }
 
@@ -232,6 +235,33 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = stringResource(R.string.work_study_next_month),
                         )
+                    }
+                }
+            }
+
+            val noticeText = notice
+            if (noticeText != null) {
+                item(key = "notice") {
+                    MintCard(color = MaterialTheme.colorScheme.errorContainer) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                noticeText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { app.workStudyNotice.value = null }) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.close),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
                     }
                 }
             }

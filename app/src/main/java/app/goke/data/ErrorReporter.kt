@@ -46,6 +46,7 @@ class ErrorReporter(
     private var reportFile: File? = null
     private var appContext: Context? = null
     private val breadcrumbs = ArrayDeque<String>(MAX_BREADCRUMBS)
+    private var lastCrumbKey: String? = null
 
     private val _reports = MutableStateFlow<List<ErrorReport>>(emptyList())
     val reports: StateFlow<List<ErrorReport>> = _reports.asStateFlow()
@@ -76,17 +77,22 @@ class ErrorReporter(
         tag: String,
         message: String,
     ) {
+        val body = message.replace('\n', ' ').take(MAX_BREADCRUMB_CHARS)
         val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date(clock()))
-        val line = "$time [$tag] ${message.replace('\n', ' ').take(240)}"
+        val line = "$time [$tag] $body"
         if (BuildConfig.DEBUG) Log.i(BREADCRUMB_LOG_TAG, line)
         synchronized(lock) {
+            // 连续重复的步骤（如自动刷新重试）只留一条，避免报告被同一行刷屏
+            val key = "$tag|$body"
+            if (key == lastCrumbKey) return
+            lastCrumbKey = key
             if (breadcrumbs.size >= MAX_BREADCRUMBS) breadcrumbs.removeFirst()
             breadcrumbs.addLast(line)
         }
     }
 
-    /** 返回最近面包屑的线程安全快照，供复制错误报告兜底路径附带上下文。 */
-    fun recentBreadcrumbs(): List<String> = synchronized(lock) { breadcrumbs.toList() }
+    /** 返回最近面包屑的线程安全快照（已去重并限量），供复制错误报告兜底路径附带上下文。 */
+    fun recentBreadcrumbs(): List<String> = synchronized(lock) { compactBreadcrumbs(breadcrumbs.toList()) }
 
     /** 返回当前网络状态摘要（未 attach 时为 "unknown"）。 */
     fun networkSummary(): String = currentNetworkSummary()
@@ -221,7 +227,7 @@ class ErrorReporter(
                     raw
                 }
             }
-        val recentCrumbs = synchronized(lock) { breadcrumbs.toList() }
+        val recentCrumbs = synchronized(lock) { compactBreadcrumbs(breadcrumbs.toList()) }
         val networkInfo = currentNetworkSummary()
         return buildString {
             appendLine("=== Goke Error Report ===")
@@ -289,6 +295,8 @@ class ErrorReporter(
         private const val BREADCRUMB_LOG_TAG = "GokeCrumb"
         private const val MAX_REPORTS = 20
         private const val MAX_BREADCRUMBS = 40
+        private const val MAX_BREADCRUMB_CHARS = 160
+        private const val MAX_DETAIL_BREADCRUMBS = 12
         private const val MAX_STACK_CHARS = 24_000
         private const val MAX_CONTEXT_VALUE_CHARS = 500
         private const val DEDUP_WINDOW_MS = 1_500L
@@ -305,6 +313,20 @@ class ErrorReporter(
         private val PAREN_CONTENT_REGEX = Regex("""[（(]([^()（）]+)[）)]""")
 
         internal fun isSensitiveContextKey(key: String): Boolean = SENSITIVE_KEY_REGEX.containsMatchIn(key)
+
+        /**
+         * 压缩面包屑：同 `[tag] 消息` 只保留首次出现，并只取最近 [MAX_DETAIL_BREADCRUMBS] 条，
+         * 让报告聚焦异常发生前的关键步骤，而不是被重复重试与无关模块刷屏。
+         */
+        internal fun compactBreadcrumbs(crumbs: List<String>): List<String> {
+            val seen = HashSet<String>()
+            val kept =
+                crumbs.filter { line ->
+                    val key = line.substringAfter('[', line)
+                    seen.add(key)
+                }
+            return if (kept.size > MAX_DETAIL_BREADCRUMBS) kept.takeLast(MAX_DETAIL_BREADCRUMBS) else kept
+        }
 
         /** 将 URL 脱敏为 `scheme://host[:port]/path`，剥离 userinfo、query 与 fragment。 */
         internal fun redactUrl(rawUrl: String): String {
@@ -435,7 +457,10 @@ class ErrorReporter(
             val cleanError = sanitizeDiagnosticValue(errorSummary)
             val extraLines = sanitizedExtraEntries(extraContext)
             val cleanNetwork = networkSummary?.trim()?.takeIf { it.isNotBlank() }
-            val cleanCrumbs = recentBreadcrumbs.map { sanitizeDiagnosticValue(it) }.filter { it.isNotBlank() }
+            val cleanCrumbs =
+                compactBreadcrumbs(recentBreadcrumbs)
+                    .map { sanitizeDiagnosticValue(it) }
+                    .filter { it.isNotBlank() }
 
             return buildString {
                 appendLine("=== Goke Error Report (Fallback) ===")

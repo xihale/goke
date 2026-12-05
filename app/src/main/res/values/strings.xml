@@ -1009,6 +1009,7 @@
     <string name="grades_superseded_tag">已替代</string>
     <string name="grades_unevaluated_tag">未评教</string>
     <string name="grades_go_eval">去评教</string>
+    <string name="grades_pre_transfer_section">转专业前 · %1$d 门</string>
     <!-- Exam schedule -->
     <string name="exams_title">考试安排</string>
     <string name="exams_nav_upcoming">待考 %1$d</string>
@@ -1674,6 +1675,7 @@
     <string name="privacy_dialog_decline">不同意并退出</string>
 
     <string name="work_study_title">勤工俭学</string>
+    <string name="work_study_no_project_notice">未找到勤工俭学项目，可在设置中手动填写岗位 ID</string>
     <string name="settings_search_kw_work_study">勤工俭学 排班 工时 工资 报送 助学 兼职 work study xsgl</string>
     <string name="work_study_nav_summary">%1$sh · ¥%2$s</string>
     <string name="work_study_month_label">%1$d年%2$d月</string>

@@ -291,4 +291,58 @@ class ErrorReporterTest {
         assertFalse(matchedPayload.contains("raw="))
         assertFalse(matchedPayload.contains("source=Jxfw"))
     }
+
+    @Test
+    fun `面包屑连续重复只保留一条`() {
+        val reporter = ErrorReporter { 1_700_000_004_000L }
+        reporter.attach(ctx)
+        repeat(3) { reporter.breadcrumb("WorkStudy", "refresh month=2026-12 job=auto") }
+        reporter.breadcrumb("WorkStudy", "xsgl cas login ok")
+
+        val crumbs = reporter.recentBreadcrumbs()
+        assertEquals(2, crumbs.size)
+        assertEquals(1, crumbs.count { it.contains("refresh month=2026-12 job=auto") })
+
+        reporter.record("WorkStudy.refresh", IllegalStateException("boom"), fatal = false)
+        val detail = reporter.pendingModal.value!!.detail
+        assertEquals(1, detail.lines().count { it.contains("refresh month=2026-12 job=auto") })
+        assertTrue(detail.contains("xsgl cas login ok"))
+    }
+
+    @Test
+    fun `报告只附带最近十二条去重面包屑`() {
+        val reporter = ErrorReporter { 1_700_000_005_000L }
+        reporter.attach(ctx)
+        repeat(20) { reporter.breadcrumb("Jxfw", "step $it") }
+
+        val crumbs = reporter.recentBreadcrumbs()
+        assertEquals(12, crumbs.size)
+        assertTrue(crumbs.first().contains("step 8"))
+        assertTrue(crumbs.last().contains("step 19"))
+    }
+
+    @Test
+    fun `勤工助学未找到项目只提示用户不生成错误报告`() {
+        app.workStudyNotice.value = null
+        app.recordCampusError(
+            "WorkStudy.refresh",
+            IllegalStateException("未在学工系统中找到勤工助学岗位，请在设置中手动填写岗位申请 ID"),
+        )
+        assertTrue(
+            app.errors.reports.value
+                .isEmpty(),
+        )
+        assertNull(app.errors.pendingModal.value)
+        assertEquals(app.getString(R.string.work_study_no_project_notice), app.workStudyNotice.value)
+
+        // 非预期异常仍走完整诊断上报
+        app.recordCampusError("WorkStudy.refresh", IllegalStateException("unexpected parser crash"))
+        assertEquals(1, app.errors.reports.value.size)
+        assertTrue(
+            app.errors.reports.value
+                .first()
+                .detail
+                .contains("unexpected parser crash"),
+        )
+    }
 }

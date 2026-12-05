@@ -112,6 +112,9 @@ open class GokeApp : Application() {
     /** 外部入口（通知 / 小组件 / 快捷方式 / 分享）待处理的动作，由根组合消费后清空。 */
     val links = MutableStateFlow<DeepLink?>(null)
 
+    /** 勤工俭学的预期内提示（如未找到勤工俭学项目）：只提示用户，不进错误报告弹窗。 */
+    val workStudyNotice = MutableStateFlow<String?>(null)
+
     /** 有 Activity 在前台时为 true。小组件 tick / 开机 / 通知监听拉起的进程为 false：
      *  这些进程只需要读库刷新小组件与提醒，不需要网络同步和教务抓取。 */
     val uiActive = MutableStateFlow(false)
@@ -353,7 +356,7 @@ open class GokeApp : Application() {
                 tag: String,
                 throwable: Throwable,
             ) {
-                errors.record(tag, throwable)
+                recordCampusError(tag, throwable)
             }
 
             override fun recordBreadcrumb(
@@ -422,8 +425,41 @@ open class GokeApp : Application() {
             }
         }
 
+    /**
+     * 校园适配器错误入口：命中「预期内、用户可自行处理」的情形（如学工系统里没有勤工俭学项目）时
+     * 只给出面向用户的简短提示，其余异常才交给 [ErrorReporter] 记录完整诊断。
+     */
+    internal fun recordCampusError(
+        tag: String,
+        throwable: Throwable,
+    ) {
+        val notice = campusExpectedNotice(tag, throwable)
+        if (notice != null) {
+            workStudyNotice.value = notice
+            return
+        }
+        errors.record(tag, throwable)
+    }
+
+    /** 判定适配器错误是否属于预期内情形；命中返回面向用户的提示文案，否则返回 null。 */
+    internal fun campusExpectedNotice(
+        tag: String,
+        throwable: Throwable,
+    ): String? {
+        if (!tag.startsWith(WORK_STUDY_TAG_PREFIX)) return null
+        val text = generateSequence(throwable) { it.cause }.mapNotNull { it.message }.joinToString(" ")
+        return if (NO_WORK_STUDY_PROJECT_MARKERS.any { it in text }) getString(R.string.work_study_no_project_notice) else null
+    }
+
     companion object {
         private const val PRIVATE_ADAPTER_FACTORY = "app.goke.adapters.PrivateCampusAdapterFactory"
+        private const val WORK_STUDY_TAG_PREFIX = "WorkStudy"
+        private val NO_WORK_STUDY_PROJECT_MARKERS =
+            listOf(
+                "未在学工系统中找到勤工助学岗位",
+                "未找到勤工助学岗位",
+                "未找到勤工俭学项目",
+            )
         private const val JXFW_ALARM_CODE = 7421
         private const val JXFW_NOTIFY_ID = 7422
     }
