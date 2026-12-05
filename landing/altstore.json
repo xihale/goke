@@ -38,6 +38,15 @@
       "versions": [
         {
           "version": "0.0.1",
+          "buildVersion": "12040",
+          "date": "2026-12-05T08:03:08Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke/compare/ios-v0.0.1-beta.3...ios-v0.0.1-beta.4",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.4/goke-v0.0.1-beta.4-ios-unsigned.ipa",
+          "size": 5932827,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "0.0.1",
           "buildVersion": "12030",
           "date": "2026-12-04T15:18:38Z",
           "localizedDescription": "## What's Changed\n* fix(landing): 组件选中描边按素材圆角对齐 by @Hill-1024 in https://github.com/xihale/goke/pull/7\n\n## New Contributors\n* @Hill-1024 made their first contribution in https://github.com/xihale/goke/pull/7\n\n**Full Changelog**: https://github.com/xihale/goke/compare/v0.0.1-beta.32...ios-v0.0.1-beta.3",
