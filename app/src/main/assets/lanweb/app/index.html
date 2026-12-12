@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Goke 工课 · 电脑端工作台</title>
+  <link rel="stylesheet" href="/app/styles.css">
+  <script defer src="/app/app.js"></script>
+</head>
+<body>
+  <!-- Hidden SVG probe for namespace-safe DOM icon construction (zero external URLs) -->
+  <svg id="svg-ns-probe" class="sr-only" aria-hidden="true"></svg>
+
+  <!-- ==================== 1. PIN Unlock Gate ==================== -->
+  <div id="gate-view" class="gate-view">
+    <main class="gate-container">
+      <section class="gate-card" aria-labelledby="gate-title">
+        <div class="gate-head">
+          <div class="brand-mark brand-mark-lg" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="ic ic-24">
+              <path d="M12 3 2 8l10 5 10-5-10-5Zm-7 8.2V16c0 1.9 3.1 3.5 7 3.5s7-1.6 7-3.5v-4.8l-7 3.5-7-3.5Z"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1 id="gate-title" class="title-lg">工课 · 电脑端管理</h1>
+            <p class="label-md text-muted">Goke 局域网安全工作台</p>
+          </div>
+        </div>
+
+        <div class="status-pill" id="gate-host-pill">
+          <span class="status-dot status-dot-ok" aria-hidden="true"></span>
+          <span class="label-md">局域网直连 · <span id="gate-host-text" class="mono text-muted">本机</span></span>
+        </div>
+
+        <form id="pin-form" class="pin-form" novalidate>
+          <div class="pin-label-row">
+            <label for="pin-0" class="label-lg">输入 6 位局域网连接码</label>
+            <span class="label-md text-muted">仅限当前局域网</span>
+          </div>
+
+          <div class="pin-grid" id="pin-grid">
+            <input id="pin-0" class="pin-input mono" type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="连接码第 1 位" placeholder="·">
+            <input id="pin-1" class="pin-input mono" type="text" inputmode="numeric" maxlength="1" aria-label="连接码第 2 位" placeholder="·">
+            <input id="pin-2" class="pin-input mono" type="text" inputmode="numeric" maxlength="1" aria-label="连接码第 3 位" placeholder="·">
+            <input id="pin-3" class="pin-input mono" type="text" inputmode="numeric" maxlength="1" aria-label="连接码第 4 位" placeholder="·">
+            <input id="pin-4" class="pin-input mono" type="text" inputmode="numeric" maxlength="1" aria-label="连接码第 5 位" placeholder="·">
+            <input id="pin-5" class="pin-input mono" type="text" inputmode="numeric" maxlength="1" aria-label="连接码第 6 位" placeholder="·">
+          </div>
+
+          <p id="gate-error" class="gate-error label-md hidden" role="alert"></p>
+
+          <button id="unlock-btn" class="btn btn-primary btn-block" type="submit">
+            <svg viewBox="0 0 24 24" class="ic ic-18" aria-hidden="true">
+              <path d="M12 17a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm6-9h-1V6a5 5 0 0 0-9.6-2l1.8.8A3 3 0 0 1 15 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2Zm0 12H6V10h12v10Z"/>
+            </svg>
+            <span id="unlock-btn-label">连接并解锁</span>
+          </button>
+        </form>
+
+        <div class="gate-notice">
+          <svg viewBox="0 0 24 24" class="ic ic-16 text-muted" aria-hidden="true">
+            <path d="M15 1H9v2h6V1Zm-4 13h2V8h-2v6Zm8.03-6.61 1.42-1.42a9.9 9.9 0 0 0-1.41-1.41l-1.42 1.42A8.96 8.96 0 0 0 12 4a9 9 0 1 0 9 9c0-2.12-.74-4.07-1.97-5.61ZM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/>
+          </svg>
+          <span class="label-md text-muted">20 分钟无操作自动断开 · 手机端可一键撤销修改</span>
+        </div>
+
+        <p class="gate-hint body-md text-muted">
+          在手机端「设置 → 局域网电脑端管理」查看 6 位连接码
+        </p>
+      </section>
+    </main>
+
+    <footer class="gate-footer">
+      <div class="theme-segmented" role="group" aria-label="外观主题">
+        <button class="theme-seg-btn" type="button" data-theme-choice="light">浅色</button>
+        <button class="theme-seg-btn" type="button" data-theme-choice="dark">深色</button>
+        <button class="theme-seg-btn" type="button" data-theme-choice="system">跟随系统</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ==================== 2. Desktop Workbench Shell ==================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Left Navigation Rail -->
+    <aside class="nav-rail" aria-label="主导航">
+      <div class="nav-rail-top">
+        <div class="brand-row">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="ic ic-20">
+              <path d="M12 3 2 8l10 5 10-5-10-5Zm-7 8.2V16c0 1.9 3.1 3.5 7 3.5s7-1.6 7-3.5v-4.8l-7 3.5-7-3.5Z"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="title-md brand-title">工课 · 电脑端</span>
+            <span class="label-md text-muted">局域网工作台</span>
+          </div>
+        </div>
+
+        <nav class="nav-list" id="nav-list">
+          <button class="nav-item" type="button" data-view="today">
+            <span class="nav-icon" data-icon-slot="today" aria-hidden="true"></span>
+            <span class="nav-label">今日</span>
+          </button>
+          <button class="nav-item is-active" type="button" data-view="timetable" aria-current="page">
+            <span class="nav-icon" data-icon-slot="timetable" aria-hidden="true"></span>
+            <span class="nav-label">周课表</span>
+          </button>
+          <button class="nav-item" type="button" data-view="tasks">
+            <span class="nav-icon" data-icon-slot="tasks" aria-hidden="true"></span>
+            <span class="nav-label">任务与快递</span>
+          </button>
+          <button class="nav-item" type="button" data-view="workstudy">
+            <span class="nav-icon" data-icon-slot="workstudy" aria-hidden="true"></span>
+            <span class="nav-label">勤工助学</span>
+          </button>
+          <button class="nav-item" type="button" data-view="mcp">
+            <span class="nav-icon" data-icon-slot="mcp" aria-hidden="true"></span>
+            <span class="nav-label">连接与 MCP</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="nav-rail-footer">
+        <button id="sidebar-theme-btn" class="nav-item" type="button">
+          <span class="nav-icon" data-icon-slot="theme" aria-hidden="true"></span>
+          <span id="sidebar-theme-label" class="nav-label">跟随系统</span>
+        </button>
+        <button id="sidebar-logout-btn" class="nav-item" type="button">
+          <span class="nav-icon" data-icon-slot="logout" aria-hidden="true"></span>
+          <span class="nav-label">退出登录</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="workspace-col">
+      <!-- Top Context Bar -->
+      <header class="topbar">
+        <div id="topbar-left" class="topbar-left"></div>
+        <div id="topbar-center" class="topbar-center"></div>
+        <div class="topbar-right">
+          <button id="sync-status-btn" class="sync-pill" type="button" title="点击立即从手机拉取同步">
+            <span id="sync-dot" class="status-dot status-dot-ok" aria-hidden="true"></span>
+            <span id="sync-text" class="label-md">已同步</span>
+          </button>
+          <button id="primary-create-btn" class="btn btn-primary btn-pill" type="button">
+            <span id="primary-create-label">+ 新建</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Workspace Body: Main View + Right Inspector -->
+      <div class="workspace-body">
+        <main id="main-stage" class="main-stage" tabindex="-1"></main>
+
+        <aside id="inspector" class="inspector hidden" aria-label="详情检查器">
+          <div class="inspector-header">
+            <h2 id="inspector-title" class="title-md">详情</h2>
+            <button id="inspector-close-btn" class="icon-btn" type="button" aria-label="关闭检查器">
+              <svg viewBox="0 0 24 24" class="ic ic-18" aria-hidden="true">
+                <path d="M18.3 5.71 12 12l6.3 6.29-1.41 1.42L10.59 13.4 4.29 19.71 2.88 18.3 9.17 12 2.88 5.71 4.29 4.29l6.3 6.3 6.29-6.3 1.42 1.42Z"/>
+              </svg>
+            </button>
+          </div>
+          <div id="inspector-body" class="inspector-body"></div>
+          <div id="inspector-footer" class="inspector-footer"></div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Drawer Scrim -->
+  <div id="drawer-scrim" class="drawer-scrim hidden" aria-hidden="true"></div>
+
+  <!-- Toast Stack -->
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>
