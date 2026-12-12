@@ -5,17 +5,22 @@ import app.goke.core.change.ChangeSet
 import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
+import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
+import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Repository
+import app.goke.data.Settings
+import app.goke.mcp.McpPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,9 +44,40 @@ import java.net.SocketException
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+
+@Serializable
+internal data class McpStatusPayload(
+    val running: Boolean,
+    val host: String,
+    val port: Int,
+    val endpoint: String,
+    val lanEndpoint: String?,
+    val allowLan: Boolean,
+    val hasToken: Boolean,
+    val mcpServersJson: String,
+    val toolCount: Int,
+) {
+    companion object {
+        fun unavailable(toolCount: Int = 0): McpStatusPayload =
+            McpStatusPayload(
+                running = false,
+                host = "127.0.0.1",
+                port = McpPrefs.DEFAULT_PORT,
+                endpoint = "http://127.0.0.1:${McpPrefs.DEFAULT_PORT}/mcp",
+                lanEndpoint = null,
+                allowLan = false,
+                hasToken = false,
+                mcpServersJson = "",
+                toolCount = toolCount,
+            )
+    }
+}
 
 /**
  * 局域网电脑端控制台 HTTP 服务端：基于 JDK [ServerSocket]，提供静态 Web 资源、
@@ -56,6 +92,10 @@ internal class LanWebServer(
     private val onActivity: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: IdGenerator = Ids,
+    private val settingsProvider: () -> Settings = { Settings() },
+    private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
+    private val nowProvider: () -> LocalDateTime = LocalDateTime::now,
+    private val mcpStatusProvider: () -> McpStatusPayload = { McpStatusPayload.unavailable() },
 ) {
     private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var acceptJob: Job? = null
@@ -241,6 +281,7 @@ internal class LanWebServer(
             req.method == "GET" && req.path == "/api/v1/me" -> {
                 requireAuth(req, output) ?: return
                 onActivity()
+                repo.ready.first { it }
                 val cursor =
                     syncMutex.withLock {
                         seqTracker.reconcile(repo.snapshot.value)
@@ -267,6 +308,12 @@ internal class LanWebServer(
                     "unsupported",
                     "局域网临时会话不支持修改密码",
                 )
+            }
+
+            req.method == "GET" && req.path == "/api/v1/mcp/status" -> {
+                requireAuth(req, output) ?: return
+                onActivity()
+                handleMcpStatus(output)
             }
 
             req.method == "GET" && req.path == "/api/v1/sync/pull" -> {
@@ -346,6 +393,12 @@ internal class LanWebServer(
         writeApiJson(output, 200, "OK", payload)
     }
 
+    private fun handleMcpStatus(output: OutputStream) {
+        val status = runCatching { mcpStatusProvider() }.getOrElse { McpStatusPayload.unavailable() }
+        val jsonBytes = MintJson.encodeToString(McpStatusPayload.serializer(), status).toByteArray(Charsets.UTF_8)
+        writeResponse(output, 200, "OK", extraHeaders = apiHeaders(), contentType = JSON_CONTENT_TYPE, body = jsonBytes)
+    }
+
     private suspend fun handlePull(
         req: HttpRequest,
         output: OutputStream,
@@ -359,18 +412,80 @@ internal class LanWebServer(
                 else -> rawLimit
             }
 
+        repo.ready.first { it }
         val resp =
             syncMutex.withLock {
-                seqTracker.reconcile(repo.snapshot.value)
+                val snapshot = repo.snapshot.value
+                seqTracker.reconcile(snapshot)
                 val matched = seqTracker.since(since)
                 val page = matched.take(limit)
                 val more = matched.size > limit
                 val cursor = if (page.isEmpty()) since else page.last().seq
                 val wireRecords = page.map { SyncCodec.encode(it.record).copy(seq = it.seq) }
-                PullResponse(records = wireRecords, cursor = cursor, more = more)
+                PullResponse(
+                    records = wireRecords,
+                    cursor = cursor,
+                    more = more,
+                    parcelHighlights = buildParcelHighlights(snapshot),
+                    workStudy = buildWorkStudySummary(snapshot),
+                )
             }
         val jsonBytes = MintJson.encodeToString(PullResponse.serializer(), resp).toByteArray(Charsets.UTF_8)
         writeResponse(output, 200, "OK", extraHeaders = apiHeaders(), contentType = JSON_CONTENT_TYPE, body = jsonBytes)
+    }
+
+    private fun buildParcelHighlights(snapshot: Snapshot): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (task in snapshot.live().tasks) {
+            val rawPlace =
+                task.extra["place"]?.takeIf { it.isNotBlank() }
+                    ?: task.extra["pickupPlace"]?.takeIf { it.isNotBlank() }
+                    ?: continue
+            if (task.source != Source.PARCEL && "code" !in task.extra && "pickupCode" !in task.extra) continue
+            val keyLocation = ParcelPlaceHighlight.extractKeyLocation(rawPlace)
+            if (keyLocation.isNotBlank()) {
+                out[task.id] = keyLocation
+            }
+        }
+        return out
+    }
+
+    private fun buildWorkStudySummary(snapshot: Snapshot): WorkStudyPullSummary {
+        val st = settingsProvider()
+        val now = nowProvider()
+        val month = YearMonth.from(now)
+        val summary =
+            WorkStudyLogic.summarizeMonth(
+                snapshot = snapshot,
+                month = month,
+                hourlyWage = st.workStudyHourlyWage.toDouble(),
+                courseTitle = shiftCourseTitle(),
+                onePeriodOneHour = st.workStudyOnePeriodOneHour,
+                now = now,
+            )
+        return WorkStudyPullSummary(
+            month = summary.month.toString(),
+            hourlyWage = summary.hourlyWage,
+            onePeriodOneHour = st.workStudyOnePeriodOneHour,
+            workedHours = summary.workedHours,
+            workedWage = summary.workedWage,
+            totalHours = summary.totalHours,
+            estimatedWage = summary.estimatedWage,
+            shifts =
+                summary.shifts.map { shift ->
+                    WorkStudyShiftItem(
+                        courseId = shift.courseId,
+                        week = shift.week,
+                        date = shift.date.toString(),
+                        startPeriod = shift.startPeriod,
+                        endPeriod = shift.endPeriod,
+                        startTime = shift.startTime.format(HHMM_FORMAT),
+                        endTime = shift.endTime.format(HHMM_FORMAT),
+                        hours = shift.hours,
+                        worked = shift.worked,
+                    )
+                },
+        )
     }
 
     private suspend fun handlePush(
@@ -404,6 +519,7 @@ internal class LanWebServer(
             decodedPairs += w to decoded
         }
 
+        repo.ready.first { it }
         val resp =
             syncMutex.withLock {
                 seqTracker.reconcile(repo.snapshot.value)
@@ -756,10 +872,37 @@ internal class LanWebServer(
     )
 
     @Serializable
+    private data class WorkStudyShiftItem(
+        val courseId: String,
+        val week: Int,
+        val date: String,
+        val startPeriod: Int,
+        val endPeriod: Int,
+        val startTime: String,
+        val endTime: String,
+        val hours: Double,
+        val worked: Boolean,
+    )
+
+    @Serializable
+    private data class WorkStudyPullSummary(
+        val month: String,
+        val hourlyWage: Double,
+        val onePeriodOneHour: Boolean,
+        val workedHours: Double,
+        val workedWage: Double,
+        val totalHours: Double,
+        val estimatedWage: Double,
+        val shifts: List<WorkStudyShiftItem>,
+    )
+
+    @Serializable
     private data class PullResponse(
         val records: List<WireRecord>,
         val cursor: Long,
         val more: Boolean,
+        val parcelHighlights: Map<String, String> = emptyMap(),
+        val workStudy: WorkStudyPullSummary? = null,
     )
 
     @Serializable
@@ -786,9 +929,10 @@ internal class LanWebServer(
         private const val MAX_PULL_LIMIT = 1000
         private const val MAX_PUSH_BATCH = 1000
         private const val JSON_CONTENT_TYPE = "application/json; charset=utf-8"
+        private val HHMM_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
         private const val CSP_POLICY =
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
-                "img-src 'self' data:; form-action 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+            "default-src 'self'; script-src 'self'; style-src 'self'; " +
+                "img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 
         private val lastSessionId = AtomicLong(0L)
 

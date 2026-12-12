@@ -1,8 +1,12 @@
 package app.goke.lanweb
 
 import android.content.Context
+import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.ErrorReporter
 import app.goke.data.Repository
+import app.goke.data.Settings
+import app.goke.mcp.LocalMcpManager
+import app.goke.mcp.LocalMcpTools
 import app.goke.notify.Notifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,10 +48,16 @@ class LanWebManager internal constructor(
     private val repo: Repository,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
+    private val mcp: LocalMcpManager? = null,
+    private val settingsProvider: () -> Settings = { Settings() },
+    private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
 ) {
     constructor(
         context: Context,
         repo: Repository,
+        mcp: LocalMcpManager? = null,
+        settingsProvider: () -> Settings = { Settings() },
+        shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
         errors: ErrorReporter? = null,
     ) : this(
         context = context.applicationContext ?: context,
@@ -61,10 +71,14 @@ class LanWebManager internal constructor(
                 },
             ),
         clock = System::currentTimeMillis,
+        mcp = mcp,
+        settingsProvider = settingsProvider,
+        shiftCourseTitle = shiftCourseTitle,
     )
 
     private val mutex = Mutex()
     private val random = SecureRandom()
+    private val mcpToolCount: Int by lazy { LocalMcpTools(repo).definitions.size }
     private var server: LanWebServer? = null
     private var watchdogJob: Job? = null
 
@@ -135,6 +149,9 @@ class LanWebManager internal constructor(
                     pinProvider = { _state.value.pin },
                     onActivity = { recordActivity() },
                     clock = clock,
+                    settingsProvider = settingsProvider,
+                    shiftCourseTitle = shiftCourseTitle,
+                    mcpStatusProvider = ::buildMcpStatus,
                 )
             val result = runCatching { srv.start() }
             if (result.isSuccess) {
@@ -239,6 +256,25 @@ class LanWebManager internal constructor(
     }
 
     private fun generatePin(): String = random.nextInt(1_000_000).toString().padStart(6, '0')
+
+    private fun buildMcpStatus(): McpStatusPayload {
+        val manager = mcp ?: return McpStatusPayload.unavailable(toolCount = mcpToolCount)
+        val s = manager.state.value
+        val port = if (s.running) s.boundPort else s.prefs.port
+        val lanEndpoint = s.lanIp?.takeIf { it.isNotBlank() }?.let { "http://$it:$port/mcp" }
+        val configJson = runCatching { manager.clientConfigJson() }.getOrDefault("")
+        return McpStatusPayload(
+            running = s.running,
+            host = s.endpointHost,
+            port = port,
+            endpoint = s.endpointUrl,
+            lanEndpoint = lanEndpoint,
+            allowLan = s.prefs.allowLan,
+            hasToken = s.token.isNotBlank(),
+            mcpServersJson = configJson,
+            toolCount = mcpToolCount,
+        )
+    }
 
     companion object {
         const val DEFAULT_PORT = 17531

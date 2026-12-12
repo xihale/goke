@@ -1063,11 +1063,19 @@ private fun WorkStudyNavRow(onOpen: () -> Unit) {
 
 @Composable
 private fun LanWebNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val lanWeb by app.lanWeb.state.collectAsState()
+    val trailing =
+        if (lanWeb.running) {
+            stringResource(R.string.lan_web_nav_running, lanWeb.port)
+        } else {
+            stringResource(R.string.lan_web_nav_off)
+        }
     NavRow(
         stringResource(R.string.lan_web_title),
         null,
         Icons.Rounded.LaptopMac,
-        trailing = stringResource(R.string.feature_coming_soon_short),
+        trailing = trailing,
         onClick = onOpen,
     )
 }

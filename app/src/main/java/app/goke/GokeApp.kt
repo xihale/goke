@@ -41,6 +41,7 @@ import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
 import app.goke.jxfw.JxfwReceiver
+import app.goke.lanweb.LanWebManager
 import app.goke.mcp.LocalMcpManager
 import app.goke.mcp.McpStore
 import app.goke.notify.Notifications
@@ -93,6 +94,8 @@ open class GokeApp : Application() {
     lateinit var advanced: AdvancedController
         private set
     lateinit var mcp: LocalMcpManager
+        private set
+    lateinit var lanWeb: LanWebManager
         private set
     lateinit var calendarSync: SystemCalendarSync
         private set
@@ -168,6 +171,15 @@ open class GokeApp : Application() {
                 hotWater = hotWater,
                 workStudy = workStudy,
                 shiftCourseTitle = { getString(R.string.shift_course_name) },
+            )
+        lanWeb =
+            LanWebManager(
+                context = this,
+                repo = repo,
+                mcp = mcp,
+                settingsProvider = { settings.value },
+                shiftCourseTitle = { getString(R.string.shift_course_name) },
+                errors = errors,
             )
         workStudySync =
             WorkStudySyncManager(
