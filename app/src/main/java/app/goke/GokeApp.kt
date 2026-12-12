@@ -275,11 +275,13 @@ open class GokeApp : Application() {
             }
             // 本地数据有变化后，稍后触发系统日历对账与勤工俭学本地 → 云端双向同步钩子
             launch {
+                var isInitial = true
                 repo.snapshot.collect { snap ->
                     workStudySync.onLocalSnapshotChanged(snap)
-                    if (uiActive.value) {
+                    if (!isInitial || uiActive.value) {
                         calendarSync.onLocalSnapshotChanged(snap)
                     }
+                    isInitial = false
                 }
             }
             // 数据或设置变化后重新排提醒并刷新全部 5 款桌面小组件（防抖，避免连续编辑时反复调度）

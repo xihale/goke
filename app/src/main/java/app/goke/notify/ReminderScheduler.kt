@@ -12,11 +12,15 @@ import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
 import app.goke.core.agenda.TaskItem
+import app.goke.core.model.Course
 import app.goke.core.model.CourseNotes
 import app.goke.core.model.EventKind
+import app.goke.core.model.ExceptionType
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.recurrence.CourseExpander
+import app.goke.core.time.SemesterCalendar
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +92,9 @@ class ReminderScheduler(
     @Volatile
     private var lastNagStoppedTaskIds: Set<String> = emptySet()
 
+    @Volatile
+    private var lastStoppedCourseNotifIds: Set<Int> = emptySet()
+
     /**
      * 数据 / 设置变化后重新排期。挂起：整个函数跑在 [Dispatchers.Default]，
      * Agenda 展开（每门课 × 每周 occurrences）与约 200+ 次 Binder 调用不再挤主线程。
@@ -113,7 +120,7 @@ class ReminderScheduler(
                 (importantOnes.take(MAX) + all.filterNot { it.important }.take(remainingSlots)).sortedBy { it.triggerAt }
             }
         val mutes = computeMuteSlots(days, st, now)
-        stopLingering(snap)
+        stopLingering(snap, st, now)
         val schedule = Schedule(list, mutes, canExact)
         if (schedule == lastSchedule) return@withContext
         val hadMutes = !lastSchedule?.mutes.isNullOrEmpty()
@@ -196,13 +203,18 @@ class ReminderScheduler(
         }
     }
 
-    /** 待办已完成、放弃、删掉或关掉持续提醒时，停掉还在循环的铃声并取消已排期的稍后提醒。 */
-    private fun stopLingering(snap: Snapshot) {
+    /** 待办已完成、放弃、删掉或关掉持续提醒，以及课程/排班被取消、调课或删除时，停掉还在循环的铃声并取消已排期/已弹出的提醒。 */
+    private fun stopLingering(
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime,
+    ) {
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
         val closedNow = HashSet<String>()
         val nagStopNow = HashSet<String>()
         val prevClosed = lastClosedTaskIds
         val prevNagStopped = lastNagStoppedTaskIds
+        val activeId = ReminderAlertService.activeNotifId
         for (t in snap.tasks) {
             val closed = t.done || t.dropped || t.deletedAt != null
             if (closed) {
@@ -215,7 +227,6 @@ class ReminderScheduler(
                 nagStopNow += t.id
                 val id0 = persistentNotifId(t.id, false)
                 val id1 = persistentNotifId(t.id, true)
-                val activeId = ReminderAlertService.activeNotifId
                 if (t.id !in prevNagStopped || activeId == id0 || activeId == id1) {
                     ReminderAlertService.stop(ctx, id0)
                     ReminderAlertService.stop(ctx, id1)
@@ -224,8 +235,17 @@ class ReminderScheduler(
                 }
             }
         }
+        val cancelledCourseIds = cancelledCourseReminderIds(snap, st, now)
+        val prevStoppedCourseIds = lastStoppedCourseNotifIds
+        for (notifId in cancelledCourseIds) {
+            if (notifId !in prevStoppedCourseIds || activeId == notifId) {
+                ReminderAlertService.stop(ctx, notifId)
+                nm.cancel(notifId)
+            }
+        }
         lastClosedTaskIds = closedNow
         lastNagStoppedTaskIds = nagStopNow
+        lastStoppedCourseNotifIds = cancelledCourseIds
     }
 
     private fun cancelMutes() {
@@ -304,6 +324,67 @@ class ReminderScheduler(
             taskId: String,
             block: Boolean,
         ): Int = ("nag:$taskId:${if (block) 1 else 0}").hashCode()
+
+        /**
+         * 计算近期已被取消/调离原时段（[ExceptionType.CANCEL] / [ExceptionType.RESCHEDULE]）
+         * 或已软删除课程/排班可能遗留的通知与持续响铃 ID，供 [stopLingering] 精准清理。
+         */
+        internal fun cancelledCourseReminderIds(
+            snap: Snapshot,
+            st: Settings,
+            now: LocalDateTime,
+        ): Set<Int> {
+            val semById = snap.semesters.associateBy { it.id }
+            val courseById = snap.courses.associateBy { it.id }
+            val windowFrom = now.toLocalDate().minusDays(1)
+            val windowTo = now.toLocalDate().plusDays(8)
+            val out = HashSet<Int>()
+
+            fun addForOccurrence(
+                course: Course,
+                start: LocalDateTime,
+            ) {
+                val minutes =
+                    buildSet {
+                        addAll(course.effectiveRemindMinutes)
+                        addAll(st.effectiveCourseRemindMinutes)
+                        addAll(st.effectiveExamRemindMinutes)
+                    }
+                for (m in minutes) {
+                    out += "c${course.id}$start:$m".hashCode()
+                }
+            }
+
+            for (ex in snap.exceptions) {
+                if (ex.deletedAt != null) continue
+                if (ex.type != ExceptionType.CANCEL && ex.type != ExceptionType.RESCHEDULE) continue
+                val course = courseById[ex.courseId] ?: continue
+                val sem = semById[course.semesterId] ?: snap.currentSemester ?: continue
+                val cal = SemesterCalendar(sem)
+                val date = cal.dateOf(ex.week, course.dayOfWeek)
+                if (date.isBefore(windowFrom) || date.isAfter(windowTo)) continue
+                val startClock = course.startTime ?: cal.startTime(course.startPeriod) ?: continue
+                addForOccurrence(course, date.atTime(startClock))
+            }
+
+            for (course in snap.courses) {
+                if (course.deletedAt == null) continue
+                val sem = semById[course.semesterId] ?: snap.currentSemester ?: continue
+                val occs =
+                    CourseExpander.occurrences(
+                        semester = sem,
+                        courses = listOf(course.copy(deletedAt = null)),
+                        exceptions = snap.exceptions,
+                        from = windowFrom,
+                        to = windowTo,
+                    )
+                for (occ in occs) {
+                    addForOccurrence(course, occ.start)
+                }
+            }
+
+            return out
+        }
 
         /** 纯计算：未来 7 天内、晚于 now 的提醒，按触发时间排序。 */
         fun compute(

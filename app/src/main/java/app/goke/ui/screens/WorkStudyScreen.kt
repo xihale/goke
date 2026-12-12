@@ -124,11 +124,6 @@ fun WorkStudyScreen(onBack: () -> Unit) {
         monthCache?.let { cache ->
             cache.brief?.workingHours ?: cache.items.sumOf { it.workingHours }
         }
-    val remoteWage =
-        monthCache?.let { cache ->
-            cache.brief?.wage?.takeIf { it > 0.0 }
-                ?: remoteHours?.let { it * hourlyWage }
-        }
     val isBusy = wsState.phase == WorkStudyPhase.LOADING || wsState.phase == WorkStudyPhase.SUBMITTING
     val isOffline = wsState.phase == WorkStudyPhase.ERROR
 
@@ -271,7 +266,6 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                     summary = summary,
                     cloudSupported = app.workStudy.isSupported,
                     remoteHours = remoteHours,
-                    remoteWage = remoteWage,
                     isCheckingCloud = isBusy,
                     isOffline = isOffline,
                 )
@@ -421,14 +415,12 @@ private fun WorkStudySummaryCard(
     summary: WorkStudyMonthSummary,
     cloudSupported: Boolean,
     remoteHours: Double?,
-    remoteWage: Double?,
     isCheckingCloud: Boolean,
     isOffline: Boolean,
 ) {
     val hasLocalData = summary.shifts.isNotEmpty()
-    val useRemoteForWorked = summary.workedHours <= WorkStudyLogic.HOURS_EPSILON && remoteHours != null
-    val workedHours = if (useRemoteForWorked) remoteHours else summary.workedHours
-    val workedWage = if (useRemoteForWorked) (remoteWage ?: 0.0) else summary.workedWage
+    val workedHours = summary.workedHours
+    val workedWage = summary.workedWage
 
     MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
