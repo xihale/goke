@@ -1752,4 +1752,21 @@
     <string name="sync_diff_prev_week">上一周</string>
     <string name="sync_diff_next_week">下一周</string>
     <string name="sync_diff_done_toast">课表已更新：%1$s</string>
+
+    <!-- [island] -->
+    <string name="channel_live_class">实时课程</string>
+    <string name="channel_live_class_desc">上课前与上课中在状态栏、锁屏与实况胶囊持续显示课程进度</string>
+    <string name="live_class_phase_upcoming">即将上课</string>
+    <string name="live_class_phase_in_progress">上课中</string>
+    <string name="live_class_exam_upcoming">即将开考</string>
+    <string name="live_class_exam_in_progress">考试中</string>
+    <string name="live_class_short_upcoming">%1$d分后</string>
+    <string name="live_class_short_remaining">剩%1$d分</string>
+    <string name="live_class_title_format">%1$s · %2$s</string>
+    <string name="live_class_body_room_time">%1$s · %2$s–%3$s</string>
+    <string name="live_class_body_time_only">%1$s–%2$s</string>
+    <string name="live_class_next_prefix">下节：%1$s</string>
+    <string name="live_class_next_with_room">下节：%1$s · %2$s</string>
+    <string name="live_class_pending_tasks">%1$d 项待办</string>
+    <string name="live_class_sub_join">%1$s · %2$s</string>
 </resources>

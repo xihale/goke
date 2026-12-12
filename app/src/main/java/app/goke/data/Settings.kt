@@ -179,6 +179,8 @@ data class Settings(
     val workStudyTargetHours: Float = 40f,
     /** 勤工俭学排班是否按 1 节 = 1 小时折算（特殊岗位手动开启，默认按实际节次时长）。 */
     val workStudyOnePeriodOneHour: Boolean = false,
+    /** 上课前与上课中的实时课程通知（Android 16 实况更新 / 状态栏胶囊），默认开启。 */
+    val liveClassEnabled: Boolean = true,
 ) {
     val quickAddConfig: QuickAddConfig
         get() =
@@ -347,6 +349,7 @@ class SettingsStore(
             workStudyJobId = runCatching { sp.getString("workStudyJobId", d.workStudyJobId) }.getOrNull()?.trim().orEmpty(),
             workStudyTargetHours = sp.getFloat("workStudyTargetHours", d.workStudyTargetHours).coerceIn(1f, 200f),
             workStudyOnePeriodOneHour = sp.getBoolean("workStudyOnePeriodOneHour", d.workStudyOnePeriodOneHour),
+            liveClassEnabled = sp.getBoolean("liveClassEnabled", d.liveClassEnabled),
         )
     }
 
@@ -439,6 +442,7 @@ class SettingsStore(
             .putString("workStudyJobId", n.workStudyJobId.trim())
             .putFloat("workStudyTargetHours", n.workStudyTargetHours.coerceIn(1f, 200f))
             .putBoolean("workStudyOnePeriodOneHour", n.workStudyOnePeriodOneHour)
+            .putBoolean("liveClassEnabled", n.liveClassEnabled)
             .apply()
         _flow.value = n
     }

@@ -1,0 +1,342 @@
+package app.goke.notify
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import app.goke.DeepLinks
+import app.goke.MainActivity
+import app.goke.R
+import app.goke.core.agenda.NextUps
+import app.goke.core.model.Snapshot
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.ceil
+
+enum class LiveClassPhase {
+    UPCOMING,
+    IN_PROGRESS,
+}
+
+data class LiveClassState(
+    val phase: LiveClassPhase,
+    val courseId: String,
+    val courseName: String,
+    val room: String,
+    val teacher: String,
+    val startPeriod: Int,
+    val endPeriod: Int,
+    val start: LocalDateTime,
+    val end: LocalDateTime,
+    val isExam: Boolean,
+    val remainingMinutes: Int,
+    val elapsedMinutes: Int,
+    val totalMinutes: Int,
+    val nextCourseName: String? = null,
+    val nextCourseRoom: String? = null,
+    val pendingTaskCount: Int = 0,
+)
+
+/**
+ * 实时课程通知（Android 16 Promoted Ongoing Notification / Live Updates，API 26–35 降级为常驻进度倒计时通知）。
+ * 自动识别当前进行中或 30 分钟内即将开始的课程，无课或关闭开关时自动撤回。
+ */
+object LiveClassNotifier {
+    const val CHANNEL_LIVE_CLASS = "live_class"
+    const val NOTIFY_LIVE_CLASS_ID = 9004
+    const val DEFAULT_LEAD_WINDOW_MINUTES = 30
+
+    private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+    /**
+     * 纯状态解析：从当前课表快照中提取正在进行或 [leadWindowMinutes] 分钟内即将开始的课程。
+     * 无符合条件的课程时返回 null。
+     */
+    fun resolve(
+        snap: Snapshot,
+        now: LocalDateTime = LocalDateTime.now(),
+        leadWindowMinutes: Int = DEFAULT_LEAD_WINDOW_MINUTES,
+    ): LiveClassState? {
+        val nextUp = NextUps.find(snap, now, horizonDays = 1) ?: return null
+        val occ = nextUp.occurrence
+        val isInProgress = !now.isBefore(occ.start) && now.isBefore(occ.end)
+        val secondsUntilStart = Duration.between(now, occ.start).seconds
+        val isUpcoming = secondsUntilStart > 0L && secondsUntilStart <= leadWindowMinutes * 60L
+        if (!isInProgress && !isUpcoming) return null
+
+        val totalMinutes =
+            Duration
+                .between(occ.start, occ.end)
+                .toMinutes()
+                .toInt()
+                .coerceAtLeast(1)
+        val phase: LiveClassPhase
+        val elapsedMinutes: Int
+        val remainingMinutes: Int
+        if (isInProgress) {
+            phase = LiveClassPhase.IN_PROGRESS
+            elapsedMinutes =
+                Duration
+                    .between(occ.start, now)
+                    .toMinutes()
+                    .toInt()
+                    .coerceIn(0, totalMinutes)
+            val remainingSeconds = Duration.between(now, occ.end).seconds.coerceAtLeast(1L)
+            remainingMinutes = ceil(remainingSeconds / 60.0).toInt().coerceAtLeast(1)
+        } else {
+            phase = LiveClassPhase.UPCOMING
+            elapsedMinutes = 0
+            remainingMinutes = ceil(secondsUntilStart / 60.0).toInt().coerceAtLeast(1)
+        }
+
+        val following =
+            NextUps
+                .find(snap, occ.end, horizonDays = 1)
+                ?.occurrence
+                ?.takeIf { it.date == occ.date }
+
+        return LiveClassState(
+            phase = phase,
+            courseId = occ.course.id,
+            courseName = occ.course.name,
+            room = occ.room.trim(),
+            teacher = occ.course.teacher.trim(),
+            startPeriod = occ.startPeriod,
+            endPeriod = occ.endPeriod,
+            start = occ.start,
+            end = occ.end,
+            isExam = occ.course.isExam,
+            remainingMinutes = remainingMinutes,
+            elapsedMinutes = elapsedMinutes,
+            totalMinutes = totalMinutes,
+            nextCourseName =
+                following
+                    ?.course
+                    ?.name
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() },
+            nextCourseRoom = following?.room?.trim()?.takeIf { it.isNotEmpty() },
+            pendingTaskCount = nextUp.tasks.size,
+        )
+    }
+
+    fun ensureChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        val channel =
+            NotificationChannel(
+                CHANNEL_LIVE_CLASS,
+                ctx.getString(R.string.channel_live_class),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = ctx.getString(R.string.channel_live_class_desc)
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        nm.createNotificationChannel(channel)
+    }
+
+    /**
+     * 根据最新课表快照刷新实时课程通知。
+     * 当 [enabled] 为 false 或当前无进行中/即将开始的课程时，自动清除已有通知。
+     */
+    fun refresh(
+        ctx: Context,
+        snap: Snapshot,
+        enabled: Boolean,
+        now: LocalDateTime = LocalDateTime.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): LiveClassState? {
+        if (!enabled) {
+            dismiss(ctx)
+            return null
+        }
+        if (!Notifications.canPost(ctx)) return null
+        val state = resolve(snap, now)
+        if (state == null) {
+            dismiss(ctx)
+            return null
+        }
+        ensureChannel(ctx)
+        val notification =
+            if (Build.VERSION.SDK_INT >= 36) {
+                buildPromotedNotification(ctx, state, zoneId)
+            } else {
+                buildCompatNotification(ctx, state, zoneId)
+            }
+        runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_LIVE_CLASS_ID, notification) }
+        return state
+    }
+
+    fun dismiss(ctx: Context) {
+        runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_LIVE_CLASS_ID) }
+    }
+
+    @RequiresApi(36)
+    internal fun buildPromotedNotification(
+        ctx: Context,
+        state: LiveClassState,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Notification {
+        val title = formatTitle(ctx, state)
+        val body = formatBody(ctx, state)
+        val subText = formatSubText(ctx, state)
+        val shortText = formatShortCriticalText(ctx, state)
+        val targetEpochMillis = targetMillis(state, zoneId)
+        val progressStyle =
+            Notification
+                .ProgressStyle()
+                .setStyledByProgress(true)
+                .setProgressSegments(listOf(Notification.ProgressStyle.Segment(state.totalMinutes)))
+                .setProgress(if (state.phase == LiveClassPhase.IN_PROGRESS) state.elapsedMinutes else 0)
+
+        return Notification
+            .Builder(ctx, CHANNEL_LIVE_CLASS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSubText(subText)
+            .setContentIntent(openCourseIntent(ctx, state.courseId))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(shortText)
+            .setShowWhen(true)
+            .setWhen(targetEpochMillis)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setStyle(progressStyle)
+            .build()
+    }
+
+    internal fun buildCompatNotification(
+        ctx: Context,
+        state: LiveClassState,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Notification {
+        val title = formatTitle(ctx, state)
+        val body = formatBody(ctx, state)
+        val subText = formatSubText(ctx, state)
+        val targetEpochMillis = targetMillis(state, zoneId)
+
+        return NotificationCompat
+            .Builder(ctx, CHANNEL_LIVE_CLASS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSubText(subText)
+            .setContentIntent(openCourseIntent(ctx, state.courseId))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setShowWhen(true)
+            .setWhen(targetEpochMillis)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .apply {
+                if (state.phase == LiveClassPhase.IN_PROGRESS) {
+                    setProgress(state.totalMinutes, state.elapsedMinutes, false)
+                }
+            }.build()
+    }
+
+    private fun openCourseIntent(
+        ctx: Context,
+        courseId: String,
+    ): PendingIntent =
+        PendingIntent.getActivity(
+            ctx,
+            NOTIFY_LIVE_CLASS_ID,
+            Intent(Intent.ACTION_VIEW, DeepLinks.courseUri(courseId), ctx, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    private fun targetMillis(
+        state: LiveClassState,
+        zoneId: ZoneId,
+    ): Long {
+        val target = if (state.phase == LiveClassPhase.IN_PROGRESS) state.end else state.start
+        return target.atZone(zoneId).toInstant().toEpochMilli()
+    }
+
+    private fun formatTitle(
+        ctx: Context,
+        state: LiveClassState,
+    ): String {
+        val phaseLabel =
+            when (state.phase) {
+                LiveClassPhase.UPCOMING -> {
+                    ctx.getString(if (state.isExam) R.string.live_class_exam_upcoming else R.string.live_class_phase_upcoming)
+                }
+
+                LiveClassPhase.IN_PROGRESS -> {
+                    ctx.getString(if (state.isExam) R.string.live_class_exam_in_progress else R.string.live_class_phase_in_progress)
+                }
+            }
+        return ctx.getString(R.string.live_class_title_format, phaseLabel, state.courseName)
+    }
+
+    private fun formatBody(
+        ctx: Context,
+        state: LiveClassState,
+    ): String {
+        val startStr = state.start.format(TIME_FMT)
+        val endStr = state.end.format(TIME_FMT)
+        return if (state.room.isNotEmpty()) {
+            ctx.getString(R.string.live_class_body_room_time, state.room, startStr, endStr)
+        } else {
+            ctx.getString(R.string.live_class_body_time_only, startStr, endStr)
+        }
+    }
+
+    private fun formatSubText(
+        ctx: Context,
+        state: LiveClassState,
+    ): String? {
+        val nextText =
+            state.nextCourseName?.let { nextName ->
+                val nextRoom = state.nextCourseRoom
+                if (nextRoom.isNullOrEmpty()) {
+                    ctx.getString(R.string.live_class_next_prefix, nextName)
+                } else {
+                    ctx.getString(R.string.live_class_next_with_room, nextName, nextRoom)
+                }
+            }
+        val taskText =
+            if (state.pendingTaskCount > 0) {
+                ctx.getString(R.string.live_class_pending_tasks, state.pendingTaskCount)
+            } else {
+                null
+            }
+        return when {
+            nextText != null && taskText != null -> ctx.getString(R.string.live_class_sub_join, nextText, taskText)
+            nextText != null -> nextText
+            else -> taskText
+        }
+    }
+
+    private fun formatShortCriticalText(
+        ctx: Context,
+        state: LiveClassState,
+    ): String =
+        when (state.phase) {
+            LiveClassPhase.UPCOMING -> ctx.getString(R.string.live_class_short_upcoming, state.remainingMinutes)
+            LiveClassPhase.IN_PROGRESS -> ctx.getString(R.string.live_class_short_remaining, state.remainingMinutes)
+        }
+}
