@@ -1,7 +1,12 @@
 package app.goke.mcp
 
-import app.goke.advanced.AdvancedController
+import app.goke.core.campus.HotWaterAdapter
+import app.goke.core.campus.JxfwAdapter
+import app.goke.core.campus.TzcsAdapter
+import app.goke.core.campus.WorkStudyAdapter
+import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Repository
+import app.goke.data.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,11 +46,25 @@ data class McpState(
  */
 class LocalMcpManager(
     private val repo: Repository,
-    private val advanced: AdvancedController,
     private val store: McpStore,
     private val scope: CoroutineScope,
+    private val settings: () -> Settings = { Settings() },
+    private val jxfw: JxfwAdapter? = null,
+    private val tzcs: TzcsAdapter? = null,
+    private val hotWater: HotWaterAdapter? = null,
+    private val workStudy: WorkStudyAdapter? = null,
+    private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
 ) {
-    private val tools = LocalMcpTools(repo, advanced)
+    private val tools =
+        LocalMcpTools(
+            repo = repo,
+            settings = settings,
+            jxfw = jxfw,
+            tzcs = tzcs,
+            hotWater = hotWater,
+            workStudy = workStudy,
+            shiftCourseTitle = shiftCourseTitle,
+        )
     private val mutex = Mutex()
     private var server: LocalMcpServer? = null
     private val prettyJson = Json { prettyPrint = true }
@@ -99,7 +118,7 @@ class LocalMcpManager(
         val root =
             buildJsonObject {
                 putJsonObject("mcpServers") {
-                    putJsonObject("mintgdut") {
+                    putJsonObject("goke") {
                         put("type", "http")
                         put("url", s.endpointUrl)
                         putJsonObject("headers") {

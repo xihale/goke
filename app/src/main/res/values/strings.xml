@@ -856,7 +856,7 @@
     <string name="mcp_copied_config">已复制 MCP 配置 JSON</string>
     <string name="mcp_copied_url">已复制服务地址</string>
     <string name="mcp_token_regenerated">已生成新令牌</string>
-    <string name="mcp_footer_hint">供 AI 客户端读写课表与待办</string>
+    <string name="mcp_footer_hint">供 AI 客户端读写课表、待办、快递与本地缓存的校园信息</string>
     <string name="mcp_lan_ip_unavailable">未检测到 Wi‑Fi 局域网地址</string>
     <string name="about_tagline">Goke（工课）· 广工课表与日程</string>
     <!-- Wave 2 UX & Parity -->
@@ -881,7 +881,7 @@
     <string name="reliability_status_ready">已授权</string>
     <string name="reliability_status_not_set">未启用</string>
     <string name="mcp_lan_http_warning">局域网模式使用明文 HTTP 传输，请仅在可信 Wi‑Fi 下开启。</string>
-    <string name="mcp_keepalive_hint">本地 MCP 仅在应用前台或后台存活期间可用；远程访问可使用「账号与同步」里的云端 MCP。</string>
+    <string name="mcp_keepalive_hint">本地 MCP 仅在应用前台或后台存活期间可用；如需跨设备连接，可开启局域网访问。</string>
     <string name="timetable_over_3h_hint">超过 3 小时的时间块仅在「今日」和「日历」显示，不会拉长课表网格。</string>
     <string name="timetable_empty_gesture_hint">点按空白格新建课程，长按并拖动可框选时段建待办。</string>
     <string name="parcel_notif_captured_title">已识别取件待办</string>

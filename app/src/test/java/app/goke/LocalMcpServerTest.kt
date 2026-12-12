@@ -1,25 +1,55 @@
 package app.goke
 
 import androidx.test.core.app.ApplicationProvider
+import app.goke.core.campus.HotWaterAdapter
+import app.goke.core.campus.JxfwAdapter
+import app.goke.core.campus.TzcsAdapter
+import app.goke.core.campus.WorkStudyAdapter
+import app.goke.core.campus.WorkStudyBrief
+import app.goke.core.campus.WorkStudyMonthCache
+import app.goke.core.campus.WorkStudyState
+import app.goke.core.campus.WorkStudyTimesheetItem
+import app.goke.core.change.Edits
+import app.goke.core.jxfw.EvalItem
+import app.goke.core.jxfw.JxfwGrade
+import app.goke.core.jxfw.JxfwNotice
+import app.goke.core.jxfw.JxfwNoticeSource
+import app.goke.core.jxfw.JxfwStudyPlan
+import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.model.Course
+import app.goke.core.model.EventKind
+import app.goke.core.model.Source
+import app.goke.core.model.Task
 import app.goke.data.DemoData
+import app.goke.data.Settings
+import app.goke.hotwater.HotWaterPhase
+import app.goke.hotwater.HotWaterState
+import app.goke.jxfw.JxfwEvaluationState
+import app.goke.jxfw.JxfwGradesState
+import app.goke.jxfw.JxfwNoticesState
+import app.goke.jxfw.JxfwState
+import app.goke.jxfw.TzcsState
 import app.goke.mcp.LocalMcpServer
 import app.goke.mcp.LocalMcpTools
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,6 +60,7 @@ import org.robolectric.annotation.Config
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SmokeTestApp::class, sdk = [35])
@@ -38,6 +69,8 @@ class LocalMcpServerTest {
     private lateinit var app: SmokeTestApp
     private lateinit var server: LocalMcpServer
     private val token = "mc_test_secret_token_1234567890"
+    private val fixedNow = LocalDateTime.of(2026, 9, 14, 10, 0)
+    private var testSettings = Settings(workStudyHourlyWage = 20f)
 
     @Before
     fun setUp() =
@@ -55,21 +88,31 @@ class LocalMcpServerTest {
                             .allRecords(),
                 )
             app.repo.commit(demo)
-            app.advanced.discard()
-            val tools = LocalMcpTools(app.repo, app.advanced)
-            server =
-                LocalMcpServer(
-                    tools = tools,
-                    host = "127.0.0.1",
-                    port = 0,
-                    tokenProvider = { token },
-                )
-            server.start()
+            testSettings = Settings(workStudyHourlyWage = 20f)
+            startServerWith(
+                LocalMcpTools(
+                    repo = app.repo,
+                    settings = { testSettings },
+                    nowProvider = { fixedNow },
+                ),
+            )
         }
 
     @After
     fun tearDown() {
         server.stop()
+    }
+
+    private fun startServerWith(tools: LocalMcpTools) {
+        if (::server.isInitialized) server.stop()
+        server =
+            LocalMcpServer(
+                tools = tools,
+                host = "127.0.0.1",
+                port = 0,
+                tokenProvider = { token },
+            )
+        server.start()
     }
 
     private fun baseUrl(): String = "http://127.0.0.1:${server.boundPort}"
@@ -151,13 +194,14 @@ class LocalMcpServerTest {
                 .jsonObject["result"]!!
                 .jsonObject
         assertEquals("2025-03-26", initRes["protocolVersion"]!!.jsonPrimitive.content)
+        assertEquals("goke-local", initRes["serverInfo"]!!.jsonObject["name"]!!.jsonPrimitive.content)
 
         // notifications/initialized -> 202 Accepted 空响应
         val (notifCode, notifBody) = postMcp("""{"jsonrpc":"2.0","method":"notifications/initialized"}""")
         assertEquals(202, notifCode)
         assertTrue(notifBody.isEmpty())
 
-        // tools/list 包含标准工具与 undo_change（不含已移除的脚本沙箱工具）
+        // tools/list 包含标准工具与新增工具（不含已移除的脚本沙箱工具）
         val (listCode, listBody) = postMcp("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
         assertEquals(200, listCode)
         val toolNames =
@@ -173,10 +217,24 @@ class LocalMcpServerTest {
         assertFalse("apply_script" in toolNames)
         assertTrue("undo_change" in toolNames)
         assertTrue("get_agenda" in toolNames)
+        assertTrue("save_course" in toolNames)
+        assertTrue("list_parcels" in toolNames)
+        assertTrue("list_exams" in toolNames)
+        assertTrue("get_work_study_summary" in toolNames)
+        assertTrue("get_grades" in toolNames)
+        assertTrue("list_notices" in toolNames)
+        assertTrue("get_campus_status" in toolNames)
     }
 
     @Test
-    fun createTaskAndQueryAgendaOverMcp() {
+    fun createAndUpdateTaskWithPersistentRemindAndCourseWeek() {
+        val courseId =
+            app.repo.snapshot.value
+                .live()
+                .courses
+                .first()
+                .id
+
         val (createErr, created) =
             callTool(
                 "create_task",
@@ -184,10 +242,28 @@ class LocalMcpServerTest {
                     put("title", "MCP 联调测试待办")
                     put("due", "2026-09-15 16:00")
                     put("priority", 2)
+                    put("remindPersistent", true)
+                    put("courseId", courseId)
+                    put("courseWeek", 3)
                 },
             )
         assertFalse(createErr)
         val taskId = created["id"]!!.jsonPrimitive.content
+
+        val (searchErr, found) =
+            callTool(
+                "search_tasks",
+                buildJsonObject {
+                    put("query", "MCP 联调测试待办")
+                    put("source", "code")
+                },
+            )
+        assertFalse(searchErr)
+        val taskObj = found["tasks"]!!.jsonArray.single().jsonObject
+        assertEquals(taskId, taskObj["id"]!!.jsonPrimitive.content)
+        assertTrue(taskObj["remindPersistent"]!!.jsonPrimitive.boolean)
+        assertEquals(3, taskObj["courseWeek"]!!.jsonPrimitive.int)
+        assertEquals("CODE", taskObj["source"]!!.jsonPrimitive.content)
 
         val (agendaErr, agenda) =
             callTool(
@@ -200,6 +276,495 @@ class LocalMcpServerTest {
         assertFalse(agendaErr)
         val daysText = agenda["days"].toString()
         assertTrue(daysText.contains(taskId))
-        assertTrue(daysText.contains("MCP 联调测试待办"))
+        assertTrue(daysText.contains("\"remindPersistent\":true"))
+
+        // 更新清除 courseWeek 并关闭持续提醒
+        val (updErr, _) =
+            callTool(
+                "update_task",
+                buildJsonObject {
+                    put("id", taskId)
+                    put("remindPersistent", false)
+                    put("courseWeek", 0)
+                },
+            )
+        assertFalse(updErr)
+        val updated =
+            app.repo.snapshot.value
+                .live()
+                .tasks
+                .first { it.id == taskId }
+        assertFalse(updated.remindPersistent)
+        assertNull(updated.courseWeek)
     }
+
+    @Test
+    fun saveCourseListCoursesAndAgendaExposeKindTimeAndPersistent() {
+        val (saveErr, saved) =
+            callTool(
+                "save_course",
+                buildJsonObject {
+                    put("name", "图书馆值班")
+                    put("kind", "SHIFT")
+                    put("room", "东区图书馆")
+                    put("dayOfWeek", 1)
+                    put("startPeriod", 1)
+                    put("endPeriod", 2)
+                    putJsonArray("weeks") {
+                        add(1)
+                        add(3)
+                    }
+                    put("startTime", "08:30")
+                    put("endTime", "10:30")
+                    put("remindPersistent", true)
+                },
+            )
+        assertFalse(saveErr)
+        val shiftId = saved["id"]!!.jsonPrimitive.content
+        assertEquals("SHIFT", saved["kind"]!!.jsonPrimitive.content)
+
+        val (listErr, listed) =
+            callTool(
+                "list_courses",
+                buildJsonObject { put("kind", "SHIFT") },
+            )
+        assertFalse(listErr)
+        val shiftObj = listed["courses"]!!.jsonArray.single { it.jsonObject["id"]!!.jsonPrimitive.content == shiftId }.jsonObject
+        assertEquals("SHIFT", shiftObj["kind"]!!.jsonPrimitive.content)
+        assertEquals("08:30", shiftObj["startTime"]!!.jsonPrimitive.content)
+        assertEquals("10:30", shiftObj["endTime"]!!.jsonPrimitive.content)
+        assertTrue(shiftObj["remindPersistent"]!!.jsonPrimitive.boolean)
+
+        // 2026-09-14 是第 3 周周一（week1Monday = 2026-08-31）
+        val (agendaErr, agenda) =
+            callTool(
+                "get_agenda",
+                buildJsonObject {
+                    put("from", "2026-09-14")
+                    put("to", "2026-09-14")
+                },
+            )
+        assertFalse(agendaErr)
+        val items =
+            agenda["days"]!!
+                .jsonArray
+                .single()
+                .jsonObject["items"]!!
+                .jsonArray
+        val shiftAgenda = items.first { it.jsonObject["courseId"]?.jsonPrimitive?.content == shiftId }.jsonObject
+        assertEquals("SHIFT", shiftAgenda["courseKind"]!!.jsonPrimitive.content)
+        assertTrue(shiftAgenda["remindPersistent"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun listParcelsAndSearchTasksHighlightKeyLocation() =
+        runBlocking {
+            val snap =
+                app.repo.snapshot.value
+                    .live()
+            val openParcel =
+                Task(
+                    id = "parcel-open-1",
+                    title = "顺丰快递取件",
+                    due = LocalDateTime.of(2026, 9, 14, 22, 0),
+                    dueHasTime = true,
+                    source = Source.PARCEL,
+                    extra =
+                        mapOf(
+                            "code" to "12-3-4567",
+                            "place" to "广工西区生活区左侧2号丰巢柜",
+                            "company" to "顺丰",
+                        ),
+                )
+            val doneParcel =
+                Task(
+                    id = "parcel-done-1",
+                    title = "中通快递取件",
+                    done = true,
+                    source = Source.PARCEL,
+                    extra =
+                        mapOf(
+                            "code" to "88-9-0011",
+                            "place" to "东区菜鸟驿站3号货架",
+                            "company" to "中通",
+                        ),
+                )
+            app.repo.commit(Edits.save(snap, openParcel, "test parcel 1", 1L))
+            app.repo.commit(
+                Edits.save(
+                    app.repo.snapshot.value
+                        .live(),
+                    doneParcel,
+                    "test parcel 2",
+                    2L,
+                ),
+            )
+
+            val (openErr, openRes) = callTool("list_parcels", buildJsonObject { put("status", "open") })
+            assertFalse(openErr)
+            val openParcels = openRes["parcels"]!!.jsonArray
+            assertEquals(openParcels.size, openRes["total"]!!.jsonPrimitive.int)
+            assertFalse(openParcels.any { it.jsonObject["id"]!!.jsonPrimitive.content == "parcel-done-1" })
+            val p = openParcels.single { it.jsonObject["id"]!!.jsonPrimitive.content == "parcel-open-1" }.jsonObject
+            assertEquals("12-3-4567", p["code"]!!.jsonPrimitive.content)
+            assertEquals("顺丰", p["company"]!!.jsonPrimitive.content)
+            assertTrue(p["keyLocation"]!!.jsonPrimitive.content.contains("丰巢柜"))
+
+            val (doneErr, doneRes) = callTool("list_parcels", buildJsonObject { put("status", "done") })
+            assertFalse(doneErr)
+            val doneParcels = doneRes["parcels"]!!.jsonArray
+            assertEquals(doneParcels.size, doneRes["total"]!!.jsonPrimitive.int)
+            assertFalse(doneParcels.any { it.jsonObject["id"]!!.jsonPrimitive.content == "parcel-open-1" })
+            val dp = doneParcels.single { it.jsonObject["id"]!!.jsonPrimitive.content == "parcel-done-1" }.jsonObject
+            assertEquals("88-9-0011", dp["code"]!!.jsonPrimitive.content)
+
+            val (searchErr, searchRes) = callTool("search_tasks", buildJsonObject { put("source", "parcel") })
+            assertFalse(searchErr)
+            val parcelBlock =
+                searchRes["tasks"]!!
+                    .jsonArray
+                    .single { it.jsonObject["id"]!!.jsonPrimitive.content == "parcel-open-1" }
+                    .jsonObject["parcel"]!!
+                    .jsonObject
+            assertEquals("12-3-4567", parcelBlock["code"]!!.jsonPrimitive.content)
+            assertTrue(parcelBlock["keyLocation"]!!.jsonPrimitive.content.contains("丰巢柜"))
+        }
+
+    @Test
+    fun listExamsGroupsUpcomingDeferredAndFinished() =
+        runBlocking {
+            val sem = app.repo.snapshot.value.currentSemester!!
+            // week1Monday = 2026-08-31; fixedNow = 2026-09-14 10:00 (Week 3 Monday)
+            val finishedExam =
+                Course(
+                    id = "exam-finished",
+                    semesterId = sem.id,
+                    name = "高等数学期末考试",
+                    room = "教1-101",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(2), // 2026-09-07
+                    kind = EventKind.EXAM,
+                )
+            val upcomingExam =
+                Course(
+                    id = "exam-upcoming",
+                    semesterId = sem.id,
+                    name = "数据结构期末考试",
+                    room = "教2-202",
+                    dayOfWeek = 3,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(4), // 2026-09-23
+                    kind = EventKind.EXAM,
+                )
+            val deferredExam =
+                Course(
+                    id = "exam-deferred",
+                    semesterId = sem.id,
+                    name = "大学物理期末考试",
+                    room = "教3-303",
+                    dayOfWeek = 5,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(4), // 2026-09-25
+                    kind = EventKind.EXAM,
+                )
+            app.repo.commit(
+                Edits.save(
+                    app.repo.snapshot.value
+                        .live(),
+                    finishedExam,
+                    "e1",
+                    1L,
+                ),
+            )
+            app.repo.commit(
+                Edits.save(
+                    app.repo.snapshot.value
+                        .live(),
+                    upcomingExam,
+                    "e2",
+                    2L,
+                ),
+            )
+            app.repo.commit(
+                Edits.save(
+                    app.repo.snapshot.value
+                        .live(),
+                    deferredExam,
+                    "e3",
+                    3L,
+                ),
+            )
+
+            // 先查一次取得 deferredExam 的 key，再标记为手动缓考
+            val (firstErr, firstRes) = callTool("list_exams")
+            assertFalse(firstErr)
+            val deferredKey =
+                firstRes["upcoming"]!!
+                    .jsonArray
+                    .first { it.jsonObject["sourceId"]!!.jsonPrimitive.content == "exam-deferred" }
+                    .jsonObject["key"]!!
+                    .jsonPrimitive.content
+            testSettings = testSettings.copy(deferredExamKeys = setOf(deferredKey))
+
+            val (err, res) = callTool("list_exams")
+            assertFalse(err)
+            assertTrue(res["upcoming"]!!.jsonArray.any { it.jsonObject["sourceId"]!!.jsonPrimitive.content == "exam-upcoming" })
+            assertTrue(res["deferred"]!!.jsonArray.any { it.jsonObject["sourceId"]!!.jsonPrimitive.content == "exam-deferred" })
+            assertTrue(res["finished"]!!.jsonArray.any { it.jsonObject["sourceId"]!!.jsonPrimitive.content == "exam-finished" })
+
+            val (noFinErr, noFinRes) = callTool("list_exams", buildJsonObject { put("includeFinished", false) })
+            assertFalse(noFinErr)
+            assertEquals(0, noFinRes["finished"]!!.jsonArray.size)
+        }
+
+    @Test
+    fun workStudySummaryCalculatesLocalHoursAndWages() =
+        runBlocking {
+            val sem = app.repo.snapshot.value.currentSemester!!
+            // week1Monday = 2026-08-31; week 2 Mon = 2026-09-07 (已上工), week 4 Mon = 2026-09-21 (未上工)
+            val shift =
+                Course(
+                    id = "shift-1",
+                    semesterId = sem.id,
+                    name = "排班",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(2, 4),
+                    kind = EventKind.SHIFT,
+                    startTime = LocalTime.of(8, 0),
+                    endTime = LocalTime.of(10, 0),
+                )
+            app.repo.commit(
+                Edits.save(
+                    app.repo.snapshot.value
+                        .live(),
+                    shift,
+                    "shift",
+                    1L,
+                ),
+            )
+
+            val (err, res) = callTool("get_work_study_summary", buildJsonObject { put("month", "2026-09") })
+            assertFalse(err)
+            assertEquals("2026-09", res["month"]!!.jsonPrimitive.content)
+            val local = res["local"]!!.jsonObject
+            assertEquals(2.0, local["workedHours"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(40.0, local["workedWage"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(4.0, local["totalHours"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(80.0, local["estimatedWage"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(2, local["shifts"]!!.jsonArray.size)
+            assertFalse(res["cloud"]!!.jsonObject["supported"]!!.jsonPrimitive.boolean)
+        }
+
+    @Test
+    fun campusToolsDegradeGracefullyWhenUnsupported() {
+        val (gErr, gRes) = callTool("get_grades")
+        assertFalse(gErr)
+        assertFalse(gRes["supported"]!!.jsonPrimitive.boolean)
+
+        val (nErr, nRes) = callTool("list_notices")
+        assertFalse(nErr)
+        assertFalse(nRes["supported"]!!.jsonPrimitive.boolean)
+
+        val (sErr, sRes) = callTool("get_campus_status")
+        assertFalse(sErr)
+        assertFalse(sRes["hotWater"]!!.jsonObject["supported"]!!.jsonPrimitive.boolean)
+        assertFalse(sRes["evaluations"]!!.jsonObject["supported"]!!.jsonPrimitive.boolean)
+        assertFalse(sRes["physicalTest"]!!.jsonObject["supported"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun campusToolsReturnSeededDataWhenSupported() {
+        val jxfwStub =
+            object : JxfwAdapter by app.jxfw {
+                override val isSupported: Boolean = true
+            }
+        jxfwStub.seedStateForTest(
+            state = JxfwState(username = "3124000001"),
+            gradesState =
+                JxfwGradesState(
+                    fetchedAt = 1_700_000_000_000L,
+                    plan = JxfwStudyPlan(id = "P1", courseCodes = listOf("CS101")),
+                    grades =
+                        listOf(
+                            JxfwGrade(term = "202601", code = "CS101", name = "程序设计", credit = 4.0, score = "92", gpa = 4.2),
+                            JxfwGrade(term = "202601", code = "OLD99", name = "转专业前课程", credit = 2.0, score = "70", gpa = 2.0),
+                            JxfwGrade(term = "202601", code = "CS102", name = "待评教课程", credit = 3.0, unevaluated = true),
+                        ),
+                ),
+            noticesState =
+                JxfwNoticesState(
+                    fetchedAt = 1_700_000_000_100L,
+                    notices =
+                        listOf(
+                            JxfwNotice(id = "n1", title = "选课通知", date = "2026-09-10", source = JxfwNoticeSource.PUBLIC),
+                            JxfwNotice(id = "n2", title = "站内消息", date = "2026-09-11", source = JxfwNoticeSource.INTERNAL),
+                        ),
+                    unreadIds = setOf("n2"),
+                ),
+            evalState =
+                JxfwEvaluationState(
+                    term = "202601",
+                    items =
+                        listOf(
+                            testEvalItem(pdm = "1", courseName = "A", teacherName = "T1", evaluated = false),
+                            testEvalItem(pdm = "2", courseName = "B", teacherName = "T2", evaluated = true),
+                        ),
+                    fetchedAt = 1_700_000_000_200L,
+                ),
+        )
+        val tzcsStub =
+            object : TzcsAdapter by app.tzcs {
+                override val isSupported: Boolean = true
+            }
+        tzcsStub.seedStateForTest(
+            TzcsState(
+                username = "3124000001",
+                fetchedAt = 1_700_000_000_300L,
+                reports = listOf(TzcsYearReport(year = 2025, totalScore = "86.5", totalGrade = "良好")),
+            ),
+        )
+        val hwFlow =
+            MutableStateFlow(
+                HotWaterState(
+                    isBound = true,
+                    phase = HotWaterPhase.IDLE,
+                    isArrearage = true,
+                    arrearsYuan = 12.5,
+                    canUseAmount = 0,
+                    lastCheckAt = 1_700_000_000_400L,
+                ),
+            )
+        val hwStub =
+            object : HotWaterAdapter by app.hotWater {
+                override val isSupported: Boolean = true
+                override val state: StateFlow<HotWaterState> = hwFlow
+            }
+        val wsFlow =
+            MutableStateFlow(
+                WorkStudyState(
+                    month = "2026-09",
+                    jobName = "图书馆助理",
+                    lastSyncAt = 1_700_000_000_500L,
+                    cachedMonths =
+                        mapOf(
+                            "2026-09" to
+                                WorkStudyMonthCache(
+                                    month = "2026-09",
+                                    items =
+                                        listOf(
+                                            WorkStudyTimesheetItem(
+                                                id = "ws1",
+                                                jobApplicationId = "job1",
+                                                workDate = "2026-09-07",
+                                                timeSequence = listOf("08:00-10:00"),
+                                                evaluation = "well",
+                                                workingHours = 2.0,
+                                            ),
+                                        ),
+                                    brief = WorkStudyBrief(workDays = 1, hourlyWage = 20.0, workingHours = 2.0, wage = 40.0),
+                                    lastSyncAt = 1_700_000_000_500L,
+                                ),
+                        ),
+                ),
+            )
+        val wsStub =
+            object : WorkStudyAdapter by app.workStudy {
+                override val isSupported: Boolean = true
+                override val state: StateFlow<WorkStudyState> = wsFlow
+            }
+
+        startServerWith(
+            LocalMcpTools(
+                repo = app.repo,
+                settings = { testSettings },
+                jxfw = jxfwStub,
+                tzcs = tzcsStub,
+                hotWater = hwStub,
+                workStudy = wsStub,
+                nowProvider = { fixedNow },
+            ),
+        )
+
+        val (gErr, gRes) = callTool("get_grades", buildJsonObject { put("planOnly", true) })
+        assertFalse(gErr)
+        assertTrue(gRes["supported"]!!.jsonPrimitive.boolean)
+        assertTrue(gRes["hasStudyPlan"]!!.jsonPrimitive.boolean)
+        assertEquals(1, gRes["unevaluatedCount"]!!.jsonPrimitive.int)
+        assertEquals(1, gRes["grades"]!!.jsonArray.size)
+        assertEquals(4.2, gRes["summary"]!!.jsonObject["weightedGpa"]!!.jsonPrimitive.double, 1e-4)
+
+        val (nErr, nRes) = callTool("list_notices", buildJsonObject { put("unreadOnly", true) })
+        assertFalse(nErr)
+        assertTrue(nRes["supported"]!!.jsonPrimitive.boolean)
+        assertEquals(1, nRes["unreadCount"]!!.jsonPrimitive.int)
+        assertEquals(
+            "n2",
+            nRes["notices"]!!
+                .jsonArray
+                .single()
+                .jsonObject["id"]!!
+                .jsonPrimitive.content,
+        )
+
+        val (sErr, sRes) = callTool("get_campus_status")
+        assertFalse(sErr)
+        val hw = sRes["hotWater"]!!.jsonObject
+        assertTrue(hw["supported"]!!.jsonPrimitive.boolean)
+        assertTrue(hw["isBound"]!!.jsonPrimitive.boolean)
+        assertTrue(hw["isArrearage"]!!.jsonPrimitive.boolean)
+        assertEquals(12.5, hw["arrearsYuan"]!!.jsonPrimitive.double, 1e-4)
+        val ev = sRes["evaluations"]!!.jsonObject
+        assertEquals(1, ev["pendingCount"]!!.jsonPrimitive.int)
+        assertEquals(1, ev["doneCount"]!!.jsonPrimitive.int)
+        val pt = sRes["physicalTest"]!!.jsonObject
+        assertEquals(2025, pt["latestYear"]!!.jsonPrimitive.int)
+        assertEquals("86.5", pt["totalScore"]!!.jsonPrimitive.content)
+        assertEquals("良好", pt["level"]!!.jsonPrimitive.content)
+
+        val (wsErr, wsRes) = callTool("get_work_study_summary", buildJsonObject { put("month", "2026-09") })
+        assertFalse(wsErr)
+        val cloud = wsRes["cloud"]!!.jsonObject
+        assertTrue(cloud["supported"]!!.jsonPrimitive.boolean)
+        assertEquals("图书馆助理", cloud["jobName"]!!.jsonPrimitive.content)
+        assertEquals(1, cloud["items"]!!.jsonArray.size)
+    }
+
+    private fun testEvalItem(
+        pdm: String,
+        courseName: String,
+        teacherName: String,
+        evaluated: Boolean,
+    ): EvalItem =
+        EvalItem(
+            pdm = pdm,
+            wjdm = "w1",
+            term = "202601",
+            targetType = "",
+            evalType = "",
+            targetId = pdm,
+            targetCode = pdm,
+            teacherName = teacherName,
+            coursePlatformId = "",
+            courseName = courseName,
+            linkCode = "",
+            linkName = "",
+            scheduleType = "",
+            requireImpression = false,
+            minScoreForReason = null,
+            maxScoreForReason = null,
+            impressionRatio = "",
+            impressionLabel = "",
+            hasComment = false,
+            commentLabel = "",
+            questionnaireType = "",
+            surveyIndicator = "",
+            evaluatedCount = if (evaluated) 1 else 0,
+            evaluated = evaluated,
+        )
 }

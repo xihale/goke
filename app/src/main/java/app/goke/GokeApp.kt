@@ -41,6 +41,8 @@ import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
 import app.goke.jxfw.JxfwReceiver
+import app.goke.mcp.LocalMcpManager
+import app.goke.mcp.McpStore
 import app.goke.notify.Notifications
 import app.goke.notify.ParcelCapture
 import app.goke.notify.ParcelListenerService
@@ -89,6 +91,8 @@ open class GokeApp : Application() {
     lateinit var reminders: ReminderScheduler
         private set
     lateinit var advanced: AdvancedController
+        private set
+    lateinit var mcp: LocalMcpManager
         private set
     lateinit var calendarSync: SystemCalendarSync
         private set
@@ -153,6 +157,18 @@ open class GokeApp : Application() {
         tzcs = adapterFactory.createTzcs(this, campusHost)
         hotWater = adapterFactory.createHotWater(this, campusHost)
         workStudy = adapterFactory.createWorkStudy(this, campusHost)
+        mcp =
+            LocalMcpManager(
+                repo = repo,
+                store = McpStore(this, secrets),
+                scope = scope,
+                settings = { settings.value },
+                jxfw = jxfw,
+                tzcs = tzcs,
+                hotWater = hotWater,
+                workStudy = workStudy,
+                shiftCourseTitle = { getString(R.string.shift_course_name) },
+            )
         workStudySync =
             WorkStudySyncManager(
                 workStudy = workStudy,

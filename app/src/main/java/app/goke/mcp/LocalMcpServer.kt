@@ -140,7 +140,7 @@ internal class LocalMcpServer(
                     output,
                     401,
                     "Unauthorized",
-                    extraHeaders = corsHeaders() + ("WWW-Authenticate" to "Bearer realm=\"mintgdut-mcp\""),
+                    extraHeaders = corsHeaders() + ("WWW-Authenticate" to "Bearer realm=\"goke-mcp\""),
                     contentType = "application/json; charset=utf-8",
                     body = """{"error":"unauthorized"}""".toByteArray(),
                 )
@@ -267,7 +267,7 @@ internal class LocalMcpServer(
                     }
                     put(
                         "instructions",
-                        "Goke 本地 MCP 服务：可直接查询与修改手机上的课表、日程时间块与待办事项。所有修改均记录在操作历史中，支持随时撤销。",
+                        "Goke 本地 MCP 服务：可直接查询与修改手机上的课表、排班、考试、日程时间块、待办、快递与本地缓存的校园信息。所有修改均记录在操作历史中，支持随时撤销。",
                     )
                 }
             }
@@ -542,7 +542,7 @@ internal class LocalMcpServer(
     }
 
     companion object {
-        private const val SERVER_NAME = "mintgdut-local"
+        private const val SERVER_NAME = "goke-local"
         private const val DEFAULT_PROTOCOL_VERSION = "2025-03-26"
         private val SUPPORTED_VERSIONS = setOf("2025-06-18", "2025-03-26", "2024-11-05")
         private const val MAX_LINE_BYTES = 8 * 1024

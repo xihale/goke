@@ -1,20 +1,32 @@
 package app.goke.mcp
 
-import app.goke.advanced.AdvancedController
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
+import app.goke.core.agenda.ExamEntry
+import app.goke.core.agenda.ExamSchedule
 import app.goke.core.agenda.TaskItem
+import app.goke.core.campus.HotWaterAdapter
+import app.goke.core.campus.JxfwAdapter
+import app.goke.core.campus.TzcsAdapter
+import app.goke.core.campus.WorkStudyAdapter
 import app.goke.core.change.Edits
+import app.goke.core.jxfw.JxfwParse
+import app.goke.core.model.Course
+import app.goke.core.model.EventKind
 import app.goke.core.model.Freq
 import app.goke.core.model.Recurrence
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
+import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Repository
+import app.goke.data.Settings
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -25,14 +37,14 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 internal class McpToolError(
@@ -48,13 +60,19 @@ internal data class McpToolDef(
 
 /**
  * 本地 MCP 工具集：
- * 待办 / 清单 / 日程 / 课表标准工具与一键撤销，直接读写本地 [Repository] 并记入可撤销历史。
+ * 待办 / 清单 / 日程 / 课表 / 排班 / 考试 / 快递 / 本地缓存校园信息工具与一键撤销，
+ * 本地写入均通过 [Repository.commit] 记入可撤销历史，校园数据仅读取本地只读缓存。
  */
 internal class LocalMcpTools(
     private val repo: Repository,
-    @Suppress("unused")
-    private val advanced: AdvancedController? = null,
+    private val settings: () -> Settings = { Settings() },
+    private val jxfw: JxfwAdapter? = null,
+    private val tzcs: TzcsAdapter? = null,
+    private val hotWater: HotWaterAdapter? = null,
+    private val workStudy: WorkStudyAdapter? = null,
+    private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val nowProvider: () -> LocalDateTime = LocalDateTime::now,
 ) {
     val definitions: List<McpToolDef> =
         listOf(
@@ -87,13 +105,14 @@ internal class LocalMcpTools(
             ),
             McpToolDef(
                 name = "search_tasks",
-                description = "搜索待办：支持关键词、清单、状态（open/done/dropped/all）、日期范围",
+                description = "搜索待办：支持关键词、清单、状态（open/done/dropped/all）、来源（parcel/manual/code/import）与日期范围",
                 inputSchema =
                     objectSchema(
                         required = emptyList(),
                         "query" to prop("string", "关键词：匹配标题、备注、标签"),
                         "listId" to prop("string", "限定清单 id"),
                         "status" to prop("string", "open / done / dropped / all，默认 open"),
+                        "source" to prop("string", "来源筛选：all（默认）/ parcel / manual / code / import"),
                         "from" to prop("string", "起始日期 YYYY-MM-DD（含）"),
                         "to" to prop("string", "结束日期 YYYY-MM-DD（含）"),
                         "limit" to prop("integer", "最多返回条数，默认 50，上限 200"),
@@ -114,9 +133,11 @@ internal class LocalMcpTools(
                         "due" to prop("string", "截止日期或时刻：YYYY-MM-DD 或 YYYY-MM-DD HH:MM"),
                         "remindMinutes" to prop("integer", "提前提醒分钟数"),
                         "remindMinutesList" to arrayProp("integer", "多个提前提醒分钟数列表"),
+                        "remindPersistent" to prop("boolean", "是否持续提醒（铃声循环直至处理）"),
                         "repeat" to repeatSchema("重复规则"),
                         "parentId" to prop("string", "父待办 id（仅支持一层子任务）"),
                         "courseId" to prop("string", "关联课程 id"),
+                        "courseWeek" to prop("integer", "钉死到关联课程的原教学周次（正整数）"),
                         "dueBeforeNextClass" to prop("boolean", "是否截止于关联课程的下节课前"),
                         "blockStart" to prop("string", "排入日历开始时刻 YYYY-MM-DD HH:MM"),
                         "blockMinutes" to prop("integer", "排入日历时长（分钟）"),
@@ -139,8 +160,10 @@ internal class LocalMcpTools(
                         "due" to prop("string", "截止 YYYY-MM-DD 或 YYYY-MM-DD HH:MM；传空字符串清除"),
                         "remindMinutes" to prop("integer", "提前提醒分钟数；传 -1 清除提醒"),
                         "remindMinutesList" to arrayProp("integer", "多个提前提醒分钟数列表；传空数组清除"),
+                        "remindPersistent" to prop("boolean", "是否持续提醒"),
                         "repeat" to repeatSchema("重复规则；freq 传 NONE 清除重复"),
                         "courseId" to prop("string", "关联课程 id；传空字符串清除"),
+                        "courseWeek" to prop("integer", "关联课程原教学周次；传 0 或 null 清除"),
                         "dueBeforeNextClass" to prop("boolean", "是否下节课前截止"),
                         "blockStart" to prop("string", "排入日历开始时刻 YYYY-MM-DD HH:MM；传空字符串清除"),
                         "blockMinutes" to prop("integer", "排入日历时长（分钟）；传 0 清除"),
@@ -184,9 +207,98 @@ internal class LocalMcpTools(
             ),
             McpToolDef(
                 name = "list_courses",
-                description = "列出学期配置、每周课程表与单周调停课记录（CourseException）",
+                description = "列出学期配置、每周课程表（支持按 kind 筛选 NORMAL/EXAM/SHIFT）与单周调停课记录（CourseException）",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "kind" to prop("string", "课程类型筛选：all（默认）/ NORMAL / EXAM / SHIFT"),
+                    ),
+                handler = ::listCourses,
+            ),
+            McpToolDef(
+                name = "save_course",
+                description = "新建或更新课程/考试/排班（kind 支持 NORMAL/EXAM/SHIFT），写入可撤销历史",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "id" to prop("string", "课程 id；缺省新建，传入则按需更新"),
+                        "semesterId" to prop("string", "学期 id；新建缺省为当前学期"),
+                        "name" to prop("string", "课程或排班名称（新建必填）"),
+                        "kind" to prop("string", "NORMAL（默认）/ EXAM / SHIFT / COUNTDOWN"),
+                        "teacher" to prop("string", "教师"),
+                        "room" to prop("string", "教室或地点"),
+                        "dayOfWeek" to prop("integer", "星期几 1..7（新建必填）"),
+                        "startPeriod" to prop("integer", "开始节次（新建必填）"),
+                        "endPeriod" to prop("integer", "结束节次（新建必填）"),
+                        "weeks" to arrayProp("integer", "上课周次列表（新建必填）"),
+                        "startTime" to prop("string", "自定义开始时刻 HH:MM；传空字符串清除"),
+                        "endTime" to prop("string", "自定义结束时刻 HH:MM；传空字符串清除"),
+                        "colorIndex" to prop("integer", "配色序号 0..7"),
+                        "remindMinutes" to prop("integer", "提前提醒分钟数；传 -1 清除"),
+                        "remindMinutesList" to arrayProp("integer", "多个提前提醒分钟数；传空数组清除"),
+                        "remindPersistent" to prop("boolean", "是否持续提醒"),
+                        "note" to prop("string", "备注"),
+                    ),
+                handler = ::saveCourse,
+            ),
+            McpToolDef(
+                name = "list_parcels",
+                description = "列出快递取件待办，返回取件码、地点、重点落点高亮（keyLocation）与快递公司",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "status" to prop("string", "open（默认）/ done / all"),
+                    ),
+                handler = ::listParcels,
+            ),
+            McpToolDef(
+                name = "list_exams",
+                description = "聚合当前学期的考试安排，按 upcoming / deferred / finished 分组",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "semesterId" to prop("string", "学期 id；缺省为当前学期"),
+                        "includeFinished" to prop("boolean", "是否包含已考完，默认 true"),
+                    ),
+                handler = ::listExams,
+            ),
+            McpToolDef(
+                name = "get_work_study_summary",
+                description = "汇总指定月份的本地排班工时与预估薪酬，并附带本地缓存的勤工俭学云端工时",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "month" to prop("string", "月份 YYYY-MM；缺省为当月"),
+                    ),
+                handler = ::getWorkStudySummary,
+            ),
+            McpToolDef(
+                name = "get_grades",
+                description = "读取本地缓存的成绩与学分加权均绩统计（只读缓存，不触发网络请求）",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "term" to prop("string", "按学年学期代码筛选，如 202601"),
+                        "planOnly" to prop("boolean", "是否按官方培养方案口径汇总（含公共选修课），默认 true"),
+                    ),
+                handler = ::getGrades,
+            ),
+            McpToolDef(
+                name = "list_notices",
+                description = "读取本地缓存的教务通知列表与未读数（只读缓存，不触发网络请求）",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "unreadOnly" to prop("boolean", "仅返回未读通知，默认 false"),
+                        "limit" to prop("integer", "最多返回条数，默认 20，上限 50"),
+                    ),
+                handler = ::listNotices,
+            ),
+            McpToolDef(
+                name = "get_campus_status",
+                description = "一次性读取本地缓存的智慧热水、教学评价与体测成绩状态摘要（只读缓存）",
                 inputSchema = emptyObjectSchema(),
-                handler = { listCourses() },
+                handler = { getCampusStatus() },
             ),
             McpToolDef(
                 name = "undo_change",
@@ -207,6 +319,7 @@ internal class LocalMcpTools(
         arguments: JsonObject,
     ): JsonElement {
         val tool = byName[name] ?: throw McpToolError("未知工具：$name")
+        repo.ready.first { it }
         return tool.handler(arguments)
     }
 
@@ -281,6 +394,7 @@ internal class LocalMcpTools(
 
     private fun searchTasks(args: JsonObject): JsonElement {
         val status = args.str("status")?.lowercase()?.ifBlank { "open" } ?: "open"
+        val sourceFilter = args.str("source")?.lowercase()?.ifBlank { "all" } ?: "all"
         val limit = (args.int("limit") ?: 50).coerceIn(1, 200)
         val from = args.str("from")?.takeIf { it.isNotBlank() }?.let(::parseDateStrict)
         val to = args.str("to")?.takeIf { it.isNotBlank() }?.let(::parseDateStrict)
@@ -305,6 +419,16 @@ internal class LocalMcpTools(
                             "all" -> true
                             else -> throw McpToolError("status 仅支持 open / done / dropped / all")
                         }
+                    val sourceOk =
+                        when (sourceFilter) {
+                            "all" -> true
+                            "parcel" -> t.source == Source.PARCEL
+                            "manual" -> t.source == Source.MANUAL
+                            "code" -> t.source == Source.CODE
+                            "import" -> t.source == Source.IMPORT
+                            "ai" -> t.source == Source.AI
+                            else -> throw McpToolError("source 仅支持 all / parcel / manual / code / import")
+                        }
                     val listOk = listFilter == null || (listFilter.isEmpty() && t.listId == null) || t.listId == listFilter
                     val textOk =
                         q.isEmpty() ||
@@ -319,7 +443,7 @@ internal class LocalMcpTools(
                                     (from == null || !anchorDate.isBefore(from)) &&
                                     (to == null || !anchorDate.isAfter(to))
                             )
-                    statusOk && listOk && textOk && dateOk
+                    statusOk && sourceOk && listOk && textOk && dateOk
                 }.take(limit)
 
         return buildJsonObject {
@@ -336,12 +460,29 @@ internal class LocalMcpTools(
                             put("priority", t.priority)
                             put("done", t.done)
                             put("dropped", t.dropped)
+                            put("source", t.source.name)
+                            if (t.remindPersistent) put("remindPersistent", true)
                             t.due?.let { put("due", if (t.dueHasTime) it.format(DT_FMT) else it.toLocalDate().toString()) }
                             t.blockStart?.let { put("blockStart", it.format(DT_FMT)) }
                             t.blockMinutes?.let { put("blockMinutes", it) }
                             t.courseId?.let { put("courseId", it) }
+                            t.courseWeek?.let { put("courseWeek", it) }
                             if (t.tags.isNotEmpty()) {
                                 putJsonArray("tags") { t.tags.forEach { tag -> add(JsonPrimitive(tag)) } }
+                            }
+                            if (t.source == Source.PARCEL) {
+                                val code = t.parcelCode()
+                                val place = t.parcelPlace()
+                                val company = t.parcelCompany()
+                                putJsonObject("parcel") {
+                                    if (code.isNotEmpty()) put("code", code)
+                                    if (place.isNotEmpty()) {
+                                        put("place", place)
+                                        val keyLoc = ParcelPlaceHighlight.extractKeyLocation(place)
+                                        if (keyLoc.isNotEmpty()) put("keyLocation", keyLoc)
+                                    }
+                                    if (company.isNotEmpty()) put("company", company)
+                                }
                             }
                         },
                     )
@@ -380,6 +521,7 @@ internal class LocalMcpTools(
             } else {
                 listOfNotNull(args.int("remindMinutes")?.takeIf { it >= 0 })
             }
+        val courseWeek = args.int("courseWeek")?.takeIf { it > 0 }
         val task =
             Task(
                 id = Ids.next(),
@@ -395,12 +537,15 @@ internal class LocalMcpTools(
                 repeat = repeat,
                 remindMinutes = reminders.firstOrNull(),
                 remindMinutesList = reminders,
-                courseId = courseId,
-                dueBeforeNextClass = args.bool("dueBeforeNextClass") ?: false,
+                remindPersistent = args.bool("remindPersistent") ?: false,
                 blockStart = blockStart,
                 blockMinutes = if (blockStart != null) (blockMinutes ?: 30) else null,
                 source = Source.CODE,
                 updatedAt = now,
+            ).withCourseLink(
+                courseId = courseId,
+                courseWeek = courseWeek,
+                dueBeforeNextClass = args.bool("dueBeforeNextClass") ?: false,
             )
         val cs = Edits.save(snap, task, "MCP 新建待办「$title」", now).copy(source = Source.CODE)
         repo.commit(cs)
@@ -450,16 +595,37 @@ internal class LocalMcpTools(
             val list = if (rm == null || rm < 0) emptyList() else listOf(rm)
             next = next.copy(remindMinutes = list.firstOrNull(), remindMinutesList = list)
         }
+        args.bool("remindPersistent")?.let { next = next.copy(remindPersistent = it) }
         if ("repeat" in args) {
             val repObj = args["repeat"]
             next = next.copy(repeat = if (repObj == null || repObj is JsonNull) null else parseRepeat(repObj.jsonObject))
         }
-        if ("courseId" in args) {
-            val cid = args.str("courseId")?.takeIf { it.isNotBlank() }
-            if (cid != null && snap.courses.none { it.id == cid }) throw McpToolError("课程不存在：$cid")
-            next = next.withCourseLink(cid, courseWeek = if (cid == next.courseId) next.courseWeek else null, dueBeforeNextClass = next.dueBeforeNextClass)
+        val hasCourseId = "courseId" in args
+        val hasCourseWeek = "courseWeek" in args
+        val hasDueBefore = "dueBeforeNextClass" in args
+        if (hasCourseId || hasCourseWeek || hasDueBefore) {
+            val cid =
+                if (hasCourseId) {
+                    args.str("courseId")?.takeIf { it.isNotBlank() }.also { idArg ->
+                        if (idArg != null && snap.courses.none { it.id == idArg }) throw McpToolError("课程不存在：$idArg")
+                    }
+                } else {
+                    next.courseId
+                }
+            val cw =
+                when {
+                    hasCourseWeek -> args.int("courseWeek")?.takeIf { it > 0 }
+                    hasCourseId && cid != next.courseId -> null
+                    else -> next.courseWeek
+                }
+            val dueBefore =
+                if (hasDueBefore) {
+                    args.bool("dueBeforeNextClass") ?: next.dueBeforeNextClass
+                } else {
+                    next.dueBeforeNextClass
+                }
+            next = next.withCourseLink(cid, courseWeek = cw, dueBeforeNextClass = dueBefore)
         }
-        args.bool("dueBeforeNextClass")?.let { next = next.copy(dueBeforeNextClass = it) }
         if ("blockStart" in args) {
             val raw = args.str("blockStart").orEmpty().trim()
             next =
@@ -498,7 +664,7 @@ internal class LocalMcpTools(
             if (dropped) {
                 Edits.dropTasks(listOf(cur), "MCP 放弃待办「${cur.title}」", now).copy(source = Source.CODE)
             } else {
-                Edits.toggleTask(snap, cur, done, now, LocalDateTime.now(), "MCP 完成待办「${cur.title}」").copy(source = Source.CODE)
+                Edits.toggleTask(snap, cur, done, now, nowProvider(), "MCP 完成待办「${cur.title}」").copy(source = Source.CODE)
             }
         repo.commit(cs)
         return buildJsonObject {
@@ -546,6 +712,7 @@ internal class LocalMcpTools(
                                             add(
                                                 buildJsonObject {
                                                     put("kind", "course")
+                                                    put("courseKind", o.course.kind.name)
                                                     put("courseId", o.course.id)
                                                     put("title", o.course.name)
                                                     put("start", o.start.format(DT_FMT))
@@ -554,6 +721,7 @@ internal class LocalMcpTools(
                                                     put("periods", "${o.startPeriod}-${o.endPeriod}")
                                                     if (o.room.isNotBlank()) put("room", o.room)
                                                     if (o.course.teacher.isNotBlank()) put("teacher", o.course.teacher)
+                                                    if (o.course.remindPersistent) put("remindPersistent", true)
                                                     put("rescheduled", o.rescheduled)
                                                 },
                                             )
@@ -569,6 +737,18 @@ internal class LocalMcpTools(
                                                     put("end", item.end.format(DT_FMT))
                                                     put("done", item.task.done)
                                                     put("priority", item.task.priority)
+                                                    if (item.task.remindPersistent) put("remindPersistent", true)
+                                                    if (item.task.source == Source.PARCEL) {
+                                                        put("source", Source.PARCEL.name)
+                                                        item.task
+                                                            .parcelCode()
+                                                            .takeIf { it.isNotEmpty() }
+                                                            ?.let { put("parcelCode", it) }
+                                                        item.task
+                                                            .parcelPlace()
+                                                            .takeIf { it.isNotEmpty() }
+                                                            ?.let { put("parcelPlace", it) }
+                                                    }
                                                 },
                                             )
                                         }
@@ -583,6 +763,18 @@ internal class LocalMcpTools(
                                                     put("hasTime", item.hasTime)
                                                     put("done", item.task.done)
                                                     put("priority", item.task.priority)
+                                                    if (item.task.remindPersistent) put("remindPersistent", true)
+                                                    if (item.task.source == Source.PARCEL) {
+                                                        put("source", Source.PARCEL.name)
+                                                        item.task
+                                                            .parcelCode()
+                                                            .takeIf { it.isNotEmpty() }
+                                                            ?.let { put("parcelCode", it) }
+                                                        item.task
+                                                            .parcelPlace()
+                                                            .takeIf { it.isNotEmpty() }
+                                                            ?.let { put("parcelPlace", it) }
+                                                    }
                                                 },
                                             )
                                         }
@@ -591,11 +783,13 @@ internal class LocalMcpTools(
                                             add(
                                                 buildJsonObject {
                                                     put("kind", "event")
+                                                    put("eventKind", item.event.kind.name)
                                                     put("eventId", item.event.id)
                                                     put("title", item.event.title)
                                                     put("start", item.start.format(DT_FMT))
                                                     put("end", item.end.format(DT_FMT))
                                                     put("allDay", item.allDay)
+                                                    if (item.event.location.isNotBlank()) put("location", item.event.location)
                                                 },
                                             )
                                         }
@@ -613,7 +807,15 @@ internal class LocalMcpTools(
         }
     }
 
-    private fun listCourses(): JsonElement {
+    private fun listCourses(args: JsonObject): JsonElement {
+        val kindRaw = args.str("kind")?.trim().orEmpty()
+        val kindFilter: EventKind? =
+            if (kindRaw.isEmpty() || kindRaw.equals("all", ignoreCase = true)) {
+                null
+            } else {
+                runCatching { EventKind.valueOf(kindRaw.uppercase()) }
+                    .getOrElse { throw McpToolError("kind 仅支持 all / NORMAL / EXAM / SHIFT / COUNTDOWN") }
+            }
         val snap = repo.snapshot.value.live()
         return buildJsonObject {
             putJsonArray("semesters") {
@@ -641,23 +843,27 @@ internal class LocalMcpTools(
                 }
             }
             putJsonArray("courses") {
-                for (c in snap.courses.sortedWith(compareBy({ it.dayOfWeek }, { it.startPeriod }, { it.name }))) {
+                for (c in snap.courses.filter { kindFilter == null || it.kind == kindFilter }.sortedWith(compareBy({ it.dayOfWeek }, { it.startPeriod }, { it.name }))) {
                     add(
                         buildJsonObject {
                             put("id", c.id)
                             put("semesterId", c.semesterId)
                             put("name", c.name)
+                            put("kind", c.kind.name)
                             put("teacher", c.teacher)
                             put("room", c.room)
                             put("dayOfWeek", c.dayOfWeek)
                             put("startPeriod", c.startPeriod)
                             put("endPeriod", c.endPeriod)
+                            c.startTime?.let { put("startTime", it.toString()) }
+                            c.endTime?.let { put("endTime", it.toString()) }
                             putJsonArray("weeks") { c.weeks.sorted().forEach { w -> add(JsonPrimitive(w)) } }
                             put("colorIndex", c.colorIndex)
                             c.effectiveRemindMinutes.firstOrNull()?.let { put("remindMinutes", it) }
                             if (c.effectiveRemindMinutes.isNotEmpty()) {
                                 putJsonArray("remindMinutesList") { c.effectiveRemindMinutes.forEach { m -> add(JsonPrimitive(m)) } }
                             }
+                            if (c.remindPersistent) put("remindPersistent", true)
                             if (c.note.isNotBlank()) put("note", c.note)
                         },
                     )
@@ -678,6 +884,431 @@ internal class LocalMcpTools(
                             ex.newRoom?.let { put("newRoom", it) }
                         },
                     )
+                }
+            }
+        }
+    }
+
+    private suspend fun saveCourse(args: JsonObject): JsonElement {
+        val snap = repo.snapshot.value.live()
+        val requestedId = args.str("id")?.trim()?.takeIf { it.isNotEmpty() }
+        val existing =
+            if (requestedId != null) {
+                snap.courses.firstOrNull { it.id == requestedId } ?: throw McpToolError("未找到课程：$requestedId")
+            } else {
+                null
+            }
+
+        val semesterId =
+            args.str("semesterId")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: existing?.semesterId
+                ?: snap.currentSemester?.id
+                ?: throw McpToolError("当前没有可用学期")
+        if (snap.semesters.none { it.id == semesterId }) {
+            throw McpToolError("学期不存在：$semesterId")
+        }
+
+        val name =
+            args.str("name")?.trim()?.also { if (it.isEmpty()) throw McpToolError("课程名称不能为空") }
+                ?: existing?.name
+                ?: throw McpToolError("课程名称不能为空")
+        val kind =
+            args.str("kind")?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                runCatching { EventKind.valueOf(raw.uppercase()) }
+                    .getOrElse { throw McpToolError("kind 仅支持 NORMAL / EXAM / SHIFT / COUNTDOWN") }
+            } ?: existing?.kind ?: EventKind.NORMAL
+        val dayOfWeek =
+            (args.int("dayOfWeek") ?: existing?.dayOfWeek ?: throw McpToolError("缺少星期几 dayOfWeek"))
+                .also { if (it !in 1..7) throw McpToolError("dayOfWeek 须在 1..7 之间") }
+        val startPeriod =
+            (args.int("startPeriod") ?: existing?.startPeriod ?: throw McpToolError("缺少开始节次 startPeriod"))
+                .also { if (it < 1) throw McpToolError("startPeriod 须为正整数") }
+        val endPeriod =
+            (args.int("endPeriod") ?: existing?.endPeriod ?: throw McpToolError("缺少结束节次 endPeriod"))
+                .also { if (it < startPeriod) throw McpToolError("endPeriod 不能小于 startPeriod") }
+        val weeks =
+            if ("weeks" in args) {
+                args.intList("weeks").filter { it > 0 }.toSet().also {
+                    if (it.isEmpty()) throw McpToolError("weeks 不能为空")
+                }
+            } else {
+                existing?.weeks ?: throw McpToolError("缺少上课周次 weeks")
+            }
+        val startTime =
+            if ("startTime" in args) {
+                val raw = args.str("startTime").orEmpty().trim()
+                if (raw.isEmpty()) null else parseTimeStrict(raw)
+            } else {
+                existing?.startTime
+            }
+        val endTime =
+            if ("endTime" in args) {
+                val raw = args.str("endTime").orEmpty().trim()
+                if (raw.isEmpty()) null else parseTimeStrict(raw)
+            } else {
+                existing?.endTime
+            }
+        val reminders =
+            when {
+                "remindMinutesList" in args -> {
+                    args.intList("remindMinutesList")
+                }
+
+                "remindMinutes" in args -> {
+                    val rm = args.int("remindMinutes")
+                    if (rm == null || rm < 0) emptyList() else listOf(rm)
+                }
+
+                else -> {
+                    existing?.effectiveRemindMinutes.orEmpty()
+                }
+            }
+        val now = clock()
+        val course =
+            (
+                existing?.copy(
+                    semesterId = semesterId,
+                    name = name,
+                    teacher = if ("teacher" in args) args.str("teacher").orEmpty() else existing.teacher,
+                    room = if ("room" in args) args.str("room").orEmpty() else existing.room,
+                    dayOfWeek = dayOfWeek,
+                    startPeriod = startPeriod,
+                    endPeriod = endPeriod,
+                    weeks = weeks,
+                    colorIndex = (args.int("colorIndex") ?: existing.colorIndex).coerceIn(0, 7),
+                    remindMinutes = reminders.firstOrNull(),
+                    remindMinutesList = reminders,
+                    note = if ("note" in args) args.str("note").orEmpty() else existing.note,
+                    kind = kind,
+                    remindPersistent = args.bool("remindPersistent") ?: existing.remindPersistent,
+                    startTime = startTime,
+                    endTime = endTime,
+                    updatedAt = now,
+                ) ?: Course(
+                    id = Ids.next(),
+                    semesterId = semesterId,
+                    name = name,
+                    teacher = args.str("teacher").orEmpty(),
+                    room = args.str("room").orEmpty(),
+                    dayOfWeek = dayOfWeek,
+                    startPeriod = startPeriod,
+                    endPeriod = endPeriod,
+                    weeks = weeks,
+                    colorIndex = (args.int("colorIndex") ?: 0).coerceIn(0, 7),
+                    remindMinutes = reminders.firstOrNull(),
+                    remindMinutesList = reminders,
+                    note = args.str("note").orEmpty(),
+                    source = Source.CODE,
+                    updatedAt = now,
+                    kind = kind,
+                    remindPersistent = args.bool("remindPersistent") ?: false,
+                    startTime = startTime,
+                    endTime = endTime,
+                )
+            )
+        val desc = if (existing == null) "MCP 新建课程「$name」" else "MCP 修改课程「$name」"
+        val cs = Edits.save(snap, course, desc, now).copy(source = Source.CODE)
+        repo.commit(cs)
+        return buildJsonObject {
+            put("id", course.id)
+            put("name", course.name)
+            put("kind", course.kind.name)
+            put("changeSetId", cs.id)
+        }
+    }
+
+    private fun listParcels(args: JsonObject): JsonElement {
+        val status = args.str("status")?.lowercase()?.ifBlank { "open" } ?: "open"
+        val snap = repo.snapshot.value.live()
+        val matched =
+            snap.tasks.filter { t ->
+                if (t.source != Source.PARCEL) return@filter false
+                when (status) {
+                    "open" -> !t.done
+                    "done" -> t.done && !t.dropped
+                    "all" -> true
+                    else -> throw McpToolError("status 仅支持 open / done / all")
+                }
+            }
+        return buildJsonObject {
+            put("total", matched.size)
+            putJsonArray("parcels") {
+                matched.forEach { t ->
+                    val code = t.parcelCode()
+                    val place = t.parcelPlace()
+                    val company = t.parcelCompany()
+                    val keyLocation = if (place.isNotEmpty()) ParcelPlaceHighlight.extractKeyLocation(place) else ""
+                    add(
+                        buildJsonObject {
+                            put("id", t.id)
+                            put("title", t.title)
+                            put("code", code)
+                            put("place", place)
+                            put("keyLocation", keyLocation)
+                            put("company", company)
+                            t.due?.let { put("due", if (t.dueHasTime) it.format(DT_FMT) else it.toLocalDate().toString()) }
+                            put("done", t.done)
+                            if (t.note.isNotBlank()) put("note", t.note)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun listExams(args: JsonObject): JsonElement {
+        val snap = repo.snapshot.value.live()
+        val semId = args.str("semesterId")?.trim()?.takeIf { it.isNotEmpty() } ?: snap.currentSemester?.id
+        val includeFinished = args.bool("includeFinished") ?: true
+        val st = settings()
+        val grades =
+            jxfw
+                ?.gradesState
+                ?.value
+                ?.grades
+                .orEmpty()
+        val schedule =
+            ExamSchedule.build(
+                snap = snap,
+                now = nowProvider(),
+                grades = grades,
+                manualDeferredKeys = st.deferredExamKeys,
+                dismissedAutoDeferredKeys = st.dismissedAutoDeferredExamKeys,
+                semesterId = semId,
+            )
+        return buildJsonObject {
+            putJsonArray("upcoming") { schedule.upcoming.forEach { add(examEntryToJson(it)) } }
+            putJsonArray("deferred") { schedule.deferred.forEach { add(examEntryToJson(it)) } }
+            putJsonArray("finished") {
+                if (includeFinished) {
+                    schedule.finished.forEach { add(examEntryToJson(it)) }
+                }
+            }
+        }
+    }
+
+    private fun getWorkStudySummary(args: JsonObject): JsonElement {
+        val now = nowProvider()
+        val ym = args.str("month")?.takeIf { it.isNotBlank() }?.let(::parseYearMonthStrict) ?: YearMonth.from(now)
+        val monthStr = ym.toString()
+        val snap = repo.snapshot.value.live()
+        val st = settings()
+        val ws = workStudy
+        if (ws != null && ws.isSupported && ws.state.value.lastSyncAt == null) {
+            ws.hydrate()
+        }
+        val summary =
+            WorkStudyLogic.summarizeMonth(
+                snapshot = snap,
+                month = ym,
+                hourlyWage = st.workStudyHourlyWage.toDouble(),
+                courseTitle = shiftCourseTitle(),
+                onePeriodOneHour = st.workStudyOnePeriodOneHour,
+                now = now,
+            )
+        return buildJsonObject {
+            put("month", monthStr)
+            putJsonObject("local") {
+                put("workedHours", summary.workedHours)
+                put("workedWage", summary.workedWage)
+                put("totalHours", summary.totalHours)
+                put("estimatedWage", summary.estimatedWage)
+                put("hourlyWage", summary.hourlyWage)
+                putJsonArray("shifts") {
+                    for (s in summary.shifts) {
+                        add(
+                            buildJsonObject {
+                                put("courseId", s.courseId)
+                                put("week", s.week)
+                                put("date", s.date.toString())
+                                put("startPeriod", s.startPeriod)
+                                put("endPeriod", s.endPeriod)
+                                put("startTime", s.startTime.toString())
+                                put("endTime", s.endTime.toString())
+                                put("hours", s.hours)
+                                put("worked", s.worked)
+                            },
+                        )
+                    }
+                }
+            }
+            putJsonObject("cloud") {
+                if (ws == null || !ws.isSupported) {
+                    put("supported", false)
+                } else {
+                    val wsState = ws.state.value
+                    val cache = wsState.monthCache(monthStr)
+                    put("supported", true)
+                    if (wsState.jobName.isNotBlank()) put("jobName", wsState.jobName)
+                    cache?.lastSyncAt?.let { put("lastSyncAt", it) }
+                    cache?.brief?.let { b ->
+                        putJsonObject("brief") {
+                            put("workDays", b.workDays)
+                            put("hourlyWage", b.hourlyWage)
+                            put("workingHours", b.workingHours)
+                            put("wage", b.wage)
+                        }
+                    }
+                    putJsonArray("items") {
+                        cache?.items.orEmpty().forEach { item ->
+                            add(
+                                buildJsonObject {
+                                    put("id", item.id)
+                                    put("workDate", item.workDate)
+                                    putJsonArray("timeSequence") { item.timeSequence.forEach { add(JsonPrimitive(it)) } }
+                                    put("evaluation", item.evaluation)
+                                    put("workingHours", item.workingHours)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun getGrades(args: JsonObject): JsonElement {
+        val adapter = jxfw
+        if (adapter == null || !adapter.isSupported) {
+            return buildJsonObject { put("supported", false) }
+        }
+        if (adapter.gradesState.value.fetchedAt == null) {
+            adapter.hydrateGrades()
+        }
+        val gs = adapter.gradesState.value
+        val term = args.str("term")?.trim()?.takeIf { it.isNotEmpty() }
+        val planOnly = args.bool("planOnly") ?: true
+        val planCodes = gs.plan?.courseCodes.orEmpty()
+        val hasStudyPlan = planCodes.isNotEmpty()
+        val byTerm = if (term == null) gs.grades else gs.grades.filter { it.term == term }
+        val unevaluatedCount = byTerm.count { it.unevaluated }
+        val selected =
+            if (planOnly && hasStudyPlan) {
+                val counted = JxfwParse.countedGradeKeys(planCodes, gs.grades)
+                byTerm.filter { it.filterKey in counted }
+            } else {
+                byTerm
+            }
+        val summary = JxfwParse.summarizeGrades(selected)
+        return buildJsonObject {
+            put("supported", true)
+            gs.fetchedAt?.let { put("fetchedAt", it) }
+            put("hasStudyPlan", hasStudyPlan)
+            putJsonObject("summary") {
+                put("totalCredits", summary.totalCredits)
+                put("earnedCredits", summary.earnedCredits)
+                put("gpaCredits", summary.gpaCredits)
+                summary.weightedGpa?.let { put("weightedGpa", it) }
+                put("count", summary.count)
+            }
+            put("unevaluatedCount", unevaluatedCount)
+            putJsonArray("grades") {
+                selected.forEach { g ->
+                    add(
+                        buildJsonObject {
+                            put("term", g.term)
+                            if (g.code.isNotBlank()) put("code", g.code)
+                            put("name", g.name)
+                            g.credit?.let { put("credit", it) }
+                            if (g.score.isNotBlank()) put("score", g.score)
+                            g.gpa?.let { put("gpa", it) }
+                            if (g.category.isNotBlank()) put("category", g.category)
+                            if (g.studyMode.isNotBlank()) put("studyMode", g.studyMode)
+                            if (g.examType.isNotBlank()) put("examType", g.examType)
+                            if (g.status.isNotBlank()) put("status", g.status)
+                            if (g.unevaluated) put("unevaluated", true)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun listNotices(args: JsonObject): JsonElement {
+        val adapter = jxfw
+        if (adapter == null || !adapter.isSupported) {
+            return buildJsonObject { put("supported", false) }
+        }
+        if (adapter.noticesState.value.fetchedAt == null) {
+            adapter.hydrateNotices()
+        }
+        val ns = adapter.noticesState.value
+        val unreadOnly = args.bool("unreadOnly") ?: false
+        val limit = (args.int("limit") ?: 20).coerceIn(1, 50)
+        val unreadIds = ns.activeUnreadIds
+        val filtered =
+            ns.notices
+                .filter { ns.isSourceEnabled(it.source) && (!unreadOnly || it.id in unreadIds) }
+                .take(limit)
+        return buildJsonObject {
+            put("supported", true)
+            ns.fetchedAt?.let { put("fetchedAt", it) }
+            put("unreadCount", unreadIds.size)
+            putJsonArray("notices") {
+                filtered.forEach { n ->
+                    add(
+                        buildJsonObject {
+                            put("id", n.id)
+                            put("title", n.title)
+                            if (n.date.isNotBlank()) put("date", n.date)
+                            if (n.url.isNotBlank()) put("url", n.url)
+                            put("source", n.source.name)
+                            put("unread", n.id in unreadIds)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun getCampusStatus(): JsonElement {
+        val hw = hotWater
+        if (hw != null && hw.isSupported && hw.state.value.lastCheckAt == 0L) {
+            hw.hydrate()
+        }
+        val tz = tzcs
+        if (tz != null && tz.isSupported && tz.state.value.fetchedAt == null) {
+            tz.hydrate()
+        }
+        val jx = jxfw
+        return buildJsonObject {
+            putJsonObject("hotWater") {
+                if (hw == null || !hw.isSupported) {
+                    put("supported", false)
+                } else {
+                    val s = hw.state.value
+                    put("supported", true)
+                    put("isBound", s.isBound)
+                    put("phase", s.phase.name)
+                    put("isArrearage", s.isArrearage)
+                    put("arrearsYuan", s.arrearsYuan)
+                    put("canUseAmount", s.canUseAmount)
+                    put("lastCheckAt", s.lastCheckAt)
+                }
+            }
+            putJsonObject("evaluations") {
+                if (jx == null || !jx.isSupported) {
+                    put("supported", false)
+                } else {
+                    val s = jx.evalState.value
+                    put("supported", true)
+                    if (s.term.isNotBlank()) put("term", s.term)
+                    put("pendingCount", s.pendingCount)
+                    put("doneCount", s.doneCount)
+                    s.fetchedAt?.let { put("fetchedAt", it) }
+                }
+            }
+            putJsonObject("physicalTest") {
+                if (tz == null || !tz.isSupported) {
+                    put("supported", false)
+                } else {
+                    val s = tz.state.value
+                    val latest = s.latestSummaryReport
+                    put("supported", true)
+                    latest?.year?.let { put("latestYear", it) }
+                    latest?.totalScore?.takeIf { it.isNotBlank() }?.let { put("totalScore", it) }
+                    latest?.totalGrade?.takeIf { it.isNotBlank() }?.let { put("level", it) }
+                    s.fetchedAt?.let { put("fetchedAt", it) }
                 }
             }
         }
@@ -779,6 +1410,36 @@ internal class LocalMcpTools(
         private fun parseDateStrict(raw: String): LocalDate =
             runCatching { LocalDate.parse(raw.trim()) }
                 .getOrElse { throw McpToolError("日期格式应为 YYYY-MM-DD，收到：$raw") }
+
+        private fun parseTimeStrict(raw: String): LocalTime =
+            runCatching { LocalTime.parse(raw.trim()) }
+                .getOrElse { throw McpToolError("时刻格式应为 HH:MM，收到：$raw") }
+
+        private fun parseYearMonthStrict(raw: String): YearMonth =
+            runCatching { YearMonth.parse(raw.trim()) }
+                .getOrElse { throw McpToolError("月份格式应为 YYYY-MM，收到：$raw") }
+
+        private fun Task.parcelCode(): String = (extra["code"] ?: extra["pickupCode"]).orEmpty().trim()
+
+        private fun Task.parcelPlace(): String = (extra["place"] ?: extra["pickupPlace"]).orEmpty().trim()
+
+        private fun Task.parcelCompany(): String = extra["company"].orEmpty().trim()
+
+        private fun examEntryToJson(entry: ExamEntry): JsonObject =
+            buildJsonObject {
+                put("key", entry.key)
+                put("title", entry.title)
+                put("badge", entry.badge)
+                put("start", entry.start.format(DT_FMT))
+                put("end", entry.end.format(DT_FMT))
+                entry.week?.let { put("week", it) }
+                if (entry.room.isNotBlank()) put("room", entry.room)
+                entry.seat?.takeIf { it.isNotBlank() }?.let { put("seat", it) }
+                if (entry.teacher.isNotBlank()) put("teacher", entry.teacher)
+                put("status", entry.status.name)
+                put("sourceKind", entry.sourceKind.name)
+                put("sourceId", entry.sourceId)
+            }
 
         private fun parseDateTimeStrict(raw: String): LocalDateTime {
             val norm = raw.trim().replace(' ', 'T')

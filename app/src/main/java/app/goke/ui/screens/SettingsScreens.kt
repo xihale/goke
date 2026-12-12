@@ -1074,11 +1074,13 @@ private fun LanWebNavRow(onOpen: () -> Unit) {
 
 @Composable
 private fun McpNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val mcpState by app.mcp.state.collectAsState()
     NavRow(
         stringResource(R.string.mcp_title),
         null,
         Icons.Rounded.Terminal,
-        trailing = stringResource(R.string.feature_coming_soon_short),
+        trailing = stringResource(if (mcpState.running) R.string.mcp_status_on else R.string.mcp_status_off),
         onClick = onOpen,
     )
 }
