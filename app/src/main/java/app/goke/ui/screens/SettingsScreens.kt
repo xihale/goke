@@ -679,6 +679,10 @@ fun RemindersScreen(onBack: () -> Unit) {
                     if (v) ensureNotifPermission()
                     app.settings.update { it.copy(remindEvent = v) }
                 }
+                SwitchRow(stringResource(R.string.remind_live_class), stringResource(R.string.remind_live_class_desc), st.liveClassEnabled) { v ->
+                    if (v) ensureNotifPermission()
+                    app.settings.update { it.copy(liveClassEnabled = v) }
+                }
             }
             FormSection(stringResource(R.string.reminders_section_assist)) {
                 SwitchRow(stringResource(R.string.remind_digest), stringResource(R.string.remind_digest_desc), st.dailyDigest) { v ->

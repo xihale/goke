@@ -406,6 +406,8 @@
     <string name="remind_exam_title">考试 · %1$s</string>
     <string name="remind_tasks">待办提醒</string>
     <string name="remind_events">日程提醒</string>
+    <string name="remind_live_class">实时课程提醒</string>
+    <string name="remind_live_class_desc">上课前与上课中在状态栏、锁屏与实况胶囊持续显示进度</string>
     <string name="remind_course_text">%1$s · %2$s</string>
     <string name="remind_task_text">待办到时间了</string>
     <string name="data_title">数据与备份</string>
