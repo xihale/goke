@@ -1267,23 +1267,27 @@ internal fun buildSlotChanges(
         val slotTeacher = s.teacher?.trim() ?: t
         val b = s.base
         return if (b != null) {
-            b.copy(
-                name = n,
-                teacher = slotTeacher,
-                room = r,
-                dayOfWeek = s.dayOfWeek,
-                startPeriod = s.startPeriod,
-                endPeriod = s.endPeriod,
-                weeks = s.weeks,
-                colorIndex = colorIndex,
-                remindMinutes = s.effectiveRemindMinutes.firstOrNull(),
-                remindMinutesList = s.effectiveRemindMinutes,
-                note = nt,
-                kind = kind,
-                remindPersistent = remindPersistent,
-                startTime = s.startTime,
-                endTime = s.endTime,
-            )
+            val candidate =
+                b.copy(
+                    name = n,
+                    teacher = slotTeacher,
+                    room = r,
+                    dayOfWeek = s.dayOfWeek,
+                    startPeriod = s.startPeriod,
+                    endPeriod = s.endPeriod,
+                    weeks = s.weeks,
+                    colorIndex = colorIndex,
+                    remindMinutes = s.effectiveRemindMinutes.firstOrNull(),
+                    remindMinutesList = s.effectiveRemindMinutes,
+                    note = nt,
+                    kind = kind,
+                    remindPersistent = remindPersistent,
+                    startTime = s.startTime,
+                    endTime = s.endTime,
+                )
+            val markUserModified =
+                b.userModified || (b.source == Source.IMPORT && JxfwSync.hasAcademicFieldDiff(b, candidate))
+            if (markUserModified != candidate.userModified) candidate.copy(userModified = markUserModified) else candidate
         } else {
             Course(
                 id = s.id,

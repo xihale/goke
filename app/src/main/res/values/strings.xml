@@ -1733,4 +1733,23 @@
     <string name="work_study_job_id_field_placeholder">留空自动获取</string>
     <string name="work_study_one_period_one_hour">1 节课按 1 小时前后扩充</string>
     <string name="work_study_one_period_one_hour_sub">如 3 节课 13:45–16:05 → 13:25–16:25，恰好 3 小时</string>
+
+    <!-- [sync-diff] -->
+    <string name="sync_diff_title">课表变更预览</string>
+    <string name="sync_diff_updated_banner_title">检测到课表更新</string>
+    <string name="sync_diff_view_action">查看变更详情</string>
+    <string name="sync_diff_tab_list">变更列表</string>
+    <string name="sync_diff_tab_grid">课表视图</string>
+    <string name="sync_diff_added_pill">新增 %1$d</string>
+    <string name="sync_diff_modified_pill">修改 %1$d</string>
+    <string name="sync_diff_removed_pill">删除 %1$d</string>
+    <string name="sync_diff_badge_added">新增</string>
+    <string name="sync_diff_badge_modified">修改</string>
+    <string name="sync_diff_badge_removed">删除</string>
+    <string name="sync_diff_exam_tag">考试</string>
+    <string name="sync_diff_week_label">第 %1$d 周</string>
+    <string name="sync_diff_week_empty">第 %1$d 周暂无课程或变更</string>
+    <string name="sync_diff_prev_week">上一周</string>
+    <string name="sync_diff_next_week">下一周</string>
+    <string name="sync_diff_done_toast">课表已更新：%1$s</string>
 </resources>

@@ -323,4 +323,96 @@ object JxfwSync {
         }
         return ChangeSet(ids.next(), "教务考试转为课程", Source.IMPORT, now, changes)
     }
+
+    /**
+     * 判断两次编辑之间是否改动了教务同步管辖的核心字段（不含颜色、提醒等纯个人偏好）。
+     * 用于在用户主动编辑教务导入课程/考试时标记 `userModified = true`。
+     */
+    fun hasAcademicFieldDiff(
+        before: Course,
+        after: Course,
+    ): Boolean =
+        before.name != after.name ||
+            before.teacher != after.teacher ||
+            before.room != after.room ||
+            before.dayOfWeek != after.dayOfWeek ||
+            before.startPeriod != after.startPeriod ||
+            before.endPeriod != after.endPeriod ||
+            before.weeks != after.weeks ||
+            before.note != after.note ||
+            before.kind != after.kind ||
+            before.startTime != after.startTime ||
+            before.endTime != after.endTime
+
+    /**
+     * 教务同步覆盖对账（一切以教务为主，除非用户主动调整或主动删除）：
+     * - 保留用户软删除 tombstone（`deletedAt != null`），永不复活；
+     * - 保留用户主动编辑过的条目（`userModified == true`），不覆盖也不删除；
+     * - 其余同前缀教务导入条目以 [wantCourses] 为真源：覆盖核心字段（保留颜色与提醒偏好），
+     *   并删除已不在 [wantCourses] 中的过期条目及其关联调停课异常。
+     *
+     * 调用方须在网络/接口失败返回 `null` 时跳过调用；当接口正常返回空列表或缩减列表时可安全传入。
+     */
+    fun reconcileAcademicCourses(
+        snap: Snapshot,
+        semesterId: String,
+        scopePrefix: String,
+        wantCourses: List<Course>,
+        legacyTaskPrefix: String? = null,
+        legacyCoursePrefix: String? = null,
+    ): List<Change> {
+        val out = mutableListOf<Change>()
+        val expected = HashSet<String>(wantCourses.size)
+        for (want in wantCourses) {
+            expected += want.id
+            val existing = snap.courses.firstOrNull { it.id == want.id }
+            if (existing != null && existing.deletedAt != null) continue
+            if (existing != null && existing.userModified) continue
+            if (existing == null) {
+                out += Change.Add(want)
+            } else {
+                val merged =
+                    existing.copy(
+                        semesterId = want.semesterId,
+                        name = want.name,
+                        teacher = want.teacher,
+                        room = want.room,
+                        dayOfWeek = want.dayOfWeek,
+                        startPeriod = want.startPeriod,
+                        endPeriod = want.endPeriod,
+                        weeks = want.weeks,
+                        note = want.note,
+                        kind = want.kind,
+                        remindPersistent = if (want.kind == EventKind.EXAM) true else existing.remindPersistent,
+                        startTime = want.startTime,
+                        endTime = want.endTime,
+                    )
+                if (merged != existing) out += Change.Modify(existing, merged)
+            }
+        }
+        val removedIds = HashSet<String>()
+        for (c in snap.courses) {
+            if (c.deletedAt != null || c.source != Source.IMPORT || c.semesterId != semesterId) continue
+            if (c.userModified) continue
+            val isStaleScoped = c.id.startsWith(scopePrefix) && c.id !in expected
+            val isLegacyCourse = legacyCoursePrefix != null && c.id.startsWith(legacyCoursePrefix)
+            if (isStaleScoped || isLegacyCourse) {
+                out += Change.Remove(c)
+                removedIds += c.id
+            }
+        }
+        if (removedIds.isNotEmpty()) {
+            for (e in snap.exceptions) {
+                if (e.deletedAt == null && e.courseId in removedIds) out += Change.Remove(e)
+            }
+        }
+        if (legacyTaskPrefix != null) {
+            for (t in snap.tasks) {
+                if (t.deletedAt == null && t.source == Source.IMPORT && t.id.startsWith(legacyTaskPrefix)) {
+                    out += Change.Remove(t)
+                }
+            }
+        }
+        return out
+    }
 }

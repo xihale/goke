@@ -45,8 +45,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.goke.GokeApp
 import app.goke.R
+import app.goke.core.agenda.SyncDiffReport
+import app.goke.core.agenda.TimetableDiff
+import app.goke.core.change.apply
 import app.goke.core.jxfw.JxfwSliderChallenge
 import app.goke.core.jxfw.JxfwSliderTrack
+import app.goke.core.model.Snapshot
 import app.goke.debug.DebugHooks
 import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwNoticesState
@@ -65,6 +69,7 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SliderCaptchaSheet
 import app.goke.ui.components.SwitchRow
+import app.goke.ui.components.TimetableDiffSheet
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Event
@@ -73,6 +78,7 @@ import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
 import app.goke.ui.icons.Sync
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -448,17 +454,28 @@ private fun AccountPanel(
     var selectedTerm by remember(state.term) { mutableStateOf(state.term ?: currentTerm) }
     val captcha = remember { JxfwCaptchaSession(app, ctx) }
     var pendingFullSync by remember { mutableStateOf(true) }
+    var lastSyncDiff by remember { mutableStateOf<Triple<Snapshot, Snapshot, SyncDiffReport>?>(null) }
+    var showDiffSheet by remember { mutableStateOf(false) }
 
-    /** 同步动作：完整同步或每周增量同步。 */
+    /** 同步动作：完整同步或每周增量同步，完成后生成课表变更 Diff 预览。 */
     suspend fun runSync(full: Boolean) {
+        val beforeSnap = app.repo.snapshot.value
         try {
-            if (full) {
-                app.jxfw.fullSync(selectedTerm)
-                actions.feedback(FeedbackEvent.SUCCESS)
+            val plan =
+                if (full) {
+                    app.jxfw.fullSync(selectedTerm)
+                } else {
+                    app.jxfw.weeklySync()
+                }
+            actions.feedback(FeedbackEvent.SUCCESS)
+            val report = plan?.takeIf { !it.isNoop }?.let { TimetableDiff.fromChangeSet(beforeSnap, it.changeSet) }
+            if (plan != null && report != null && !report.isEmpty) {
+                val afterSnap = beforeSnap.apply(plan.changeSet, plan.changeSet.createdAt)
+                lastSyncDiff = Triple(beforeSnap, afterSnap, report)
+                showDiffSheet = true
+                actions.toast(ctx.getString(R.string.sync_diff_done_toast, report.notificationSummary()))
+            } else if (full) {
                 actions.toast(ctx.getString(R.string.jxfw_done_toast))
-            } else {
-                app.jxfw.weeklySync()
-                actions.feedback(FeedbackEvent.SUCCESS)
             }
         } catch (_: JxfwException) {
             // 错误已写入状态并显示
@@ -536,6 +553,36 @@ private fun AccountPanel(
                         contentColor = MaterialTheme.colorScheme.primary,
                     ),
             ) { Text(stringResource(R.string.jxfw_sync_week), maxLines = 1) }
+        }
+    }
+
+    lastSyncDiff?.let { (_, _, report) ->
+        MintCard(color = MintTheme.colors.bg(0).copy(alpha = 0.55f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.sync_diff_updated_banner_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MintTheme.colors.fg(0),
+                    )
+                    Text(
+                        report.notificationSummary(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(
+                    onClick = { showDiffSheet = true },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.sync_diff_view_action))
+                }
+            }
         }
     }
 
@@ -663,6 +710,17 @@ private fun AccountPanel(
             },
             onDismiss = { captcha.dismiss() },
         )
+    }
+
+    if (showDiffSheet) {
+        lastSyncDiff?.let { (beforeSnap, afterSnap, report) ->
+            TimetableDiffSheet(
+                before = beforeSnap,
+                after = afterSnap,
+                report = report,
+                onDismiss = { showDiffSheet = false },
+            )
+        }
     }
 }
 

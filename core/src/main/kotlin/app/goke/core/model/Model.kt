@@ -95,6 +95,8 @@ data class Course(
     val remindPersistent: Boolean = false,
     @Serializable(with = LocalTimeSerializer::class) val startTime: LocalTime? = null,
     @Serializable(with = LocalTimeSerializer::class) val endTime: LocalTime? = null,
+    /** 用户主动编辑过教务导入课程/考试的核心字段；为 true 时教务同步不再覆盖或删除此条目。 */
+    val userModified: Boolean = false,
 ) : Record {
     val effectiveRemindMinutes: List<Int>
         get() = Reminders.normalize(remindMinutes, remindMinutesList)
