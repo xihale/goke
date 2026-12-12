@@ -851,10 +851,6 @@ private fun RouteContent(
             WidgetsScreen(onBack)
         }
 
-        Route.Permission -> {
-            ReliabilityScreen(onBack)
-        }
-
         Route.Trash -> {
             TrashScreen(onBack)
         }

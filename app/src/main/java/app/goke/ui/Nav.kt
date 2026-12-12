@@ -44,9 +44,6 @@ sealed interface Route {
 
     @Serializable data object Widgets : Route
 
-    /** 权限与可靠性自检入口（Route.Permission 路由已统一指向 ReliabilityScreen）。 */
-    @Serializable data object Permission : Route
-
     @Serializable data object Trash : Route
 
     @Serializable data object History : Route

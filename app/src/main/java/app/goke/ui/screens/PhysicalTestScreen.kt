@@ -62,8 +62,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
+import app.goke.core.jxfw.TzcsCalcInput
+import app.goke.core.jxfw.TzcsCalcItemResult
+import app.goke.core.jxfw.TzcsCalculator
+import app.goke.core.jxfw.TzcsGender
+import app.goke.core.jxfw.TzcsGradeLevel
 import app.goke.core.jxfw.TzcsItem
+import app.goke.core.jxfw.TzcsMetric
 import app.goke.core.jxfw.TzcsParse
+import app.goke.core.jxfw.TzcsRating
 import app.goke.core.jxfw.TzcsSummary
 import app.goke.core.jxfw.TzcsYearReport
 import app.goke.jxfw.TzcsException
@@ -79,6 +86,7 @@ import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
@@ -103,6 +111,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
 
     var showVerifyDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var mode by rememberSaveable { mutableStateOf(TzcsScreenMode.SCORES) }
 
     val onRefresh: () -> Unit = {
         scope.launch {
@@ -119,151 +128,170 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
         }
     }
 
-    MintScreen(title = stringResource(R.string.tzcs_title), onBack = onBack) {
-        if (!tzcsState.loggedIn) {
-            Column(Modifier.fillMaxSize()) {
-                if (!app.tzcs.isSupported) {
-                    MintCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(
-                            stringResource(R.string.adapter_unavailable_banner),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                TzcsLoginPanel(
-                    state = tzcsState,
-                    defaultStudentId = jxfwState.username.orEmpty(),
-                )
-            }
-            return@MintScreen
-        }
-
-        val reports = tzcsState.reports
-        val defaultYear = tzcsState.latestSummaryReport?.year
-        var selectedYear by rememberSaveable(defaultYear) { mutableStateOf(defaultYear) }
-        val showAllYears = reports.size > 1 && selectedYear == ALL_YEARS_FILTER
-        val activeReport =
-            remember(reports, selectedYear, showAllYears) {
-                if (showAllYears) {
-                    null
-                } else {
-                    reports.firstOrNull { it.year == selectedYear } ?: tzcsState.latestSummaryReport
-                }
-            }
-        val historySummary =
-            remember(reports) {
-                TzcsParse.summarizeReports(reports)
-            }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item(key = "summary") {
-                TzcsSummaryCard(
-                    report = activeReport,
-                    historySummary = if (showAllYears) historySummary else null,
-                    state = tzcsState,
-                    onRefresh = onRefresh,
-                )
-            }
-
-            if (tzcsState.lastError != null) {
-                item(key = "error") {
-                    TzcsErrorBanner(
-                        message = tzcsState.lastError!!,
-                        isNetworkError = tzcsState.lastErrorKind == TzcsException.Kind.NETWORK,
-                        allowCopy =
-                            tzcsState.lastErrorKind == TzcsException.Kind.PROTOCOL ||
-                                tzcsState.lastErrorKind == TzcsException.Kind.OTHER,
-                        errorKind = tzcsState.lastErrorKind,
-                    )
-                }
-            }
-
-            if (reports.size > 1) {
-                item(key = "years") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item(key = "year-all") {
-                            ChipPill(
-                                label = stringResource(R.string.tzcs_all_years),
-                                on = showAllYears,
-                                onClick = { selectedYear = ALL_YEARS_FILTER },
-                            )
-                        }
-                        items(reports, key = { it.year }) { report ->
-                            ChipPill(
-                                label = stringResource(R.string.tzcs_year_chip, report.year),
-                                on = !showAllYears && activeReport?.year == report.year,
-                                onClick = { selectedYear = report.year },
-                            )
-                        }
-                    }
-                }
-            }
-
+    val reports = tzcsState.reports
+    val defaultYear = tzcsState.latestSummaryReport?.year
+    var selectedYear by rememberSaveable(defaultYear) { mutableStateOf(defaultYear) }
+    val showAllYears = reports.size > 1 && selectedYear == ALL_YEARS_FILTER
+    val activeReport =
+        remember(reports, selectedYear, showAllYears) {
             if (showAllYears) {
-                item(key = "history-header") {
-                    SectionLabel(
-                        stringResource(R.string.tzcs_history_section, reports.size),
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-                items(reports, key = { it.year }) { report ->
-                    TzcsYearHistoryRow(
-                        report = report,
-                        onClick = { selectedYear = report.year },
+                null
+            } else {
+                reports.firstOrNull { it.year == selectedYear } ?: tzcsState.latestSummaryReport
+            }
+        }
+    val prefillReport = activeReport ?: tzcsState.latestSummaryReport
+
+    MintScreen(title = stringResource(R.string.tzcs_title), onBack = onBack) {
+        Column(Modifier.fillMaxSize()) {
+            SegmentedPill(
+                options =
+                    listOf(
+                        TzcsScreenMode.SCORES to stringResource(R.string.tzcs_tab_scores),
+                        TzcsScreenMode.CALCULATOR to stringResource(R.string.tzcs_tab_calculator),
+                    ),
+                selected = mode,
+                onSelect = { mode = it },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+
+            if (mode == TzcsScreenMode.CALCULATOR) {
+                TzcsCalculatorPanel(
+                    activeReport = if (tzcsState.loggedIn) prefillReport else null,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+            } else if (!tzcsState.loggedIn) {
+                Column(Modifier.weight(1f).fillMaxWidth()) {
+                    if (!app.tzcs.isSupported) {
+                        MintCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(
+                                stringResource(R.string.adapter_unavailable_banner),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    TzcsLoginPanel(
+                        state = tzcsState,
+                        defaultStudentId = jxfwState.username.orEmpty(),
                     )
                 }
             } else {
-                val items = activeReport?.items.orEmpty()
-                if (items.isEmpty()) {
-                    item(key = "empty") {
-                        EmptyState(
-                            title = stringResource(R.string.tzcs_empty_title),
-                            icon = Icons.Rounded.FitnessCenter,
-                            actionLabel = if (tzcsState.busy) null else stringResource(R.string.tzcs_refresh),
-                            onAction = if (tzcsState.busy) null else onRefresh,
-                            modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
-                        )
+                val historySummary =
+                    remember(reports) {
+                        TzcsParse.summarizeReports(reports)
                     }
-                } else {
-                    item(key = "list-header") {
-                        SectionLabel(
-                            stringResource(R.string.tzcs_items_section, items.size),
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                    itemsIndexed(
-                        items,
-                        key = { index, item -> "$index|${item.name}" },
-                    ) { _, item ->
-                        TzcsItemRow(item)
-                    }
-                }
-            }
 
-            item(key = "account-footer") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        stringResource(R.string.tzcs_bound_id, tzcsState.username.orEmpty()),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(
-                        onClick = { showLogoutDialog = true },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.tzcs_logout), color = MaterialTheme.colorScheme.error)
+                    item(key = "summary") {
+                        TzcsSummaryCard(
+                            report = activeReport,
+                            historySummary = if (showAllYears) historySummary else null,
+                            state = tzcsState,
+                            onRefresh = onRefresh,
+                        )
+                    }
+
+                    if (tzcsState.lastError != null) {
+                        item(key = "error") {
+                            TzcsErrorBanner(
+                                message = tzcsState.lastError!!,
+                                isNetworkError = tzcsState.lastErrorKind == TzcsException.Kind.NETWORK,
+                                allowCopy =
+                                    tzcsState.lastErrorKind == TzcsException.Kind.PROTOCOL ||
+                                        tzcsState.lastErrorKind == TzcsException.Kind.OTHER,
+                                errorKind = tzcsState.lastErrorKind,
+                            )
+                        }
+                    }
+
+                    if (reports.size > 1) {
+                        item(key = "years") {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item(key = "year-all") {
+                                    ChipPill(
+                                        label = stringResource(R.string.tzcs_all_years),
+                                        on = showAllYears,
+                                        onClick = { selectedYear = ALL_YEARS_FILTER },
+                                    )
+                                }
+                                items(reports, key = { it.year }) { report ->
+                                    ChipPill(
+                                        label = stringResource(R.string.tzcs_year_chip, report.year),
+                                        on = !showAllYears && activeReport?.year == report.year,
+                                        onClick = { selectedYear = report.year },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (showAllYears) {
+                        item(key = "history-header") {
+                            SectionLabel(
+                                stringResource(R.string.tzcs_history_section, reports.size),
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        items(reports, key = { it.year }) { report ->
+                            TzcsYearHistoryRow(
+                                report = report,
+                                onClick = { selectedYear = report.year },
+                            )
+                        }
+                    } else {
+                        val items = activeReport?.items.orEmpty()
+                        if (items.isEmpty()) {
+                            item(key = "empty") {
+                                EmptyState(
+                                    title = stringResource(R.string.tzcs_empty_title),
+                                    icon = Icons.Rounded.FitnessCenter,
+                                    actionLabel = if (tzcsState.busy) null else stringResource(R.string.tzcs_refresh),
+                                    onAction = if (tzcsState.busy) null else onRefresh,
+                                    modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
+                                )
+                            }
+                        } else {
+                            item(key = "list-header") {
+                                SectionLabel(
+                                    stringResource(R.string.tzcs_items_section, items.size),
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            itemsIndexed(
+                                items,
+                                key = { index, item -> "$index|${item.name}" },
+                            ) { _, item ->
+                                TzcsItemRow(item)
+                            }
+                        }
+                    }
+
+                    item(key = "account-footer") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                stringResource(R.string.tzcs_bound_id, tzcsState.username.orEmpty()),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = { showLogoutDialog = true },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.tzcs_logout), color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
             }
@@ -1043,6 +1071,346 @@ private fun TzcsYearHistoryRow(
         }
     }
 }
+
+private enum class TzcsScreenMode { SCORES, CALCULATOR }
+
+@Composable
+private fun TzcsCalculatorPanel(
+    activeReport: TzcsYearReport?,
+    modifier: Modifier = Modifier,
+) {
+    val ctx = LocalContext.current
+    val actions = LocalActions.current
+
+    var gender by rememberSaveable { mutableStateOf(TzcsGender.MALE) }
+    var gradeLevel by rememberSaveable { mutableStateOf(TzcsGradeLevel.FRESHMAN) }
+    var heightText by rememberSaveable { mutableStateOf("") }
+    var weightText by rememberSaveable { mutableStateOf("") }
+    var vitalText by rememberSaveable { mutableStateOf("") }
+    var sprintText by rememberSaveable { mutableStateOf("") }
+    var sitReachText by rememberSaveable { mutableStateOf("") }
+    var jumpText by rememberSaveable { mutableStateOf("") }
+    var strengthText by rememberSaveable { mutableStateOf("") }
+    var enduranceText by rememberSaveable { mutableStateOf("") }
+
+    val input =
+        remember(
+            gender,
+            gradeLevel,
+            heightText,
+            weightText,
+            vitalText,
+            sprintText,
+            sitReachText,
+            jumpText,
+            strengthText,
+            enduranceText,
+        ) {
+            TzcsCalcInput(
+                gender = gender,
+                gradeLevel = gradeLevel,
+                heightCm = heightText.trim().toDoubleOrNull(),
+                weightKg = weightText.trim().toDoubleOrNull(),
+                vitalCapacityMl = vitalText.trim().toDoubleOrNull(),
+                sprint50mSec = sprintText.trim().toDoubleOrNull(),
+                sitAndReachCm = sitReachText.trim().toDoubleOrNull(),
+                standingLongJumpCm = jumpText.trim().toDoubleOrNull(),
+                strengthCount = strengthText.trim().toIntOrNull(),
+                enduranceSec = TzcsCalculator.parseEnduranceSeconds(enduranceText),
+            )
+        }
+
+    val result = remember(input) { TzcsCalculator.calculate(input) }
+    val itemByMetric = remember(result) { result.items.associateBy { it.metric } }
+    val hasAnyInput =
+        heightText.isNotBlank() ||
+            weightText.isNotBlank() ||
+            vitalText.isNotBlank() ||
+            sprintText.isNotBlank() ||
+            sitReachText.isNotBlank() ||
+            jumpText.isNotBlank() ||
+            strengthText.isNotBlank() ||
+            enduranceText.isNotBlank()
+
+    val dash = stringResource(R.string.tzcs_dash)
+
+    Column(
+        modifier =
+            modifier
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.tzcs_calc_result_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val scoreDisplay =
+                            if (result.completedCount > 0) {
+                                stringResource(R.string.tzcs_score_value, formatTzcsDecimal(result.totalScore))
+                            } else {
+                                dash
+                            }
+                        Text(
+                            scoreDisplay,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        result.rating?.let { rating ->
+                            val label = tzcsRatingLabel(rating)
+                            val (bg, fg) = tzcsRatingColors(rating)
+                            Tag(text = label, bg = bg, fg = fg)
+                        }
+                    }
+                }
+                if (hasAnyInput) {
+                    TextButton(
+                        onClick = {
+                            heightText = ""
+                            weightText = ""
+                            vitalText = ""
+                            sprintText = ""
+                            sitReachText = ""
+                            jumpText = ""
+                            strengthText = ""
+                            enduranceText = ""
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.tzcs_calc_clear))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                stringResource(
+                    R.string.tzcs_calc_standard_bonus,
+                    formatTzcsDecimal(result.standardScore),
+                    result.bonusScore,
+                ) + " · " + stringResource(R.string.tzcs_calc_completed, result.completedCount),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (activeReport != null && TzcsParse.hasRecordedScores(activeReport)) {
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = {
+                        val pre = TzcsCalculator.prefillFromReport(activeReport, fallbackGender = gender, gradeLevel = gradeLevel)
+                        gender = pre.gender
+                        heightText = pre.heightCm?.let(::formatTzcsDecimal).orEmpty()
+                        weightText = pre.weightKg?.let(::formatTzcsDecimal).orEmpty()
+                        vitalText = pre.vitalCapacityMl?.let(::formatTzcsDecimal).orEmpty()
+                        sprintText = pre.sprint50mSec?.let(::formatTzcsDecimal).orEmpty()
+                        sitReachText = pre.sitAndReachCm?.let(::formatTzcsDecimal).orEmpty()
+                        jumpText = pre.standingLongJumpCm?.let(::formatTzcsDecimal).orEmpty()
+                        strengthText = pre.strengthCount?.toString().orEmpty()
+                        enduranceText = pre.enduranceSec?.let(TzcsCalculator::formatEnduranceSeconds).orEmpty()
+                        actions.toast(ctx.getString(R.string.tzcs_calc_prefill_toast, activeReport.year))
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors =
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                ) {
+                    Text(
+                        stringResource(R.string.tzcs_calc_prefill),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        MintCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    stringResource(R.string.tzcs_calc_gender),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SegmentedPill(
+                    options =
+                        listOf(
+                            TzcsGender.MALE to stringResource(R.string.tzcs_calc_gender_male),
+                            TzcsGender.FEMALE to stringResource(R.string.tzcs_calc_gender_female),
+                        ),
+                    selected = gender,
+                    onSelect = { gender = it },
+                )
+                Text(
+                    stringResource(R.string.tzcs_calc_grade),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SegmentedPill(
+                    options =
+                        listOf(
+                            TzcsGradeLevel.FRESHMAN to stringResource(R.string.tzcs_calc_grade_freshman),
+                            TzcsGradeLevel.SOPHOMORE to stringResource(R.string.tzcs_calc_grade_sophomore),
+                            TzcsGradeLevel.JUNIOR to stringResource(R.string.tzcs_calc_grade_junior),
+                            TzcsGradeLevel.SENIOR to stringResource(R.string.tzcs_calc_grade_senior),
+                        ),
+                    selected = gradeLevel,
+                    onSelect = { gradeLevel = it },
+                )
+            }
+        }
+
+        SectionLabel(stringResource(R.string.tzcs_calc_section_body))
+        MintCard {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TonalField(
+                        label = stringResource(R.string.tzcs_calc_height),
+                        value = heightText,
+                        onChange = { heightText = it },
+                        number = true,
+                        placeholder = stringResource(R.string.tzcs_calc_height_ph),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TonalField(
+                        label = stringResource(R.string.tzcs_calc_weight),
+                        value = weightText,
+                        onChange = { weightText = it },
+                        number = true,
+                        placeholder = stringResource(R.string.tzcs_calc_weight_ph),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                val bmiItem = itemByMetric[TzcsMetric.BMI]
+                if (result.bmi != null && bmiItem != null) {
+                    val bmiScoreText = formatCalcItemSupporting(bmiItem)
+                    Text(
+                        stringResource(R.string.tzcs_calc_bmi_value, formatTzcsDecimal(result.bmi!!)) +
+                            (bmiScoreText?.let { " · $it" }.orEmpty()),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+
+        SectionLabel(stringResource(R.string.tzcs_calc_section_metrics))
+        MintCard {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TonalField(
+                    label = stringResource(R.string.tzcs_calc_vital),
+                    value = vitalText,
+                    onChange = { vitalText = it },
+                    number = true,
+                    placeholder = stringResource(R.string.tzcs_calc_vital_ph),
+                    supporting = formatCalcItemSupporting(itemByMetric[TzcsMetric.VITAL_CAPACITY]),
+                )
+                TonalField(
+                    label = stringResource(R.string.tzcs_calc_sprint),
+                    value = sprintText,
+                    onChange = { sprintText = it },
+                    number = true,
+                    placeholder = stringResource(R.string.tzcs_calc_sprint_ph),
+                    supporting = formatCalcItemSupporting(itemByMetric[TzcsMetric.SPRINT_50M]),
+                )
+                TonalField(
+                    label = stringResource(R.string.tzcs_calc_sit_reach),
+                    value = sitReachText,
+                    onChange = { sitReachText = it },
+                    number = true,
+                    placeholder = stringResource(R.string.tzcs_calc_sit_reach_ph),
+                    supporting = formatCalcItemSupporting(itemByMetric[TzcsMetric.SIT_AND_REACH]),
+                )
+                TonalField(
+                    label = stringResource(R.string.tzcs_calc_jump),
+                    value = jumpText,
+                    onChange = { jumpText = it },
+                    number = true,
+                    placeholder = stringResource(R.string.tzcs_calc_jump_ph),
+                    supporting = formatCalcItemSupporting(itemByMetric[TzcsMetric.STANDING_LONG_JUMP]),
+                )
+                TonalField(
+                    label =
+                        stringResource(
+                            if (gender == TzcsGender.MALE) R.string.tzcs_calc_pullup else R.string.tzcs_calc_situp,
+                        ),
+                    value = strengthText,
+                    onChange = { strengthText = it },
+                    number = true,
+                    placeholder =
+                        stringResource(
+                            if (gender == TzcsGender.MALE) R.string.tzcs_calc_pullup_ph else R.string.tzcs_calc_situp_ph,
+                        ),
+                    supporting = formatCalcItemSupporting(itemByMetric[TzcsMetric.STRENGTH]),
+                )
+                TonalField(
+                    label =
+                        stringResource(
+                            if (gender == TzcsGender.MALE) R.string.tzcs_calc_run1000 else R.string.tzcs_calc_run800,
+                        ),
+                    value = enduranceText,
+                    onChange = { enduranceText = it },
+                    placeholder =
+                        stringResource(
+                            if (gender == TzcsGender.MALE) R.string.tzcs_calc_run1000_ph else R.string.tzcs_calc_run800_ph,
+                        ),
+                    supporting = formatCalcItemSupporting(itemByMetric[TzcsMetric.ENDURANCE]),
+                )
+            }
+        }
+
+        Text(
+            stringResource(R.string.tzcs_calc_standard_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun formatCalcItemSupporting(item: TzcsCalcItemResult?): String? {
+    val score = item?.score ?: return null
+    val rating = item.rating ?: return null
+    val ratingLabel = tzcsRatingLabel(rating)
+    return if (item.bonusScore > 0) {
+        stringResource(R.string.tzcs_calc_item_score_bonus, score, item.bonusScore, ratingLabel)
+    } else {
+        stringResource(R.string.tzcs_calc_item_score, score, ratingLabel)
+    }
+}
+
+@Composable
+private fun tzcsRatingLabel(rating: TzcsRating): String =
+    when (rating) {
+        TzcsRating.EXCELLENT -> stringResource(R.string.tzcs_calc_rating_excellent)
+        TzcsRating.GOOD -> stringResource(R.string.tzcs_calc_rating_good)
+        TzcsRating.PASS -> stringResource(R.string.tzcs_calc_rating_pass)
+        TzcsRating.FAIL -> stringResource(R.string.tzcs_calc_rating_fail)
+    }
+
+@Composable
+private fun tzcsRatingColors(rating: TzcsRating) =
+    if (rating == TzcsRating.FAIL) {
+        MintTheme.colors.conflictBg to MintTheme.colors.removed
+    } else {
+        MaterialTheme.colorScheme.surface to MaterialTheme.colorScheme.primary
+    }
 
 private const val ALL_YEARS_FILTER = -1
 

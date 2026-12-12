@@ -144,6 +144,7 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Alarm
 import app.goke.ui.icons.BatterySaver
 import app.goke.ui.icons.CalendarMonth
+import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.Event
@@ -155,6 +156,7 @@ import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping
 import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.NotificationsActive
+import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.Palette
 import app.goke.ui.icons.RestartAlt
 import app.goke.ui.icons.School
@@ -333,16 +335,27 @@ fun SettingsScreen() {
                     item(key = "campus_hub_card", contentType = "campus_card") {
                         CampusHubCard { nav.push(Route.Jxfw) }
                     }
-                    item(key = "campus_section", contentType = "form_section") {
-                        FormSection(stringResource(R.string.me_hub_campus_section)) {
+                    item(key = "academic_section", contentType = "form_section") {
+                        val noticesState by app.jxfw.noticesState.collectAsState()
+                        val unreadNotices = noticesState.activeUnreadIds.size
+                        FormSection(stringResource(R.string.me_section_academic)) {
+                            NavRow(
+                                stringResource(R.string.edit_timetable),
+                                null,
+                                Icons.Rounded.CalendarViewWeek,
+                            ) { nav.push(Route.EditTimetable) }
+                            NavRow(
+                                stringResource(R.string.jxfw_notices_title),
+                                null,
+                                Icons.Rounded.NotificationsNone,
+                                trailing =
+                                    unreadNotices
+                                        .takeIf { it > 0 }
+                                        ?.let { stringResource(R.string.me_notices_unread, it) },
+                            ) { nav.push(Route.JxfwNotices) }
                             GradesNavRow { nav.push(Route.Grades) }
                             ExamsNavRow { nav.push(Route.Exams) }
                             PhysicalTestNavRow { nav.push(Route.PhysicalTest) }
-                            NavRow(
-                                stringResource(R.string.classroom_title),
-                                null,
-                                Icons.Rounded.MeetingRoom,
-                            ) { nav.push(Route.Classroom) }
                             NavRow(
                                 stringResource(R.string.xk_title),
                                 null,
@@ -353,42 +366,51 @@ fun SettingsScreen() {
                                 null,
                                 Icons.Rounded.Edit,
                             ) { nav.push(Route.Evaluation()) }
-                            val hwState by app.hotWater.state.collectAsState()
-                            val hwTrailing =
-                                when {
-                                    !hwState.isBound -> {
-                                        stringResource(R.string.hotwater_status_unbound)
-                                    }
-
-                                    hwState.phase == HotWaterPhase.VALVE_OPEN -> {
-                                        stringResource(R.string.hotwater_status_open)
-                                    }
-
-                                    hwState.lastCheckAt > 0L -> {
-                                        stringResource(R.string.hotwater_can_use_amount, hwState.canUseAmount / 100.0)
-                                    }
-
-                                    else -> {
-                                        stringResource(R.string.hotwater_status_bound)
-                                    }
+                            TranscriptNavRow()
+                        }
+                    }
+                    item(key = "campus_tools_section", contentType = "form_section") {
+                        val hwState by app.hotWater.state.collectAsState()
+                        val hwTrailing =
+                            when {
+                                !hwState.isBound -> {
+                                    stringResource(R.string.hotwater_status_unbound)
                                 }
+
+                                hwState.phase == HotWaterPhase.VALVE_OPEN -> {
+                                    stringResource(R.string.hotwater_status_open)
+                                }
+
+                                hwState.lastCheckAt > 0L -> {
+                                    stringResource(R.string.hotwater_can_use_amount, hwState.canUseAmount / 100.0)
+                                }
+
+                                else -> {
+                                    stringResource(R.string.hotwater_status_bound)
+                                }
+                            }
+                        FormSection(stringResource(R.string.me_section_campus_tools)) {
+                            NavRow(
+                                stringResource(R.string.classroom_title),
+                                null,
+                                Icons.Rounded.MeetingRoom,
+                            ) { nav.push(Route.Classroom) }
                             NavRow(
                                 stringResource(R.string.hotwater_title),
                                 null,
                                 Icons.Rounded.WaterDrop,
                                 trailing = hwTrailing,
                             ) { nav.push(Route.HotWater) }
-                            WorkStudyNavRow { nav.push(Route.WorkStudy) }
-                            TranscriptNavRow()
                             NavRow(
                                 stringResource(R.string.parcel_title),
                                 null,
                                 Icons.Rounded.LocalShipping,
                                 trailing = stringResource(if (st.parcelEnabled) R.string.parcel_status_on else R.string.parcel_status_off),
                             ) { nav.push(Route.Parcel) }
+                            WorkStudyNavRow { nav.push(Route.WorkStudy) }
                         }
                     }
-                    item(key = "prefs_section", contentType = "form_section") {
+                    item(key = "settings_section", contentType = "form_section") {
                         val themeSource =
                             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && st.themeSource == ThemeSource.DYNAMIC) {
                                 ThemeSource.PRESET
@@ -410,8 +432,20 @@ fun SettingsScreen() {
                                 enabledReminders > 0 -> stringResource(R.string.reminders_enabled_count, enabledReminders)
                                 else -> stringResource(R.string.reminders_status_off)
                             }
-                        FormSection(stringResource(R.string.me_hub_prefs_section)) {
+                        FormSection(stringResource(R.string.me_section_settings)) {
                             NavRow(stringResource(R.string.appearance), null, Icons.Rounded.Palette, trailing = sourceLabel) { nav.push(Route.Appearance) }
+                            NavRow(
+                                stringResource(R.string.timetable_card_style),
+                                null,
+                                Icons.Rounded.CalendarViewWeek,
+                            ) { nav.push(Route.TimetableStyle) }
+                            NavRow(stringResource(R.string.prefs_title), null, Icons.Rounded.Tune) { nav.push(Route.Preferences) }
+                            NavRow(
+                                stringResource(R.string.reminders_title),
+                                null,
+                                Icons.Rounded.NotificationsActive,
+                                trailing = remindersTrailing,
+                            ) { nav.push(Route.Reminders) }
                             NavRow(
                                 stringResource(R.string.widgets_title),
                                 null,
@@ -423,30 +457,29 @@ fun SettingsScreen() {
                                         stringResource(R.string.widgets_available_count, WidgetSpec.entries.size)
                                     },
                             ) { nav.push(Route.Widgets) }
-                            NavRow(stringResource(R.string.prefs_title), null, Icons.Rounded.Tune) { nav.push(Route.Preferences) }
                             NavRow(
-                                stringResource(R.string.reminders_title),
+                                stringResource(R.string.reliability_title),
                                 null,
-                                Icons.Rounded.NotificationsActive,
-                                trailing = remindersTrailing,
-                            ) { nav.push(Route.Reminders) }
+                                Icons.Rounded.BatterySaver,
+                                trailing = permStatusDesc(permOkCount),
+                            ) { nav.push(Route.Reliability) }
                         }
                     }
-                    item(key = "sync_data_section", contentType = "form_section") {
-                        FormSection(stringResource(R.string.me_hub_sync_section)) {
+                    item(key = "data_connect_section", contentType = "form_section") {
+                        FormSection(stringResource(R.string.me_section_data_connect)) {
                             CalendarSyncNavRow { nav.push(Route.CalendarSync) }
                             NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) }
                             TrashNavRow { nav.push(Route.Trash) }
                             NavRow(stringResource(R.string.history_title), null, Icons.Rounded.History) { nav.push(Route.History) }
+                            McpNavRow { nav.push(Route.Mcp) }
+                            LanWebNavRow { nav.push(Route.LanWeb) }
                         }
                     }
-                    item(key = "more_section", contentType = "form_section") {
+                    item(key = "about_section", contentType = "form_section") {
                         val hasPendingUpdate =
                             st.pendingUpdateVersion.isNotBlank() &&
                                 app.updateChecker.isNewerThanCurrent(st.pendingUpdateVersion)
-                        FormSection(stringResource(R.string.section_more)) {
-                            LanWebNavRow { nav.push(Route.LanWeb) }
-                            McpNavRow { nav.push(Route.Mcp) }
+                        FormSection(stringResource(R.string.me_section_about)) {
                             NavRow(
                                 stringResource(R.string.about_title),
                                 null,

@@ -65,6 +65,7 @@ import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping
 import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.NotificationsActive
+import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.Palette
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
@@ -109,11 +110,11 @@ internal data class SettingsSearchMatch(
 
 internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
     listOf(
-        // A. Top-level settings entries (19)
+        // A. Top-level settings entries
         SettingsSearchSpec(
             id = "jxfw",
             titleRes = R.string.me_hub_bind_jxfw,
-            sectionRes = R.string.me_hub_campus_section,
+            sectionRes = R.string.me_section_academic,
             subtitleRes = R.string.me_hub_bind_jxfw_sub,
             keywordsRes = R.string.settings_search_kw_jxfw,
             icon = Icons.Rounded.School,
@@ -121,9 +122,18 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             isTopLevel = true,
         ),
         SettingsSearchSpec(
+            id = "jxfw_notices",
+            titleRes = R.string.jxfw_notices_title,
+            sectionRes = R.string.me_section_academic,
+            keywordsRes = R.string.settings_search_kw_jxfw_notices,
+            icon = Icons.Rounded.NotificationsNone,
+            route = Route.JxfwNotices,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
             id = "grades",
             titleRes = R.string.grades_title,
-            sectionRes = R.string.me_hub_campus_section,
+            sectionRes = R.string.me_section_academic,
             keywordsRes = R.string.settings_search_kw_grades,
             icon = Icons.Rounded.Grade,
             route = Route.Grades,
@@ -132,7 +142,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "exams",
             titleRes = R.string.exams_title,
-            sectionRes = R.string.me_hub_campus_section,
+            sectionRes = R.string.me_section_academic,
             keywordsRes = R.string.settings_search_kw_exams,
             icon = Icons.Rounded.Event,
             route = Route.Exams,
@@ -141,25 +151,16 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "physical_test",
             titleRes = R.string.tzcs_title,
-            sectionRes = R.string.me_hub_campus_section,
-            keywordsRes = R.string.settings_search_kw_physical_test,
+            sectionRes = R.string.me_section_academic,
+            keywordsRes = R.string.settings_search_kw_tzcs_calc,
             icon = Icons.Rounded.FitnessCenter,
             route = Route.PhysicalTest,
             isTopLevel = true,
         ),
         SettingsSearchSpec(
-            id = "classroom",
-            titleRes = R.string.classroom_title,
-            sectionRes = R.string.me_hub_campus_section,
-            keywordsRes = R.string.settings_search_kw_classroom,
-            icon = Icons.Rounded.MeetingRoom,
-            route = Route.Classroom,
-            isTopLevel = true,
-        ),
-        SettingsSearchSpec(
             id = "course_selection",
             titleRes = R.string.xk_title,
-            sectionRes = R.string.me_hub_campus_section,
+            sectionRes = R.string.me_section_academic,
             keywordsRes = R.string.settings_search_kw_course_selection,
             icon = Icons.Rounded.Checklist,
             route = Route.CourseSelection,
@@ -168,16 +169,25 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "evaluation",
             titleRes = R.string.eval_title,
-            sectionRes = R.string.me_hub_campus_section,
+            sectionRes = R.string.me_section_academic,
             keywordsRes = R.string.settings_search_kw_eval,
             icon = Icons.Rounded.Edit,
             route = Route.Evaluation(),
             isTopLevel = true,
         ),
         SettingsSearchSpec(
+            id = "classroom",
+            titleRes = R.string.classroom_title,
+            sectionRes = R.string.me_section_campus_tools,
+            keywordsRes = R.string.settings_search_kw_classroom,
+            icon = Icons.Rounded.MeetingRoom,
+            route = Route.Classroom,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
             id = "hotwater",
             titleRes = R.string.hotwater_title,
-            sectionRes = R.string.me_hub_campus_section,
+            sectionRes = R.string.me_section_campus_tools,
             keywordsRes = R.string.settings_search_kw_hotwater,
             icon = Icons.Rounded.WaterDrop,
             route = Route.HotWater,
@@ -186,7 +196,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "work_study",
             titleRes = R.string.work_study_title,
-            sectionRes = R.string.me_hub_campus_section,
+            sectionRes = R.string.me_section_campus_tools,
             keywordsRes = R.string.settings_search_kw_work_study,
             icon = Icons.Rounded.Work,
             route = Route.WorkStudy,
@@ -195,7 +205,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "parcel",
             titleRes = R.string.parcel_title,
-            sectionRes = R.string.me_hub_campus_section,
+            sectionRes = R.string.me_section_campus_tools,
             keywordsRes = R.string.settings_search_kw_parcel,
             icon = Icons.Rounded.LocalShipping,
             route = Route.Parcel,
@@ -204,7 +214,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "appearance",
             titleRes = R.string.appearance,
-            sectionRes = R.string.me_hub_prefs_section,
+            sectionRes = R.string.me_section_settings,
             keywordsRes = R.string.settings_search_kw_appearance,
             icon = Icons.Rounded.Palette,
             route = Route.Appearance,
@@ -213,7 +223,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "widgets",
             titleRes = R.string.widgets_title,
-            sectionRes = R.string.me_hub_prefs_section,
+            sectionRes = R.string.me_section_settings,
             keywordsRes = R.string.settings_search_kw_widgets,
             icon = Icons.Rounded.Widgets,
             route = Route.Widgets,
@@ -222,7 +232,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "preferences",
             titleRes = R.string.prefs_title,
-            sectionRes = R.string.me_hub_prefs_section,
+            sectionRes = R.string.me_section_settings,
             keywordsRes = R.string.settings_search_kw_preferences,
             icon = Icons.Rounded.Tune,
             route = Route.Preferences,
@@ -231,7 +241,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "reminders",
             titleRes = R.string.reminders_title,
-            sectionRes = R.string.me_hub_prefs_section,
+            sectionRes = R.string.me_section_settings,
             keywordsRes = R.string.settings_search_kw_reminders,
             icon = Icons.Rounded.NotificationsActive,
             route = Route.Reminders,
@@ -240,7 +250,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "calendar_sync",
             titleRes = R.string.cal_sync_title,
-            sectionRes = R.string.me_hub_sync_section,
+            sectionRes = R.string.me_section_data_connect,
             keywordsRes = R.string.settings_search_kw_calendar_sync,
             icon = Icons.Rounded.CalendarMonth,
             route = Route.CalendarSync,
@@ -249,7 +259,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "data",
             titleRes = R.string.data_title,
-            sectionRes = R.string.me_hub_sync_section,
+            sectionRes = R.string.me_section_data_connect,
             keywordsRes = R.string.settings_search_kw_data,
             icon = Icons.Rounded.SwapVert,
             route = Route.Data,
@@ -258,7 +268,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "trash",
             titleRes = R.string.trash_title,
-            sectionRes = R.string.me_hub_sync_section,
+            sectionRes = R.string.me_section_data_connect,
             keywordsRes = R.string.settings_search_kw_trash,
             icon = Icons.Rounded.DeleteSweep,
             route = Route.Trash,
@@ -267,7 +277,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "history",
             titleRes = R.string.history_title,
-            sectionRes = R.string.me_hub_sync_section,
+            sectionRes = R.string.me_section_data_connect,
             keywordsRes = R.string.settings_search_kw_history,
             icon = Icons.Rounded.History,
             route = Route.History,
@@ -276,7 +286,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "lan_web",
             titleRes = R.string.lan_web_title,
-            sectionRes = R.string.section_more,
+            sectionRes = R.string.me_section_data_connect,
             keywordsRes = R.string.settings_search_kw_lan_web,
             icon = Icons.Rounded.LaptopMac,
             route = Route.LanWeb,
@@ -285,7 +295,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "mcp",
             titleRes = R.string.mcp_title,
-            sectionRes = R.string.section_more,
+            sectionRes = R.string.me_section_data_connect,
             keywordsRes = R.string.settings_search_kw_mcp,
             icon = Icons.Rounded.Terminal,
             route = Route.Mcp,
@@ -294,7 +304,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "about",
             titleRes = R.string.about_title,
-            sectionRes = R.string.section_more,
+            sectionRes = R.string.me_section_about,
             keywordsRes = R.string.settings_search_kw_about,
             icon = Icons.Rounded.Info,
             route = Route.About,
@@ -320,10 +330,11 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "timetable_card_style",
             titleRes = R.string.timetable_card_style,
-            sectionRes = R.string.appearance,
+            sectionRes = R.string.me_section_settings,
             keywordsRes = R.string.settings_search_kw_timetable_card_style,
-            icon = Icons.Rounded.Palette,
+            icon = Icons.Rounded.CalendarViewWeek,
             route = Route.TimetableStyle,
+            isTopLevel = true,
         ),
         SettingsSearchSpec(
             id = "show_teacher",
@@ -443,10 +454,11 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "reliability",
             titleRes = R.string.reliability_title,
-            sectionRes = R.string.reminders_title,
+            sectionRes = R.string.me_section_settings,
             keywordsRes = R.string.settings_search_kw_reliability,
             icon = Icons.Rounded.NotificationsActive,
             route = Route.Reliability,
+            isTopLevel = true,
         ),
         SettingsSearchSpec(
             id = "import_file",
@@ -515,10 +527,11 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "edit_timetable",
             titleRes = R.string.edit_timetable,
-            sectionRes = R.string.tab_timetable,
+            sectionRes = R.string.me_section_academic,
             keywordsRes = R.string.settings_search_kw_edit_timetable,
             icon = Icons.Rounded.CalendarViewWeek,
             route = Route.EditTimetable,
+            isTopLevel = true,
         ),
         SettingsSearchSpec(
             id = "periods",
