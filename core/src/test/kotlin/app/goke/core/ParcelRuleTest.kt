@@ -107,6 +107,49 @@ class ParcelRuleTest {
     }
 
     @Test
+    fun arrivedLockerFreeWithDecimalFeesAndPlatformTag() {
+        val r =
+            parse("【拼多多】您的极兔速递快件已到广工西区三饭堂B柜免费18小时超时0.5元起封顶3.0元快递柜744格口，取件码490171")!!
+        assertEquals("arrived_locker_free", r.ruleId)
+        assertEquals("490171", r.code)
+        assertEquals("广工西区三饭堂B柜", r.place)
+        assertEquals("极兔速递", r.company)
+        assertEquals(now.plusHours(18), r.deadline)
+    }
+
+    @Test
+    fun arrivedLockerFreeAndFeeSuffixVariants() {
+        val taobao =
+            parse("【淘宝】您的中通快递快件已到西门快递柜免费24小时超时0.5元/12小时封顶3.0元快递柜12格口，取件码883920")!!
+        assertEquals("arrived_locker_free", taobao.ruleId)
+        assertEquals("883920", taobao.code)
+        assertEquals("西门快递柜", taobao.place)
+        assertEquals("中通快递", taobao.company)
+        assertEquals(now.plusHours(24), taobao.deadline)
+
+        val jdNoFreeHours =
+            parse("【京东】您的圆通速递包裹已到南区B栋快递柜超时0.5元起封顶2.0元，取件码612345")!!
+        assertEquals("arrived_code", jdNoFreeHours.ruleId)
+        assertEquals("612345", jdNoFreeHours.code)
+        assertEquals("南区B栋快递柜", jdNoFreeHours.place)
+        assertEquals("圆通速递", jdNoFreeHours.company)
+        assertNull(jdNoFreeHours.deadline)
+
+        val pddNoCourier =
+            parse("【拼多多】您的快件已到东区驿站，取件码A12-34")!!
+        assertEquals("arrived_code", pddNoCourier.ruleId)
+        assertEquals("A12-34", pddNoCourier.code)
+        assertEquals("东区驿站", pddNoCourier.place)
+        assertEquals("拼多多", pddNoCourier.company)
+    }
+
+    @Test
+    fun placeDoesNotCrossSentencePeriod() {
+        // 小数点允许通过，但句号仍截断地址段
+        assertNull(parse("【测试】已到A柜.今天天气不错，取件码123456"))
+    }
+
+    @Test
     fun codeWithTail() {
         val r = parse("【申通快递】凭C4-2-5120到梅苑西区驿站取运单尾号0734包裹")!!
         assertEquals("code_tail", r.ruleId)

@@ -12,6 +12,19 @@ object ParcelRuleEngine {
     /** 全局噪声闸：含这些词的通知一律不算取件（营销 / 验证码 / 寄件 / 拒收）。用户可编辑。 */
     val DEFAULT_REJECTS = listOf("验证码", "会员", "续费", "寄往", "回复R", "寄件码", "补交")
 
+    /** 电商平台发件签名：命中时优先从正文提取真实承运快递公司。 */
+    private val PLATFORM_TAGS =
+        setOf("拼多多", "淘宝", "天猫", "京东", "抖音", "抖音商城", "快手", "唯品会", "闲鱼", "得物", "小红书", "苏宁", "苏宁易购")
+
+    private val COURIER_REGEX =
+        Regex(
+            "极兔速递|极兔快递|顺丰速运|顺丰快递|中通快递|圆通速递|圆通快递|申通快递|韵达速递|韵达快递|德邦快递|京东快递|京东物流|百世快递|菜鸟速递|跨越速运|安能物流|中国邮政|邮政EMS|EMS|丹鸟|极兔|顺丰|中通|圆通|申通|韵达|德邦|百世",
+        )
+
+    private val BRACKET_TAG_REGEX = Regex("【([^】]{1,12})】")
+
+    private val FEE_SUFFIX_REGEX = Regex("(?:免费\\d+小时)?超时.*$")
+
     /** 内置种子（spec S014 表，顺序即优先级；语料回放 374 命中 / 46 噪声 / 76 正确忽略）。 */
     val BUILTIN =
         listOf(
@@ -23,6 +36,7 @@ object ParcelRuleEngine {
             ParcelRule("mama", "妈妈驿站", "取货码{code}，您有包裹已到{place}，请{hours}到店取件", deadline = DeadlineSpec.Closing("hours"), builtin = true),
             ParcelRule("mama_nag", "妈妈驿站-催取", "取货码{code}，您的包裹尾号{n}存放多日，请尽快到{place}前领取", builtin = true),
             ParcelRule("tuxi", "兔喜生活", "您有包裹已到达{place}，取件码为{code}", builtin = true),
+            ParcelRule("arrived_locker_free", "已到-免费时长", "已到{place}免费{n}小时超时{skip}，取件码{code}", deadline = DeadlineSpec.AddHours("n"), builtin = true),
             ParcelRule("arrived_code", "已到-取件码", "已到{place}，取件码{code}", builtin = true),
             ParcelRule("code_tail", "凭码取件-尾号", "凭{code}到{place}取{skip}尾号{n}包裹", builtin = true),
             ParcelRule("yunda_hours", "韵达超市-时段", "包裹已到{place}面，韵达快递，请于{hours}凭{code}取件", company = "韵达", deadline = DeadlineSpec.Closing("hours"), builtin = true),
@@ -69,15 +83,30 @@ object ParcelRuleEngine {
             val c = compiledFor(rule.template)
             val m = c.regex.find(text) ?: continue
             val code = m.group(c, "code")?.takeIf { it.isNotBlank() } ?: continue
-            val place = m.group(c, "place")?.trim().orEmpty()
+            val place =
+                m
+                    .group(c, "place")
+                    ?.trim()
+                    ?.replace(FEE_SUFFIX_REGEX, "")
+                    ?.trim()
+                    .orEmpty()
             val company =
                 rule.company
                     ?: m.group(c, "company")
-                    ?: Regex("【([^】]{1,12})】").find(text)?.groupValues?.get(1)
-                    ?: ""
+                    ?: resolveCompany(text)
             return ParcelInfo(code, place, company, deadline(rule.deadline, c, m, now), text, rule.id)
         }
         return null
+    }
+
+    private fun resolveCompany(text: String): String {
+        val bracket = BRACKET_TAG_REGEX.find(text)
+        val tag = bracket?.groupValues?.get(1).orEmpty()
+        if (tag in PLATFORM_TAGS) {
+            val body = text.substring(bracket!!.range.last + 1)
+            COURIER_REGEX.find(body)?.value?.let { return it }
+        }
+        return tag
     }
 
     private fun deadline(
@@ -121,7 +150,7 @@ object RuleTemplate {
     private val PATTERNS =
         mapOf(
             "code" to "[A-Za-z0-9\\-]{3,20}",
-            "place" to "[^，。,.；;！!\\n]{2,40}",
+            "place" to "(?:(?<=\\d)\\.(?=\\d)|[^，。,.；;！!\\n]){2,40}",
             "n" to "\\d{1,20}",
             "num" to "[A-Za-z0-9]{5,25}",
             "time" to "(?:[01]?\\d|2[0-3])[:：][0-5]\\d",
