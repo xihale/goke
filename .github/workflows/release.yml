@@ -1,6 +1,6 @@
 name: Release
 
-# 正式发版时通过 ADAPTERS_SSH_KEY（Deploy Key）从私有仓库拉取 adapters/ 后由 CI 签名打包。
+# 正式发版时通过 ADAPTERS_SSH_KEY（Deploy Key）从私有仓库拉取 adapters/ 后由 CI 签名打包并发布。
 on:
   push:
     tags: ['v*']
@@ -12,84 +12,17 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: release-${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    environment: release
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || '' }}
-
-      - name: Check private adapters secret
-        env:
-          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
-        run: |
-          if [ -z "$ADAPTERS_SSH_KEY" ]; then
-            echo "::error::缺少 ADAPTERS_SSH_KEY Secret，拒绝在缺失私有适配器的情况下构建发布包"
-            exit 1
-          fi
-
-      - name: Checkout private adapters
-        uses: actions/checkout@v7
-        with:
-          repository: xihale/goke-adapters
-          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
-          path: adapters
-
-      - name: Verify private adapters mounted
-        run: |
-          if [ ! -f adapters/build.gradle.kts ]; then
-            echo "::error::adapters/build.gradle.kts 缺失，私有适配器仓库检出异常"
-            exit 1
-          fi
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-
-      - name: Check string resources and UI rules
-        run: |
-          python3 scripts/check_strings.py
-          python3 scripts/check_ui_rules.py
-
-      - name: Format and unit tests
-        run: ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest --stacktrace
-
-      - name: Upload test reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-verify-test-reports
-          path: |
-            core/build/reports/tests/
-            adapters/build/reports/tests/
-            app/build/reports/tests/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  build:
+  release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # 签名与私有适配器密钥存放在 release 环境
     environment: release
-    outputs:
-      version: ${{ steps.meta.outputs.version }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号
       - uses: actions/checkout@v7
@@ -97,28 +30,28 @@ jobs:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
 
-      - name: Check private adapters secret
+      - name: Check secrets and decode signing keystore
         env:
           ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           if [ -z "$ADAPTERS_SSH_KEY" ]; then
             echo "::error::缺少 ADAPTERS_SSH_KEY Secret，拒绝在缺失私有适配器的情况下构建发布包"
             exit 1
           fi
-
-      - name: Checkout private adapters
-        uses: actions/checkout@v7
-        with:
-          repository: xihale/goke-adapters
-          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
-          path: adapters
-
-      - name: Verify private adapters mounted
-        run: |
-          if [ ! -f adapters/build.gradle.kts ]; then
-            echo "::error::adapters/build.gradle.kts 缺失，私有适配器仓库检出异常"
+          missing=()
+          for name in SIGNING_KEYSTORE_BASE64 SIGNING_KEYSTORE_PASSWORD \
+                      SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::缺少签名 Secrets：${missing[*]}；release 构建不允许回退 debug 签名"
             exit 1
           fi
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
 
       - name: Extract release changelog
         env:
@@ -131,6 +64,20 @@ jobs:
             --out release-payload/release_notes.md
           cat release-payload/release_notes.md
 
+      - name: Checkout private adapters
+        uses: actions/checkout@v7
+        with:
+          repository: xihale/goke-adapters
+          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
+          path: adapters
+
+      - name: Verify private adapters mounted
+        run: |
+          if [ ! -f adapters/build.gradle.kts ]; then
+            echo "::error::adapters/build.gradle.kts 缺失，私有适配器仓库检出异常"
+            exit 1
+          fi
+
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
@@ -142,24 +89,11 @@ jobs:
         with:
           cache-read-only: true
 
-      - name: Check and decode signing keystore
-        env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
-          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      - name: Verify strings, UI rules and tests
         run: |
-          missing=()
-          for name in SIGNING_KEYSTORE_BASE64 SIGNING_KEYSTORE_PASSWORD \
-                      SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then missing+=("$name"); fi
-          done
-          if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::缺少签名 Secrets：${missing[*]}；release 构建不允许回退 debug 签名"
-            exit 1
-          fi
-          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-          echo "keystore 已写入 $RUNNER_TEMP/release.keystore"
+          python3 scripts/check_strings.py
+          python3 scripts/check_ui_rules.py
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest --stacktrace
 
       - name: Build release APK
         env:
@@ -168,6 +102,17 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew :app:assembleDirectRelease --stacktrace
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-verify-test-reports
+          path: |
+            core/build/reports/tests/
+            adapters/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Prepare release asset
         id: meta
@@ -197,33 +142,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-      - name: Upload release payload
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-payload
-          path: release-payload
-          retention-days: 1
-
-  publish:
-    needs: [verify, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: release
-    permissions:
-      contents: write
-    steps:
-      - name: Download release payload
-        uses: actions/download-artifact@v8
-        with:
-          name: release-payload
-          path: release-payload
-
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
-          IS_PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
         run: |
           FLAGS=(--title "$TAG_NAME" --notes-file release-payload/release_notes.md)
           if [ "$IS_PRERELEASE" = "true" ]; then

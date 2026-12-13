@@ -25,71 +25,14 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 jobs:
-  changes:
+  android:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      android: ${{ steps.filter.outputs.android }}
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Detect changed areas
-        id: filter
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          PUSH_AFTER: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "android=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ] && [ -n "$PR_HEAD_SHA" ]; then
-            CHANGED=$(git diff --name-only "$PR_BASE_SHA"..."$PR_HEAD_SHA" || true)
-          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
-            CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER" || true)
-          else
-            echo "android=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ -z "$CHANGED" ]; then
-            echo "android=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          android=false
-          while IFS= read -r file; do
-            case "$file" in
-              .github/workflows/ci.yml)
-                android=true
-                ;;
-              ios/*|.github/workflows/ios*.yml|docs/*|landing/*|LICENSE*|*.md)
-                ;;
-              *)
-                android=true
-                ;;
-            esac
-          done <<< "$CHANGED"
-
-          echo "android=${android}" >> "$GITHUB_OUTPUT"
-          echo "Detected changes: android=${android}"
-
-  android-test:
-    needs: changes
-    if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
+      # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号并供 diff 判断
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -108,72 +51,43 @@ jobs:
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
 
-      - name: Format and unit tests
-        run: ./gradlew spotlessCheck :core:test :app:testDirectDebugUnitTest --stacktrace
+      - name: Format, unit tests and debug build
+        run: |
+          ./gradlew spotlessCheck :core:test --stacktrace
+          ./gradlew :app:testDirectDebugUnitTest :app:assembleDirectDebug --stacktrace
 
-      - name: Upload test reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: android-test-reports
-          path: |
-            core/build/reports/tests/
-            app/build/reports/tests/
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Check if store compliance build is needed
+        id: store_check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER" || true)
+          run_store=false
+          while IFS= read -r file; do
+            case "$file" in
+              settings.gradle.kts|build.gradle.kts|gradle/*|app/build.gradle.kts|app/src/main/AndroidManifest.xml|app/src/store/*|.github/workflows/ci.yml)
+                run_store=true
+                ;;
+            esac
+          done <<< "$CHANGED"
+          echo "run=${run_store}" >> "$GITHUB_OUTPUT"
+          echo "store-compliance needed: ${run_store}"
 
-  android-build:
-    needs: changes
-    if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Assemble debug APK
-        run: ./gradlew :app:assembleDirectDebug --stacktrace
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: goke-debug
-          path: app/build/outputs/apk/direct/debug/app-direct-debug.apk
-          retention-days: 7
-
-  store-compliance:
-    # 大陆商店渠道合规守卫：storeRelease 必须零 :adapters 适配器、零商店禁用权限才能出包；
-    # CI 故意不挂载私有 adapters 仓库，用临时 keytool 签名验证“无适配器”状态也能通过守卫并完成打包。
-    needs: changes
-    if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-
+      # 大陆商店渠道合规守卫：storeRelease 必须零 :adapters 适配器、零商店禁用权限才能出包；
+      # CI 故意不挂载私有 adapters 仓库，用临时 keytool 签名验证“无适配器”状态也能通过守卫并完成打包。
       - name: Build storeRelease with compliance guard
+        if: steps.store_check.outputs.run == 'true'
         env:
           SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/ci-compliance.keystore
           SIGNING_KEYSTORE_PASSWORD: ci-store-compliance
@@ -188,9 +102,25 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 1 \
             -dname "CN=Goke CI Store Compliance, O=ci"
           ./gradlew :app:assembleStoreRelease --stacktrace
-
-      - name: Print storeRelease merged permissions
-        run: |
           MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
           echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
           grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-test-reports
+          path: |
+            core/build/reports/tests/
+            app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload debug APK (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: goke-debug
+          path: app/build/outputs/apk/direct/debug/app-direct-debug.apk
+          retention-days: 7
