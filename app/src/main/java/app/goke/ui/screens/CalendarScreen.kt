@@ -353,11 +353,11 @@ fun CalendarScreen() {
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 12.dp),
                 ) {
-                    Text(ctx.monthDayWeekday(date), style = MaterialTheme.typography.titleLarge)
+                    Text(ctx.monthDayWeekday(date), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
                     Text(
                         stringResource(R.string.calendar_day_detail, marks.scheduled, marks.pending, marks.done),
                         Modifier.padding(top = 4.dp, bottom = 12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -487,18 +487,33 @@ private fun DayAgendaSection(
                 enter = fadeIn(MintTheme.spec()),
                 exit = fadeOut(MintTheme.spec()),
             ) {
-                Text(
-                    stringResource(R.string.back_today),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier =
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .mintClickable(role = Role.Button, pressedScale = 0.96f) {
+                            onGotoToday()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
                         Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .mintClickable(role = Role.Button, pressedScale = 0.96f) {
-                                onGotoToday()
-                            }.padding(horizontal = 12.dp, vertical = 12.dp),
-                )
+                            .heightIn(min = 32.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            stringResource(R.string.back_today),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
         if (dayItems.isEmpty()) {
@@ -508,8 +523,7 @@ private fun DayAgendaSection(
         } else {
             for (i in dayItems.indices) {
                 val item = dayItems[i]
-                val rowKey = if (item is CourseItem) "c-$i" else agendaKey(item)
-                key(rowKey) {
+                key(agendaKey(item)) {
                     AgendaRow(
                         item = item,
                         now = now,
@@ -734,11 +748,11 @@ private fun MonthPage(
     val onSurfaceColor = colorScheme.onSurface
     val onSurfaceVariantColor = colorScheme.onSurfaceVariant
     val outOfPeriodTextColor = onSurfaceVariantColor.copy(alpha = 0.45f)
-    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val bodyMedium = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
     val scheduleColor = primaryColor
     val scheduleOutColor = primaryColor.copy(alpha = 0.45f)
-    val pendingColor = primaryColor
-    val pendingOutColor = primaryColor.copy(alpha = 0.45f)
+    val pendingColor = colorScheme.tertiary
+    val pendingOutColor = colorScheme.tertiary.copy(alpha = 0.45f)
     val doneColor = onSurfaceVariantColor.copy(alpha = 0.85f)
     val doneOutColor = onSurfaceVariantColor.copy(alpha = 0.4f)
 
@@ -1103,7 +1117,7 @@ private fun CalendarTitle(
                 }
             }
         }
-    Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    Text(title, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }
 
 @Composable

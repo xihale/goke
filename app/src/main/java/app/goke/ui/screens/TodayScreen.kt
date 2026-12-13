@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +95,7 @@ import app.goke.ui.Tab
 import app.goke.ui.components.AgendaRow
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.EventDetailSheet
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintFab
 import app.goke.ui.components.NavClearance
@@ -264,14 +266,14 @@ fun TodayScreen() {
                     Column {
                         Text(
                             title,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("today-title"),
                         )
                         Text(
                             subtitle,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -602,7 +604,7 @@ private fun TodayDayPage(
                             if (nextLine != null) {
                                 Text(
                                     nextLine,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -632,33 +634,37 @@ private fun TodayDayPage(
         }
         if (parcels.isNotEmpty()) {
             item(key = "h-parcel") { SectionLabel(stringResource(R.string.parcel_pickup_section), trailing = parcels.size.toString()) }
-            items(parcels, key = { "p-" + it.id }) { t ->
-                TaskRow(
-                    task = t,
-                    onToggle = { task, done ->
-                        toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title))
-                    },
-                    onOpen = { nav.openTask(it) },
-                    subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, now.toLocalDate()) },
-                    modifier =
-                        Modifier.animateItem(
-                            fadeInSpec = MintTheme.spec(),
-                            placementSpec = MintTheme.spec(),
-                            fadeOutSpec = MintTheme.spec(),
-                        ),
-                )
+            item(key = "g-parcel") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    parcels.forEachIndexed { idx, t ->
+                        ExpressiveGroupItem(index = idx, count = parcels.size) {
+                            TaskRow(
+                                task = t,
+                                onToggle = { task, done ->
+                                    toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title))
+                                },
+                                onOpen = { nav.openTask(it) },
+                                subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, now.toLocalDate()) },
+                            )
+                        }
+                    }
+                }
             }
         }
         if (overdue.size == 1) {
             item(key = "h-overdue") { SectionLabel(stringResource(R.string.bucket_overdue), trailing = overdue.size.toString(), trailingColor = MintTheme.colors.removed) }
             items(overdue, key = { "od-" + it.id }) { t ->
-                MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurfaceVariant = MintTheme.colors.removed)) {
+                ExpressiveGroupItem(
+                    index = 0,
+                    count = 1,
+                    modifier = Modifier.animateItem(fadeInSpec = MintTheme.spec(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.spec()),
+                ) {
                     TaskRow(
                         t,
                         { task, done -> toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title)) },
                         { nav.openTask(it) },
                         subtitle = t.due?.let { ctx.getString(R.string.overdue_since, it.toLocalDate().toString().substring(5)) },
-                        modifier = Modifier.animateItem(fadeInSpec = MintTheme.spec(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.spec()),
+                        subtitleColor = MintTheme.colors.removed,
                     )
                 }
             }
@@ -718,40 +724,59 @@ private fun TodayDayPage(
         if (doneItems.isNotEmpty()) {
             item(key = "h-done") {
                 val expansion = stringResource(if (showDone) R.string.state_expanded else R.string.state_collapsed)
+                val rot by animateFloatAsState(if (showDone) 0f else -90f, MintTheme.spec(), label = "done-rot")
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .padding(top = 6.dp)
                         .heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.small)
-                        .mintClickable(pressedScale = 0.98f) { showDone = !showDone }
+                        .mintClickable(role = Role.Button, pressedScale = 0.98f) { showDone = !showDone }
                         .semantics { stateDescription = expansion }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        stringResource(R.string.done_count, doneItems.size),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val rot by animateFloatAsState(if (showDone) 0f else -90f, MintTheme.spec(), label = "done-rot")
                     Icon(
                         Icons.Rounded.ExpandMore,
                         null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = rot },
+                        modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = rot },
+                    )
+                    Text(
+                        stringResource(R.string.bucket_done),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                    Text(
+                        doneItems.size.toString(),
+                        Modifier
+                            .padding(start = 8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             if (showDone) {
-                items(doneItems, key = { itemKey(it) }, contentType = { agendaType(it) }) { item ->
-                    val task = if (item is TaskItem) item.task else (item as BlockItem).task
-                    val doneMessage = stringResource(R.string.done_toast, task.title)
-                    TaskRow(
-                        task,
-                        { t, done -> toggle(actions, snap, t, done, now, doneMessage) },
-                        { nav.openTask(it) },
-                    )
+                item(key = "g-done") {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        doneItems.forEachIndexed { idx, item ->
+                            val task = if (item is TaskItem) item.task else (item as BlockItem).task
+                            val doneMessage = stringResource(R.string.done_toast, task.title)
+                            ExpressiveGroupItem(index = idx, count = doneItems.size) {
+                                TaskRow(
+                                    task,
+                                    { t, done -> toggle(actions, snap, t, done, now, doneMessage) },
+                                    { nav.openTask(it) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -862,7 +887,7 @@ fun ProgressRing(
         }
         Text(
             center,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = if (complete) MintTheme.colors.added else MaterialTheme.colorScheme.onSurface,
         )
     }

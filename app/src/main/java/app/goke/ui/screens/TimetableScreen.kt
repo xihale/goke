@@ -131,9 +131,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.goke.BuildConfig
 import app.goke.R
+import app.goke.advanced.SyncDiffPreview
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.CellKind
 import app.goke.core.agenda.PreviewConflict
+import app.goke.core.agenda.SyncDiffEntry
 import app.goke.core.agenda.TimetableCell
 import app.goke.core.agenda.TimetableDiff
 import app.goke.core.change.Change
@@ -174,6 +176,7 @@ import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.CourseNoteBox
 import app.goke.ui.components.CourseProgressAxis
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
@@ -182,6 +185,7 @@ import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TaskRow
+import app.goke.ui.components.TimetableDiffSheet
 import app.goke.ui.components.TimetableWallpaperLayer
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
@@ -445,23 +449,38 @@ fun TimetableScreen() {
         beyondViewport = 1
     }
 
-    // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，课表叠加显示新增 / 修改 / 删除
+    // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比
     val previewCs = if (adv.previewOnTimetable) adv.changeSet else null
+    val syncDiff = if (previewCs == null) adv.syncDiffPreview else null
+    var showSyncDiffList by remember { mutableStateOf(false) }
+    var highlightDiffTarget by remember { mutableStateOf<Pair<SyncDiffEntry, Long>?>(null) }
+    LaunchedEffect(highlightDiffTarget) {
+        if (highlightDiffTarget != null) {
+            delay(1500L)
+            highlightDiffTarget = null
+        }
+    }
+    BackHandler(enabled = LocalTabVisible.current.value && syncDiff != null && !showSyncDiffList) {
+        highlightDiffTarget = null
+        app.advanced.clearSyncDiffPreview()
+    }
     val afterSnap = remember(previewCs, snap) { previewCs?.let { snap.apply(it, 0).live() } }
+    val diffBefore = syncDiff?.before ?: snap
+    val diffAfter = syncDiff?.after ?: afterSnap
     val previewConflicts =
         remember(snap, afterSnap) {
             if (afterSnap != null) TimetableDiff.previewConflicts(snap, afterSnap) else emptyList()
         }
 
     // 抽屉展开时隐藏底栏与撤销条，避免与应用内轻量抽屉重叠
-    val sheetOpen = selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null || showImportSheet || showExportSheet || showWeekPicker
+    val sheetOpen = selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null || showImportSheet || showExportSheet || showWeekPicker || showSyncDiffList
     DisposableEffect(sheetOpen) {
         if (sheetOpen) nav.composerOpen = true
         onDispose { if (sheetOpen) nav.composerOpen = false }
     }
 
     // 缓存每周的课表差异与待办块，避免翻周与预加载时重复全学期计算
-    val weekDiffCache = remember(snap, afterSnap) { mutableMapOf<Int, List<TimetableCell>>() }
+    val weekDiffCache = remember(diffBefore, diffAfter) { mutableMapOf<Int, List<TimetableCell>>() }
     val listColor = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
     val weekBlocksCache = remember(snap, listColor, sem) { mutableMapOf<Int, List<BlockRow>>() }
     val courseTodoCounts =
@@ -471,12 +490,36 @@ fun TimetableScreen() {
 
     // 预览开启时跳到第一个有变化的周
     val reduce = reduceMotion()
-    LaunchedEffect(previewCs?.id, reduce) {
-        if (afterSnap != null) {
-            val firstWeek = (1..sem.totalWeeks).firstOrNull { w -> TimetableDiff.week(snap, afterSnap, w).any { it.kind != CellKind.NORMAL } }
-            if (firstWeek != null) {
-                if (reduce) pager.scrollToPage(firstWeek - 1) else pager.animateScrollToPage(firstWeek - 1)
+    LaunchedEffect(previewCs?.id, syncDiff, reduce) {
+        val targetWeek =
+            when {
+                afterSnap != null -> {
+                    (1..sem.totalWeeks).firstOrNull { w -> TimetableDiff.week(snap, afterSnap, w).any { it.kind != CellKind.NORMAL } }
+                }
+
+                syncDiff != null -> {
+                    val validWeeks = syncDiff.report.affectedWeeks.filter { it in 1..sem.totalWeeks }
+                    when {
+                        currentWeek in validWeeks -> {
+                            currentWeek
+                        }
+
+                        else -> {
+                            validWeeks.firstOrNull { it >= currentWeek }
+                                ?: validWeeks.firstOrNull()
+                                ?: (1..sem.totalWeeks).firstOrNull { w ->
+                                    TimetableDiff.week(syncDiff.before, syncDiff.after, w).any { it.kind != CellKind.NORMAL }
+                                }
+                        }
+                    }
+                }
+
+                else -> {
+                    null
+                }
             }
+        if (targetWeek != null) {
+            if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
         }
     }
     // 再次点按「课表」Tab：跳回本周（仅在当前就是课表 Tab 时响应）
@@ -525,7 +568,7 @@ fun TimetableScreen() {
                             ) {
                                 Text(
                                     ctx.getString(R.string.week_n, p + 1),
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -538,7 +581,7 @@ fun TimetableScreen() {
                             }
                             Text(
                                 ctx.getString(R.string.fmt_range_md, cal.weekStart(p + 1).monthValue, cal.weekStart(p + 1).dayOfMonth, cal.weekEnd(p + 1).monthValue, cal.weekEnd(p + 1).dayOfMonth),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -546,7 +589,7 @@ fun TimetableScreen() {
                         }
                     }
                     AnimatedVisibility(
-                        visible = pager.currentPage + 1 != currentWeek && currentWeek in 1..sem.totalWeeks,
+                        visible = syncDiff == null && pager.currentPage + 1 != currentWeek && currentWeek in 1..sem.totalWeeks,
                         enter = fadeIn(MintTheme.spec()) + expandHorizontally(MintTheme.spec()),
                         exit = fadeOut(MintTheme.spec()) + shrinkHorizontally(MintTheme.spec()),
                     ) {
@@ -571,10 +614,32 @@ fun TimetableScreen() {
                         }
                     }
                 }
-                IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
-                IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
-                IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
-                IconButton(onClick = { nav.push(Route.EditTimetable) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.edit_timetable)) }
+                if (syncDiff != null) {
+                    TextButton(
+                        onClick = { showSyncDiffList = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.sync_diff_detail_count, syncDiff.report.entries.size),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            highlightDiffTarget = null
+                            app.advanced.clearSyncDiffPreview()
+                        },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
+                    }
+                } else {
+                    IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                    IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
+                    IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
+                    IconButton(onClick = { nav.push(Route.EditTimetable) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.edit_timetable)) }
+                }
             }
 
             AnimatedVisibility(
@@ -666,8 +731,8 @@ fun TimetableScreen() {
             ) { page ->
                 val week = page + 1
                 val cells =
-                    remember(snap, afterSnap, week) {
-                        weekDiffCache.getOrPut(week) { TimetableDiff.week(snap, afterSnap, week) }
+                    remember(diffBefore, diffAfter, week) {
+                        weekDiffCache.getOrPut(week) { TimetableDiff.week(diffBefore, diffAfter, week) }
                     }
                 val weekStart = remember(cal, week) { cal.weekStart(week) }
                 val weekEnd = remember(cal, week) { cal.weekEnd(week) }
@@ -749,7 +814,8 @@ fun TimetableScreen() {
                         cardStyle = settings.timetableCardStyle,
                         otherWeekCourses = otherWeekCourses,
                         reschedulePicking = pickingRescheduleFor != null,
-                        inPreview = previewCs != null,
+                        inPreview = previewCs != null || syncDiff != null,
+                        highlightedDiffEntry = highlightDiffTarget?.first,
                         courseTodoCounts = courseTodoCounts,
                         onClick = { cell ->
                             val picking = pickingRescheduleFor
@@ -891,6 +957,47 @@ fun TimetableScreen() {
             },
             onDismiss = { showWeekPicker = false },
         )
+        if (showSyncDiffList) {
+            val sheetDensity = LocalDensity.current
+            syncDiff?.let { diff ->
+                TimetableDiffSheet(
+                    report = diff.report,
+                    onSelectEntry = { entry ->
+                        showSyncDiffList = false
+                        val validWeeks = entry.weeks.filter { it in 1..sem.totalWeeks }.sorted()
+                        val targetWeek =
+                            when {
+                                currentWeek in validWeeks -> currentWeek
+                                else -> validWeeks.firstOrNull { it >= currentWeek } ?: validWeeks.firstOrNull()
+                            }
+                        val targetCells =
+                            targetWeek
+                                ?.let { w ->
+                                    weekDiffCache.getOrPut(w) { TimetableDiff.week(diff.before, diff.after, w) }
+                                }.orEmpty()
+                        val targetCell =
+                            targetCells.firstOrNull {
+                                it.kind != CellKind.NORMAL &&
+                                    (it.occ.course.id == entry.id || it.occ.course.name == entry.courseName)
+                            }
+                        highlightDiffTarget = entry to System.currentTimeMillis()
+                        scope.launch {
+                            if (targetWeek != null && targetWeek != pager.currentPage + 1) {
+                                if (reduce) pager.scrollToPage(targetWeek - 1) else pager.animateScrollToPage(targetWeek - 1)
+                            }
+                            if (targetCell != null) {
+                                val fontScale = sheetDensity.fontScale.coerceIn(1f, 1.35f)
+                                val rowH = settings.timetableCardStyle.rowHeightDp.dp * fontScale
+                                val yDp = calcPeriodTop(targetCell.occ.startPeriod, periods.size, rowH) - rowH
+                                val yPx = with(sheetDensity) { yDp.coerceAtLeast(0.dp).toPx().toInt() }
+                                if (reduce) scroll.scrollTo(yPx) else scroll.animateScrollTo(yPx)
+                            }
+                        }
+                    },
+                    onDismiss = { showSyncDiffList = false },
+                )
+            }
+        }
         SlotSheet(
             slotPick,
             onDismiss = { slotPick = null },
@@ -1005,15 +1112,19 @@ private fun ParcelDaySheet(
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             } else {
-                parcels.forEach { t ->
-                    TaskRow(
-                        task = t,
-                        onToggle = { task, done ->
-                            toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title))
-                        },
-                        onOpen = onOpenTask,
-                        subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, now.toLocalDate()) },
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    parcels.forEachIndexed { idx, t ->
+                        ExpressiveGroupItem(index = idx, count = parcels.size) {
+                            TaskRow(
+                                task = t,
+                                onToggle = { task, done ->
+                                    toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title))
+                                },
+                                onOpen = onOpenTask,
+                                subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, now.toLocalDate()) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1178,6 +1289,7 @@ internal fun WeekGrid(
     otherWeekCourses: List<Course> = emptyList(),
     reschedulePicking: Boolean = false,
     inPreview: Boolean = false,
+    highlightedDiffEntry: SyncDiffEntry? = null,
     courseTodoCounts: Map<Pair<String, Int>, Int> = emptyMap(),
     onClick: (TimetableCell) -> Unit = {},
     onOpenTask: (String) -> Unit = {},
@@ -1872,6 +1984,20 @@ internal fun WeekGrid(
                                     other.occ.startPeriod <= o.endPeriod &&
                                     o.startPeriod <= other.occ.endPeriod
                             }
+                    val isDiffHighlighted =
+                        highlightedDiffEntry != null &&
+                            cell.kind != CellKind.NORMAL &&
+                            (o.course.id == highlightedDiffEntry.id || o.course.name == highlightedDiffEntry.courseName)
+                    val highlightScale by animateFloatAsState(
+                        targetValue = if (isDiffHighlighted) 1.03f else 1f,
+                        animationSpec = MintTheme.press(),
+                        label = "diff-highlight-scale",
+                    )
+                    val highlightRingAlpha by animateFloatAsState(
+                        targetValue = if (isDiffHighlighted) 1f else 0f,
+                        animationSpec = MintTheme.press(),
+                        label = "diff-highlight-ring",
+                    )
                     CourseBlock(
                         cell = cell,
                         showTeacher = showTeacher,
@@ -1899,9 +2025,30 @@ internal fun WeekGrid(
                                 .height(blockH)
                                 .then(
                                     when {
-                                        inPreview && cell.kind == CellKind.NORMAL -> Modifier.graphicsLayer { alpha = 0.32f }
-                                        inPreview && cell.kind != CellKind.REMOVED -> Modifier.zIndex(1f)
-                                        else -> Modifier
+                                        highlightRingAlpha > 0.01f -> {
+                                            Modifier
+                                                .zIndex(3f)
+                                                .graphicsLayer {
+                                                    scaleX = highlightScale
+                                                    scaleY = highlightScale
+                                                }.border(
+                                                    width = 2.dp,
+                                                    color = scheme.primary.copy(alpha = highlightRingAlpha),
+                                                    shape = RoundedCornerShape(cardStyle.cornerRadiusDp.dp),
+                                                )
+                                        }
+
+                                        inPreview && cell.kind == CellKind.NORMAL -> {
+                                            Modifier.graphicsLayer { alpha = 0.32f }
+                                        }
+
+                                        inPreview && cell.kind != CellKind.REMOVED -> {
+                                            Modifier.zIndex(1f)
+                                        }
+
+                                        else -> {
+                                            Modifier
+                                        }
                                     },
                                 ),
                         onClick = { if (reschedulePicking || slot.overlap <= 1) onClick(cell) else onSlotClick(slotEntries[ci].orEmpty()) },
@@ -2733,15 +2880,19 @@ private fun CourseBlock(
     val blockShape = RoundedCornerShape(cardStyle.effectiveCornerRadius(blockHeight, blockWidth))
     val rows = (o.endPeriod - o.startPeriod + 1).coerceAtLeast(1)
     val isRemoved = cell.kind == CellKind.REMOVED
-    val borderColor =
-        when {
-            isPreviewConflict -> colors.removed
-            cell.kind == CellKind.ADDED -> colors.added
-            cell.kind == CellKind.MODIFIED -> colors.modified
-            cell.kind == CellKind.REMOVED -> colors.removed
-            else -> Color.Transparent
+    val diffAccent =
+        when (cell.kind) {
+            CellKind.ADDED -> colors.added
+            CellKind.MODIFIED -> colors.modified
+            CellKind.REMOVED -> colors.removed
+            CellKind.NORMAL -> Color.Transparent
         }
-    val textFg = if (isRemoved) colors.removed else rememberCourseProgressFg(palette.activeFg, phase)
+    val textFg =
+        when (cell.kind) {
+            CellKind.REMOVED -> colors.removed
+            CellKind.ADDED, CellKind.MODIFIED -> scheme.onSurface
+            CellKind.NORMAL -> rememberCourseProgressFg(palette.activeFg, phase)
+        }
     val stateDesc =
         if (isRemoved) {
             null
@@ -2753,20 +2904,29 @@ private fun CourseBlock(
             }
         }
     val bgMod =
-        if (isRemoved) {
-            Modifier.background(colors.conflictBg)
-        } else {
-            Modifier.courseProgressBackground(
-                activeBg = palette.activeBg,
-                phase = phase,
-                progress = progress,
-                axis = CourseProgressAxis.VERTICAL,
-                backgroundAlpha = palette.bgAlpha,
-            )
+        when (cell.kind) {
+            CellKind.REMOVED -> {
+                Modifier.background(lerp(scheme.surfaceContainerHigh, colors.removed, 0.14f))
+            }
+
+            CellKind.ADDED, CellKind.MODIFIED -> {
+                Modifier.background(lerp(scheme.surfaceContainerHigh, diffAccent, 0.16f))
+            }
+
+            CellKind.NORMAL -> {
+                Modifier.courseProgressBackground(
+                    activeBg = palette.activeBg,
+                    phase = phase,
+                    progress = progress,
+                    axis = CourseProgressAxis.VERTICAL,
+                    backgroundAlpha = palette.bgAlpha,
+                )
+            }
         }
     val resolvedBorder =
         when {
-            borderColor != Color.Transparent -> 2.dp to borderColor
+            isPreviewConflict -> 1.5.dp to colors.removed
+            diffAccent != Color.Transparent -> null
             palette.borderWidth != null && palette.borderColor != null -> palette.borderWidth to palette.borderColor
             stacked -> 0.75.dp to textFg.copy(alpha = 0.14f)
             else -> null
@@ -2777,10 +2937,22 @@ private fun CourseBlock(
         Box(
             Modifier
                 .fillMaxSize()
-                .then(if (isRemoved) Modifier.graphicsLayer { alpha = 0.6f } else Modifier)
+                .then(if (isRemoved) Modifier.graphicsLayer { alpha = 0.68f } else Modifier)
                 .clip(blockShape)
                 .then(bgMod)
-                .then(if (stateDesc != null) Modifier.semantics { stateDescription = stateDesc } else Modifier)
+                .then(
+                    if (diffAccent != Color.Transparent) {
+                        Modifier.drawBehind {
+                            drawRect(
+                                color = diffAccent,
+                                topLeft = Offset.Zero,
+                                size = Size(3.dp.toPx(), size.height),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                ).then(if (stateDesc != null) Modifier.semantics { stateDescription = stateDesc } else Modifier)
                 .then(if (resolvedBorder != null) Modifier.border(resolvedBorder.first, resolvedBorder.second, blockShape) else Modifier),
         ) {
             val strike = if (isRemoved) TextDecoration.LineThrough else null

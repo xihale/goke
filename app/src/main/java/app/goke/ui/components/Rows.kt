@@ -31,9 +31,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +94,7 @@ import app.goke.ui.icons.ContentCopy
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.screens.freqLabel
 import app.goke.ui.theme.MintTheme
+import app.goke.ui.theme.priorityColor
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -191,19 +194,50 @@ fun AgendaRow(
         }
 
         is TaskItem -> {
-            TaskRow(item.task, onToggleTask, onOpenTask, subtitle = if (item.hasTime) item.due.hm() else null, modifier = modifier)
+            val inGroup = LocalInExpressiveGroup.current
+            val rowContent: @Composable () -> Unit = {
+                TaskRow(item.task, onToggleTask, onOpenTask, subtitle = if (item.hasTime) item.due.hm() else null)
+            }
+            if (inGroup) {
+                Box(modifier) { rowContent() }
+            } else {
+                Surface(
+                    modifier = modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    CompositionLocalProvider(LocalInExpressiveGroup provides true) {
+                        rowContent()
+                    }
+                }
+            }
         }
 
         is BlockItem -> {
             val t = item.task
             if (t.parcelCode() != null) {
-                TaskRow(
-                    t,
-                    onToggleTask,
-                    onOpenTask,
-                    subtitle = stringResource(R.string.block_subtitle_short, item.start.hm(), item.end.hm()),
-                    modifier = modifier,
-                )
+                val inGroup = LocalInExpressiveGroup.current
+                val rowContent: @Composable () -> Unit = {
+                    TaskRow(
+                        t,
+                        onToggleTask,
+                        onOpenTask,
+                        subtitle = stringResource(R.string.block_subtitle_short, item.start.hm(), item.end.hm()),
+                    )
+                }
+                if (inGroup) {
+                    Box(modifier) { rowContent() }
+                } else {
+                    Surface(
+                        modifier = modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        CompositionLocalProvider(LocalInExpressiveGroup provides true) {
+                            rowContent()
+                        }
+                    }
+                }
             } else {
                 val colorIndex = listColors[t.listId] ?: 1
                 val phase = if (t.done) TimePhase.FINISHED else CourseProgress.phase(item.start, item.end, now)
@@ -269,15 +303,22 @@ private fun RowShell(
             TimePhase.FINISHED -> stringResource(R.string.course_progress_finished)
             TimePhase.UPCOMING -> null
         }
+    val rowShape = MaterialTheme.shapes.medium
     Row(
         modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
+            .clip(rowShape)
             .courseProgressBackground(
                 activeBg = bg,
                 phase = phase,
                 progress = progress,
                 axis = CourseProgressAxis.HORIZONTAL,
+            ).then(
+                if (emphasizedBorder) {
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), rowShape)
+                } else {
+                    Modifier
+                },
             ).then(
                 if (stateDesc != null) {
                     Modifier.semantics { stateDescription = stateDesc }
@@ -321,25 +362,46 @@ fun TaskRow(
     onToggle: (Task, Boolean) -> Unit,
     onOpen: (String) -> Unit,
     subtitle: String? = null,
+    subtitleColor: androidx.compose.ui.graphics.Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val code = task.parcelCode()
+    val colors = MintTheme.colors
+    val inGroup = LocalInExpressiveGroup.current
     val titleColor by animateColorAsState(
         if (task.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         MintTheme.press(),
         label = "task-title",
     )
     val rowAlpha by animateFloatAsState(if (task.done) 0.45f else 1f, MintTheme.press(), label = "task-done-alpha")
+    val titleWeight = if (task.done) FontWeight.Normal else FontWeight.Medium
+    val ring =
+        when (task.priority) {
+            3 -> 3.5.dp
+            2 -> 2.75.dp
+            else -> 2.dp
+        }
+    val checkTint =
+        colors.priorityColor(task.priority)
+            ?: if (!task.done && subtitleColor != null) subtitleColor.copy(alpha = 0.78f) else null
+    val startPad = if (inGroup) 6.dp else 12.dp
+    val endPad =
+        when {
+            code != null -> if (inGroup) 6.dp else 4.dp
+            inGroup -> 14.dp
+            else -> 12.dp
+        }
+    val verticalPad = if (inGroup) 10.dp else 4.dp
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp)
             .mintClickable(pressedScale = 0.98f) { onOpen(task.id) }
-            .padding(start = 12.dp, end = if (code != null) 4.dp else 12.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = startPad, end = endPad, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MintCheck(task.done, { onToggle(task, it) })
-        Spacer(Modifier.width(8.dp))
+        MintCheck(task.done, { onToggle(task, it) }, tint = checkTint, strokeWidth = ring)
+        Spacer(Modifier.width(if (inGroup) 4.dp else 8.dp))
         Column(Modifier.weight(1f)) {
             if (code != null) {
                 ParcelCodeHeadline(code = code, done = task.done, copyEnabled = true, alpha = rowAlpha)
@@ -363,7 +425,7 @@ fun TaskRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = rowAlpha),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 1.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             } else {
@@ -381,6 +443,7 @@ fun TaskRow(
                         Text(
                             examDisplay.title,
                             style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = titleWeight,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             color = titleColor.copy(alpha = rowAlpha),
@@ -397,6 +460,7 @@ fun TaskRow(
                     Text(
                         task.title,
                         style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = titleWeight,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = titleColor.copy(alpha = rowAlpha),
@@ -406,11 +470,11 @@ fun TaskRow(
                 if (subtitle != null) {
                     Text(
                         subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = rowAlpha),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = (subtitleColor ?: MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = rowAlpha),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 1.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             }

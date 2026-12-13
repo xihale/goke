@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -44,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +64,7 @@ import app.goke.core.util.Ids
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
+import app.goke.ui.components.LocalInExpressiveGroup
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.ParcelCodeCopyButton
 import app.goke.ui.components.ParcelCodeHeadline
@@ -287,13 +292,31 @@ fun TodoLine(
         }
     val code = model.parcelCode
     val station = model.parcelStation
+    val inGroup = LocalInExpressiveGroup.current
     val isRowSelected = if (selectMode) selected else false
     val rowBgModifier =
         if (isRowSelected) {
-            Modifier.background(scheme.primaryContainer.copy(alpha = 0.45f), shape = MaterialTheme.shapes.medium)
+            if (inGroup) {
+                Modifier.background(scheme.primaryContainer.copy(alpha = 0.45f))
+            } else {
+                Modifier.background(scheme.primaryContainer.copy(alpha = 0.45f), shape = MaterialTheme.shapes.medium)
+            }
         } else {
             Modifier
         }
+    val startPad = if (inGroup) 6.dp else 4.dp
+    val endPad =
+        when {
+            code != null && !selectMode && !model.hasSubtasks -> if (inGroup) 6.dp else 4.dp
+            inGroup -> 14.dp
+            else -> 10.dp
+        }
+    val verticalPad = if (inGroup) 10.dp else 7.dp
+    val titleWeight = if (isDone) FontWeight.Normal else FontWeight.Medium
+    val checkTint =
+        colors.priorityColor(model.task.priority)
+            ?: model.listColorIndex?.let { colors.fg(it) }
+            ?: if (model.isOverdue && !isDone) colors.removed.copy(alpha = 0.78f) else null
     Row(
         modifier =
             modifier
@@ -311,7 +334,7 @@ fun TodoLine(
                 ) {
                     onClick(model.task)
                 }.heightIn(min = 48.dp)
-                .padding(start = 4.dp, end = if (code != null && !selectMode && !model.hasSubtasks) 4.dp else 10.dp, top = 7.dp, bottom = 7.dp),
+                .padding(start = startPad, end = endPad, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectMode) {
@@ -335,7 +358,7 @@ fun TodoLine(
             MintCheck(
                 isDone,
                 { d -> onToggle(model.task, d) },
-                tint = colors.priorityColor(model.task.priority) ?: model.listColorIndex?.let { colors.fg(it) },
+                tint = checkTint,
                 strokeWidth = ring,
             )
         }
@@ -357,6 +380,7 @@ fun TodoLine(
                         Text(
                             examDisplay.title,
                             style = typography.bodyLarge,
+                            fontWeight = titleWeight,
                             color = titleColor,
                             textDecoration = if (isDone) TextDecoration.LineThrough else null,
                             maxLines = 2,
@@ -373,6 +397,7 @@ fun TodoLine(
                     Text(
                         model.task.title,
                         style = typography.bodyLarge,
+                        fontWeight = titleWeight,
                         color = titleColor,
                         textDecoration = if (isDone) TextDecoration.LineThrough else null,
                         maxLines = 2,
@@ -385,7 +410,7 @@ fun TodoLine(
             val hasSubtitle = model.subtitleText.isNotEmpty()
             if (hasSubtitle) {
                 if (model.isOverdue && !isDone && dueText != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                         if (station != null) {
                             Text(
                                 parcelPlaceAnnotatedString(place = station, done = isDone, suffix = " · "),
@@ -398,9 +423,11 @@ fun TodoLine(
                         }
                         Text(
                             dueText,
-                            style = bodySmall,
+                            style = bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = colors.removed,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (meta.isNotEmpty()) {
                             Text(
@@ -421,20 +448,20 @@ fun TodoLine(
                             alpha = if (isDone) doneAlpha else 1f,
                             suffix = rest.takeIf { it.isNotEmpty() }?.let { " · $it" },
                         ),
-                        style = bodySmall,
+                        style = bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = subColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 1.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 } else {
                     Text(
                         model.subtitleText,
-                        style = bodySmall,
+                        style = bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = subColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 1.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             }
@@ -519,6 +546,8 @@ internal fun TodoRow(
     onSwipeLeft: (Task) -> Unit,
     onToggleExpand: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    shape: Shape = RowSwipeShape,
+    containerColor: Color = Color.Unspecified,
 ) {
     val colors = MintTheme.colors
     val haptics = LocalHapticFeedback.current
@@ -555,9 +584,10 @@ internal fun TodoRow(
         )
     val direction = state.dismissDirection
     val swiping = direction != SwipeToDismissBoxValue.Settled
+    val swipeSurface = if (containerColor != Color.Unspecified) containerColor else MaterialTheme.colorScheme.background
     SwipeToDismissBox(
         state = state,
-        modifier = if (swiping) modifier.clip(RowSwipeShape) else modifier,
+        modifier = if (swiping) modifier.clip(shape) else modifier,
         enableDismissFromStartToEnd = swipeEnabled,
         enableDismissFromEndToStart = swipeEnabled,
         backgroundContent = {
@@ -599,7 +629,7 @@ internal fun TodoRow(
     ) {
         TodoLine(
             model = model,
-            modifier = if (swiping) Modifier.background(MaterialTheme.colorScheme.background, RowSwipeShape) else Modifier,
+            modifier = if (swiping) Modifier.background(swipeSurface, shape) else Modifier,
             selectMode = selectMode,
             selected = selected,
             expanded = expanded,
@@ -680,10 +710,11 @@ internal fun SubRow(
         } else {
             scheme.onSurface
         }
+    val inGroup = LocalInExpressiveGroup.current
     Row(
         modifier
             .fillMaxWidth()
-            .padding(start = 40.dp)
+            .padding(start = if (inGroup) 34.dp else 40.dp, end = if (inGroup) 6.dp else 0.dp)
             .clip(MaterialTheme.shapes.medium)
             .mintClickable(pressedScale = 0.98f) { nav.openTask(sub.id) }
             .heightIn(min = 48.dp)
@@ -723,12 +754,13 @@ internal fun InlineSubAdd(
         actions.commit(Edits.save(snap, sub, ctx.getString(R.string.add_task_desc, title), System.currentTimeMillis()))
         text = ""
     }
+    val inGroup = LocalInExpressiveGroup.current
     // 和子任务行同一列：卡片缩进 40 + 内边距 8 + 勾选框 48 = 96dp 的文字列
     // （TextField 带 leadingIcon 时文字自身还有约 2dp 内缩，所以这里给 46）
     TextField(
         text,
         { text = it },
-        modifier.fillMaxWidth().padding(start = 46.dp),
+        modifier.fillMaxWidth().padding(start = if (inGroup) 38.dp else 46.dp, end = if (inGroup) 6.dp else 0.dp),
         leadingIcon = { Spacer(Modifier.width(48.dp)) },
         placeholder = { Text(stringResource(R.string.add_subtask), style = MaterialTheme.typography.bodyMedium) },
         singleLine = true,
@@ -765,9 +797,9 @@ internal fun SectionHeader(
             else -> scheme.onSurface
         }
     val pillFg = if (isOverdue) colors.removed else onSurfaceVariant
-    val pillBg = pillFg.copy(alpha = 0.1f)
+    val pillBg = if (isOverdue) colors.removed.copy(alpha = 0.14f) else scheme.surfaceContainerHigh
     val expansion = stringResource(if (collapsed) R.string.state_collapsed else R.string.state_expanded)
-    val chevronMod = if (collapsed) Modifier.rotate(-90f).size(20.dp) else Modifier.size(20.dp)
+    val chevronMod = if (collapsed) Modifier.rotate(-90f).size(18.dp) else Modifier.size(18.dp)
     Row(
         modifier
             .fillMaxWidth()
@@ -775,26 +807,31 @@ internal fun SectionHeader(
             .semantics { stateDescription = expansion }
             .mintClickable(role = Role.Button, pressedScale = 0.98f, onClick = onToggle)
             .heightIn(min = 48.dp)
-            .padding(start = 6.dp, end = 4.dp),
+            .padding(start = 4.dp, end = if (onAdd != null || action != null) 0.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.ExpandMore, null, chevronMod, tint = titleColor)
         Text(
             stringResource(bucketRes(bucket)),
-            Modifier.weight(1f).padding(start = 6.dp),
-            style = typography.labelLarge,
+            Modifier.padding(start = 6.dp),
+            style = typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             color = titleColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        // 计数做成小胶囊，不再和标题拼字符串
         Text(
             count.toString(),
             Modifier
-                .clip(smallShape)
+                .padding(start = 8.dp)
+                .clip(CircleShape)
                 .background(pillBg)
-                .padding(horizontal = 10.dp, vertical = 3.dp),
-            style = typography.labelMedium,
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Medium,
             color = pillFg,
         )
+        Spacer(Modifier.weight(1f))
         if (action != null) {
             action()
         }
@@ -802,8 +839,6 @@ internal fun SectionHeader(
             IconButton(onClick = onAdd, Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Add, stringResource(R.string.todo_add_here), tint = onSurfaceVariant)
             }
-        } else {
-            Spacer(Modifier.width(48.dp))
         }
     }
 }

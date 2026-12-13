@@ -70,7 +70,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -247,6 +249,158 @@ fun MintCard(
     }
 }
 
+/** 指示当前行是否位于 [ExpressiveGroup] 分段卡片内部，便于自动补齐水平内边距。 */
+val LocalInExpressiveGroup = compositionLocalOf { false }
+
+/** 指示当前内容位于主色容器（primaryContainer）之上，避免内部 ChipPill 等组件与容器底色撞色。 */
+val LocalOnPrimaryContainer = compositionLocalOf { false }
+
+/** MD3 Expressive 分段列表圆角：单项 24dp，首项上 24/下 4，中项 4，末项上 4/下 24。 */
+fun expressiveItemShape(
+    index: Int,
+    count: Int,
+): RoundedCornerShape =
+    when {
+        count <= 1 -> RoundedCornerShape(24.dp)
+        index <= 0 -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+        index >= count - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+        else -> RoundedCornerShape(4.dp)
+    }
+
+/** [ExpressiveGroup] DSL 作用域。 */
+class ExpressiveGroupScope internal constructor() {
+    internal val items = mutableListOf<@Composable () -> Unit>()
+
+    fun item(content: @Composable () -> Unit) {
+        items.add(content)
+    }
+}
+
+/** MD3 Expressive 分段卡片组：2dp 间距、surfaceContainerLow 填充、无分割线、无阴影。 */
+@Composable
+fun ExpressiveGroup(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    trailing: String? = null,
+    trailingColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    spacing: Dp = 2.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    content: ExpressiveGroupScope.() -> Unit,
+) {
+    val scope = ExpressiveGroupScope().apply(content)
+    val count = scope.items.size
+    Column(modifier.fillMaxWidth()) {
+        if (title != null) {
+            SectionLabel(
+                text = title,
+                trailing = trailing,
+                trailingColor = trailingColor,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            )
+        }
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+        ) {
+            CompositionLocalProvider(LocalInExpressiveGroup provides true) {
+                scope.items.forEachIndexed { index, itemContent ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = expressiveItemShape(index, count),
+                        color = containerColor,
+                    ) {
+                        itemContent()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 独立的 MD3 Expressive 分段列表项容器，适用于动态列表或 LazyColumn。 */
+@Composable
+fun ExpressiveGroupItem(
+    index: Int,
+    count: Int,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = expressiveItemShape(index, count),
+        color = color,
+    ) {
+        CompositionLocalProvider(LocalInExpressiveGroup provides true) {
+            content()
+        }
+    }
+}
+
+/** MD3 Expressive Hero 卡片：28dp 圆角吨色容器、无阴影。 */
+@Composable
+fun ExpressiveHeroCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    onClick: (() -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(20.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val onPrimaryContainer = containerColor == MaterialTheme.colorScheme.primaryContainer
+    val shape = RoundedCornerShape(28.dp)
+    val inner: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalOnPrimaryContainer provides onPrimaryContainer) {
+            Column(Modifier.fillMaxWidth().padding(contentPadding), content = content)
+        }
+    }
+    if (onClick != null) {
+        val interaction = remember { MutableInteractionSource() }
+        Surface(
+            onClick = onClick,
+            modifier = modifier.fillMaxWidth().mintPressScale(interaction, 0.98f),
+            shape = shape,
+            color = containerColor,
+            interactionSource = interaction,
+            content = inner,
+        )
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = containerColor,
+            content = inner,
+        )
+    }
+}
+
+/** 36dp 吨色图标徽章，内部 18dp 矢量图标。 */
+@Composable
+fun TonalIconBadge(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+    size: Dp = 36.dp,
+    iconSize: Dp = 18.dp,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp),
+) {
+    Box(
+        modifier =
+            modifier
+                .size(size)
+                .clip(shape)
+                .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
 @Composable
 fun SectionLabel(
     text: String,
@@ -254,16 +408,47 @@ fun SectionLabel(
     trailing: String? = null,
     trailingColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+    val scheme = MaterialTheme.colorScheme
+    val pillBg =
+        if (trailingColor == scheme.onSurfaceVariant) {
+            scheme.surfaceContainerHigh
+        } else {
+            trailingColor.copy(alpha = 0.14f)
+        }
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
         if (trailing != null) {
             val fade = MintTheme.spec<Float>()
             AnimatedContent(
                 trailing,
                 transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
                 label = "section-trailing",
+                modifier = Modifier.padding(start = 8.dp),
             ) { t ->
-                Text(t, style = MaterialTheme.typography.labelMedium, color = trailingColor)
+                Text(
+                    t,
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .background(pillBg)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Medium,
+                    color = trailingColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
@@ -544,17 +729,30 @@ fun SwitchRow(
     subtitle: String? = null,
     checked: Boolean,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
+    iconContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    iconTint: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+    tonalIcon: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val inGroup = LocalInExpressiveGroup.current
     Row(
         Modifier
             .fillMaxWidth()
             .mintClickable(enabled = enabled, pressedScale = 0.98f) { onChange(!checked) }
-            .padding(vertical = 10.dp),
+            .padding(horizontal = if (inGroup) 16.dp else 0.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            if (tonalIcon) {
+                TonalIconBadge(icon, containerColor = iconContainerColor, contentColor = iconTint)
+            } else {
+                Icon(icon, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text(title, style = typography.bodyLarge, color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant)
             if (subtitle != null) Text(subtitle, style = typography.bodySmall, color = scheme.onSurfaceVariant)
@@ -570,29 +768,44 @@ fun NavRow(
     icon: ImageVector? = null,
     trailing: String? = null,
     enabled: Boolean = true,
+    tonalIcon: Boolean = true,
+    iconContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    iconTint: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val variantColor = scheme.onSurfaceVariant
+    val inGroup = LocalInExpressiveGroup.current
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 52.dp)
             .then(if (enabled) Modifier else Modifier.alpha(0.38f))
             .mintClickable(enabled = enabled, pressedScale = 0.98f, onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = if (inGroup) 16.dp else 0.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = variantColor, modifier = Modifier.size(20.dp))
+            if (tonalIcon) {
+                TonalIconBadge(icon, containerColor = iconContainerColor, contentColor = iconTint)
+            } else {
+                Icon(icon, null, tint = variantColor, modifier = Modifier.size(20.dp))
+            }
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text(title, style = typography.bodyLarge, color = if (enabled) scheme.onSurface else variantColor)
             if (subtitle != null) Text(subtitle, style = typography.bodySmall, color = variantColor)
         }
-        if (trailing != null) Text(trailing, style = typography.bodyMedium, color = variantColor)
+        if (trailing != null) {
+            Text(
+                trailing,
+                style = typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = variantColor,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+        }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = variantColor)
     }
 }

@@ -56,11 +56,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,8 +82,10 @@ import app.goke.ui.LocalTabVisible
 import app.goke.ui.Tab
 import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.MintFab
 import app.goke.ui.components.NavClearance
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
@@ -94,8 +99,7 @@ import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 
 private val DROPPABLE = listOf(Bucket.TODAY, Bucket.TOMORROW, Bucket.THIS_WEEK, Bucket.LATER, Bucket.INBOX)
-private val SearchBarShape = RoundedCornerShape(14.dp)
-private val FilterTrayShape = RoundedCornerShape(12.dp)
+private val FilterTrayShape = RoundedCornerShape(18.dp)
 private val PriorityOptions =
     listOf(
         0 to R.string.todo_priority_all,
@@ -432,7 +436,7 @@ fun TodoScreen() {
             // 列表铺满整屏：底部留白放进行内边距，行可以滚到岛下面，滚到底再让出底栏和批量条
             modifier = Modifier.fillMaxSize(),
             contentPadding = listContentPadding,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item(key = "top", contentType = "header_top") {
                 TodoTopBar(
@@ -464,6 +468,7 @@ fun TodoScreen() {
                     onTogglePriorityMenu = onTogglePriorityMenu,
                     onPickListFilter = onPickListFilter,
                     onPickPriorityFilter = onPickPriorityFilter,
+                    onClearFilters = onClearFilters,
                 )
             }
             if (sections.isEmpty()) {
@@ -480,7 +485,7 @@ fun TodoScreen() {
                     )
                 }
             }
-            sections.forEach { sec ->
+            sections.forEachIndexed { secIdx, sec ->
                 val b = sec.bucket
                 val isCollapsed = b.name in collapsed
                 item(key = "h-${b.name}", contentType = "section_header") {
@@ -495,6 +500,7 @@ fun TodoScreen() {
                             } else {
                                 null
                             },
+                        modifier = Modifier.padding(top = if (secIdx == 0) 4.dp else 14.dp, bottom = 2.dp),
                         // 逾期的批量整理挂在分区标题上，不再单独占一张红色提醒卡
                         action =
                             if (b == Bucket.OVERDUE && sec.tasks.size >= 2 && !selecting) {
@@ -507,12 +513,15 @@ fun TodoScreen() {
                 if (!isCollapsed) {
                     val isDoneTruncated = b == Bucket.DONE && sec.tasks.size > 100
                     val tasksToShow = if (isDoneTruncated) sec.tasks.take(100) else sec.tasks
-                    tasksToShow.forEach { t ->
+                    val groupCount = tasksToShow.size
+                    tasksToShow.forEachIndexed { taskIdx, t ->
                         val subs = todoIndex.subtasksByParent[t.id].orEmpty()
                         val open = t.id in expanded && subs.isNotEmpty()
                         item(key = t.id, contentType = "todo_row") {
                             val isSelected = t.id in selected
                             val isExpanded = open
+                            val itemShape = expressiveItemShape(taskIdx, groupCount)
+                            val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
                             val model =
                                 remember(t, todoIndex.due[t.id], todoIndex.progress[t.id], todoIndex.listById[t.listId]) {
                                     buildTodoRowModel(
@@ -525,35 +534,41 @@ fun TodoScreen() {
                                         context = ctx,
                                     )
                                 }
-                            TodoRow(
-                                model = model,
-                                expanded = isExpanded,
-                                selected = isSelected,
-                                swipeEnabled = !selecting,
-                                selectMode = selecting,
-                                swapSwipe = settings.swapSwipe,
-                                onToggle = onToggleTask,
-                                onClick = onTaskClick,
-                                onLongClick = onTaskLongClick,
-                                onSwipeLeft = onTaskSwipeLeft,
-                                onToggleExpand = onToggleExpand,
-                            )
-                        }
-                        if (open) {
-                            subs.forEach { s ->
-                                item(key = "s-${s.id}", contentType = "sub_row") {
-                                    SubRow(
-                                        sub = s,
-                                        snap = snap,
-                                        now = now,
+                            ExpressiveGroupItem(
+                                index = taskIdx,
+                                count = groupCount,
+                                color = cardColor,
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    TodoRow(
+                                        model = model,
+                                        expanded = isExpanded,
+                                        selected = isSelected,
+                                        swipeEnabled = !selecting,
+                                        selectMode = selecting,
+                                        swapSwipe = settings.swapSwipe,
+                                        onToggle = onToggleTask,
+                                        onClick = onTaskClick,
+                                        onLongClick = onTaskLongClick,
+                                        onSwipeLeft = onTaskSwipeLeft,
+                                        onToggleExpand = onToggleExpand,
+                                        shape = itemShape,
+                                        containerColor = cardColor,
                                     )
+                                    if (open) {
+                                        subs.forEach { s ->
+                                            SubRow(
+                                                sub = s,
+                                                snap = snap,
+                                                now = now,
+                                            )
+                                        }
+                                        InlineSubAdd(
+                                            parent = t,
+                                            snap = snap,
+                                        )
+                                    }
                                 }
-                            }
-                            item(key = "a-${t.id}", contentType = "sub_add") {
-                                InlineSubAdd(
-                                    parent = t,
-                                    snap = snap,
-                                )
                             }
                         }
                     }
@@ -650,7 +665,7 @@ fun TodoScreen() {
                         .align(Alignment.BottomCenter)
                         .onSizeChanged { bulkBarHeight = it.height }
                         .navigationBarsPadding()
-                        .padding(bottom = 96.dp),
+                        .padding(bottom = NavClearance),
             )
         }
     }
@@ -683,7 +698,7 @@ private fun TodoTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selecting) {
-            Text(stringResource(R.string.todo_selected_count, selectedCount), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.todo_selected_count, selectedCount), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), modifier = Modifier.weight(1f))
             TextButton(onClick = onSelectAll) {
                 Text(stringResource(R.string.todo_select_all))
             }
@@ -717,27 +732,29 @@ private fun TodoFilterBar(
     onTogglePriorityMenu: () -> Unit,
     onPickListFilter: (String?) -> Unit,
     onPickPriorityFilter: (Int) -> Unit,
+    onClearFilters: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val onSurfaceVariant = scheme.onSurfaceVariant
-    val cardColor = MintTheme.card
+    val trayColor = scheme.surfaceContainerLow
     val panelEnter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec())
     val panelExit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec())
+    val hasActiveChipFilter = listFilter != null || priorityFilter != 0
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AnimatedVisibility(
             visible = searching,
             enter = panelEnter,
             exit = panelExit,
         ) {
-            // 无框搜索：柔色胶囊 + 搜索图标，唯一的描边输入框已经拆掉
+            // 无框搜索：柔和全圆胶囊 + 搜索图标
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(SearchBarShape)
-                    .background(scheme.surfaceContainerLow)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh)
                     .heightIn(min = 48.dp)
-                    .padding(start = 14.dp, end = 4.dp),
+                    .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = onSurfaceVariant)
@@ -770,47 +787,39 @@ private fun TodoFilterBar(
                 }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (hasLists) {
-                Row(
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(CircleShape)
-                        .background(cardColor)
-                        .mintClickable(pressedScale = 0.96f, onClick = onToggleListMenu)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.FolderOpen, null, Modifier.size(16.dp), tint = onSurfaceVariant)
-                    Text(
-                        selectedListName ?: stringResource(R.string.todo_all_lists),
-                        Modifier.padding(horizontal = 6.dp),
-                        style = typography.labelMedium,
-                    )
-                    Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp), tint = onSurfaceVariant)
-                }
+                FilterPill(
+                    icon = Icons.Rounded.FolderOpen,
+                    label = selectedListName ?: stringResource(R.string.todo_all_lists),
+                    active = selectedListName != null || listMenu,
+                    onClick = onToggleListMenu,
+                )
             }
-            Row(
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(CircleShape)
-                    .background(cardColor)
-                    .mintClickable(pressedScale = 0.96f, onClick = onTogglePriorityMenu)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Flag, null, Modifier.size(16.dp), tint = onSurfaceVariant)
-                Text(
+            FilterPill(
+                icon = Icons.Rounded.Flag,
+                label =
                     when (priorityFilter) {
                         3 -> stringResource(R.string.priority_3)
                         2 -> stringResource(R.string.priority_2)
                         1 -> stringResource(R.string.priority_1)
                         else -> stringResource(R.string.label_priority)
                     },
-                    Modifier.padding(horizontal = 6.dp),
-                    style = typography.labelMedium,
+                active = priorityFilter != 0 || priorityMenu,
+                onClick = onTogglePriorityMenu,
+            )
+            if (hasActiveChipFilter) {
+                FilterPill(
+                    icon = Icons.Rounded.Close,
+                    label = stringResource(R.string.todo_clear_filter),
+                    active = false,
+                    showChevron = false,
+                    onClick = onClearFilters,
                 )
-                Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp), tint = onSurfaceVariant)
             }
         }
         // 同窗口内轻量展开筛选条，彻底消除弹窗 Window 的 Binder 阻塞
@@ -823,8 +832,8 @@ private fun TodoFilterBar(
                 Modifier
                     .fillMaxWidth()
                     .clip(FilterTrayShape)
-                    .background(cardColor)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .background(trayColor)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -854,8 +863,8 @@ private fun TodoFilterBar(
                 Modifier
                     .fillMaxWidth()
                     .clip(FilterTrayShape)
-                    .background(cardColor)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .background(trayColor)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -868,6 +877,48 @@ private fun TodoFilterBar(
                         onPickPriorityFilter(v)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterPill(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    showChevron: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bg = if (active) scheme.primaryContainer else scheme.surfaceContainerLow
+    val fg = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .clip(CircleShape)
+            .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(bg)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(icon, null, Modifier.size(15.dp), tint = fg)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (active) fg else scheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+            )
+            if (showChevron) {
+                Icon(Icons.Rounded.ExpandMore, null, Modifier.size(15.dp), tint = fg)
             }
         }
     }
