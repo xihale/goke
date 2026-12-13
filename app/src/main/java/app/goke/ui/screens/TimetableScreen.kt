@@ -58,8 +58,11 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -199,6 +202,7 @@ import app.goke.ui.components.mintPressable
 import app.goke.ui.components.outerInset
 import app.goke.ui.components.parcelCode
 import app.goke.ui.components.rememberCourseProgressFg
+import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.components.resolveCourseCardPalette
 import app.goke.ui.components.resolveTextStyles
 import app.goke.ui.components.verticalInset
@@ -391,6 +395,39 @@ internal fun calcTimetableNowBarSpan(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+internal enum class TimetableTopBarLayout {
+    /** 宽屏：标题 + 「回到本周」+ 4 个操作按钮全部平铺。 */
+    EXPANDED,
+
+    /** 常规/较窄屏：保留「新建」+「更多」菜单，完整显示「回到本周」。 */
+    COMPACT_OVERFLOW,
+
+    /** 窄屏或大字号：保留「新建」+「更多」菜单，紧凑边距与「本周」短胶囊。 */
+    NARROW_OVERFLOW,
+
+    /** 极窄分屏或超大字号：全部操作收进「更多」菜单，优先保证周次与日期完整可读。 */
+    ULTRA_NARROW_OVERFLOW,
+}
+
+internal fun resolveTimetableTopBarLayout(
+    containerWidth: Dp,
+    fontScale: Float,
+): TimetableTopBarLayout {
+    val scale = fontScale.coerceAtLeast(1f)
+    val titleMinWidth = 86.dp * scale + 26.dp
+    val fullBackPillWidth = 52.dp * scale + 24.dp
+    val compactBackPillWidth = 26.dp * scale + 20.dp
+    val expandedNeeded = 24.dp + titleMinWidth + 8.dp + fullBackPillWidth + 192.dp
+    val compactNeeded = 24.dp + titleMinWidth + 8.dp + fullBackPillWidth + 96.dp
+    val narrowNeeded = 16.dp + titleMinWidth + 6.dp + compactBackPillWidth + 96.dp
+    return when {
+        containerWidth >= expandedNeeded -> TimetableTopBarLayout.EXPANDED
+        containerWidth >= compactNeeded -> TimetableTopBarLayout.COMPACT_OVERFLOW
+        containerWidth >= narrowNeeded -> TimetableTopBarLayout.NARROW_OVERFLOW
+        else -> TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW
+    }
+}
+
 @Composable
 fun TimetableScreen() {
     val ctx = LocalContext.current
@@ -442,6 +479,8 @@ fun TimetableScreen() {
     var showShiftImport by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showWeekPicker by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    val noFocusPopup = rememberNoFocusPopup()
     var emptyBannerDismissed by rememberSaveable { mutableStateOf(false) }
 
     // 启动后延迟开放预加载：初始为 0 避免冷/温启同步测量相邻周导致 TTID 回退；首屏稳定后切为 1 保障切周流畅度
@@ -540,14 +579,44 @@ fun TimetableScreen() {
 
     val slideSpec = MintTheme.spec<IntOffset>()
     val fadeSpec = MintTheme.spec<Float>()
+    // 宽度测量提到最外层：首帧直接取窗口像素宽度（兜底 screenWidthDp），
+    // 容器实测后同步更新，供顶栏窄屏自适应与每页 WeekGrid 共用，彻底摆脱 BoxWithConstraints 子组合
+    val density = LocalDensity.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    val fallbackWidth =
+        with(density) {
+            val dmWidth = ctx.resources.displayMetrics.widthPixels
+            if (dmWidth > 0) dmWidth.toDp() else screenWidthDp
+        }
+    var measuredWidthPx by remember { mutableIntStateOf(0) }
+    val containerWidth = if (measuredWidthPx > 0) with(density) { measuredWidthPx.toDp() } else fallbackWidth
+    val topBarLayout = resolveTimetableTopBarLayout(containerWidth, density.fontScale)
+    val compactHeader =
+        topBarLayout == TimetableTopBarLayout.NARROW_OVERFLOW ||
+            topBarLayout == TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW
+    val backToThisWeekDesc = stringResource(R.string.back_to_this_week)
     Box(Modifier.fillMaxSize()) {
         TimetableWallpaperLayer(settings.timetableCardStyle)
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .onSizeChanged { measuredWidthPx = it.width },
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .padding(
+                        start = if (compactHeader) 12.dp else 16.dp,
+                        end = if (compactHeader) 4.dp else 8.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Row(
                     Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compactHeader) 6.dp else 8.dp),
                 ) {
                     AnimatedContent(
                         targetState = pager.currentPage,
@@ -570,6 +639,7 @@ fun TimetableScreen() {
                             ) {
                                 Text(
                                     ctx.getString(R.string.week_n, p + 1),
+                                    modifier = Modifier.weight(1f, fill = false),
                                     style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -600,13 +670,15 @@ fun TimetableScreen() {
                                 .heightIn(min = 32.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(MaterialTheme.colorScheme.primaryContainer)
-                                .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                .semantics {
+                                    if (compactHeader) contentDescription = backToThisWeekDesc
+                                }.mintClickable(pressedScale = 0.96f, role = Role.Button) {
                                     scope.launch { if (reduce) pager.scrollToPage(currentWeek - 1) else pager.animateScrollToPage(currentWeek - 1) }
-                                }.padding(horizontal = 10.dp, vertical = 6.dp),
+                                }.padding(horizontal = if (compactHeader) 8.dp else 10.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                stringResource(R.string.back_to_this_week),
+                                if (compactHeader) stringResource(R.string.bucket_this_week) else backToThisWeekDesc,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -626,11 +698,56 @@ fun TimetableScreen() {
                     ) {
                         Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
                     }
-                } else {
+                } else if (topBarLayout == TimetableTopBarLayout.EXPANDED) {
                     IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                     IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
                     IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
                     IconButton(onClick = { nav.push(Route.EditTimetable) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.edit_timetable)) }
+                } else {
+                    if (topBarLayout != TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
+                        IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                    }
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
+                        }
+                        DropdownMenu(showMoreMenu, { showMoreMenu = false }, properties = noFocusPopup) {
+                            if (topBarLayout == TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.new_course)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        nav.push(Route.CourseEdit(null))
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_import_sheet_title)) },
+                                leadingIcon = { Icon(Icons.Rounded.IosImport, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showImportSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_export_sheet_title)) },
+                                leadingIcon = { Icon(Icons.Rounded.IosShare, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showExportSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.edit_timetable)) },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    nav.push(Route.EditTimetable)
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -712,25 +829,14 @@ fun TimetableScreen() {
                 )
             }
 
-            // 宽度测量提到 HorizontalPager 外层：首帧直接取窗口像素宽度（兜底 screenWidthDp），
-            // 容器实测后同步更新，让每页 WeekGrid 彻底摆脱 BoxWithConstraints 子组合
-            val density = LocalDensity.current
-            val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
-            val fallbackWidth =
-                with(density) {
-                    val dmWidth = ctx.resources.displayMetrics.widthPixels
-                    if (dmWidth > 0) dmWidth.toDp() else screenWidthDp
-                }
-            var measuredWidthPx by remember { mutableIntStateOf(0) }
-            val gridWidth = if (measuredWidthPx > 0) with(density) { measuredWidthPx.toDp() } else fallbackWidth
+            val gridWidth = containerWidth
 
             // beyondViewportPageCount：启动后延迟开放预加载，消除切周滑入瞬间一次性组装数十个文本节点导致的卡顿
             HorizontalPager(
                 pager,
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .onSizeChanged { measuredWidthPx = it.width },
+                    .fillMaxWidth(),
                 beyondViewportPageCount = beyondViewport,
                 key = { it },
             ) { page ->

@@ -21,22 +21,22 @@ import java.time.LocalDateTime
 
 /** 交互反馈语义类型：统一驱动触觉与轻音效，激励用户完成任务与日常操作。 */
 enum class FeedbackEvent {
-    /** 单条任务完成：清脆双拍震动 + 上扬二音木琴声。 */
+    /** 单条任务完成：利落单拍轻震 + 上扬二音木琴声。 */
     TASK_COMPLETE,
 
-    /** 今日待办全部清空 / 批量完成：三连渐强震动 + 明快四音琶音庆祝。 */
+    /** 今日待办全部清空 / 批量完成：轻快双拍震动 + 明快四音琶音庆祝。 */
     CELEBRATE,
 
-    /** 新建 / 保存 / 同步成功：利落轻震 + 柔和木琴落音。 */
+    /** 新建 / 保存 / 同步成功：轻柔单震 + 柔和木琴落音。 */
     SUCCESS,
 
-    /** 撤销 / 还原：轻触反馈 + 下行柔音。 */
+    /** 撤销 / 还原：极轻触觉 + 下行柔音。 */
     UNDO,
 
     /** 轻操作确认（取消勾选、复制取件码、批量改属性）：极轻触觉，不出声。 */
     SOFT_TICK,
 
-    /** 删除等破坏性操作：低沉短震，不播愉悦音效。 */
+    /** 删除等破坏性操作：短促低沉单震，不播愉悦音效。 */
     DELETE,
 }
 
@@ -192,15 +192,10 @@ class FeedbackEngine(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return when (event) {
             FeedbackEvent.TASK_COMPLETE -> {
-                if (vibrator.areAllPrimitivesSupported(
-                        VibrationEffect.Composition.PRIMITIVE_CLICK,
-                        VibrationEffect.Composition.PRIMITIVE_TICK,
-                    )
-                ) {
+                if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
                     VibrationEffect
                         .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.85f, 0)
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f, 55)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f, 0)
                         .compose()
                 } else {
                     null
@@ -211,14 +206,12 @@ class FeedbackEngine(
                 if (vibrator.areAllPrimitivesSupported(
                         VibrationEffect.Composition.PRIMITIVE_TICK,
                         VibrationEffect.Composition.PRIMITIVE_CLICK,
-                        VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
                     )
                 ) {
                     VibrationEffect
                         .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f, 0)
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.8f, 60)
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.95f, 75)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.4f, 0)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.65f, 70)
                         .compose()
                 } else {
                     null
@@ -229,7 +222,7 @@ class FeedbackEngine(
                 if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
                     VibrationEffect
                         .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.65f, 0)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.45f, 0)
                         .compose()
                 } else {
                     null
@@ -240,7 +233,7 @@ class FeedbackEngine(
                 if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
                     VibrationEffect
                         .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.5f, 0)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.38f, 0)
                         .compose()
                 } else {
                     null
@@ -251,7 +244,7 @@ class FeedbackEngine(
                 if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
                     VibrationEffect
                         .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.4f, 0)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.3f, 0)
                         .compose()
                 } else {
                     null
@@ -264,12 +257,12 @@ class FeedbackEngine(
                 ) {
                     VibrationEffect
                         .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.7f, 0)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.5f, 0)
                         .compose()
                 } else if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
                     VibrationEffect
                         .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f, 0)
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.45f, 0)
                         .compose()
                 } else {
                     null
@@ -300,12 +293,12 @@ class FeedbackEngine(
 
         internal fun waveformFor(event: FeedbackEvent): Pair<LongArray, IntArray> =
             when (event) {
-                FeedbackEvent.TASK_COMPLETE -> longArrayOf(0, 18, 45, 28) to intArrayOf(0, 140, 0, 220)
-                FeedbackEvent.CELEBRATE -> longArrayOf(0, 18, 50, 24, 55, 38) to intArrayOf(0, 120, 0, 180, 0, 255)
-                FeedbackEvent.SUCCESS -> longArrayOf(0, 16) to intArrayOf(0, 160)
-                FeedbackEvent.UNDO -> longArrayOf(0, 12) to intArrayOf(0, 110)
-                FeedbackEvent.SOFT_TICK -> longArrayOf(0, 10) to intArrayOf(0, 90)
-                FeedbackEvent.DELETE -> longArrayOf(0, 22) to intArrayOf(0, 170)
+                FeedbackEvent.TASK_COMPLETE -> longArrayOf(0, 12) to intArrayOf(0, 110)
+                FeedbackEvent.CELEBRATE -> longArrayOf(0, 10, 65, 16) to intArrayOf(0, 85, 0, 145)
+                FeedbackEvent.SUCCESS -> longArrayOf(0, 10) to intArrayOf(0, 100)
+                FeedbackEvent.UNDO -> longArrayOf(0, 8) to intArrayOf(0, 80)
+                FeedbackEvent.SOFT_TICK -> longArrayOf(0, 8) to intArrayOf(0, 65)
+                FeedbackEvent.DELETE -> longArrayOf(0, 14) to intArrayOf(0, 120)
             }
     }
 }
