@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ButtonDefaults
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -72,6 +74,7 @@ import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
 import app.goke.ui.icons.Event
@@ -207,7 +210,7 @@ internal fun ExamsContent(
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item(key = "summary") {
                 ExamsSummaryCard(
@@ -223,7 +226,7 @@ internal fun ExamsContent(
             if (examSemesters.size >= 2) {
                 item(key = "semesters") {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         item(key = "sem-all") {
@@ -270,13 +273,14 @@ internal fun ExamsContent(
                     item(key = "upcoming-header") {
                         SectionLabel(
                             stringResource(R.string.exams_section_upcoming, schedule.upcoming.size),
-                            modifier = Modifier.padding(top = 2.dp),
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                         )
                     }
-                    items(schedule.upcoming, key = { it.key }) { entry ->
+                    itemsIndexed(schedule.upcoming, key = { _, it -> it.key }) { idx, entry ->
                         ExamRow(
                             entry = entry,
                             now = now,
+                            shape = expressiveItemShape(idx, schedule.upcoming.size),
                             onClick = { inspecting = entry },
                         )
                     }
@@ -286,13 +290,14 @@ internal fun ExamsContent(
                     item(key = "deferred-header") {
                         SectionLabel(
                             stringResource(R.string.exams_section_deferred, schedule.deferred.size),
-                            modifier = Modifier.padding(top = 4.dp),
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                         )
                     }
-                    items(schedule.deferred, key = { it.key }) { entry ->
+                    itemsIndexed(schedule.deferred, key = { _, it -> it.key }) { idx, entry ->
                         ExamRow(
                             entry = entry,
                             now = now,
+                            shape = expressiveItemShape(idx, schedule.deferred.size),
                             onClick = { inspecting = entry },
                         )
                     }
@@ -304,14 +309,15 @@ internal fun ExamsContent(
                             count = schedule.finished.size,
                             expanded = finishedExpanded,
                             onToggle = { finishedExpanded = !finishedExpanded },
-                            modifier = Modifier.padding(top = 4.dp),
+                            modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
                         )
                     }
                     if (finishedExpanded) {
-                        items(schedule.finished, key = { it.key }) { entry ->
+                        itemsIndexed(schedule.finished, key = { _, it -> it.key }) { idx, entry ->
                             ExamRow(
                                 entry = entry,
                                 now = now,
+                                shape = expressiveItemShape(idx, schedule.finished.size),
                                 onClick = { inspecting = entry },
                             )
                         }
@@ -514,6 +520,7 @@ private fun FinishedSectionHeader(
 private fun ExamRow(
     entry: ExamEntry,
     now: LocalDateTime,
+    shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -569,7 +576,7 @@ private fun ExamRow(
         }
 
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = shape,
         color = if (dimmed) MaterialTheme.colorScheme.surfaceContainerLow else MintTheme.card,
         modifier =
             Modifier

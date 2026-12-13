@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -81,6 +82,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -131,6 +133,7 @@ import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.parcelCode
 import app.goke.ui.hm
@@ -800,23 +803,25 @@ private fun ClassroomFinderView(
     LazyColumn(
         modifier = Modifier.fillMaxSize().navigationBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (error != null) {
             item(key = "error") {
-                ClassroomErrorBanner(
-                    error = error,
-                    errorKind = errorKind,
-                    onRetry = onRetry,
-                    onOpenJxfw = onOpenJxfw,
-                )
+                Box(Modifier.padding(bottom = 8.dp)) {
+                    ClassroomErrorBanner(
+                        error = error,
+                        errorKind = errorKind,
+                        onRetry = onRetry,
+                        onOpenJxfw = onOpenJxfw,
+                    )
+                }
             }
         }
 
         // Single clean selector row: left building picker pill + right compact week capsule
         item(key = "top-selector-row") {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -880,7 +885,11 @@ private fun ClassroomFinderView(
 
         // Compact control panel MintCard: 7-col equal-width weekday strip + period quick-filter row
         item(key = "control-panel") {
-            MintCard(color = scheme.surfaceContainerLow, shape = RoundedCornerShape(22.dp)) {
+            MintCard(
+                modifier = Modifier.padding(bottom = 8.dp),
+                color = scheme.surfaceContainerLow,
+                shape = RoundedCornerShape(22.dp),
+            ) {
                 val pillPos by animateFloatAsState(
                     (selectedDayOfWeek - 1).toFloat(),
                     MintTheme.spec(),
@@ -992,7 +1001,7 @@ private fun ClassroomFinderView(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val summaryFadeSpec = MintTheme.spec<Float>()
@@ -1041,7 +1050,7 @@ private fun ClassroomFinderView(
                 )
             }
         } else {
-            items(rooms, key = { it.code }) { room ->
+            itemsIndexed(rooms, key = { _, it -> it.code }) { idx, room ->
                 val roomFadeIn = MintTheme.spec<Float>()
                 val roomPlacement = MintTheme.spec<IntOffset>()
                 val roomFadeOut = MintTheme.press<Float>()
@@ -1049,6 +1058,7 @@ private fun ClassroomFinderView(
                     room = room,
                     dayOccupancies = dayOccupancies,
                     targetPeriods = targetPeriods,
+                    shape = expressiveItemShape(idx, rooms.size),
                     modifier =
                         Modifier.animateItem(
                             fadeInSpec = roomFadeIn,
@@ -1298,6 +1308,7 @@ private fun ClassroomRoomRow(
     room: ClassroomRoom,
     dayOccupancies: List<ClassroomOccupancy>,
     targetPeriods: Set<Int>,
+    shape: Shape = MaterialTheme.shapes.large,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -1319,7 +1330,7 @@ private fun ClassroomRoomRow(
     MintCard(
         modifier = modifier.fillMaxWidth(),
         color = scheme.surfaceContainerLow,
-        shape = RoundedCornerShape(20.dp),
+        shape = shape,
         onClick = onClick,
     ) {
         Row(

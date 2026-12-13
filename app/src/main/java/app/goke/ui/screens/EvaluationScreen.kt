@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +80,7 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SliderCaptchaSheet
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
@@ -419,7 +422,7 @@ internal fun EvaluationContent(
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (evalState.items.isNotEmpty()) {
                 item(key = "summary") {
@@ -434,13 +437,15 @@ internal fun EvaluationContent(
 
             if (hasError) {
                 item(key = "error") {
-                    EvalErrorBanner(
-                        evalState = evalState,
-                        showTitle = evalState.items.isEmpty(),
-                        onOpenJxfw = onOpenJxfw,
-                        onRefresh = onRefresh,
-                        onStartCaptcha = onStartCaptcha,
-                    )
+                    Box(Modifier.padding(top = 8.dp)) {
+                        EvalErrorBanner(
+                            evalState = evalState,
+                            showTitle = evalState.items.isEmpty(),
+                            onOpenJxfw = onOpenJxfw,
+                            onRefresh = onRefresh,
+                            onStartCaptcha = onStartCaptcha,
+                        )
+                    }
                 }
             }
 
@@ -461,16 +466,21 @@ internal fun EvaluationContent(
                 item(key = "pending-header") {
                     SectionLabel(
                         stringResource(R.string.eval_section_pending),
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                     )
+                }
+            } else if (pendingItems.isNotEmpty() || doneItems.isNotEmpty()) {
+                item(key = "list-spacer") {
+                    Spacer(Modifier.height(8.dp))
                 }
             }
 
-            items(pendingItems, key = { it.pdm }) { item ->
+            itemsIndexed(pendingItems, key = { _, it -> it.pdm }) { idx, item ->
                 EvalItemRow(
                     item = item,
                     submitting = evalState.submittingPdm == item.pdm,
                     enabled = !evalState.batchRunning && evalState.submittingPdm == null,
+                    shape = expressiveItemShape(idx, pendingItems.size),
                     onClick = { onOpenItem(item) },
                 )
             }
@@ -480,15 +490,16 @@ internal fun EvaluationContent(
                     item(key = "done-header") {
                         SectionLabel(
                             stringResource(R.string.eval_section_done),
-                            modifier = Modifier.padding(top = 6.dp),
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                         )
                     }
                 }
-                items(doneItems, key = { it.pdm }) { item ->
+                itemsIndexed(doneItems, key = { _, it -> it.pdm }) { idx, item ->
                     EvalItemRow(
                         item = item,
                         submitting = false,
                         enabled = !evalState.batchRunning && evalState.submittingPdm == null,
+                        shape = expressiveItemShape(idx, doneItems.size),
                         onClick = { onOpenItem(item) },
                     )
                 }
@@ -637,6 +648,7 @@ private fun EvalItemRow(
     item: EvalItem,
     submitting: Boolean,
     enabled: Boolean,
+    shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
 ) {
     val subtitle =
@@ -645,6 +657,7 @@ private fun EvalItemRow(
             .joinToString(" · ")
 
     MintCard(
+        shape = shape,
         onClick = if (enabled) onClick else null,
     ) {
         Row(

@@ -54,6 +54,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -478,13 +479,15 @@ fun HotWaterScreen(onBack: () -> Unit) {
                 }
 
                 item(key = "bills_card") {
-                    MintCard {
-                        NavRow(
-                            title = stringResource(R.string.hotwater_bills_title),
-                            subtitle = stringResource(R.string.hotwater_bills_entry_desc),
-                            icon = Icons.Rounded.History,
-                        ) {
-                            nav.push(Route.HotWaterBills)
+                    ExpressiveGroup {
+                        item {
+                            NavRow(
+                                title = stringResource(R.string.hotwater_bills_title),
+                                subtitle = stringResource(R.string.hotwater_bills_entry_desc),
+                                icon = Icons.Rounded.History,
+                            ) {
+                                nav.push(Route.HotWaterBills)
+                            }
                         }
                     }
                 }
@@ -494,9 +497,8 @@ fun HotWaterScreen(onBack: () -> Unit) {
                         listOf(3, 5, 8, 10).map { yuan ->
                             yuan to stringResource(R.string.hotwater_arrears_threshold_yuan, yuan)
                         }
-                    MintCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionLabel(stringResource(R.string.hotwater_arrears_section))
+                    ExpressiveGroup(title = stringResource(R.string.hotwater_arrears_section)) {
+                        item {
                             SwitchRow(
                                 title = stringResource(R.string.hotwater_arrears_enable),
                                 subtitle = stringResource(R.string.hotwater_arrears_enable_desc),
@@ -505,18 +507,27 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                     app.hotWater.updateArrearsConfig(enabled, state.config.arrearsThresholdYuan)
                                 },
                             )
-                            Text(
-                                text = stringResource(R.string.hotwater_arrears_threshold),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            ChipChoice(
-                                options = thresholdChoices,
-                                selected = state.config.arrearsThresholdYuan,
-                                onSelect = { yuan ->
-                                    app.hotWater.updateArrearsConfig(state.config.arrearsTodoEnabled, yuan)
-                                },
-                            )
+                        }
+                        item {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.hotwater_arrears_threshold),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                ChipChoice(
+                                    options = thresholdChoices,
+                                    selected = state.config.arrearsThresholdYuan,
+                                    onSelect = { yuan ->
+                                        app.hotWater.updateArrearsConfig(state.config.arrearsTodoEnabled, yuan)
+                                    },
+                                )
+                            }
+                        }
+                        item {
                             SwitchRow(
                                 title = stringResource(R.string.hotwater_notify_enable),
                                 subtitle = stringResource(R.string.hotwater_notify_enable_desc),
@@ -537,18 +548,24 @@ fun HotWaterScreen(onBack: () -> Unit) {
                 }
 
                 item(key = "account_card") {
-                    MintCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionLabel(stringResource(R.string.hotwater_account_section))
-                            Text(
-                                text = stringResource(R.string.hotwater_account_userid, state.userIdMasked),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            TextButton(onClick = { confirmUnbind = true }) {
+                    ExpressiveGroup(title = stringResource(R.string.hotwater_account_section)) {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
                                 Text(
-                                    stringResource(R.string.hotwater_unbind),
-                                    color = MaterialTheme.colorScheme.error,
+                                    text = stringResource(R.string.hotwater_account_userid, state.userIdMasked),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                TextButton(onClick = { confirmUnbind = true }) {
+                                    Text(
+                                        stringResource(R.string.hotwater_unbind),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
                     }

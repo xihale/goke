@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,6 +55,7 @@ import app.goke.core.model.Task
 import app.goke.ui.LocalActions
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.dueLabel
@@ -294,10 +296,10 @@ internal fun MorningSheet(
                     ) { Text(stringResource(R.string.todo_all_drop)) }
                 }
             }
-            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(displayTasks, key = { it.id }) { t ->
+            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(displayTasks, key = { _, it -> it.id }) { idx, t ->
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
+                        shape = expressiveItemShape(idx, displayTasks.size),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {

@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -65,6 +66,7 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.School
@@ -228,7 +230,7 @@ internal fun GradesContent(
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item(key = "summary") {
                 GradesSummaryCard(
@@ -257,7 +259,7 @@ internal fun GradesContent(
             if (terms.isNotEmpty()) {
                 item(key = "terms") {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         item(key = "term-all") {
@@ -332,7 +334,7 @@ internal fun GradesContent(
             } else {
                 item(key = "list-header") {
                     Column(
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         SectionLabel(stringResource(R.string.grades_list_section, visibleGrades.size))
@@ -346,7 +348,7 @@ internal fun GradesContent(
                 itemsIndexed(
                     visibleGrades,
                     key = { index, g -> "$index|${g.filterKey}" },
-                ) { _, grade ->
+                ) { idx, grade ->
                     val excluded = grade.filterKey in activeExcludedKeys
                     val superseded = grade.filterKey in supersededKeys
                     GradeRow(
@@ -354,6 +356,7 @@ internal fun GradesContent(
                         showTerm = activeTerm == null,
                         excluded = excluded,
                         superseded = superseded,
+                        shape = expressiveItemShape(idx, visibleGrades.size),
                         onOpenEval = { onOpenEval(grade) },
                         onToggleExclude = {
                             val key = grade.filterKey
@@ -373,17 +376,19 @@ internal fun GradesContent(
                         item(key = "pre-transfer-header") {
                             SectionLabel(
                                 stringResource(R.string.grades_pre_transfer_section, preTransferVisible.size),
+                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                             )
                         }
                         itemsIndexed(
                             preTransferVisible,
                             key = { index, g -> "pre|$index|${g.filterKey}" },
-                        ) { _, grade ->
+                        ) { idx, grade ->
                             GradeRow(
                                 grade = grade,
                                 showTerm = true,
                                 excluded = grade.filterKey in excludedKeys,
                                 superseded = grade.filterKey in supersededKeys,
+                                shape = expressiveItemShape(idx, preTransferVisible.size),
                                 onOpenEval = { onOpenEval(grade) },
                                 onToggleExclude = {
                                     val key = grade.filterKey
@@ -397,15 +402,21 @@ internal fun GradesContent(
                             )
                         }
                     }
+                    if (otherExcludedVisible.isNotEmpty()) {
+                        item(key = "other-excluded-spacer") {
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
                     itemsIndexed(
                         otherExcludedVisible,
                         key = { index, g -> "excluded|$index|${g.filterKey}" },
-                    ) { _, grade ->
+                    ) { idx, grade ->
                         GradeRow(
                             grade = grade,
                             showTerm = true,
                             excluded = grade.filterKey in excludedKeys,
                             superseded = grade.filterKey in supersededKeys,
+                            shape = expressiveItemShape(idx, otherExcludedVisible.size),
                             onOpenEval = { onOpenEval(grade) },
                             onToggleExclude = {
                                 val key = grade.filterKey
@@ -553,6 +564,7 @@ private fun GradeRow(
     showTerm: Boolean,
     excluded: Boolean,
     superseded: Boolean = false,
+    shape: Shape = MaterialTheme.shapes.large,
     onOpenEval: () -> Unit,
     onToggleExclude: () -> Unit,
 ) {
@@ -593,7 +605,7 @@ private fun GradeRow(
         }
 
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = shape,
         color = if (excluded || superseded) MaterialTheme.colorScheme.surfaceContainerLow else MintTheme.card,
         modifier =
             Modifier

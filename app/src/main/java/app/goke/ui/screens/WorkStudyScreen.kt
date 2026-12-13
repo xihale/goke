@@ -810,33 +810,36 @@ private fun WorkStudyPushSheet(
                     } else {
                         Column(
                             Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            entries.forEach { entry ->
+                            entries.forEachIndexed { idx, entry ->
                                 val label =
                                     runCatching { ctx.monthDayWeekday(LocalDate.parse(entry.workDate)) }
                                         .getOrDefault(entry.workDate)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Column(Modifier.weight(1f)) {
+                                ExpressiveGroupItem(index = idx, count = entries.size) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                entry.timeSequence.joinToString(" / "),
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                         Text(
-                                            label,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                        Text(
-                                            entry.timeSequence.joinToString(" / "),
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            stringResource(R.string.work_study_hours_value, formatWorkStudyHours(entry.hours)),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    Text(
-                                        stringResource(R.string.work_study_hours_value, formatWorkStudyHours(entry.hours)),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                 }
                             }
                         }

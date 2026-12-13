@@ -135,7 +135,6 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorLogListDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
-import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -803,75 +802,28 @@ fun RemindersScreen(onBack: () -> Unit) {
                     ReliabilityNavRow(permOkCount = { permOkCount }) { nav.push(Route.Reliability) }
                 }
             }
-            FormSection(stringResource(R.string.reminders_section_quick_add)) {
-                val qCfg = st.quickAddConfig
-                val kw = qCfg.normalizedKeyword
-                var kwDlg by remember { mutableStateOf(false) }
-                var normalDlg by remember { mutableStateOf(false) }
-                var bangDlg by remember { mutableStateOf(false) }
-
-                ValueRow(
-                    stringResource(R.string.quick_remind_keyword),
-                    kw.ifEmpty { stringResource(R.string.quick_remind_keyword_off) },
-                    onClick = { kwDlg = true },
-                )
-                if (kwDlg) {
-                    var draft by remember { mutableStateOf(kw) }
-                    MintAlertDialog(
-                        onDismissRequest = { kwDlg = false },
-                        title = { Text(stringResource(R.string.quick_remind_keyword)) },
-                        text = {
-                            TonalField(
-                                label = "",
-                                value = draft,
-                                onChange = { raw ->
-                                    val cleaned = raw.replace(Regex("[\\s!！#@/]"), "").take(8)
-                                    draft = cleaned
-                                },
-                                supporting = stringResource(R.string.quick_remind_keyword_hint),
-                            )
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    val saved = draft.replace(Regex("[\\s!！#@/]"), "").take(8)
-                                    app.settings.update { it.copy(quickRemindKeyword = saved) }
-                                    kwDlg = false
-                                },
-                            ) { Text(stringResource(R.string.ok)) }
-                        },
-                        dismissButton = { TextButton(onClick = { kwDlg = false }) { Text(stringResource(R.string.cancel)) } },
+            val qCfg = st.quickAddConfig
+            val kw = qCfg.normalizedKeyword
+            var kwDlg by remember { mutableStateOf(false) }
+            var normalDlg by remember { mutableStateOf(false) }
+            var bangDlg by remember { mutableStateOf(false) }
+            ExpressiveGroup(title = stringResource(R.string.reminders_section_quick_add)) {
+                item {
+                    ValueRow(
+                        stringResource(R.string.quick_remind_keyword),
+                        kw.ifEmpty { stringResource(R.string.quick_remind_keyword_off) },
+                        onClick = { kwDlg = true },
                     )
                 }
-
-                AnimatedVisibility(
-                    visible = kw.isNotEmpty(),
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                ) {
-                    Column {
+                if (kw.isNotEmpty()) {
+                    item {
                         ValueRow(
                             kw,
                             remindSummaryLabel(qCfg.effectiveRemindMinutes),
                             onClick = { normalDlg = true },
                         )
-                        if (normalDlg) {
-                            RemindPickDialog(
-                                initial = qCfg.effectiveRemindMinutes,
-                                hasTime = true,
-                                initialPersistent = false,
-                                onDismiss = { normalDlg = false },
-                                noneLabel = null,
-                                allowEmpty = false,
-                                showPersistent = false,
-                            ) { list, _ ->
-                                if (list.isNotEmpty()) {
-                                    app.settings.update { it.copy(quickRemindMinutesList = list) }
-                                }
-                                normalDlg = false
-                            }
-                        }
-
+                    }
+                    item {
                         val bangSummary =
                             if (st.quickRemindBangPersistent) {
                                 "${remindSummaryLabel(qCfg.effectivePersistentRemindMinutes)} · ${stringResource(R.string.remind_persistent)}"
@@ -883,65 +835,105 @@ fun RemindersScreen(onBack: () -> Unit) {
                             bangSummary,
                             onClick = { bangDlg = true },
                         )
-                        if (bangDlg) {
-                            RemindPickDialog(
-                                initial = qCfg.effectivePersistentRemindMinutes,
-                                hasTime = true,
-                                initialPersistent = st.quickRemindBangPersistent,
-                                onDismiss = { bangDlg = false },
-                                noneLabel = null,
-                                allowEmpty = false,
-                                showPersistent = true,
-                            ) { list, persistent ->
-                                if (list.isNotEmpty()) {
+                    }
+                }
+                if (qCfg != QuickAddConfig.DEFAULT) {
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .mintClickable(pressedScale = 0.98f, role = Role.Button) {
                                     app.settings.update {
                                         it.copy(
-                                            quickRemindPersistentMinutesList = list,
-                                            quickRemindBangPersistent = persistent,
+                                            quickRemindKeyword = QuickAddConfig.DEFAULT_REMIND_KEYWORD,
+                                            quickRemindMinutesList = QuickAddConfig.DEFAULT_REMIND_MINUTES,
+                                            quickRemindPersistentMinutesList = QuickAddConfig.DEFAULT_REMIND_MINUTES,
+                                            quickRemindBangPersistent = true,
                                         )
                                     }
-                                }
-                                bangDlg = false
-                            }
+                                }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.RestartAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                stringResource(R.string.reset_default),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
-
-                AnimatedVisibility(
-                    visible = qCfg != QuickAddConfig.DEFAULT,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                app.settings.update {
-                                    it.copy(
-                                        quickRemindKeyword = QuickAddConfig.DEFAULT_REMIND_KEYWORD,
-                                        quickRemindMinutesList = QuickAddConfig.DEFAULT_REMIND_MINUTES,
-                                        quickRemindPersistentMinutesList = QuickAddConfig.DEFAULT_REMIND_MINUTES,
-                                        quickRemindBangPersistent = true,
-                                    )
-                                }
-                            }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.RestartAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
+            }
+            if (kwDlg) {
+                var draft by remember { mutableStateOf(kw) }
+                MintAlertDialog(
+                    onDismissRequest = { kwDlg = false },
+                    title = { Text(stringResource(R.string.quick_remind_keyword)) },
+                    text = {
+                        TonalField(
+                            label = "",
+                            value = draft,
+                            onChange = { raw ->
+                                val cleaned = raw.replace(Regex("[\\s!！#@/]"), "").take(8)
+                                draft = cleaned
+                            },
+                            supporting = stringResource(R.string.quick_remind_keyword_hint),
                         )
-                        Text(
-                            stringResource(R.string.reset_default),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val saved = draft.replace(Regex("[\\s!！#@/]"), "").take(8)
+                                app.settings.update { it.copy(quickRemindKeyword = saved) }
+                                kwDlg = false
+                            },
+                        ) { Text(stringResource(R.string.ok)) }
+                    },
+                    dismissButton = { TextButton(onClick = { kwDlg = false }) { Text(stringResource(R.string.cancel)) } },
+                )
+            }
+            if (normalDlg) {
+                RemindPickDialog(
+                    initial = qCfg.effectiveRemindMinutes,
+                    hasTime = true,
+                    initialPersistent = false,
+                    onDismiss = { normalDlg = false },
+                    noneLabel = null,
+                    allowEmpty = false,
+                    showPersistent = false,
+                ) { list, _ ->
+                    if (list.isNotEmpty()) {
+                        app.settings.update { it.copy(quickRemindMinutesList = list) }
                     }
+                    normalDlg = false
+                }
+            }
+            if (bangDlg) {
+                RemindPickDialog(
+                    initial = qCfg.effectivePersistentRemindMinutes,
+                    hasTime = true,
+                    initialPersistent = st.quickRemindBangPersistent,
+                    onDismiss = { bangDlg = false },
+                    noneLabel = null,
+                    allowEmpty = false,
+                    showPersistent = true,
+                ) { list, persistent ->
+                    if (list.isNotEmpty()) {
+                        app.settings.update {
+                            it.copy(
+                                quickRemindPersistentMinutesList = list,
+                                quickRemindBangPersistent = persistent,
+                            )
+                        }
+                    }
+                    bangDlg = false
                 }
             }
         }

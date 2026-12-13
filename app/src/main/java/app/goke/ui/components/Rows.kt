@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -112,6 +113,7 @@ fun AgendaRow(
     onToggleTask: (Task, Boolean) -> Unit,
     day: LocalDate? = null,
     listColors: Map<String, Int> = emptyMap(),
+    shape: Shape = MaterialTheme.shapes.large,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -156,6 +158,7 @@ fun AgendaRow(
                 onClick = { onOpenCourse(o.course.id) },
                 tag = tag,
                 emphasizedBorder = o.course.isExam,
+                shape = shape,
             )
         }
 
@@ -190,6 +193,7 @@ fun AgendaRow(
                 onClick = { onOpenEvent(e.id) },
                 tag = kindTag,
                 emphasizedBorder = e.kind == EventKind.EXAM,
+                shape = shape,
             )
         }
 
@@ -203,7 +207,7 @@ fun AgendaRow(
             } else {
                 Surface(
                     modifier = modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
+                    shape = shape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     CompositionLocalProvider(LocalInExpressiveGroup provides true) {
@@ -230,7 +234,7 @@ fun AgendaRow(
                 } else {
                     Surface(
                         modifier = modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.medium,
+                        shape = shape,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         CompositionLocalProvider(LocalInExpressiveGroup provides true) {
@@ -274,6 +278,7 @@ fun AgendaRow(
                     onClick = { onOpenTask(t.id) },
                     tag = kindTag,
                     emphasizedBorder = isExamBlock,
+                    shape = shape,
                 )
             }
         }
@@ -293,6 +298,7 @@ private fun RowShell(
     onClick: () -> Unit,
     tag: String? = null,
     emphasizedBorder: Boolean = false,
+    shape: Shape = MaterialTheme.shapes.large,
     modifier: Modifier = Modifier,
 ) {
     // 进行中按时间比例从左向右渐进置灰，已结束整行退灰；文字保持可读对比度
@@ -303,11 +309,10 @@ private fun RowShell(
             TimePhase.FINISHED -> stringResource(R.string.course_progress_finished)
             TimePhase.UPCOMING -> null
         }
-    val rowShape = MaterialTheme.shapes.medium
     Row(
         modifier
             .fillMaxWidth()
-            .clip(rowShape)
+            .clip(shape)
             .courseProgressBackground(
                 activeBg = bg,
                 phase = phase,
@@ -315,7 +320,7 @@ private fun RowShell(
                 axis = CourseProgressAxis.HORIZONTAL,
             ).then(
                 if (emphasizedBorder) {
-                    Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), rowShape)
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), shape)
                 } else {
                     Modifier
                 },
@@ -326,7 +331,7 @@ private fun RowShell(
                     Modifier
                 },
             ).mintClickable(pressedScale = 0.98f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 至少 48dp 时间槽 + 8dp 间隔：常规字号下与 TaskRow 的勾选框槽（12+48+8=68）同起点，大字号时随时间文本自然撑宽不裁切

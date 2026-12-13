@@ -84,6 +84,7 @@ import app.goke.ui.campus.ErkeScreen
 import app.goke.ui.campus.RepairScreen
 import app.goke.ui.components.ErrorReportDialog
 import app.goke.ui.components.FloatingNavBar
+import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.ProvideMintModalScope
 import app.goke.ui.components.mintClickable
@@ -309,13 +310,10 @@ fun GokeRoot(
                 val activeError = pendingError
                 if (needsPrivacyConsent) {
                     val context = LocalContext.current
-                    androidx.compose.material3.AlertDialog(
+                    MintAlertDialog(
                         onDismissRequest = {},
-                        properties =
-                            androidx.compose.ui.window.DialogProperties(
-                                dismissOnBackPress = false,
-                                dismissOnClickOutside = false,
-                            ),
+                        dismissOnBackPress = false,
+                        dismissOnClickOutside = false,
                         title = { Text(stringResource(R.string.privacy_dialog_title)) },
                         text = {
                             androidx.compose.foundation.layout.Column(

@@ -100,6 +100,7 @@ import app.goke.ui.components.MintFab
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.SegmentedPill
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.mintPressScale
 import app.goke.ui.icons.ExpandMore
@@ -360,7 +361,7 @@ fun CalendarScreen() {
                         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (entries.isEmpty()) item { EmptyState(stringResource(R.string.day_empty)) }
                         items(entries.size, key = { agendaKey(entries[it]) }, contentType = { agendaType(entries[it]) }) { index ->
                             val entry = entries[index]
@@ -382,6 +383,7 @@ fun CalendarScreen() {
                                 },
                                 onToggleTask = { task, done -> toggle(actions, snap, task, done, now, resources.getString(R.string.done_toast, task.title)) },
                                 listColors = sheetListColors,
+                                shape = expressiveItemShape(index, entries.size),
                             )
                         }
                     }
@@ -521,19 +523,25 @@ private fun DayAgendaSection(
                 title = stringResource(R.string.day_empty),
             )
         } else {
-            for (i in dayItems.indices) {
-                val item = dayItems[i]
-                key(agendaKey(item)) {
-                    AgendaRow(
-                        item = item,
-                        now = now,
-                        showTeacher = showTeacher,
-                        onOpenCourse = onOpenCourse,
-                        onOpenEvent = onOpenEvent,
-                        onOpenTask = onOpenTask,
-                        onToggleTask = onToggleTask,
-                        listColors = listColors,
-                    )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                for (i in dayItems.indices) {
+                    val item = dayItems[i]
+                    key(agendaKey(item)) {
+                        AgendaRow(
+                            item = item,
+                            now = now,
+                            showTeacher = showTeacher,
+                            onOpenCourse = onOpenCourse,
+                            onOpenEvent = onOpenEvent,
+                            onOpenTask = onOpenTask,
+                            onToggleTask = onToggleTask,
+                            listColors = listColors,
+                            shape = expressiveItemShape(i, dayItems.size),
+                        )
+                    }
                 }
             }
         }

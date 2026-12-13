@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -108,6 +110,7 @@ import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
@@ -115,6 +118,7 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Schedule
@@ -323,23 +327,27 @@ internal fun CourseSelectionContent(
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item(key = "debug-banner") {
                 DebugHooks.CourseSelectionDebugBanner(onRefresh = onRefresh)
             }
             if (xkState.lastError != null) {
                 item(key = "error") {
-                    XkErrorBanner(
-                        xkState = xkState,
-                        onRetry = onRefresh,
-                        onOpenJxfw = onOpenJxfw,
-                    )
+                    Box(Modifier.padding(bottom = 8.dp)) {
+                        XkErrorBanner(
+                            xkState = xkState,
+                            onRetry = onRefresh,
+                            onOpenJxfw = onOpenJxfw,
+                        )
+                    }
                 }
             }
 
             item(key = "exp-disclaimer") {
-                XkExpDisclaimerBanner()
+                Box(Modifier.padding(bottom = 8.dp)) {
+                    XkExpDisclaimerBanner()
+                }
             }
 
             if (window == null) return@LazyColumn
@@ -350,22 +358,29 @@ internal fun CourseSelectionContent(
                 }
                 if (window.openPlans.isNotEmpty()) {
                     item(key = "open-plans-label") {
-                        SectionLabel(stringResource(R.string.xk_open_plans_section))
+                        SectionLabel(
+                            stringResource(R.string.xk_open_plans_section),
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                        )
                     }
-                    items(window.openPlans, key = { "${it.jxjhdm}-${it.jhfxdm}-${it.planName}" }) { plan ->
-                        XkOpenPlanCard(plan = plan)
+                    itemsIndexed(window.openPlans, key = { _, it -> "${it.jxjhdm}-${it.jhfxdm}-${it.planName}" }) { idx, plan ->
+                        XkOpenPlanCard(plan = plan, shape = expressiveItemShape(idx, window.openPlans.size))
                     }
                 }
                 if (xkState.enrolled.isNotEmpty()) {
                     item(key = "closed-enrolled-label") {
-                        SectionLabel(stringResource(R.string.xk_tab_enrolled_count, xkState.enrolled.size))
+                        SectionLabel(
+                            stringResource(R.string.xk_tab_enrolled_count, xkState.enrolled.size),
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                        )
                     }
-                    items(xkState.enrolled, key = { "enrolled-${it.kcrwdm}" }) { item ->
+                    itemsIndexed(xkState.enrolled, key = { _, it -> "enrolled-${it.kcrwdm}" }) { idx, item ->
                         XkCourseCard(
                             item = item,
                             canDrop = window.canDrop,
                             busy = xkState.actionBusyId == item.kcrwdm,
                             actionsDisabled = xkState.actionBusyId != null,
+                            shape = expressiveItemShape(idx, xkState.enrolled.size),
                             onClick = { selectedItem = item },
                             onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
                         )
@@ -376,11 +391,13 @@ internal fun CourseSelectionContent(
 
             if (window.isOpen) {
                 item(key = "open-summary") {
-                    XkOpenSummaryCard(
-                        window = window,
-                        wallet = xkState.wallet,
-                        loading = xkState.loading,
-                    )
+                    Box(Modifier.padding(bottom = 8.dp)) {
+                        XkOpenSummaryCard(
+                            window = window,
+                            wallet = xkState.wallet,
+                            loading = xkState.loading,
+                        )
+                    }
                 }
             }
 
@@ -392,30 +409,34 @@ internal fun CourseSelectionContent(
                         stringResource(R.string.xk_tab_available)
                     }
                 val enrolledLabel = stringResource(R.string.xk_tab_enrolled_count, xkState.enrolled.size)
-                SegmentedPill(
-                    options = listOf(XkTab.AVAILABLE to availableLabel, XkTab.ENROLLED to enrolledLabel),
-                    selected = tab,
-                    onSelect = { tab = it },
-                )
+                Box(Modifier.padding(bottom = 8.dp)) {
+                    SegmentedPill(
+                        options = listOf(XkTab.AVAILABLE to availableLabel, XkTab.ENROLLED to enrolledLabel),
+                        selected = tab,
+                        onSelect = { tab = it },
+                    )
+                }
             }
 
             if (tab == XkTab.AVAILABLE) {
                 item(key = "search-filters") {
-                    XkSearchAndFilterPanel(
-                        searchKey = searchKey,
-                        searchQuery = searchQuery,
-                        onlyHasSeats = onlyHasSeats,
-                        onlyNoConflict = onlyNoConflict,
-                        onSearchKeyChange = { searchKey = it },
-                        onSearchQueryChange = { searchQuery = it },
-                        onSubmitSearch = { onSearch(searchKey, searchQuery.trim()) },
-                        onClearSearch = {
-                            searchQuery = ""
-                            onSearch(searchKey, "")
-                        },
-                        onToggleHasSeats = { onlyHasSeats = !onlyHasSeats },
-                        onToggleNoConflict = { onlyNoConflict = !onlyNoConflict },
-                    )
+                    Box(Modifier.padding(bottom = 8.dp)) {
+                        XkSearchAndFilterPanel(
+                            searchKey = searchKey,
+                            searchQuery = searchQuery,
+                            onlyHasSeats = onlyHasSeats,
+                            onlyNoConflict = onlyNoConflict,
+                            onSearchKeyChange = { searchKey = it },
+                            onSearchQueryChange = { searchQuery = it },
+                            onSubmitSearch = { onSearch(searchKey, searchQuery.trim()) },
+                            onClearSearch = {
+                                searchQuery = ""
+                                onSearch(searchKey, "")
+                            },
+                            onToggleHasSeats = { onlyHasSeats = !onlyHasSeats },
+                            onToggleNoConflict = { onlyNoConflict = !onlyNoConflict },
+                        )
+                    }
                 }
 
                 if (visibleAvailable.isEmpty() && !xkState.loading) {
@@ -428,12 +449,13 @@ internal fun CourseSelectionContent(
                         )
                     }
                 } else {
-                    items(visibleAvailable, key = { "avail-${it.kcrwdm}" }) { item ->
+                    itemsIndexed(visibleAvailable, key = { _, it -> "avail-${it.kcrwdm}" }) { idx, item ->
                         XkCourseCard(
                             item = item,
                             canDrop = window.canDrop,
                             busy = xkState.actionBusyId == item.kcrwdm,
                             actionsDisabled = xkState.actionBusyId != null,
+                            shape = expressiveItemShape(idx, visibleAvailable.size),
                             onClick = { selectedItem = item },
                             onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
                         )
@@ -441,7 +463,7 @@ internal fun CourseSelectionContent(
                     if (xkState.hasMore) {
                         item(key = "load-more") {
                             Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 FilledTonalButton(
@@ -472,12 +494,13 @@ internal fun CourseSelectionContent(
                         )
                     }
                 } else {
-                    items(xkState.enrolled, key = { "enrolled-${it.kcrwdm}" }) { item ->
+                    itemsIndexed(xkState.enrolled, key = { _, it -> "enrolled-${it.kcrwdm}" }) { idx, item ->
                         XkCourseCard(
                             item = item,
                             canDrop = window.canDrop,
                             busy = xkState.actionBusyId == item.kcrwdm,
                             actionsDisabled = xkState.actionBusyId != null,
+                            shape = expressiveItemShape(idx, xkState.enrolled.size),
                             onClick = { selectedItem = item },
                             onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
                         )
@@ -638,8 +661,11 @@ private fun XkClosedWindowCard(window: XkWindowStatus) {
 }
 
 @Composable
-private fun XkOpenPlanCard(plan: XkOpenPlan) {
-    MintCard {
+private fun XkOpenPlanCard(
+    plan: XkOpenPlan,
+    shape: Shape = MaterialTheme.shapes.large,
+) {
+    MintCard(shape = shape) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -938,12 +964,13 @@ private fun XkCourseCard(
     canDrop: Boolean,
     busy: Boolean,
     actionsDisabled: Boolean,
+    shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
     onDropClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
-    MintCard(onClick = onClick) {
+    MintCard(shape = shape, onClick = onClick) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1197,16 +1224,11 @@ private fun XkCourseDetailSheet(
                     gradingMode.takeIf { it.isNotBlank() }?.let { stringResource(R.string.xk_detail_label_grading_mode) to it },
                 )
             if (metaRows.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = scheme.surfaceContainerLow,
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                        metaRows.forEachIndexed { index, (label, value) ->
-                            XkDetailMetaRow(label = label, value = value)
-                            if (index < metaRows.lastIndex) {
-                                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.35f))
+                ExpressiveGroup {
+                    metaRows.forEach { (label, value) ->
+                        item {
+                            Box(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+                                XkDetailMetaRow(label = label, value = value)
                             }
                         }
                     }

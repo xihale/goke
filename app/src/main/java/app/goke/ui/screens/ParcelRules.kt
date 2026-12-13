@@ -33,8 +33,8 @@ import app.goke.core.parcel.RuleTemplate
 import app.goke.core.util.Ids
 import app.goke.data.ParcelRuleStore
 import app.goke.ui.components.ChipChoice
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FieldText
-import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.mintClickable
 
@@ -53,71 +53,121 @@ fun ParcelRulesSection(store: ParcelRuleStore) {
     var draft by remember { mutableStateOf<RuleDraft?>(null) }
     var noiseOpen by remember { mutableStateOf(false) }
 
-    FormSection(stringResource(R.string.parcel_rules)) {
+    ExpressiveGroup(title = stringResource(R.string.parcel_rules)) {
         if (cfg.user.isEmpty()) {
-            Text(
-                stringResource(R.string.parcel_rules_empty),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 6.dp),
-            )
+            item {
+                Text(
+                    stringResource(R.string.parcel_rules_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
         }
         cfg.user.forEach { rule ->
+            item {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .mintClickable(pressedScale = 0.98f) { draft = RuleDraft(rule) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                        Text(rule.name.ifBlank { rule.template.take(12) }, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            rule.template,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(rule.enabled, onCheckedChange = { store.upsert(rule.copy(enabled = it)) })
+                }
+            }
+        }
+        item {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .mintClickable(pressedScale = 0.98f) { draft = RuleDraft(rule) }
-                    .padding(vertical = 6.dp),
+                    .mintClickable(pressedScale = 0.98f) {
+                        draft = RuleDraft(ParcelRule(Ids.next(), "", ""), isNew = true)
+                    }.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(end = 16.dp)) {
-                    Text(rule.name.ifBlank { rule.template.take(12) }, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        rule.template,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Switch(rule.enabled, onCheckedChange = { store.upsert(rule.copy(enabled = it)) })
+                Text(
+                    stringResource(R.string.parcel_rule_add),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
-        TextButton({ draft = RuleDraft(ParcelRule(Ids.next(), "", ""), isNew = true) }) {
-            Text(stringResource(R.string.parcel_rule_add))
-        }
     }
-    FormSection(stringResource(R.string.parcel_rules_builtin)) {
+    ExpressiveGroup(title = stringResource(R.string.parcel_rules_builtin)) {
         ParcelRuleEngine.BUILTIN.forEach { b ->
+            item {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .mintClickable(pressedScale = 0.98f) { draft = RuleDraft(b.copy(id = Ids.next(), builtin = false), originBuiltinId = b.id) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                        Text(b.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            b.template,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(b.id !in cfg.disabledBuiltins, onCheckedChange = { store.setBuiltinEnabled(b.id, it) })
+                }
+            }
+        }
+        item {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .mintClickable(pressedScale = 0.98f) { draft = RuleDraft(b.copy(id = Ids.next(), builtin = false), originBuiltinId = b.id) }
-                    .padding(vertical = 6.dp),
+                    .mintClickable(pressedScale = 0.98f) { store.restoreDefaults() }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(end = 16.dp)) {
-                    Text(b.name, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        b.template,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Switch(b.id !in cfg.disabledBuiltins, onCheckedChange = { store.setBuiltinEnabled(b.id, it) })
+                Text(
+                    stringResource(R.string.parcel_rules_restore),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
-        TextButton({ store.restoreDefaults() }) { Text(stringResource(R.string.parcel_rules_restore)) }
     }
-    FormSection(stringResource(R.string.parcel_noise)) {
-        Text(
-            cfg.rejects.joinToString("，"),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(vertical = 6.dp),
-        )
-        TextButton({ noiseOpen = true }) { Text(stringResource(R.string.parcel_noise_edit)) }
+    ExpressiveGroup(title = stringResource(R.string.parcel_noise)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(
+                    cfg.rejects.joinToString("，"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .mintClickable(pressedScale = 0.98f) { noiseOpen = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.parcel_noise_edit),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
     }
 
     draft?.let { RuleEditSheet(it, store) { draft = null } }

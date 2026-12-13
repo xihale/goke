@@ -4248,11 +4248,12 @@ fun Stepper(
 ) {
     val slideSpec = MintTheme.spec<IntOffset>()
     val fadeSpec = MintTheme.spec<Float>()
+    val inGroup = app.goke.ui.components.LocalInExpressiveGroup.current
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = if (inGroup) 16.dp else 4.dp, vertical = if (inGroup) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +47,7 @@ import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
+import app.goke.ui.components.expressiveItemShape
 import kotlinx.coroutines.launch
 
 private enum class HotWaterBillTab {
@@ -145,10 +148,13 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item(key = "bill_tabs") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.padding(bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     SegmentedPill(
                         options = tabOptions,
                         selected = tab,
@@ -227,11 +233,12 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                 }
 
                 else -> {
-                    items(items = active.orders, key = { it.orderId }) { order ->
+                    itemsIndexed(items = active.orders, key = { _, it -> it.orderId }) { idx, order ->
                         BillRow(
                             order = order,
                             showStatus = tab == HotWaterBillTab.ALL,
                             localRecords = localRecords,
+                            shape = expressiveItemShape(idx, active.orders.size),
                         )
                     }
                     if (active.hasMore) {
@@ -245,7 +252,7 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                                     }
                                 },
                                 enabled = !active.loading,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                             ) {
                                 Text(
                                     stringResource(R.string.hotwater_bills_load_more),
@@ -270,11 +277,12 @@ private fun BillRow(
     order: HotWaterOrder,
     showStatus: Boolean,
     localRecords: List<HotWaterShowerRecord>,
+    shape: Shape = MaterialTheme.shapes.large,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val metrics = HotWaterMetrics.estimateForOrder(order, localRecords)
-    MintCard {
+    MintCard(shape = shape) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

@@ -74,8 +74,9 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FieldText
-import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -195,26 +196,36 @@ fun EditTimetableScreen(onBack: () -> Unit) {
         ) {
             JxfwSyncCard(sem)
 
-            FormSection(
+            ExpressiveGroup(
                 title = stringResource(R.string.section_semester),
                 trailing = weekTrailing,
                 trailingColor = MaterialTheme.colorScheme.primary,
             ) {
-                FieldText(
-                    stringResource(R.string.label_semester_name),
-                    name,
-                    { name = it },
-                    isError = name.isBlank(),
-                    supporting = if (name.isBlank()) stringResource(R.string.semester_name_required) else null,
-                )
-                ValueRow(stringResource(R.string.label_week1_monday), ctx.fullDate(week1), { pickDate = true })
-                Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { ctx.getString(R.string.week_n_total, it) }) { total = it }
-                ValueRow(
-                    label = stringResource(R.string.semester_schedule_label),
-                    value = scheduleSummary,
-                    onClick = { nav.push(Route.Periods) },
-                    valueColor = MaterialTheme.colorScheme.primary,
-                )
+                item {
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        FieldText(
+                            stringResource(R.string.label_semester_name),
+                            name,
+                            { name = it },
+                            isError = name.isBlank(),
+                            supporting = if (name.isBlank()) stringResource(R.string.semester_name_required) else null,
+                        )
+                    }
+                }
+                item {
+                    ValueRow(stringResource(R.string.label_week1_monday), ctx.fullDate(week1), { pickDate = true })
+                }
+                item {
+                    Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { ctx.getString(R.string.week_n_total, it) }) { total = it }
+                }
+                item {
+                    ValueRow(
+                        label = stringResource(R.string.semester_schedule_label),
+                        value = scheduleSummary,
+                        onClick = { nav.push(Route.Periods) },
+                        valueColor = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
 
             Column(Modifier.padding(top = 4.dp)) {
@@ -222,48 +233,59 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                     stringResource(R.string.section_courses),
                     trailing = ctx.getString(R.string.courses_count, groupedCourses.size),
                 )
+                val courseRowCount = groupedCourses.size + 1
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    groupedCourses.forEach { group ->
-                        CourseGroupRow(group) { nav.push(Route.CourseEdit(group.first().id)) }
+                    groupedCourses.forEachIndexed { idx, group ->
+                        ExpressiveGroupItem(index = idx, count = courseRowCount) {
+                            CourseGroupRow(group) { nav.push(Route.CourseEdit(group.first().id)) }
+                        }
                     }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .mintClickable(pressedScale = 0.98f) { nav.push(Route.CourseEdit(null)) }
-                            .padding(horizontal = 4.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            stringResource(R.string.new_course),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    ExpressiveGroupItem(index = groupedCourses.size, count = courseRowCount) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .mintClickable(pressedScale = 0.98f) { nav.push(Route.CourseEdit(null)) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                stringResource(R.string.new_course),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
 
-            FormSection(stringResource(R.string.section_more)) {
+            ExpressiveGroup(title = stringResource(R.string.section_more)) {
                 if (snap.semesters.size > 1) {
-                    NavRow(
-                        stringResource(R.string.semester_switch_title),
-                        sem.name,
-                        Icons.Rounded.SwapHoriz,
-                    ) { switchDlg = true }
+                    item {
+                        NavRow(
+                            stringResource(R.string.semester_switch_title),
+                            sem.name,
+                            Icons.Rounded.SwapHoriz,
+                        ) { switchDlg = true }
+                    }
                 }
-                NavRow(
-                    stringResource(R.string.import_timetable_file),
-                    stringResource(R.string.import_timetable_file_desc),
-                    Icons.Rounded.UploadFile,
-                ) { nav.push(Route.Import(null)) }
-                NavRow(
-                    stringResource(R.string.copy_next_semester),
-                    stringResource(R.string.copy_next_semester_desc),
-                    Icons.Rounded.ContentCopy,
-                ) { copyDlg = true }
+                item {
+                    NavRow(
+                        stringResource(R.string.import_timetable_file),
+                        stringResource(R.string.import_timetable_file_desc),
+                        Icons.Rounded.UploadFile,
+                    ) { nav.push(Route.Import(null)) }
+                }
+                item {
+                    NavRow(
+                        stringResource(R.string.copy_next_semester),
+                        stringResource(R.string.copy_next_semester_desc),
+                        Icons.Rounded.ContentCopy,
+                    ) { copyDlg = true }
+                }
             }
         }
     }
@@ -420,16 +442,24 @@ private fun CreateSemesterScreen(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FormSection(stringResource(R.string.section_semester)) {
-                FieldText(
-                    stringResource(R.string.label_semester_name),
-                    name,
-                    { name = it },
-                    isError = name.isBlank(),
-                    supporting = if (name.isBlank()) stringResource(R.string.semester_name_required) else null,
-                )
-                ValueRow(stringResource(R.string.label_week1_monday), ctx.fullDate(week1), { pickDate = true })
-                Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { ctx.getString(R.string.week_n_total, it) }) { total = it }
+            ExpressiveGroup(title = stringResource(R.string.section_semester)) {
+                item {
+                    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        FieldText(
+                            stringResource(R.string.label_semester_name),
+                            name,
+                            { name = it },
+                            isError = name.isBlank(),
+                            supporting = if (name.isBlank()) stringResource(R.string.semester_name_required) else null,
+                        )
+                    }
+                }
+                item {
+                    ValueRow(stringResource(R.string.label_week1_monday), ctx.fullDate(week1), { pickDate = true })
+                }
+                item {
+                    Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { ctx.getString(R.string.week_n_total, it) }) { total = it }
+                }
             }
             Spacer(Modifier.height(4.dp))
             Button(
@@ -567,7 +597,7 @@ private fun CourseGroupRow(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -652,32 +682,42 @@ fun PeriodsScreen(onBack: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
         ) {
-            periods.forEachIndexed { i, p ->
-                val prev = periods.getOrNull(i - 1)
-                when {
-                    i == 0 -> SectionLabel(stringResource(R.string.periods_morning), modifier = Modifier.padding(top = 8.dp))
-                    prev != null && prev.index == 4 -> SectionLabel(stringResource(R.string.periods_afternoon), modifier = Modifier.padding(top = 14.dp))
-                    prev != null && prev.index == 9 -> SectionLabel(stringResource(R.string.periods_evening), modifier = Modifier.padding(top = 14.dp))
-                }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            val indexedPeriods = periods.mapIndexed { i, p -> i to p }
+            val periodGroups =
+                listOf(
+                    stringResource(R.string.periods_morning) to indexedPeriods.filter { it.second.index <= 4 },
+                    stringResource(R.string.periods_afternoon) to indexedPeriods.filter { it.second.index in 5..9 },
+                    stringResource(R.string.periods_evening) to indexedPeriods.filter { it.second.index >= 10 },
+                ).filter { it.second.isNotEmpty() }
+            periodGroups.forEach { (title, group) ->
+                ExpressiveGroup(
+                    title = title,
+                    modifier = Modifier.padding(top = 6.dp),
                 ) {
-                    Text(
-                        ctx.getString(R.string.period_n, p.index),
-                        Modifier.weight(1f).padding(start = 4.dp),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
-                    )
-                    TimeTap(p.start.hm()) { editing = i to true }
-                    Text(
-                        "–",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                    )
-                    TimeTap(p.end.hm()) { editing = i to false }
+                    group.forEach { (i, p) ->
+                        item {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    ctx.getString(R.string.period_n, p.index),
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                                )
+                                TimeTap(p.start.hm()) { editing = i to true }
+                                Text(
+                                    "–",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp),
+                                )
+                                TimeTap(p.end.hm()) { editing = i to false }
+                            }
+                        }
+                    }
                 }
             }
 

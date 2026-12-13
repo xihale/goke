@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -86,6 +88,7 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Schedule
 import app.goke.ui.theme.LocalThemeScope
@@ -389,7 +392,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                     .padding(horizontal = 16.dp)
                     .navigationBarsPadding(),
             contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (!app.erke.isSupported) {
                 item(key = "unavailable") {
@@ -413,13 +416,16 @@ fun ErkeScreen(onBack: () -> Unit) {
                 if (isBusy) {
                     item(key = "loading_bar") {
                         LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(CircleShape),
                         )
                     }
                 }
                 erkeState.message?.takeIf { it.isNotBlank() }?.let { err ->
                     item(key = "error_banner") {
-                        MintCard(color = MaterialTheme.colorScheme.errorContainer) {
+                        MintCard(
+                            modifier = Modifier.padding(bottom = 10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                        ) {
                             Text(
                                 text = err,
                                 style = MaterialTheme.typography.bodySmall,
@@ -430,12 +436,17 @@ fun ErkeScreen(onBack: () -> Unit) {
                 }
                 erkeState.overview?.let { overview ->
                     item(key = "overview") {
-                        ErkeOverviewCard(overview)
+                        Box(Modifier.padding(bottom = 10.dp)) {
+                            ErkeOverviewCard(overview)
+                        }
                     }
                 }
                 if (erkeState.modules.isNotEmpty()) {
                     item(key = "modules_section") {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.padding(bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             SectionLabel(stringResource(R.string.erke_modules_section))
                             val modCount = erkeState.modules.size
                             erkeState.modules.forEachIndexed { idx, mod ->
@@ -455,16 +466,18 @@ fun ErkeScreen(onBack: () -> Unit) {
                     }
                 }
                 item(key = "tabs") {
-                    SegmentedPill(
-                        options =
-                            listOf(
-                                ErkeTab.MY_ACTIVITIES to stringResource(R.string.erke_tab_my_activities),
-                                ErkeTab.PERIODS to stringResource(R.string.erke_tab_periods),
-                                ErkeTab.SQUARE to stringResource(R.string.erke_tab_square),
-                            ),
-                        selected = activeTab,
-                        onSelect = { activeTab = it },
-                    )
+                    Box(Modifier.padding(bottom = 10.dp)) {
+                        SegmentedPill(
+                            options =
+                                listOf(
+                                    ErkeTab.MY_ACTIVITIES to stringResource(R.string.erke_tab_my_activities),
+                                    ErkeTab.PERIODS to stringResource(R.string.erke_tab_periods),
+                                    ErkeTab.SQUARE to stringResource(R.string.erke_tab_square),
+                                ),
+                            selected = activeTab,
+                            onSelect = { activeTab = it },
+                        )
+                    }
                 }
                 when (activeTab) {
                     ErkeTab.MY_ACTIVITIES -> {
@@ -477,10 +490,11 @@ fun ErkeScreen(onBack: () -> Unit) {
                                 )
                             }
                         } else {
-                            items(allMyActivities, key = { "my-${it.id}" }) { activity ->
+                            itemsIndexed(allMyActivities, key = { _, it -> "my-${it.id}" }) { idx, activity ->
                                 ErkeActivityCard(
                                     activity = activity,
                                     inSchedule = erkeEventId(activity.id) in scheduledEventIds,
+                                    shape = expressiveItemShape(idx, allMyActivities.size),
                                     onClick = { detailActivity = activity },
                                 )
                             }
@@ -521,11 +535,13 @@ fun ErkeScreen(onBack: () -> Unit) {
                                         add(null to stringResource(R.string.erke_filter_all))
                                         erkeState.modules.forEach { add(it.id to it.name) }
                                     }
-                                ChipChoice(
-                                    options = options,
-                                    selected = selectedModuleId,
-                                    onSelect = { selectedModuleId = it },
-                                )
+                                Box(Modifier.padding(bottom = 10.dp)) {
+                                    ChipChoice(
+                                        options = options,
+                                        selected = selectedModuleId,
+                                        onSelect = { selectedModuleId = it },
+                                    )
+                                }
                             }
                         }
                         val filteredRecords =
@@ -544,15 +560,21 @@ fun ErkeScreen(onBack: () -> Unit) {
                                 )
                             }
                         } else {
-                            items(filteredRecords, key = { "rec-${it.id}" }) { record ->
-                                ErkePeriodRecordCard(record)
+                            itemsIndexed(filteredRecords, key = { _, it -> "rec-${it.id}" }) { idx, record ->
+                                ErkePeriodRecordCard(
+                                    record = record,
+                                    shape = expressiveItemShape(idx, filteredRecords.size),
+                                )
                             }
                         }
                     }
 
                     ErkeTab.SQUARE -> {
                         item(key = "square_controls") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(
+                                modifier = Modifier.padding(bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -600,7 +622,10 @@ fun ErkeScreen(onBack: () -> Unit) {
                         }
                         squareError?.let { err ->
                             item(key = "square_error") {
-                                MintCard(color = MaterialTheme.colorScheme.errorContainer) {
+                                MintCard(
+                                    modifier = Modifier.padding(bottom = 10.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                ) {
                                     Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
                                 }
                             }
@@ -613,10 +638,11 @@ fun ErkeScreen(onBack: () -> Unit) {
                                 )
                             }
                         } else {
-                            items(squareItems, key = { "sq-${it.id}" }) { activity ->
+                            itemsIndexed(squareItems, key = { _, it -> "sq-${it.id}" }) { idx, activity ->
                                 ErkeActivityCard(
                                     activity = activity,
                                     inSchedule = erkeEventId(activity.id) in scheduledEventIds,
+                                    shape = expressiveItemShape(idx, squareItems.size),
                                     onClick = { detailActivity = activity },
                                 )
                             }
@@ -789,10 +815,12 @@ private fun ErkeModuleRow(
 private fun ErkeActivityCard(
     activity: ErkeActivity,
     inSchedule: Boolean,
+    shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
 ) {
     MintCard(
-        modifier = Modifier.mintClickable(role = Role.Button, onClick = onClick),
+        shape = shape,
+        onClick = onClick,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -889,8 +917,11 @@ private fun ErkeActivityCard(
 }
 
 @Composable
-private fun ErkePeriodRecordCard(record: ErkePeriodRecord) {
-    MintCard {
+private fun ErkePeriodRecordCard(
+    record: ErkePeriodRecord,
+    shape: Shape = MaterialTheme.shapes.large,
+) {
+    MintCard(shape = shape) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

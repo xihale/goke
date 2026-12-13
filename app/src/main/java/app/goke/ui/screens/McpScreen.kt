@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -54,6 +53,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.LocalInExpressiveGroup
+import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
@@ -295,7 +295,7 @@ private fun PortDialog(
     var text by remember { mutableStateOf(initial.toString()) }
     val parsed = text.toIntOrNull()
     val valid = parsed != null && parsed in 1024..65535
-    AlertDialog(
+    MintAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.mcp_port)) },
         text = {
@@ -317,7 +317,6 @@ private fun PortDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         },
-        shape = RoundedCornerShape(28.dp),
     )
 }
 

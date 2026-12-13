@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,8 +65,8 @@ import app.goke.ui.Tab
 import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
-import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
@@ -396,17 +397,19 @@ private fun LoginPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        FormSection {
-            NavRow(
-                title = stringResource(R.string.jxfw_notices_title),
-                subtitle = stringResource(R.string.jxfw_notices_entry_desc),
-                icon = Icons.Rounded.NotificationsNone,
-                trailing =
-                    noticesState.activeUnreadIds.size
-                        .takeIf { it > 0 }
-                        ?.let { stringResource(R.string.jxfw_notices_unread_count, it) },
-                onClick = { nav.push(Route.JxfwNotices) },
-            )
+        ExpressiveGroup {
+            item {
+                NavRow(
+                    title = stringResource(R.string.jxfw_notices_title),
+                    subtitle = stringResource(R.string.jxfw_notices_entry_desc),
+                    icon = Icons.Rounded.NotificationsNone,
+                    trailing =
+                        noticesState.activeUnreadIds.size
+                            .takeIf { it > 0 }
+                            ?.let { stringResource(R.string.jxfw_notices_unread_count, it) },
+                    onClick = { nav.push(Route.JxfwNotices) },
+                )
+            }
         }
     }
 
@@ -599,87 +602,111 @@ private fun AccountPanel(
         }
     }
 
-    FormSection {
-        NavRow(
-            title = stringResource(R.string.grades_title),
-            subtitle = stringResource(R.string.grades_jxfw_entry_desc),
-            icon = Icons.Rounded.Grade,
-            onClick = { nav.push(Route.Grades) },
-        )
-        NavRow(
-            title = stringResource(R.string.exams_title),
-            subtitle = stringResource(R.string.exams_jxfw_entry_desc),
-            icon = Icons.Rounded.Event,
-            onClick = { nav.push(Route.Exams) },
-        )
-        NavRow(
-            title = stringResource(R.string.classroom_title),
-            subtitle = stringResource(R.string.classroom_jxfw_entry_desc),
-            icon = Icons.Rounded.MeetingRoom,
-            onClick = { nav.push(Route.Classroom) },
-        )
-        NavRow(
-            title = stringResource(R.string.xk_title),
-            subtitle = stringResource(R.string.xk_jxfw_entry_desc),
-            icon = Icons.Rounded.Checklist,
-            onClick = { nav.push(Route.CourseSelection) },
-        )
-        NavRow(
-            title = stringResource(R.string.eval_title),
-            subtitle = stringResource(R.string.eval_jxfw_entry_desc),
-            icon = Icons.Rounded.Edit,
-            onClick = { nav.push(Route.Evaluation()) },
-        )
-        NavRow(
-            title = stringResource(R.string.jxfw_notices_title),
-            subtitle = stringResource(R.string.jxfw_notices_entry_desc),
-            icon = Icons.Rounded.NotificationsNone,
-            trailing =
-                noticesState.activeUnreadIds.size
-                    .takeIf { it > 0 }
-                    ?.let { stringResource(R.string.jxfw_notices_unread_count, it) },
-            onClick = { nav.push(Route.JxfwNotices) },
-        )
+    ExpressiveGroup {
+        item {
+            NavRow(
+                title = stringResource(R.string.grades_title),
+                subtitle = stringResource(R.string.grades_jxfw_entry_desc),
+                icon = Icons.Rounded.Grade,
+                onClick = { nav.push(Route.Grades) },
+            )
+        }
+        item {
+            NavRow(
+                title = stringResource(R.string.exams_title),
+                subtitle = stringResource(R.string.exams_jxfw_entry_desc),
+                icon = Icons.Rounded.Event,
+                onClick = { nav.push(Route.Exams) },
+            )
+        }
+        item {
+            NavRow(
+                title = stringResource(R.string.classroom_title),
+                subtitle = stringResource(R.string.classroom_jxfw_entry_desc),
+                icon = Icons.Rounded.MeetingRoom,
+                onClick = { nav.push(Route.Classroom) },
+            )
+        }
+        item {
+            NavRow(
+                title = stringResource(R.string.xk_title),
+                subtitle = stringResource(R.string.xk_jxfw_entry_desc),
+                icon = Icons.Rounded.Checklist,
+                onClick = { nav.push(Route.CourseSelection) },
+            )
+        }
+        item {
+            NavRow(
+                title = stringResource(R.string.eval_title),
+                subtitle = stringResource(R.string.eval_jxfw_entry_desc),
+                icon = Icons.Rounded.Edit,
+                onClick = { nav.push(Route.Evaluation()) },
+            )
+        }
+        item {
+            NavRow(
+                title = stringResource(R.string.jxfw_notices_title),
+                subtitle = stringResource(R.string.jxfw_notices_entry_desc),
+                icon = Icons.Rounded.NotificationsNone,
+                trailing =
+                    noticesState.activeUnreadIds.size
+                        .takeIf { it > 0 }
+                        ?.let { stringResource(R.string.jxfw_notices_unread_count, it) },
+                onClick = { nav.push(Route.JxfwNotices) },
+            )
+        }
     }
 
-    FormSection(stringResource(R.string.jxfw_term_picker)) {
-        val currentLabel = stringResource(R.string.jxfw_term_current)
-        ChipChoice(
-            options =
-                terms.map { code ->
-                    val label = jxfwTermLabel(ctx, code)
-                    code to if (code == currentTerm) "$label · $currentLabel" else label
-                },
-            selected = selectedTerm,
-            onSelect = { selectedTerm = it },
-        )
+    ExpressiveGroup(title = stringResource(R.string.jxfw_term_picker)) {
+        item {
+            val currentLabel = stringResource(R.string.jxfw_term_current)
+            Box(Modifier.padding(16.dp)) {
+                ChipChoice(
+                    options =
+                        terms.map { code ->
+                            val label = jxfwTermLabel(ctx, code)
+                            code to if (code == currentTerm) "$label · $currentLabel" else label
+                        },
+                    selected = selectedTerm,
+                    onSelect = { selectedTerm = it },
+                )
+            }
+        }
     }
 
-    FormSection {
-        SwitchRow(
-            title = stringResource(R.string.jxfw_auto),
-            checked = state.autoSync,
-            onChange = { app.jxfw.setAutoSync(it) },
-        )
-        SwitchRow(
-            title = stringResource(R.string.jxfw_notice_auto),
-            subtitle = stringResource(R.string.jxfw_notice_auto_desc),
-            checked = noticesState.enabled,
-            onChange = { app.jxfw.setNoticeEnabled(it) },
-        )
+    ExpressiveGroup {
+        item {
+            SwitchRow(
+                title = stringResource(R.string.jxfw_auto),
+                checked = state.autoSync,
+                onChange = { app.jxfw.setAutoSync(it) },
+            )
+        }
+        item {
+            SwitchRow(
+                title = stringResource(R.string.jxfw_notice_auto),
+                subtitle = stringResource(R.string.jxfw_notice_auto_desc),
+                checked = noticesState.enabled,
+                onChange = { app.jxfw.setNoticeEnabled(it) },
+            )
+        }
         if (noticesState.enabled) {
-            SwitchRow(
-                title = stringResource(R.string.jxfw_notice_public),
-                subtitle = stringResource(R.string.jxfw_notice_public_desc),
-                checked = noticesState.publicEnabled,
-                onChange = { app.jxfw.setNoticePublicEnabled(it) },
-            )
-            SwitchRow(
-                title = stringResource(R.string.jxfw_notice_internal),
-                subtitle = stringResource(R.string.jxfw_notice_internal_desc),
-                checked = noticesState.internalEnabled,
-                onChange = { app.jxfw.setNoticeInternalEnabled(it) },
-            )
+            item {
+                SwitchRow(
+                    title = stringResource(R.string.jxfw_notice_public),
+                    subtitle = stringResource(R.string.jxfw_notice_public_desc),
+                    checked = noticesState.publicEnabled,
+                    onChange = { app.jxfw.setNoticePublicEnabled(it) },
+                )
+            }
+            item {
+                SwitchRow(
+                    title = stringResource(R.string.jxfw_notice_internal),
+                    subtitle = stringResource(R.string.jxfw_notice_internal_desc),
+                    checked = noticesState.internalEnabled,
+                    onChange = { app.jxfw.setNoticeInternalEnabled(it) },
+                )
+            }
         }
     }
     Text(

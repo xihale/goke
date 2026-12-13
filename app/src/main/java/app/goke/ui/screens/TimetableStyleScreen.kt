@@ -87,6 +87,7 @@ import app.goke.core.time.SemesterCalendar
 import app.goke.data.TimetableCardStyle
 import app.goke.data.WallpaperScaleMode
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.LocalMintModalScope
 import app.goke.ui.components.ProvideMintModalScope
 import app.goke.ui.components.SwitchRow
@@ -927,31 +928,29 @@ private fun DisplayTabContent(
     onCommitStyle: (TimetableCardStyle) -> Unit,
     onToggleTeacher: (Boolean) -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-        ) {
+    ExpressiveGroup {
+        item {
             SwitchRow(
                 title = stringResource(R.string.timetable_show_room),
                 checked = draftStyle.showRoom,
                 onChange = { onCommitStyle(draftStyle.copy(showRoom = it)) },
             )
+        }
+        item {
             SwitchRow(
                 title = stringResource(R.string.show_teacher),
                 checked = showTeacher,
                 onChange = onToggleTeacher,
             )
+        }
+        item {
             SwitchRow(
                 title = stringResource(R.string.timetable_show_grid_lines),
                 checked = draftStyle.showGridLines,
                 onChange = { onCommitStyle(draftStyle.copy(showGridLines = it)) },
             )
+        }
+        item {
             SwitchRow(
                 title = stringResource(R.string.timetable_show_other_week),
                 checked = draftStyle.showOtherWeekCourses,

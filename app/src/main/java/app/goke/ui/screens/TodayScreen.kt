@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -102,6 +103,7 @@ import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.TaskRow
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.parcelCode
 import app.goke.ui.dueLabel
@@ -474,12 +476,12 @@ private fun TodayDayPage(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = NavListInset),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (!dayQuiet) {
             item {
                 // 一行摘要：左边一句话报数 + 下一节，右边只有进度环；不再重复「待办 x/y」
-                MintCard {
+                MintCard(modifier = Modifier.padding(bottom = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             val remaining = (taskTotal - taskDone).coerceAtLeast(0)
@@ -633,7 +635,13 @@ private fun TodayDayPage(
             }
         }
         if (parcels.isNotEmpty()) {
-            item(key = "h-parcel") { SectionLabel(stringResource(R.string.parcel_pickup_section), trailing = parcels.size.toString()) }
+            item(key = "h-parcel") {
+                SectionLabel(
+                    stringResource(R.string.parcel_pickup_section),
+                    trailing = parcels.size.toString(),
+                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                )
+            }
             item(key = "g-parcel") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     parcels.forEachIndexed { idx, t ->
@@ -652,7 +660,14 @@ private fun TodayDayPage(
             }
         }
         if (overdue.size == 1) {
-            item(key = "h-overdue") { SectionLabel(stringResource(R.string.bucket_overdue), trailing = overdue.size.toString(), trailingColor = MintTheme.colors.removed) }
+            item(key = "h-overdue") {
+                SectionLabel(
+                    stringResource(R.string.bucket_overdue),
+                    trailing = overdue.size.toString(),
+                    trailingColor = MintTheme.colors.removed,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                )
+            }
             items(overdue, key = { "od-" + it.id }) { t ->
                 ExpressiveGroupItem(
                     index = 0,
@@ -670,7 +685,7 @@ private fun TodayDayPage(
             }
         } else if (overdue.size >= 2) {
             item(key = "overdue-banner") {
-                MintCard(color = MintTheme.colors.conflictBg) {
+                MintCard(modifier = Modifier.padding(top = 6.dp, bottom = 2.dp), color = MintTheme.colors.conflictBg) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -706,9 +721,15 @@ private fun TodayDayPage(
             }
         }
         if (pendingItems.isNotEmpty()) {
-            item(key = "h-timeline") { SectionLabel(stringResource(R.string.timeline), trailing = pendingItems.size.toString()) }
+            item(key = "h-timeline") {
+                SectionLabel(
+                    stringResource(R.string.timeline),
+                    trailing = pendingItems.size.toString(),
+                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                )
+            }
         }
-        items(pendingItems, key = { itemKey(it) }, contentType = { agendaType(it) }) { item ->
+        itemsIndexed(pendingItems, key = { _, it -> itemKey(it) }, contentType = { _, it -> agendaType(it) }) { idx, item ->
             AgendaRow(
                 item,
                 now,
@@ -718,6 +739,7 @@ private fun TodayDayPage(
                 onOpenTask = { nav.openTask(it) },
                 onToggleTask = { task, done -> toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title)) },
                 listColors = listColors,
+                shape = expressiveItemShape(idx, pendingItems.size),
                 modifier = Modifier.animateItem(fadeInSpec = MintTheme.spec(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.spec()),
             )
         }
@@ -728,7 +750,7 @@ private fun TodayDayPage(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp)
+                        .padding(top = 12.dp, bottom = 2.dp)
                         .heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.small)
                         .mintClickable(role = Role.Button, pressedScale = 0.98f) { showDone = !showDone }
