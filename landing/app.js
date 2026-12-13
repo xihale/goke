@@ -1,10 +1,71 @@
-/* Goke landing — Motion 编排、光刃斜切预览、小组件聚焦、BoxSel 交互试玩、截图筛选与释放同步 */
+/* Goke landing — 主题切换、Motion 编排、光刃斜切预览、小组件聚焦、BoxSel 交互试玩、截图筛选与版本同步 */
 (function () {
   'use strict';
 
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var darkMedia = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
 
-  /* 0. Scroll-linked section reveal choreography */
+  /* 0. Site-wide theme toggle (persisted in localStorage, defaults to prefers-color-scheme) */
+  var THEME_KEY = 'goke-theme';
+  var siteThemeBtn = document.getElementById('siteThemeToggle');
+  var pgImg = document.querySelector('#pgCanvas img');
+  var themeListeners = [];
+
+  function getSavedTheme() {
+    try {
+      var val = window.localStorage.getItem(THEME_KEY);
+      return (val === 'dark' || val === 'light') ? val : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isEffectiveDark() {
+    var attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'dark') return true;
+    if (attr === 'light') return false;
+    return !!(darkMedia && darkMedia.matches);
+  }
+
+  function syncThemeAwareMedia(dark, fromToggle) {
+    if (pgImg) {
+      var nextSrc = dark ? pgImg.getAttribute('data-dark') : pgImg.getAttribute('data-light');
+      if (nextSrc) pgImg.setAttribute('src', nextSrc);
+    }
+    if (siteThemeBtn) {
+      siteThemeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+      siteThemeBtn.setAttribute('aria-label', dark ? '切换到浅色模式' : '切换到深色模式');
+      siteThemeBtn.setAttribute('title', dark ? '切换到浅色模式' : '切换到深色模式');
+    }
+    if (fromToggle) {
+      themeListeners.forEach(function (fn) { fn(dark); });
+    }
+  }
+
+  var initialSaved = getSavedTheme();
+  if (initialSaved) {
+    document.documentElement.setAttribute('data-theme', initialSaved);
+  }
+  syncThemeAwareMedia(isEffectiveDark(), false);
+
+  if (siteThemeBtn) {
+    siteThemeBtn.addEventListener('click', function () {
+      var next = isEffectiveDark() ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      try { window.localStorage.setItem(THEME_KEY, next); } catch (_) {}
+      syncThemeAwareMedia(next === 'dark', true);
+    });
+  }
+
+  if (darkMedia && typeof darkMedia.addEventListener === 'function') {
+    darkMedia.addEventListener('change', function () {
+      if (!document.documentElement.getAttribute('data-theme')) {
+        syncThemeAwareMedia(isEffectiveDark(), true);
+      }
+    });
+  }
+
+  /* 1. Scroll-linked section reveal choreography */
   var revealEls = Array.prototype.slice.call(document.querySelectorAll('[data-reveal]'));
   if ('IntersectionObserver' in window && !reduceMotion) {
     var io = new IntersectionObserver(function (entries) {
@@ -14,7 +75,7 @@
           io.unobserve(entry.target);
         }
       });
-    }, { threshold: 0.14, rootMargin: '0px 0px -24px 0px' });
+    }, { threshold: 0.12, rootMargin: '0px 0px -24px 0px' });
     revealEls.forEach(function (el) { io.observe(el); });
   } else {
     revealEls.forEach(function (el) { el.classList.add('is-in'); });
@@ -29,7 +90,7 @@
     thumb.style.transform = 'translateX(' + (btn.offsetLeft - 4) + 'px)';
   }
 
-  /* 1. Hero 5-tab switcher and 18-deg diagonal blade dark wipe */
+  /* 2. Hero 5-tab switcher and 18-deg diagonal blade dark wipe */
   var tablist = document.getElementById('heroTabs');
   var screen = document.getElementById('heroScreen');
   if (tablist && screen) {
@@ -94,7 +155,7 @@
         slideTimer = setTimeout(function () {
           clearSlideClasses();
           slideTimer = null;
-        }, 380);
+        }, 360);
       } else {
         clearSlideClasses();
         imgs.forEach(function (img) {
@@ -131,23 +192,36 @@
     var heroThemeBtn = document.getElementById('heroThemeToggle');
     var heroThemeLabel = document.getElementById('heroThemeLabel');
     var bladeTimer = null;
+
+    function setHeroPreviewDark(dark, animate) {
+      if (heroThemeBtn) heroThemeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+      if (heroThemeLabel) heroThemeLabel.textContent = dark ? '深色预览' : '浅色预览';
+      if (bladeTimer) clearTimeout(bladeTimer);
+      if (animate && !reduceMotion) {
+        screen.classList.add('is-blading');
+        bladeTimer = setTimeout(function () {
+          screen.classList.remove('is-blading');
+        }, 620);
+      }
+      screen.classList.toggle('is-dark', dark);
+    }
+
+    if (isEffectiveDark()) {
+      setHeroPreviewDark(true, false);
+    }
+    themeListeners.push(function (dark) {
+      setHeroPreviewDark(dark, true);
+    });
+
     if (heroThemeBtn) {
       heroThemeBtn.addEventListener('click', function () {
         var isDark = heroThemeBtn.getAttribute('aria-pressed') === 'true';
-        var nextDark = !isDark;
-        heroThemeBtn.setAttribute('aria-pressed', nextDark ? 'true' : 'false');
-        if (heroThemeLabel) heroThemeLabel.textContent = nextDark ? '深色预览' : '浅色预览';
-        if (bladeTimer) clearTimeout(bladeTimer);
-        screen.classList.add('is-blading');
-        screen.classList.toggle('is-dark', nextDark);
-        bladeTimer = setTimeout(function () {
-          screen.classList.remove('is-blading');
-        }, 640);
+        setHeroPreviewDark(!isDark, true);
       });
     }
   }
 
-  /* 2. 5 Native Desktop Widgets Matrix spotlight interaction */
+  /* 3. 5 Native Desktop Widgets Matrix spotlight interaction */
   var widgetMatrix = document.getElementById('widgetMatrix');
   if (widgetMatrix) {
     var wCards = Array.prototype.slice.call(widgetMatrix.querySelectorAll('.w-card'));
@@ -162,7 +236,7 @@
     widgetMatrix.addEventListener('mouseleave', function () { focusWidget(null); });
   }
 
-  /* 3. Interactive 1:1 BoxSel Playground (auto-demo + real drag over Thu P6-P7) */
+  /* 4. Interactive 1:1 BoxSel Playground (auto-demo + real drag over Thu P6-P7) */
   var pgLoupe = document.getElementById('pgLoupe');
   var pgRipple = document.getElementById('pgRipple');
   var pgBoxSel = document.getElementById('pgBoxSel');
@@ -202,7 +276,6 @@
       pgReplay.addEventListener('click', playBoxSelDemo);
     }
 
-    /* Interactive pointer drag inside #pgLoupe */
     var dragging = false;
     var startY = 0;
     pgLoupe.addEventListener('pointerdown', function (e) {
@@ -257,7 +330,7 @@
     }
   }
 
-  /* 4. Screens filter, sliding thumbs, light/dark toggle & lightbox */
+  /* 5. Screens filter, sliding thumbs, light/dark toggle & lightbox */
   var shotGrid = document.getElementById('shotGrid');
   var filterWrap = document.getElementById('screenFilters');
   var modeWrap = document.getElementById('galleryModeSwitch');
@@ -269,6 +342,17 @@
         var match = cat === 'all' || card.getAttribute('data-cat') === cat;
         card.classList.toggle('is-hidden', !match);
         if (match) card.classList.add('is-in');
+      });
+    }
+
+    function applyGalleryMode(mode) {
+      cards.forEach(function (card) {
+        var img = card.querySelector('img');
+        if (!img) return;
+        var nextSrc = mode === 'dark'
+          ? (img.getAttribute('data-dark') || img.getAttribute('data-light'))
+          : img.getAttribute('data-light');
+        if (nextSrc) img.setAttribute('src', nextSrc);
       });
     }
 
@@ -292,25 +376,33 @@
 
     if (modeWrap) {
       var modeBtns = Array.prototype.slice.call(modeWrap.querySelectorAll('[data-mode]'));
+      function selectModeBtn(targetMode) {
+        var matched = null;
+        modeBtns.forEach(function (b) {
+          var on = b.getAttribute('data-mode') === targetMode;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          if (on) matched = b;
+        });
+        if (matched) positionSmallThumb(modeWrap, matched);
+        applyGalleryMode(targetMode);
+      }
+
       modeBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
-          var mode = btn.getAttribute('data-mode') || 'light';
-          modeBtns.forEach(function (b) {
-            var on = b === btn;
-            b.classList.toggle('is-active', on);
-            b.setAttribute('aria-pressed', on ? 'true' : 'false');
-          });
-          positionSmallThumb(modeWrap, btn);
-          cards.forEach(function (card) {
-            var img = card.querySelector('img');
-            if (!img) return;
-            var nextSrc = mode === 'dark' ? (img.getAttribute('data-dark') || img.getAttribute('data-light')) : img.getAttribute('data-light');
-            if (nextSrc) img.setAttribute('src', nextSrc);
-          });
+          selectModeBtn(btn.getAttribute('data-mode') || 'light');
         });
       });
-      var activeMode = modeWrap.querySelector('.is-active') || modeBtns[0];
-      positionSmallThumb(modeWrap, activeMode);
+
+      if (isEffectiveDark()) {
+        selectModeBtn('dark');
+      } else {
+        var activeMode = modeWrap.querySelector('.is-active') || modeBtns[0];
+        positionSmallThumb(modeWrap, activeMode);
+      }
+      themeListeners.push(function (dark) {
+        selectModeBtn(dark ? 'dark' : 'light');
+      });
     }
 
     function syncGalleryThumbs() {
@@ -380,10 +472,11 @@
       if (!lightbox || !lightbox.open) return;
       if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); }
+      else if (e.key === 'Escape') { e.preventDefault(); lightbox.close(); }
     });
   }
 
-  /* 5. Hydrate latest Android (v*) & iOS (ios-v*) release info */
+  /* 6. Hydrate latest Android (v*) & iOS (ios-v*) release info */
   function formatMiB(bytes) {
     return (bytes / (1024 * 1024)).toFixed(2) + ' MiB';
   }
@@ -438,17 +531,47 @@
     });
   }
 
+  function toggleHidden(id, hidden) {
+    var el = document.getElementById(id);
+    if (el) el.classList.toggle('is-hidden', hidden);
+  }
+
   function applyAndroidRelease(info) {
     if (!info || !info.apkName || !info.href) return;
     var ver = info.tag || 'latest';
-    var sizeStr = info.size ? formatMiB(info.size) : '2.88 MiB';
+    var sizeBytes = Number(info.size);
+    var sizeStr = isFinite(sizeBytes) && sizeBytes > 0 ? formatMiB(sizeBytes) : '';
 
     setText('heroVer', ver);
-    setText('heroVerSize', sizeStr);
-    setText('heroLeadSize', sizeStr);
-    setText('heroBtnSize', sizeStr);
     setText('dlApkName', info.apkName);
-    setText('dlSize', sizeStr);
+
+    if (sizeStr) {
+      setText('heroVerSize', sizeStr);
+      toggleHidden('heroVerSize', false);
+      toggleHidden('heroVerSizeSep', false);
+
+      setText('heroLeadSize', sizeStr);
+      toggleHidden('heroLeadSizeFallback', true);
+      toggleHidden('heroLeadSizeWrap', false);
+
+      setText('heroBtnSize', sizeStr);
+      toggleHidden('heroBtnSize', false);
+
+      setText('dlSize', sizeStr);
+    } else {
+      setText('heroVerSize', '');
+      toggleHidden('heroVerSize', true);
+      toggleHidden('heroVerSizeSep', true);
+
+      setText('heroLeadSize', '');
+      toggleHidden('heroLeadSizeFallback', false);
+      toggleHidden('heroLeadSizeWrap', true);
+
+      setText('heroBtnSize', '');
+      toggleHidden('heroBtnSize', true);
+
+      setText('dlSize', '体积见发行版');
+    }
 
     ['heroApkBtn', 'dlApkBtn'].forEach(function (id) {
       var a = document.getElementById(id);
@@ -515,7 +638,7 @@
     return null;
   }
 
-  if (typeof fetch === 'function') {
+  if (typeof fetch === 'function' && (document.getElementById('dlApkBtn') || document.getElementById('heroApkBtn'))) {
     fetch('./downloads/latest.json', { cache: 'no-cache' })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {

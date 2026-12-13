@@ -5,20 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>工课 — 隐私政策</title>
   <meta name="description" content="工课（app.goke）隐私政策与个人信息保护说明">
-  <meta name="theme-color" content="#F2F7F5">
+  <meta name="theme-color" content="#F2F7F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141A19" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="./assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">跳到正文</a>
+
   <header class="topbar">
     <div class="wrap topbar-in">
       <a class="brand" href="./index.html" aria-label="工课首页">
         <img src="./assets/logo.svg" alt="" width="28" height="28">
-        <span>工课</span>
+        <span>工课 Goke</span>
       </a>
       <nav class="topnav" aria-label="页面导航">
         <a href="./index.html">返回首页</a>
+        <a href="./index.html#download">下载安装</a>
+        <a href="https://github.com/xihale/goke">GitHub</a>
       </nav>
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="siteThemeToggle" aria-label="切换深浅色模式" aria-pressed="false" title="切换深浅色模式">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        </button>
+        <a class="btn btn-primary btn-sm" href="./index.html">返回首页</a>
+      </div>
     </div>
   </header>
 
@@ -69,5 +82,21 @@
       </ul>
     </article>
   </main>
+
+  <footer class="footer">
+    <div class="wrap footer-in">
+      <div class="footer-brand">
+        <img src="./assets/logo.svg" alt="" width="20" height="20">
+        <span>工课 Goke</span>
+        <span class="footer-sep" aria-hidden="true">/</span>
+        <span class="footer-note">无广告 · 极端非商业 · 不接受捐款（Goke-NC-SA-2.0）</span>
+      </div>
+      <div class="footer-links">
+        <a href="./index.html">首页</a>
+        <a href="https://github.com/xihale/goke">GitHub</a>
+        <a href="https://github.com/xihale/goke/issues">反馈</a>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>
