@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,6 +69,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintDialog
@@ -76,6 +79,7 @@ import app.goke.ui.components.SliderCaptchaSheet
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.School
+import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -517,7 +521,12 @@ private fun EvalSummaryCard(
             }
         }
 
-    MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
+    val scheme = MaterialTheme.colorScheme
+    val campusTheme = LocalThemeScope.current.campus
+    val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
+    val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
+    val heroSubFg = if (campusTheme) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
+    ExpressiveHeroCard(containerColor = heroBg) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -528,12 +537,12 @@ private fun EvalSummaryCard(
                     headline,
                     style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = heroFg,
                 )
                 Text(
                     metaParts.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = heroSubFg,
                 )
             }
             if (pending > 0) {
@@ -696,41 +705,47 @@ private fun BatchConfirmDialog(
     onConfirm: () -> Unit,
 ) {
     MintDialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
-            Text(
-                stringResource(R.string.eval_batch_confirm_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                stringResource(R.string.eval_batch_confirm_body, pendingCount, presetLabel(preset)),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TonalField(
-                label = stringResource(R.string.eval_comment_label),
-                value = comment,
-                onChange = onCommentChange,
-                placeholder = stringResource(R.string.eval_comment_placeholder),
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            Column(
+                Modifier.fillMaxWidth().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                Text(
+                    stringResource(R.string.eval_batch_confirm_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    stringResource(R.string.eval_batch_confirm_body, pendingCount, presetLabel(preset)),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TonalField(
+                    label = stringResource(R.string.eval_comment_label),
+                    value = comment,
+                    onChange = onCommentChange,
+                    placeholder = stringResource(R.string.eval_comment_placeholder),
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
-                    Text(stringResource(R.string.cancel))
-                }
-                Button(
-                    onClick = onConfirm,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.eval_submit))
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.eval_submit))
+                    }
                 }
             }
         }
@@ -744,35 +759,41 @@ private fun ResubmitConfirmDialog(
     onConfirm: () -> Unit,
 ) {
     MintDialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
-            Text(
-                stringResource(R.string.eval_resubmit_confirm_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                stringResource(R.string.eval_resubmit_confirm_body, courseName),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            Column(
+                Modifier.fillMaxWidth().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                Text(
+                    stringResource(R.string.eval_resubmit_confirm_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    stringResource(R.string.eval_resubmit_confirm_body, courseName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
-                    Text(stringResource(R.string.cancel))
-                }
-                Button(
-                    onClick = onConfirm,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.eval_resubmit))
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.eval_resubmit))
+                    }
                 }
             }
         }

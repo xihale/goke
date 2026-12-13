@@ -1767,7 +1767,7 @@
     <string name="sync_diff_title">课表变更预览</string>
     <string name="sync_diff_updated_banner_title">检测到课表更新</string>
     <string name="sync_diff_view_action">查看变更详情</string>
-    <string name="sync_diff_detail_count">明细 %1$d</string>
+    <string name="sync_diff_view_detail">查看明细</string>
     <string name="sync_diff_done_action">完成</string>
     <string name="sync_diff_sheet_title">变更明细</string>
     <string name="sync_diff_sheet_hint">点击任意条目在课表上定位</string>

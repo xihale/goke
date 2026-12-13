@@ -1,5 +1,6 @@
 package app.goke.core.jxfw
 
+import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -639,11 +640,11 @@ object TzcsCalculator {
             Step(263.0, 64),
             Step(268.0, 62),
             Step(274.0, 60),
-            Step(294.0, 50),
-            Step(314.0, 40),
-            Step(334.0, 30),
-            Step(354.0, 20),
-            Step(374.0, 10),
+            Step(284.0, 50),
+            Step(294.0, 40),
+            Step(304.0, 30),
+            Step(314.0, 20),
+            Step(324.0, 10),
         )
 
     private val RUN800_FEMALE_UPPER =
@@ -663,11 +664,11 @@ object TzcsCalculator {
             Step(261.0, 64),
             Step(266.0, 62),
             Step(272.0, 60),
-            Step(292.0, 50),
-            Step(312.0, 40),
-            Step(332.0, 30),
-            Step(352.0, 20),
-            Step(372.0, 10),
+            Step(282.0, 50),
+            Step(292.0, 40),
+            Step(302.0, 30),
+            Step(312.0, 20),
+            Step(322.0, 10),
         )
 
     // ─── 附加分加分表（超过 100 分基准的差值）──────────────────────────────────
@@ -880,20 +881,53 @@ object TzcsCalculator {
             else -> TzcsRating.FAIL
         }
 
+    /** 解析用户输入的小数（兼容全角小数点、负号与空白）。 */
+    fun parseDecimal(raw: String): Double? {
+        val text = normalizeNumericText(raw)
+        if (text.isEmpty()) return null
+        return text.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
+    /** 解析用户输入的整数次数（兼容 `15.0` 等整数形式）。 */
+    fun parseIntCount(raw: String): Int? {
+        val text = normalizeNumericText(raw)
+        if (text.isEmpty()) return null
+        text.toIntOrNull()?.let { return it }
+        val d = text.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val rounded = d.roundToInt()
+        return if (kotlin.math.abs(d - rounded.toDouble()) < 1e-6) rounded else null
+    }
+
+    /** 若用户以米为单位输入身高（如 `1.75`），自动换算为厘米（`175.0`）。 */
+    fun normalizeHeightCm(value: Double?): Double? = value?.let { v -> if (v in 1.0..2.5) round1(v * 100.0) else v }
+
+    /** 若用户以米为单位输入立定跳远（如 `2.42`），自动换算为厘米（`242.0`）。 */
+    fun normalizeJumpCm(value: Double?): Double? = value?.let { v -> if (v in 0.5..4.0) round1(v * 100.0) else v }
+
     /**
      * 解析耐力跑时长文本为总秒数。
-     * 支持 `3'45"`、`3'45`、`3′45`、`3:45`、`3分45秒`、`3.45`（3分45秒）、`225`（纯秒数）。
+     * 支持 `3'45"`、`3'45`、`3′45`、`3:45`、`3分45秒`、`3分45.2秒`、`4分`、`4'`、`3.45`（3分45秒）、`225` / `225 秒`（纯秒数）。
      */
     fun parseEnduranceSeconds(raw: String): Int? {
-        val text = raw.trim()
+        val text = normalizeNumericText(raw)
         if (text.isEmpty()) return null
 
-        // 匹配 分'秒 / 分:秒 / 分分秒秒
-        val minSecRegex = Regex("""^(\d{1,2})\s*['′’分:：]\s*(\d{1,2})\s*["″”秒]?$""")
+        // 匹配整分形式：4' / 4分 / 4分整 / 4:00
+        val wholeMinRegex = Regex("""^(\d{1,2})\s*['′’分]\s*整?$""")
+        wholeMinRegex.matchEntire(text)?.let { m ->
+            val min = m.groupValues[1].toIntOrNull() ?: return null
+            if (min in 1..15) return min * 60
+            return null
+        }
+
+        // 匹配 分'秒 / 分:秒 / 分分秒秒（支持小数秒，按国家标准向上取整）
+        val minSecRegex = Regex("""^(\d{1,2})\s*['′’分:：]\s*(\d{1,2}(?:\.\d+)?)\s*["″”秒sS]?$""")
         minSecRegex.matchEntire(text)?.let { m ->
             val min = m.groupValues[1].toIntOrNull() ?: return null
-            val sec = m.groupValues[2].toIntOrNull() ?: return null
+            val secVal = m.groupValues[2].toDoubleOrNull() ?: return null
+            val sec = ceil(secVal - 1e-9).toInt()
             if (sec in 0..59 && min in 1..15) return min * 60 + sec
+            if (sec == 60 && min in 1..14) return (min + 1) * 60
             return null
         }
 
@@ -907,8 +941,14 @@ object TzcsCalculator {
             return null
         }
 
-        // 纯秒数（例如 225）
-        val seconds = text.removeSuffix("秒").removeSuffix("s").toIntOrNull()
+        // 纯秒数（例如 225 或 "225 秒" / "225 s"）
+        val seconds =
+            text
+                .removeSuffix("秒")
+                .removeSuffix("s")
+                .removeSuffix("S")
+                .trim()
+                .toIntOrNull()
         if (seconds != null && seconds in 60..900) return seconds
         return null
     }
@@ -945,9 +985,17 @@ object TzcsCalculator {
             if (raw.isEmpty()) continue
 
             when {
+                "身高" in name && "体重" in name -> {
+                    val nums = extractAllNumbers(raw)
+                    if (nums.size >= 2) {
+                        heightCm = normalizeHeightCm(nums[0])
+                        weightKg = nums[1]
+                    }
+                }
+
                 "身高" in name && "体重" !in name -> {
                     extractNumber(raw)?.let { v ->
-                        heightCm = if (v in 1.0..2.5) round1(v * 100.0) else v
+                        heightCm = normalizeHeightCm(v)
                     }
                 }
 
@@ -1044,8 +1092,28 @@ object TzcsCalculator {
     }
 
     private fun extractNumber(raw: String): Double? {
-        val m = Regex("""-?\d+(?:\.\d+)?""").find(raw) ?: return null
+        val m = Regex("""-?\d+(?:\.\d+)?""").find(normalizeNumericText(raw)) ?: return null
         return m.value.toDoubleOrNull()
+    }
+
+    private fun extractAllNumbers(raw: String): List<Double> =
+        Regex("""-?\d+(?:\.\d+)?""")
+            .findAll(normalizeNumericText(raw))
+            .mapNotNull { it.value.toDoubleOrNull() }
+            .toList()
+
+    private fun normalizeNumericText(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw.trim()) {
+            when (ch) {
+                in '０'..'９' -> sb.append(('0'.code + (ch.code - '０'.code)).toChar())
+                '．', '。' -> sb.append('.')
+                '－', '−', '—' -> sb.append('-')
+                '：' -> sb.append(':')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString().trim()
     }
 
     private fun round1(v: Double): Double = (v * 10.0).roundToInt() / 10.0

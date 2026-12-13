@@ -108,6 +108,7 @@ import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -118,6 +119,7 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
+import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
 import java.text.DecimalFormat
@@ -676,8 +678,12 @@ private fun XkOpenSummaryCard(
     loading: Boolean,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val campusTheme = LocalThemeScope.current.campus
+    val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
+    val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
+    val heroSubFg = if (campusTheme) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
     var noticeExpanded by rememberSaveable(window.headerNotice) { mutableStateOf(false) }
-    MintCard(color = scheme.primaryContainer.copy(alpha = 0.42f)) {
+    ExpressiveHeroCard(containerColor = heroBg) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -688,6 +694,7 @@ private fun XkOpenSummaryCard(
                     JxfwParse.termLabel(window.xnxqdm),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = heroFg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -695,8 +702,8 @@ private fun XkOpenSummaryCard(
                 Spacer(Modifier.width(8.dp))
                 Tag(
                     text = stringResource(R.string.xk_window_open_badge),
-                    bg = scheme.primaryContainer,
-                    fg = scheme.onPrimaryContainer,
+                    bg = scheme.surfaceContainerHigh,
+                    fg = scheme.onSurface,
                 )
             }
             val metaLine =
@@ -707,7 +714,7 @@ private fun XkOpenSummaryCard(
             Text(
                 metaLine,
                 style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
+                color = heroSubFg,
             )
             if (wallet != null) {
                 val ratio =
@@ -724,7 +731,7 @@ private fun XkOpenSummaryCard(
                         Text(
                             stringResource(R.string.xk_wallet_title),
                             style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
+                            color = heroSubFg,
                         )
                         Text(
                             stringResource(
@@ -734,12 +741,14 @@ private fun XkOpenSummaryCard(
                                 formatNumber(wallet.totalCredits),
                             ),
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = scheme.onPrimaryContainer,
+                            color = heroFg,
                             fontWeight = FontWeight.Medium,
                         )
                     }
                     LinearProgressIndicator(
                         progress = { ratio },
+                        color = heroFg,
+                        trackColor = heroFg.copy(alpha = 0.2f),
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
                     )
                 }
@@ -748,7 +757,7 @@ private fun XkOpenSummaryCard(
                 Text(
                     window.headerNotice,
                     style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
+                    color = heroSubFg,
                     maxLines = if (noticeExpanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier =

@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -106,10 +108,13 @@ import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.TzcsParse
 import app.goke.core.todo.QuickAddConfig
 import app.goke.core.workstudy.WorkStudyLogic
+import app.goke.data.CourseColorMode
 import app.goke.data.DarkMode
 import app.goke.data.DownloadError
 import app.goke.data.InstallLaunchResult
 import app.goke.data.ReleaseInfo
+import app.goke.data.ThemeContrast
+import app.goke.data.ThemePaletteStyle
 import app.goke.data.ThemeSource
 import app.goke.data.TimetableCardStyle
 import app.goke.data.UpdateCheckResult
@@ -125,8 +130,11 @@ import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ChipChoice
+import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorLogListDialog
+import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -141,6 +149,7 @@ import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TimeDialSheet
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.TonalIconBadge
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Alarm
@@ -305,7 +314,8 @@ fun SettingsScreen() {
                     Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = NavListInset),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = NavListInset),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (searching && queryText.isNotBlank()) {
                     if (searchMatches.isEmpty()) {
@@ -340,36 +350,44 @@ fun SettingsScreen() {
                     item(key = "academic_section", contentType = "form_section") {
                         val noticesState by app.jxfw.noticesState.collectAsState()
                         val unreadNotices = noticesState.activeUnreadIds.size
-                        FormSection(stringResource(R.string.me_section_academic)) {
-                            NavRow(
-                                stringResource(R.string.edit_timetable),
-                                null,
-                                Icons.Rounded.CalendarViewWeek,
-                            ) { nav.push(Route.EditTimetable) }
-                            NavRow(
-                                stringResource(R.string.jxfw_notices_title),
-                                null,
-                                Icons.Rounded.NotificationsNone,
-                                trailing =
-                                    unreadNotices
-                                        .takeIf { it > 0 }
-                                        ?.let { stringResource(R.string.me_notices_unread, it) },
-                            ) { nav.push(Route.JxfwNotices) }
-                            GradesNavRow { nav.push(Route.Grades) }
-                            ExamsNavRow { nav.push(Route.Exams) }
-                            PhysicalTestNavRow { nav.push(Route.PhysicalTest) }
-                            ErkeNavRow { nav.push(Route.Erke) }
-                            NavRow(
-                                stringResource(R.string.xk_title),
-                                null,
-                                Icons.Rounded.Checklist,
-                            ) { nav.push(Route.CourseSelection) }
-                            NavRow(
-                                stringResource(R.string.eval_title),
-                                null,
-                                Icons.Rounded.Edit,
-                            ) { nav.push(Route.Evaluation()) }
-                            TranscriptNavRow()
+                        ExpressiveGroup(title = stringResource(R.string.me_section_academic)) {
+                            item {
+                                NavRow(
+                                    stringResource(R.string.edit_timetable),
+                                    null,
+                                    Icons.Rounded.CalendarViewWeek,
+                                ) { nav.push(Route.EditTimetable) }
+                            }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.jxfw_notices_title),
+                                    null,
+                                    Icons.Rounded.NotificationsNone,
+                                    trailing =
+                                        unreadNotices
+                                            .takeIf { it > 0 }
+                                            ?.let { stringResource(R.string.me_notices_unread, it) },
+                                ) { nav.push(Route.JxfwNotices) }
+                            }
+                            item { GradesNavRow { nav.push(Route.Grades) } }
+                            item { ExamsNavRow { nav.push(Route.Exams) } }
+                            item { PhysicalTestNavRow { nav.push(Route.PhysicalTest) } }
+                            item { ErkeNavRow { nav.push(Route.Erke) } }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.xk_title),
+                                    null,
+                                    Icons.Rounded.Checklist,
+                                ) { nav.push(Route.CourseSelection) }
+                            }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.eval_title),
+                                    null,
+                                    Icons.Rounded.Edit,
+                                ) { nav.push(Route.Evaluation()) }
+                            }
+                            item { TranscriptNavRow() }
                         }
                     }
                     item(key = "campus_tools_section", contentType = "form_section") {
@@ -392,26 +410,32 @@ fun SettingsScreen() {
                                     stringResource(R.string.hotwater_status_bound)
                                 }
                             }
-                        FormSection(stringResource(R.string.me_section_campus_tools)) {
-                            NavRow(
-                                stringResource(R.string.classroom_title),
-                                null,
-                                Icons.Rounded.MeetingRoom,
-                            ) { nav.push(Route.Classroom) }
-                            NavRow(
-                                stringResource(R.string.hotwater_title),
-                                null,
-                                Icons.Rounded.WaterDrop,
-                                trailing = hwTrailing,
-                            ) { nav.push(Route.HotWater) }
-                            NavRow(
-                                stringResource(R.string.parcel_title),
-                                null,
-                                Icons.Rounded.LocalShipping,
-                                trailing = stringResource(if (st.parcelEnabled) R.string.parcel_status_on else R.string.parcel_status_off),
-                            ) { nav.push(Route.Parcel) }
-                            WorkStudyNavRow { nav.push(Route.WorkStudy) }
-                            RepairNavRow { nav.push(Route.Repair) }
+                        ExpressiveGroup(title = stringResource(R.string.me_section_campus_tools)) {
+                            item {
+                                NavRow(
+                                    stringResource(R.string.classroom_title),
+                                    null,
+                                    Icons.Rounded.MeetingRoom,
+                                ) { nav.push(Route.Classroom) }
+                            }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.hotwater_title),
+                                    null,
+                                    Icons.Rounded.WaterDrop,
+                                    trailing = hwTrailing,
+                                ) { nav.push(Route.HotWater) }
+                            }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.parcel_title),
+                                    null,
+                                    Icons.Rounded.LocalShipping,
+                                    trailing = stringResource(if (st.parcelEnabled) R.string.parcel_status_on else R.string.parcel_status_off),
+                                ) { nav.push(Route.Parcel) }
+                            }
+                            item { WorkStudyNavRow { nav.push(Route.WorkStudy) } }
+                            item { RepairNavRow { nav.push(Route.Repair) } }
                         }
                     }
                     item(key = "settings_section", contentType = "form_section") {
@@ -436,65 +460,79 @@ fun SettingsScreen() {
                                 enabledReminders > 0 -> stringResource(R.string.reminders_enabled_count, enabledReminders)
                                 else -> stringResource(R.string.reminders_status_off)
                             }
-                        FormSection(stringResource(R.string.me_section_settings)) {
-                            NavRow(stringResource(R.string.appearance), null, Icons.Rounded.Palette, trailing = sourceLabel) { nav.push(Route.Appearance) }
-                            NavRow(
-                                stringResource(R.string.timetable_card_style),
-                                null,
-                                Icons.Rounded.CalendarViewWeek,
-                            ) { nav.push(Route.TimetableStyle) }
-                            NavRow(stringResource(R.string.prefs_title), null, Icons.Rounded.Tune) { nav.push(Route.Preferences) }
-                            NavRow(
-                                stringResource(R.string.reminders_title),
-                                null,
-                                Icons.Rounded.NotificationsActive,
-                                trailing = remindersTrailing,
-                            ) { nav.push(Route.Reminders) }
-                            NavRow(
-                                stringResource(R.string.widgets_title),
-                                null,
-                                Icons.Rounded.Widgets,
-                                trailing =
-                                    if (widgetAddedCount > 0) {
-                                        stringResource(R.string.widgets_added_count, widgetAddedCount)
-                                    } else {
-                                        stringResource(R.string.widgets_available_count, WidgetSpec.entries.size)
-                                    },
-                            ) { nav.push(Route.Widgets) }
-                            NavRow(
-                                stringResource(R.string.reliability_title),
-                                null,
-                                Icons.Rounded.BatterySaver,
-                                trailing = permStatusDesc(permOkCount),
-                            ) { nav.push(Route.Reliability) }
+                        ExpressiveGroup(title = stringResource(R.string.me_section_settings)) {
+                            item {
+                                NavRow(stringResource(R.string.appearance), null, Icons.Rounded.Palette, trailing = sourceLabel) { nav.push(Route.Appearance) }
+                            }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.timetable_card_style),
+                                    null,
+                                    Icons.Rounded.CalendarViewWeek,
+                                ) { nav.push(Route.TimetableStyle) }
+                            }
+                            item {
+                                NavRow(stringResource(R.string.prefs_title), null, Icons.Rounded.Tune) { nav.push(Route.Preferences) }
+                            }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.reminders_title),
+                                    null,
+                                    Icons.Rounded.NotificationsActive,
+                                    trailing = remindersTrailing,
+                                ) { nav.push(Route.Reminders) }
+                            }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.widgets_title),
+                                    null,
+                                    Icons.Rounded.Widgets,
+                                    trailing =
+                                        if (widgetAddedCount > 0) {
+                                            stringResource(R.string.widgets_added_count, widgetAddedCount)
+                                        } else {
+                                            stringResource(R.string.widgets_available_count, WidgetSpec.entries.size)
+                                        },
+                                ) { nav.push(Route.Widgets) }
+                            }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.reliability_title),
+                                    null,
+                                    Icons.Rounded.BatterySaver,
+                                    trailing = permStatusDesc(permOkCount),
+                                ) { nav.push(Route.Reliability) }
+                            }
                         }
                     }
                     item(key = "data_connect_section", contentType = "form_section") {
-                        FormSection(stringResource(R.string.me_section_data_connect)) {
-                            CalendarSyncNavRow { nav.push(Route.CalendarSync) }
-                            NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) }
-                            TrashNavRow { nav.push(Route.Trash) }
-                            NavRow(stringResource(R.string.history_title), null, Icons.Rounded.History) { nav.push(Route.History) }
-                            McpNavRow { nav.push(Route.Mcp) }
-                            LanWebNavRow { nav.push(Route.LanWeb) }
+                        ExpressiveGroup(title = stringResource(R.string.me_section_data_connect)) {
+                            item { CalendarSyncNavRow { nav.push(Route.CalendarSync) } }
+                            item { NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) } }
+                            item { TrashNavRow { nav.push(Route.Trash) } }
+                            item { NavRow(stringResource(R.string.history_title), null, Icons.Rounded.History) { nav.push(Route.History) } }
+                            item { McpNavRow { nav.push(Route.Mcp) } }
+                            item { LanWebNavRow { nav.push(Route.LanWeb) } }
                         }
                     }
                     item(key = "about_section", contentType = "form_section") {
                         val hasPendingUpdate =
                             st.pendingUpdateVersion.isNotBlank() &&
                                 app.updateChecker.isNewerThanCurrent(st.pendingUpdateVersion)
-                        FormSection(stringResource(R.string.me_section_about)) {
-                            NavRow(
-                                stringResource(R.string.about_title),
-                                null,
-                                Icons.Rounded.Info,
-                                trailing =
-                                    if (hasPendingUpdate) {
-                                        stringResource(R.string.update_new_badge_with_version, st.pendingUpdateVersion)
-                                    } else {
-                                        null
-                                    },
-                            ) { nav.push(Route.About) }
+                        ExpressiveGroup(title = stringResource(R.string.me_section_about)) {
+                            item {
+                                NavRow(
+                                    stringResource(R.string.about_title),
+                                    null,
+                                    Icons.Rounded.Info,
+                                    trailing =
+                                        if (hasPendingUpdate) {
+                                            stringResource(R.string.update_new_badge_with_version, st.pendingUpdateVersion)
+                                        } else {
+                                            null
+                                        },
+                                ) { nav.push(Route.About) }
+                            }
                         }
                     }
                     item(key = "debug_mock_section") {
@@ -521,34 +559,46 @@ fun PreferencesScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            FormSection(stringResource(R.string.prefs_section_schedule)) {
-                SwitchRow(stringResource(R.string.show_teacher), null, st.showTeacher) { v ->
-                    app.settings.update { it.copy(showTeacher = v) }
-                }
-                SwitchRow(stringResource(R.string.week_starts_monday), null, st.weekStartsMonday) { v ->
-                    app.settings.update { it.copy(weekStartsMonday = v) }
-                }
-            }
-            FormSection(stringResource(R.string.prefs_section_todo)) {
-                var blockDial by remember { mutableStateOf(false) }
-                ValueRow(stringResource(R.string.default_block_minutes), durationLabel(st.defaultBlockMinutes), onClick = { blockDial = true })
-                if (blockDial) {
-                    MinutesDialSheet(st.defaultBlockMinutes, onDismiss = { blockDial = false }) { v ->
-                        app.settings.update { it.copy(defaultBlockMinutes = v) }
+            ExpressiveGroup(title = stringResource(R.string.prefs_section_schedule)) {
+                item {
+                    SwitchRow(stringResource(R.string.show_teacher), null, st.showTeacher) { v ->
+                        app.settings.update { it.copy(showTeacher = v) }
                     }
                 }
-                SwitchRow(stringResource(R.string.swap_swipe), stringResource(R.string.swap_swipe_desc), st.swapSwipe) { v ->
-                    app.settings.update { it.copy(swapSwipe = v) }
+                item {
+                    SwitchRow(stringResource(R.string.week_starts_monday), null, st.weekStartsMonday) { v ->
+                        app.settings.update { it.copy(weekStartsMonday = v) }
+                    }
                 }
             }
-            FormSection(stringResource(R.string.prefs_section_feedback)) {
-                SwitchRow(stringResource(R.string.haptic_feedback), stringResource(R.string.haptic_feedback_desc), st.hapticFeedback) { v ->
-                    app.settings.update { it.copy(hapticFeedback = v) }
-                    if (v) app.feedback.previewHaptic()
+            ExpressiveGroup(title = stringResource(R.string.prefs_section_todo)) {
+                item {
+                    var blockDial by remember { mutableStateOf(false) }
+                    ValueRow(stringResource(R.string.default_block_minutes), durationLabel(st.defaultBlockMinutes), onClick = { blockDial = true })
+                    if (blockDial) {
+                        MinutesDialSheet(st.defaultBlockMinutes, onDismiss = { blockDial = false }) { v ->
+                            app.settings.update { it.copy(defaultBlockMinutes = v) }
+                        }
+                    }
                 }
-                SwitchRow(stringResource(R.string.sound_feedback), stringResource(R.string.sound_feedback_desc), st.soundFeedback) { v ->
-                    app.settings.update { it.copy(soundFeedback = v) }
-                    if (v) app.feedback.previewSound()
+                item {
+                    SwitchRow(stringResource(R.string.swap_swipe), stringResource(R.string.swap_swipe_desc), st.swapSwipe) { v ->
+                        app.settings.update { it.copy(swapSwipe = v) }
+                    }
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.prefs_section_feedback)) {
+                item {
+                    SwitchRow(stringResource(R.string.haptic_feedback), stringResource(R.string.haptic_feedback_desc), st.hapticFeedback) { v ->
+                        app.settings.update { it.copy(hapticFeedback = v) }
+                        if (v) app.feedback.previewHaptic()
+                    }
+                }
+                item {
+                    SwitchRow(stringResource(R.string.sound_feedback), stringResource(R.string.sound_feedback_desc), st.soundFeedback) { v ->
+                        app.settings.update { it.copy(soundFeedback = v) }
+                        if (v) app.feedback.previewSound()
+                    }
                 }
             }
         }
@@ -588,146 +638,170 @@ fun RemindersScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            FormSection(stringResource(R.string.reminders_section_schedule)) {
-                SwitchRow(stringResource(R.string.remind_courses), stringResource(R.string.remind_courses_desc), st.remindCourse) { v ->
-                    if (v) ensureNotifPermission()
-                    app.settings.update { it.copy(remindCourse = v) }
-                }
-                AnimatedVisibility(
-                    visible = st.remindCourse,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                ) {
+            ExpressiveGroup(title = stringResource(R.string.reminders_section_schedule)) {
+                item {
                     Column {
-                        var remindDlg by remember { mutableStateOf(false) }
-                        val courseReminders = st.effectiveCourseRemindMinutes
-                        ValueRow(
-                            stringResource(R.string.remind_timing),
-                            remindSummaryLabel(courseReminders),
-                            onClick = { remindDlg = true },
-                        )
-                        if (remindDlg) {
-                            RemindPickDialog(
-                                initial = courseReminders,
-                                hasTime = true,
-                                initialPersistent = false,
-                                onDismiss = { remindDlg = false },
-                                noneLabel = null,
-                                allowEmpty = false,
-                                showPersistent = false,
-                            ) { list, _ ->
-                                if (list.isNotEmpty()) {
-                                    app.settings.update {
-                                        it.copy(
-                                            courseRemindMinutes = list.first(),
-                                            courseRemindMinutesList = list,
-                                        )
+                        SwitchRow(stringResource(R.string.remind_courses), stringResource(R.string.remind_courses_desc), st.remindCourse) { v ->
+                            if (v) ensureNotifPermission()
+                            app.settings.update { it.copy(remindCourse = v) }
+                        }
+                        AnimatedVisibility(
+                            visible = st.remindCourse,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        ) {
+                            Column {
+                                var remindDlg by remember { mutableStateOf(false) }
+                                val courseReminders = st.effectiveCourseRemindMinutes
+                                ValueRow(
+                                    stringResource(R.string.remind_timing),
+                                    remindSummaryLabel(courseReminders),
+                                    onClick = { remindDlg = true },
+                                )
+                                if (remindDlg) {
+                                    RemindPickDialog(
+                                        initial = courseReminders,
+                                        hasTime = true,
+                                        initialPersistent = false,
+                                        onDismiss = { remindDlg = false },
+                                        noneLabel = null,
+                                        allowEmpty = false,
+                                        showPersistent = false,
+                                    ) { list, _ ->
+                                        if (list.isNotEmpty()) {
+                                            app.settings.update {
+                                                it.copy(
+                                                    courseRemindMinutes = list.first(),
+                                                    courseRemindMinutesList = list,
+                                                )
+                                            }
+                                        }
+                                        remindDlg = false
                                     }
                                 }
-                                remindDlg = false
                             }
                         }
                     }
                 }
-                SwitchRow(stringResource(R.string.remind_exams), stringResource(R.string.remind_exams_desc), st.remindExam) { v ->
-                    if (v) ensureNotifPermission()
-                    app.settings.update { it.copy(remindExam = v) }
-                }
-                AnimatedVisibility(
-                    visible = st.remindExam,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                ) {
+                item {
                     Column {
-                        var examRemindDlg by remember { mutableStateOf(false) }
-                        val examReminders = st.effectiveExamRemindMinutes
-                        val summary =
-                            if (st.examRemindPersistent) {
-                                "${remindSummaryLabel(examReminders)} · ${stringResource(R.string.remind_persistent)}"
-                            } else {
-                                remindSummaryLabel(examReminders)
-                            }
-                        ValueRow(
-                            stringResource(R.string.remind_timing),
-                            summary,
-                            onClick = { examRemindDlg = true },
-                        )
-                        if (examRemindDlg) {
-                            RemindPickDialog(
-                                initial = examReminders,
-                                hasTime = true,
-                                initialPersistent = st.examRemindPersistent,
-                                onDismiss = { examRemindDlg = false },
-                                noneLabel = null,
-                                allowEmpty = false,
-                                showPersistent = true,
-                            ) { list, persistent ->
-                                if (list.isNotEmpty()) {
-                                    app.settings.update {
-                                        it.copy(
-                                            examRemindMinutesList = list,
-                                            examRemindPersistent = persistent,
-                                        )
+                        SwitchRow(stringResource(R.string.remind_exams), stringResource(R.string.remind_exams_desc), st.remindExam) { v ->
+                            if (v) ensureNotifPermission()
+                            app.settings.update { it.copy(remindExam = v) }
+                        }
+                        AnimatedVisibility(
+                            visible = st.remindExam,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        ) {
+                            Column {
+                                var examRemindDlg by remember { mutableStateOf(false) }
+                                val examReminders = st.effectiveExamRemindMinutes
+                                val summary =
+                                    if (st.examRemindPersistent) {
+                                        "${remindSummaryLabel(examReminders)} · ${stringResource(R.string.remind_persistent)}"
+                                    } else {
+                                        remindSummaryLabel(examReminders)
+                                    }
+                                ValueRow(
+                                    stringResource(R.string.remind_timing),
+                                    summary,
+                                    onClick = { examRemindDlg = true },
+                                )
+                                if (examRemindDlg) {
+                                    RemindPickDialog(
+                                        initial = examReminders,
+                                        hasTime = true,
+                                        initialPersistent = st.examRemindPersistent,
+                                        onDismiss = { examRemindDlg = false },
+                                        noneLabel = null,
+                                        allowEmpty = false,
+                                        showPersistent = true,
+                                    ) { list, persistent ->
+                                        if (list.isNotEmpty()) {
+                                            app.settings.update {
+                                                it.copy(
+                                                    examRemindMinutesList = list,
+                                                    examRemindPersistent = persistent,
+                                                )
+                                            }
+                                        }
+                                        examRemindDlg = false
                                     }
                                 }
-                                examRemindDlg = false
                             }
                         }
                     }
                 }
-                SwitchRow(stringResource(R.string.remind_tasks), null, st.remindTask) { v ->
-                    if (v) ensureNotifPermission()
-                    app.settings.update { it.copy(remindTask = v) }
+                item {
+                    SwitchRow(stringResource(R.string.remind_tasks), null, st.remindTask) { v ->
+                        if (v) ensureNotifPermission()
+                        app.settings.update { it.copy(remindTask = v) }
+                    }
                 }
-                SwitchRow(stringResource(R.string.remind_events), null, st.remindEvent) { v ->
-                    if (v) ensureNotifPermission()
-                    app.settings.update { it.copy(remindEvent = v) }
+                item {
+                    SwitchRow(stringResource(R.string.remind_events), null, st.remindEvent) { v ->
+                        if (v) ensureNotifPermission()
+                        app.settings.update { it.copy(remindEvent = v) }
+                    }
                 }
-                SwitchRow(stringResource(R.string.remind_live_class), stringResource(R.string.remind_live_class_desc), st.liveClassEnabled) { v ->
-                    if (v) ensureNotifPermission()
-                    app.settings.update { it.copy(liveClassEnabled = v) }
+                item {
+                    SwitchRow(stringResource(R.string.remind_live_class), stringResource(R.string.remind_live_class_desc), st.liveClassEnabled) { v ->
+                        if (v) ensureNotifPermission()
+                        app.settings.update { it.copy(liveClassEnabled = v) }
+                    }
                 }
             }
-            FormSection(stringResource(R.string.reminders_section_assist)) {
-                SwitchRow(stringResource(R.string.remind_digest), stringResource(R.string.remind_digest_desc), st.dailyDigest) { v ->
-                    if (v) ensureNotifPermission()
-                    app.settings.update { it.copy(dailyDigest = v) }
-                }
-                AnimatedVisibility(
-                    visible = st.dailyDigest,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                ) {
+            ExpressiveGroup(title = stringResource(R.string.reminders_section_assist)) {
+                item {
                     Column {
-                        var pickTime by remember { mutableStateOf(false) }
-                        ValueRow(
-                            stringResource(R.string.digest_time),
-                            "%02d:%02d".format(st.digestHour, st.digestMinute),
-                            onClick = { pickTime = true },
-                        )
-                        if (pickTime) {
-                            TimeDialSheet(LocalTime.of(st.digestHour, st.digestMinute), onDismiss = { pickTime = false }) { time ->
-                                app.settings.update { it.copy(digestHour = time.hour, digestMinute = time.minute) }
+                        SwitchRow(stringResource(R.string.remind_digest), stringResource(R.string.remind_digest_desc), st.dailyDigest) { v ->
+                            if (v) ensureNotifPermission()
+                            app.settings.update { it.copy(dailyDigest = v) }
+                        }
+                        AnimatedVisibility(
+                            visible = st.dailyDigest,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        ) {
+                            Column {
+                                var pickTime by remember { mutableStateOf(false) }
+                                ValueRow(
+                                    stringResource(R.string.digest_time),
+                                    "%02d:%02d".format(st.digestHour, st.digestMinute),
+                                    onClick = { pickTime = true },
+                                )
+                                if (pickTime) {
+                                    TimeDialSheet(LocalTime.of(st.digestHour, st.digestMinute), onDismiss = { pickTime = false }) { time ->
+                                        app.settings.update { it.copy(digestHour = time.hour, digestMinute = time.minute) }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                SwitchRow(stringResource(R.string.quick_notif_row), stringResource(R.string.quick_notif_desc), st.quickAddNotif) { v ->
-                    if (v) ensureNotifPermission()
-                    app.settings.update { it.copy(quickAddNotif = v) }
-                }
-                SwitchRow(stringResource(R.string.auto_mute), stringResource(R.string.auto_mute_desc), st.autoMute) { v ->
-                    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    if (v && !nm.isNotificationPolicyAccessGranted) {
-                        runCatching {
-                            ctx.startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
+                item {
+                    SwitchRow(stringResource(R.string.quick_notif_row), stringResource(R.string.quick_notif_desc), st.quickAddNotif) { v ->
+                        if (v) ensureNotifPermission()
+                        app.settings.update { it.copy(quickAddNotif = v) }
                     }
-                    app.settings.update { it.copy(autoMute = v) }
+                }
+                item {
+                    SwitchRow(stringResource(R.string.auto_mute), stringResource(R.string.auto_mute_desc), st.autoMute) { v ->
+                        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        if (v && !nm.isNotificationPolicyAccessGranted) {
+                            runCatching {
+                                ctx.startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }
+                        app.settings.update { it.copy(autoMute = v) }
+                    }
                 }
             }
-            FormSection(stringResource(R.string.reminders_section_delivery)) {
-                ReliabilityNavRow(permOkCount = { permOkCount }) { nav.push(Route.Reliability) }
+            ExpressiveGroup(title = stringResource(R.string.reminders_section_delivery)) {
+                item {
+                    ReliabilityNavRow(permOkCount = { permOkCount }) { nav.push(Route.Reliability) }
+                }
             }
             FormSection(stringResource(R.string.reminders_section_quick_add)) {
                 val qCfg = st.quickAddConfig
@@ -903,29 +977,24 @@ private fun CampusHubCard(onOpen: () -> Unit) {
     val semesterName = snap.currentSemester?.name?.takeIf { it.isNotBlank() }
     val scheme = MaterialTheme.colorScheme
 
-    MintCard(
+    ExpressiveHeroCard(
         onClick = onOpen,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        containerColor = scheme.primaryContainer,
+        modifier = Modifier.padding(bottom = 4.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(scheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.School,
-                    contentDescription = null,
-                    tint = scheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+            TonalIconBadge(
+                icon = Icons.Rounded.School,
+                containerColor = scheme.primary,
+                contentColor = scheme.onPrimary,
+                size = 44.dp,
+                iconSize = 22.dp,
+                shape = CircleShape,
+            )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     if (studentId != null) {
@@ -933,8 +1002,8 @@ private fun CampusHubCard(onOpen: () -> Unit) {
                     } else {
                         stringResource(R.string.me_hub_bind_jxfw)
                     },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = scheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onPrimaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -948,7 +1017,7 @@ private fun CampusHubCard(onOpen: () -> Unit) {
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
+                        color = scheme.onPrimaryContainer.copy(alpha = 0.8f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -957,7 +1026,7 @@ private fun CampusHubCard(onOpen: () -> Unit) {
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = scheme.onSurfaceVariant,
+                tint = scheme.onPrimaryContainer,
             )
         }
     }
@@ -1073,11 +1142,10 @@ private fun WorkStudyNavRow(onOpen: () -> Unit) {
         }
     val trailing =
         when {
-            summary.totalHours > 0.0 -> {
+            summary.workedHours > 0.0 -> {
                 stringResource(
                     R.string.work_study_nav_summary,
-                    formatWorkStudyHours(summary.totalHours),
-                    formatWorkStudyYuan(summary.estimatedWage),
+                    formatWorkStudyHours(summary.workedHours),
                 )
             }
 
@@ -1085,7 +1153,6 @@ private fun WorkStudyNavRow(onOpen: () -> Unit) {
                 stringResource(
                     R.string.work_study_nav_summary,
                     formatWorkStudyHours(syncedBrief.workingHours),
-                    formatWorkStudyYuan(syncedBrief.wage),
                 )
             }
 
@@ -1128,11 +1195,16 @@ private fun ErkeNavRow(onOpen: () -> Unit) {
 @Composable
 private fun RepairNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
+    val st by app.settings.flow.collectAsState()
     val repairState by app.repair.state.collectAsState()
     LaunchedEffect(app.repair.isSupported) {
         if (app.repair.isSupported) app.repair.hydrate()
     }
-    val activeCount = remember(repairState.orders) { repairState.orders.count { it.isActive } }
+    val completedIds = st.repairDraftPrefs.locallyCompletedOrderIds
+    val activeCount =
+        remember(repairState.orders, completedIds) {
+            repairState.orders.count { it.isEffectivelyActive(completedIds) }
+        }
     val trailing =
         if (activeCount > 0) {
             stringResource(R.string.repair_nav_active_count, activeCount)
@@ -1156,7 +1228,7 @@ private fun LanWebNavRow(onOpen: () -> Unit) {
         if (lanWeb.running) {
             stringResource(R.string.lan_web_nav_running, lanWeb.port)
         } else {
-            stringResource(R.string.lan_web_nav_off)
+            null
         }
     NavRow(
         stringResource(R.string.lan_web_title),
@@ -1296,31 +1368,39 @@ fun PermissionScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            FormSection(stringResource(R.string.settings_perm_section_alerts)) {
-                NavRow(
-                    stringResource(R.string.reliability_notif),
-                    stringResource(if (notifOk) R.string.settings_perm_allowed else R.string.reliability_notif_desc),
-                    Icons.Rounded.NotificationsActive,
-                ) {
-                    open(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
+            ExpressiveGroup(title = stringResource(R.string.settings_perm_section_alerts)) {
+                item {
+                    NavRow(
+                        stringResource(R.string.reliability_notif),
+                        stringResource(if (notifOk) R.string.settings_perm_allowed else R.string.reliability_notif_desc),
+                        Icons.Rounded.NotificationsActive,
+                    ) {
+                        open(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
+                    }
                 }
-                NavRow(
-                    stringResource(R.string.reliability_exact),
-                    stringResource(if (exactOk) R.string.settings_perm_allowed else R.string.reliability_exact_desc),
-                    Icons.Rounded.Alarm,
-                ) {
-                    open(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
+                item {
+                    NavRow(
+                        stringResource(R.string.reliability_exact),
+                        stringResource(if (exactOk) R.string.settings_perm_allowed else R.string.reliability_exact_desc),
+                        Icons.Rounded.Alarm,
+                    ) {
+                        open(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
+                    }
                 }
             }
-            FormSection(stringResource(R.string.settings_perm_section_system)) {
-                NavRow(stringResource(R.string.settings_autostart), stringResource(R.string.settings_autostart_desc), Icons.Rounded.RestartAlt) { openAutoStart(ctx) }
-                NavRow(
-                    stringResource(R.string.settings_battery),
-                    stringResource(if (batteryOk) R.string.settings_battery_ok else R.string.settings_battery_bad),
-                    Icons.Rounded.BatterySaver,
-                ) {
-                    if (!batteryOk) {
-                        open(Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+            ExpressiveGroup(title = stringResource(R.string.settings_perm_section_system)) {
+                item {
+                    NavRow(stringResource(R.string.settings_autostart), stringResource(R.string.settings_autostart_desc), Icons.Rounded.RestartAlt) { openAutoStart(ctx) }
+                }
+                item {
+                    NavRow(
+                        stringResource(R.string.settings_battery),
+                        stringResource(if (batteryOk) R.string.settings_battery_ok else R.string.settings_battery_bad),
+                        Icons.Rounded.BatterySaver,
+                    ) {
+                        if (!batteryOk) {
+                            open(Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+                        }
                     }
                 }
             }
@@ -1351,6 +1431,33 @@ fun AppearanceScreen(onBack: () -> Unit) {
                 DarkMode.DARK to ctx.getString(R.string.dark_dark),
             )
         }
+    val paletteStyles =
+        remember {
+            listOf(
+                ThemePaletteStyle.TONAL_SPOT to ctx.getString(R.string.theme_style_tonal_spot),
+                ThemePaletteStyle.EXPRESSIVE to ctx.getString(R.string.theme_style_expressive),
+                ThemePaletteStyle.VIBRANT to ctx.getString(R.string.theme_style_vibrant),
+                ThemePaletteStyle.NEUTRAL to ctx.getString(R.string.theme_style_neutral),
+                ThemePaletteStyle.MONOCHROME to ctx.getString(R.string.theme_style_monochrome),
+                ThemePaletteStyle.FIDELITY to ctx.getString(R.string.theme_style_fidelity),
+            )
+        }
+    val contrastOptions =
+        remember {
+            listOf(
+                ThemeContrast.DEFAULT to ctx.getString(R.string.theme_contrast_default),
+                ThemeContrast.MEDIUM to ctx.getString(R.string.theme_contrast_medium),
+                ThemeContrast.HIGH to ctx.getString(R.string.theme_contrast_high),
+            )
+        }
+    val courseColorModes =
+        remember {
+            listOf(
+                CourseColorMode.PLANT_CLASSIC to ctx.getString(R.string.theme_course_plant),
+                CourseColorMode.THEME_HARMONIZED to ctx.getString(R.string.theme_course_harmonized),
+                CourseColorMode.MONET_TONAL to ctx.getString(R.string.theme_course_monet),
+            )
+        }
     val presetItems =
         remember {
             Preset.entries.map { it to ctx.getString(it.label) }
@@ -1372,147 +1479,373 @@ fun AppearanceScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            FormSection(stringResource(R.string.theme_color)) {
-                SegmentedPill(sources, source, { v -> app.settings.update { it.copy(themeSource = v) } })
-                if (!dynamicOk) Text(stringResource(R.string.theme_dynamic_unavailable), style = typography.bodySmall, color = onSurfaceVariantColor, modifier = Modifier.padding(top = 6.dp))
-                Spacer(Modifier.height(10.dp))
-                when (source) {
-                    ThemeSource.DYNAMIC -> {}
-
-                    ThemeSource.PRESET -> {
-                        Column(
-                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+            val mintColors = MintTheme.colors
+            ExpressiveHeroCard(containerColor = scheme.surfaceContainerHigh) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TonalIconBadge(
+                            icon = Icons.Rounded.Palette,
+                            containerColor = scheme.primaryContainer,
+                            contentColor = scheme.onPrimaryContainer,
+                            size = 36.dp,
+                            iconSize = 18.dp,
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                stringResource(R.string.theme_preview_title),
+                                style = typography.titleSmall,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                stringResource(R.string.theme_preview_subtitle),
+                                style = typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Tag(
+                            text = stringResource(R.string.theme_preview_status),
+                            bg = scheme.primaryContainer,
+                            fg = scheme.onPrimaryContainer,
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = mintColors.bg(1),
                         ) {
-                            presetItems.chunked(3).forEach { rowItems ->
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            Column(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.timetable_sample_course_1),
+                                    style = typography.labelLarge,
+                                    color = mintColors.fg(1),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    stringResource(R.string.timetable_sample_room_1),
+                                    style = typography.labelSmall,
+                                    color = mintColors.fg(1).copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = mintColors.bg(2),
+                        ) {
+                            Column(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.timetable_sample_course_2),
+                                    style = typography.labelLarge,
+                                    color = mintColors.fg(2),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    stringResource(R.string.timetable_sample_room_2),
+                                    style = typography.labelSmall,
+                                    color = mintColors.fg(2).copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            listOf(
+                                scheme.primary,
+                                scheme.secondary,
+                                scheme.tertiary,
+                                scheme.surfaceContainer,
+                            ).forEach { swatch ->
+                                Box(
+                                    Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .border(1.dp, scheme.outlineVariant, CircleShape),
+                                )
+                            }
+                        }
+                        Tag(
+                            text = stringResource(R.string.theme_preview_badge),
+                            bg = scheme.surfaceContainerLow,
+                            fg = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.theme_color)) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        SegmentedPill(sources, source, { v -> app.settings.update { it.copy(themeSource = v) } })
+                        if (!dynamicOk) {
+                            Text(
+                                stringResource(R.string.theme_dynamic_unavailable),
+                                style = typography.bodySmall,
+                                color = onSurfaceVariantColor,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
+                        when (source) {
+                            ThemeSource.DYNAMIC -> {}
+
+                            ThemeSource.PRESET -> {
+                                Spacer(Modifier.height(12.dp))
+                                Column(
+                                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    rowItems.forEach { (p, name) ->
-                                        val sel = st.preset == p.key
-                                        val checkTint = if (p.seed.luminance() > 0.5f) onSurfaceColor else Color.White
-                                        Column(
-                                            Modifier.weight(1f),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    presetItems.chunked(3).forEach { rowItems ->
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Box(
-                                                Modifier
-                                                    .size(52.dp)
-                                                    .then(if (sel) Modifier.border(2.dp, p.seed, CircleShape) else Modifier)
-                                                    .padding(4.dp)
-                                                    .clip(CircleShape)
-                                                    .background(p.seed)
-                                                    .semantics {
-                                                        contentDescription = name
-                                                        role = Role.RadioButton
-                                                        selected = sel
-                                                    }.mintClickable(pressedScale = 0.96f) { app.settings.update { it.copy(preset = p.key) } },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                if (sel) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = checkTint)
+                                            rowItems.forEach { (p, name) ->
+                                                val sel = st.preset == p.key
+                                                val checkTint = if (p.seed.luminance() > 0.5f) onSurfaceColor else Color.White
+                                                Column(
+                                                    Modifier.weight(1f),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    Box(
+                                                        Modifier
+                                                            .size(52.dp)
+                                                            .then(if (sel) Modifier.border(2.dp, p.seed, CircleShape) else Modifier)
+                                                            .padding(4.dp)
+                                                            .clip(CircleShape)
+                                                            .background(p.seed)
+                                                            .semantics {
+                                                                contentDescription = name
+                                                                role = Role.RadioButton
+                                                                selected = sel
+                                                            }.mintClickable(pressedScale = 0.96f) { app.settings.update { it.copy(preset = p.key) } },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        if (sel) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = checkTint)
+                                                    }
+                                                    Text(name, style = labelSmallStyle, color = onSurfaceVariantColor, maxLines = 1)
+                                                }
                                             }
-                                            Text(name, style = labelSmallStyle, color = onSurfaceVariantColor, maxLines = 1)
+                                            repeat(3 - rowItems.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
                                         }
                                     }
-                                    repeat(3 - rowItems.size) {
-                                        Spacer(Modifier.weight(1f))
+                                }
+                            }
+
+                            ThemeSource.CUSTOM -> {
+                                Spacer(Modifier.height(12.dp))
+                                val seed = st.seedColor
+                                val hsvInit = remember(seed) { FloatArray(3).also { android.graphics.Color.colorToHSV(seed, it) } }
+                                val hueState = remember(seed) { SliderState(value = hsvInit[0], trackRange = 0f..360f) }
+                                val satState = remember(seed) { SliderState(value = hsvInit[1], trackRange = 0f..1f) }
+                                val valueState = remember(seed) { SliderState(value = hsvInit[2], trackRange = 0f..1f) }
+
+                                fun persist(
+                                    h: Float,
+                                    s: Float,
+                                    v: Float,
+                                ) {
+                                    app.settings.update { it.copy(seedColor = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))) }
+                                }
+
+                                Text(stringResource(R.string.theme_hue), style = typography.bodyMedium)
+                                Slider(
+                                    state = hueState,
+                                    onValueChange = { hueState.value = it },
+                                    onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
+                                )
+                                Text(stringResource(R.string.theme_saturation), style = typography.bodyMedium)
+                                Slider(
+                                    state = satState,
+                                    onValueChange = { satState.value = it },
+                                    onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
+                                )
+                                Text(stringResource(R.string.theme_lightness), style = typography.bodyMedium)
+                                Slider(
+                                    state = valueState,
+                                    onValueChange = { valueState.value = it },
+                                    onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
+                                )
+
+                                // 拖动中的即时预览（当前主题真实生效色）
+                                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val preview = Color(android.graphics.Color.HSVToColor(floatArrayOf(hueState.value, satState.value, valueState.value)))
+                                    listOf(
+                                        preview,
+                                        scheme.primary,
+                                        scheme.primaryContainer,
+                                        scheme.secondaryContainer,
+                                    ).forEach { c ->
+                                        Box(
+                                            Modifier
+                                                .weight(1f)
+                                                .height(28.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(c),
+                                        )
                                     }
+                                }
+
+                                // HEX 精确输入：行显示当前值，点开对话框编辑，确定才持久化
+                                var editHex by remember(seed) { mutableStateOf(false) }
+                                ValueRow(
+                                    stringResource(R.string.theme_hex),
+                                    String.format("#%06X", 0xFFFFFF and seed),
+                                    onClick = { editHex = true },
+                                )
+                                if (editHex) {
+                                    HexColorDialog(
+                                        current = seed,
+                                        onDismiss = { editHex = false },
+                                        onConfirm = { rgb ->
+                                            val parts = FloatArray(3).also { android.graphics.Color.RGBToHSV((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, it) }
+                                            hueState.value = parts[0]
+                                            satState.value = parts[1]
+                                            valueState.value = parts[2]
+                                            persist(hueState.value, satState.value, valueState.value)
+                                        },
+                                    )
                                 }
                             }
                         }
                     }
-
-                    ThemeSource.CUSTOM -> {
-                        val seed = st.seedColor
-                        val hsvInit = remember(seed) { FloatArray(3).also { android.graphics.Color.colorToHSV(seed, it) } }
-                        val hueState = remember(seed) { SliderState(value = hsvInit[0], trackRange = 0f..360f) }
-                        val satState = remember(seed) { SliderState(value = hsvInit[1], trackRange = 0f..1f) }
-                        val valueState = remember(seed) { SliderState(value = hsvInit[2], trackRange = 0f..1f) }
-
-                        fun persist(
-                            h: Float,
-                            s: Float,
-                            v: Float,
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.theme_palette_section)) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(stringResource(R.string.theme_palette_style), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            app.settings.update { it.copy(seedColor = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))) }
-                        }
-
-                        Text(stringResource(R.string.theme_hue), style = MaterialTheme.typography.bodyMedium)
-                        Slider(
-                            state = hueState,
-                            onValueChange = { hueState.value = it },
-                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
-                        )
-                        Text(stringResource(R.string.theme_saturation), style = MaterialTheme.typography.bodyMedium)
-                        Slider(
-                            state = satState,
-                            onValueChange = { satState.value = it },
-                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
-                        )
-                        Text(stringResource(R.string.theme_lightness), style = MaterialTheme.typography.bodyMedium)
-                        Slider(
-                            state = valueState,
-                            onValueChange = { valueState.value = it },
-                            onValueChangeFinished = { persist(hueState.value, satState.value, valueState.value) },
-                        )
-
-                        // 拖动中的即时预览（当前主题真实生效色）
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val preview = Color(android.graphics.Color.HSVToColor(floatArrayOf(hueState.value, satState.value, valueState.value)))
-                            listOf(
-                                preview,
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.secondaryContainer,
-                            ).forEach { c ->
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(28.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(c),
+                            paletteStyles.forEach { (style, label) ->
+                                ChipPill(
+                                    label = label,
+                                    on = st.paletteStyle == style,
+                                    onClick = { app.settings.update { it.copy(paletteStyle = style) } },
                                 )
                             }
                         }
-
-                        // HEX 精确输入：行显示当前值，点开对话框编辑，确定才持久化
-                        var editHex by remember(seed) { mutableStateOf(false) }
-                        ValueRow(
-                            stringResource(R.string.theme_hex),
-                            String.format("#%06X", 0xFFFFFF and seed),
-                            onClick = { editHex = true },
-                        )
-                        if (editHex) {
-                            HexColorDialog(
-                                current = seed,
-                                onDismiss = { editHex = false },
-                                onConfirm = { rgb ->
-                                    val parts = FloatArray(3).also { android.graphics.Color.RGBToHSV((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, it) }
-                                    hueState.value = parts[0]
-                                    satState.value = parts[1]
-                                    valueState.value = parts[2]
-                                    persist(hueState.value, satState.value, valueState.value)
-                                },
-                            )
-                        }
                     }
                 }
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(stringResource(R.string.theme_contrast_label), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                        SegmentedPill(
+                            contrastOptions,
+                            if (st.contrastLevel == ThemeContrast.REDUCED) ThemeContrast.DEFAULT else st.contrastLevel,
+                            { v -> app.settings.update { it.copy(contrastLevel = v) } },
+                        )
+                    }
+                }
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(stringResource(R.string.dark_mode), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                        SegmentedPill(
+                            darkModes,
+                            st.darkMode,
+                            { v -> app.settings.update { it.copy(darkMode = v) } },
+                        )
+                    }
+                }
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.theme_amoled_black),
+                        subtitle = stringResource(R.string.theme_amoled_black_desc),
+                        checked = st.amoledBlack,
+                        onChange = { v -> app.settings.update { it.copy(amoledBlack = v) } },
+                    )
+                }
             }
-            FormSection(stringResource(R.string.dark_mode)) {
-                SegmentedPill(
-                    darkModes,
-                    st.darkMode,
-                    { v -> app.settings.update { it.copy(darkMode = v) } },
-                )
+            ExpressiveGroup(title = stringResource(R.string.theme_scope_section)) {
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.theme_scope_shell),
+                        subtitle = stringResource(R.string.theme_scope_shell_desc),
+                        checked = st.themeScopeShell,
+                        onChange = { v -> app.settings.update { it.copy(themeScopeShell = v) } },
+                    )
+                }
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.theme_scope_campus),
+                        subtitle = stringResource(R.string.theme_scope_campus_desc),
+                        checked = st.themeScopeCampus,
+                        onChange = { v -> app.settings.update { it.copy(themeScopeCampus = v) } },
+                    )
+                }
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(stringResource(R.string.theme_scope_course_label), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                        SegmentedPill(
+                            courseColorModes,
+                            st.courseColorMode,
+                            { v -> app.settings.update { it.copy(courseColorMode = v) } },
+                        )
+                    }
+                }
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.theme_scope_widgets),
+                        subtitle = stringResource(R.string.theme_scope_widgets_desc),
+                        checked = st.themeScopeWidgets,
+                        onChange = { v -> app.settings.update { it.copy(themeScopeWidgets = v) } },
+                    )
+                }
             }
-            FormSection(stringResource(R.string.tab_timetable)) {
-                NavRow(
-                    title = stringResource(R.string.timetable_card_style),
-                    trailing = formatTimetableCardStyleSummary(ctx, st.timetableCardStyle),
-                    onClick = { nav.push(Route.TimetableStyle) },
-                )
+            ExpressiveGroup(title = stringResource(R.string.tab_timetable)) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_card_style),
+                        trailing = formatTimetableCardStyleSummary(ctx, st.timetableCardStyle),
+                        onClick = { nav.push(Route.TimetableStyle) },
+                    )
+                }
             }
         }
     }
@@ -1642,138 +1975,154 @@ fun AboutScreen(onBack: () -> Unit) {
                     )
                 }
             }
-            FormSection(title = stringResource(R.string.update_section_title)) {
+            ExpressiveGroup(title = stringResource(R.string.update_section_title)) {
                 if (!BuildConfig.STORE_BUILD) {
-                    AnimatedVisibility(
-                        visible = pendingInfo != null,
-                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                    ) {
-                        pendingInfo?.let { info ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                        dialogInfo = info
-                                    }.padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    stringResource(R.string.update_new_version_title, info.version),
-                                    Modifier.weight(1f).padding(end = 12.dp),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                Tag(
-                                    stringResource(R.string.update_new_badge),
-                                    MaterialTheme.colorScheme.errorContainer,
-                                    MaterialTheme.colorScheme.onErrorContainer,
+                    if (pendingInfo != null) {
+                        item {
+                            pendingInfo.let { info ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                            dialogInfo = info
+                                        }.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.update_new_version_title, info.version),
+                                        Modifier.weight(1f).padding(end = 12.dp),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Tag(
+                                        stringResource(R.string.update_new_badge),
+                                        MaterialTheme.colorScheme.errorContainer,
+                                        MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .mintClickable(enabled = !checking, pressedScale = 0.98f, role = Role.Button) {
+                                    scope.launch {
+                                        when (val res = app.updateChecker.checkNow()) {
+                                            is UpdateCheckResult.Newer -> {
+                                                dialogInfo = res.info
+                                            }
+
+                                            UpdateCheckResult.UpToDate -> {
+                                                Toast.makeText(ctx, R.string.update_uptodate, Toast.LENGTH_SHORT).show()
+                                            }
+
+                                            UpdateCheckResult.Error -> {
+                                                Toast.makeText(ctx, R.string.update_check_failed, Toast.LENGTH_SHORT).show()
+                                            }
+
+                                            UpdateCheckResult.Idle -> {}
+                                        }
+                                    }
+                                }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.update_check),
+                                Modifier.weight(1f).padding(end = 16.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            if (checking) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .mintClickable(enabled = !checking, pressedScale = 0.98f, role = Role.Button) {
-                                scope.launch {
-                                    when (val res = app.updateChecker.checkNow()) {
-                                        is UpdateCheckResult.Newer -> {
-                                            dialogInfo = res.info
-                                        }
-
-                                        UpdateCheckResult.UpToDate -> {
-                                            Toast.makeText(ctx, R.string.update_uptodate, Toast.LENGTH_SHORT).show()
-                                        }
-
-                                        UpdateCheckResult.Error -> {
-                                            Toast.makeText(ctx, R.string.update_check_failed, Toast.LENGTH_SHORT).show()
-                                        }
-
-                                        UpdateCheckResult.Idle -> {}
-                                    }
-                                }
-                            }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    item {
+                        NavRow(
+                            title = stringResource(R.string.update_auto_check),
+                            trailing = stringResource(st.updateInterval.labelRes()),
+                            onClick = { showIntervalDialog = true },
+                        )
+                    }
+                }
+                item {
+                    NavRow(
+                        title = stringResource(R.string.about_privacy_policy),
+                        onClick = { openExternalUrl(ctx, UpdateChecker.PRIVACY_URL) },
+                    )
+                }
+                item {
+                    NavRow(
+                        title = stringResource(R.string.update_project_home),
+                        onClick = { openExternalUrl(ctx, UpdateChecker.PROJECT_URL) },
+                    )
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.about_community_section)) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.about_qq_group_name),
+                        subtitle = stringResource(R.string.about_qq_group_entry_desc, QQ_GROUP_NUMBER),
+                        trailing = QQ_GROUP_NUMBER,
+                        onClick = { showQqGroupDialog = true },
+                    )
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.error_log_section)) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.error_log_title),
+                        subtitle = stringResource(R.string.error_log_desc),
+                        trailing =
+                            if (errorReports.isEmpty()) {
+                                stringResource(R.string.error_log_none)
+                            } else {
+                                stringResource(R.string.error_log_count, errorReports.size)
+                            },
+                        onClick = { showErrorLogsDialog = true },
+                    )
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.about_license_section)) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.about_license_title),
+                        subtitle = stringResource(R.string.about_license_desc),
+                        trailing = "Goke-NC-SA-2.0",
+                        onClick = { showLicenseDialog = true },
+                    )
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.about_ack_section)) {
+                ACKNOWLEDGMENTS.forEach { ack ->
+                    item {
+                        NavRow(
+                            title = stringResource(ack.nameRes),
+                            subtitle = stringResource(ack.descRes),
+                            onClick = { openExternalUrl(ctx, ack.url) },
+                        )
+                    }
+                }
+                item {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                         Text(
-                            stringResource(R.string.update_check),
-                            Modifier.weight(1f).padding(end = 16.dp),
+                            stringResource(R.string.about_ack_community_title),
                             style = MaterialTheme.typography.bodyLarge,
                         )
-                        if (checking) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            stringResource(R.string.about_ack_community_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    NavRow(
-                        title = stringResource(R.string.update_auto_check),
-                        trailing = stringResource(st.updateInterval.labelRes()),
-                        onClick = { showIntervalDialog = true },
-                    )
-                }
-                NavRow(
-                    title = stringResource(R.string.about_privacy_policy),
-                    onClick = { openExternalUrl(ctx, UpdateChecker.PRIVACY_URL) },
-                )
-                NavRow(
-                    title = stringResource(R.string.update_project_home),
-                    onClick = { openExternalUrl(ctx, UpdateChecker.PROJECT_URL) },
-                )
-            }
-            FormSection(title = stringResource(R.string.about_community_section)) {
-                NavRow(
-                    title = stringResource(R.string.about_qq_group_name),
-                    subtitle = stringResource(R.string.about_qq_group_entry_desc, QQ_GROUP_NUMBER),
-                    trailing = QQ_GROUP_NUMBER,
-                    onClick = { showQqGroupDialog = true },
-                )
-            }
-            FormSection(title = stringResource(R.string.error_log_section)) {
-                NavRow(
-                    title = stringResource(R.string.error_log_title),
-                    subtitle = stringResource(R.string.error_log_desc),
-                    trailing =
-                        if (errorReports.isEmpty()) {
-                            stringResource(R.string.error_log_none)
-                        } else {
-                            stringResource(R.string.error_log_count, errorReports.size)
-                        },
-                    onClick = { showErrorLogsDialog = true },
-                )
-            }
-            FormSection(title = stringResource(R.string.about_license_section)) {
-                NavRow(
-                    title = stringResource(R.string.about_license_title),
-                    subtitle = stringResource(R.string.about_license_desc),
-                    trailing = "Goke-NC-SA-2.0",
-                    onClick = { showLicenseDialog = true },
-                )
-            }
-            FormSection(title = stringResource(R.string.about_ack_section)) {
-                ACKNOWLEDGMENTS.forEach { ack ->
-                    NavRow(
-                        title = stringResource(ack.nameRes),
-                        subtitle = stringResource(ack.descRes),
-                        onClick = { openExternalUrl(ctx, ack.url) },
-                    )
-                }
-                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                    Text(
-                        stringResource(R.string.about_ack_community_title),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        stringResource(R.string.about_ack_community_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }

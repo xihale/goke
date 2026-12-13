@@ -60,16 +60,17 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.Tab
 import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SliderCaptchaSheet
 import app.goke.ui.components.SwitchRow
-import app.goke.ui.components.TimetableDiffSheet
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Event
@@ -78,6 +79,7 @@ import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
 import app.goke.ui.icons.Sync
+import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -455,9 +457,8 @@ private fun AccountPanel(
     val captcha = remember { JxfwCaptchaSession(app, ctx) }
     var pendingFullSync by remember { mutableStateOf(true) }
     var lastSyncDiff by remember { mutableStateOf<Triple<Snapshot, Snapshot, SyncDiffReport>?>(null) }
-    var showDiffSheet by remember { mutableStateOf(false) }
 
-    /** 同步动作：完整同步或每周增量同步，完成后生成课表变更 Diff 预览。 */
+    /** 同步动作：完整同步或每周增量同步，完成后直接在课表视图上叠加展示变更预览。 */
     suspend fun runSync(full: Boolean) {
         val beforeSnap = app.repo.snapshot.value
         try {
@@ -472,8 +473,10 @@ private fun AccountPanel(
             if (plan != null && report != null && !report.isEmpty) {
                 val afterSnap = beforeSnap.apply(plan.changeSet, plan.changeSet.createdAt)
                 lastSyncDiff = Triple(beforeSnap, afterSnap, report)
-                showDiffSheet = true
+                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report)
                 actions.toast(ctx.getString(R.string.sync_diff_done_toast, report.notificationSummary()))
+                nav.tab = Tab.TIMETABLE
+                nav.clearToRoot()
             } else if (full) {
                 actions.toast(ctx.getString(R.string.jxfw_done_toast))
             }
@@ -482,14 +485,19 @@ private fun AccountPanel(
         }
     }
 
-    MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
+    val scheme = MaterialTheme.colorScheme
+    val campusTheme = LocalThemeScope.current.campus
+    val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
+    val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
+    ExpressiveHeroCard(containerColor = heroBg) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Sync, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Sync, null, tint = heroFg, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text(
                 stringResource(R.string.jxfw_account_section),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = heroFg,
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -501,10 +509,10 @@ private fun AccountPanel(
             if (state.busy) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = heroFg)
+                        Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = heroFg)
                     }
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = heroFg, trackColor = heroFg.copy(alpha = 0.2f))
                 }
             } else {
                 state.lastResult?.let { InfoLine(stringResource(R.string.jxfw_last_result), it) }
@@ -525,6 +533,7 @@ private fun AccountPanel(
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = heroFg),
                 ) {
                     Text(stringResource(R.string.jxfw_captcha_action))
                 }
@@ -549,14 +558,14 @@ private fun AccountPanel(
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 colors =
                     ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
+                        containerColor = scheme.surfaceContainerHigh,
+                        contentColor = scheme.onSurface,
                     ),
             ) { Text(stringResource(R.string.jxfw_sync_week), maxLines = 1) }
         }
     }
 
-    lastSyncDiff?.let { (_, _, report) ->
+    lastSyncDiff?.let { (beforeSnap, afterSnap, report) ->
         MintCard(color = MintTheme.colors.bg(0).copy(alpha = 0.55f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -577,7 +586,11 @@ private fun AccountPanel(
                     )
                 }
                 TextButton(
-                    onClick = { showDiffSheet = true },
+                    onClick = {
+                        app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report)
+                        nav.tab = Tab.TIMETABLE
+                        nav.clearToRoot()
+                    },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.sync_diff_view_action))
@@ -711,17 +724,6 @@ private fun AccountPanel(
             onDismiss = { captcha.dismiss() },
         )
     }
-
-    if (showDiffSheet) {
-        lastSyncDiff?.let { (beforeSnap, afterSnap, report) ->
-            TimetableDiffSheet(
-                before = beforeSnap,
-                after = afterSnap,
-                report = report,
-                onDismiss = { showDiffSheet = false },
-            )
-        }
-    }
 }
 
 /** 把教务学期代码（如 "202601"）格式化为「2026–2027 学年第一学期」。 */
@@ -743,12 +745,14 @@ private fun InfoLine(
     label: String,
     value: String,
 ) {
+    val fg = LocalContentColor.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = fg.copy(alpha = 0.78f))
         Text(
             value,
             style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Medium,
+            color = fg,
             modifier = Modifier.padding(start = 16.dp),
         )
     }

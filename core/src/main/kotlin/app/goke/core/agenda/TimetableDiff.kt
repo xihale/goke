@@ -321,6 +321,8 @@ object TimetableDiff {
 
     private fun sig(o: CourseOccurrence) = "${o.course.id}|${o.date}|${o.startPeriod}|${o.endPeriod}|${o.room}|${o.course.name}"
 
+    private fun slotKey(o: CourseOccurrence) = "${o.course.id}|${o.date}|${o.startPeriod}|${o.endPeriod}"
+
     fun week(
         before: Snapshot,
         after: Snapshot?,
@@ -331,14 +333,29 @@ object TimetableDiff {
         val a = occurrences(after, week)
         val aSigs = a.map(::sig).toSet()
         val bSigs = b.map(::sig).toSet()
+        val aSlotKeys = a.map(::slotKey).toSet()
         val oldIds =
             before
                 .live()
                 .courses
                 .map { it.id }
                 .toSet()
-        return b.map { TimetableCell(it, if (sig(it) in aSigs) CellKind.NORMAL else CellKind.REMOVED) } +
-            a.filter { sig(it) !in bSigs }.map { TimetableCell(it, if (it.course.id in oldIds) CellKind.MODIFIED else CellKind.ADDED) }
+        val beforeCells =
+            b.mapNotNull { occ ->
+                when {
+                    sig(occ) in aSigs -> TimetableCell(occ, CellKind.NORMAL)
+
+                    // 同课同格原地改教室/名称等：不再叠加 REMOVED，由下方 MODIFIED 单卡直接展示
+                    slotKey(occ) in aSlotKeys -> null
+
+                    else -> TimetableCell(occ, CellKind.REMOVED)
+                }
+            }
+        val afterCells =
+            a.filter { sig(it) !in bSigs }.map {
+                TimetableCell(it, if (it.course.id in oldIds) CellKind.MODIFIED else CellKind.ADDED)
+            }
+        return beforeCells + afterCells
     }
 
     fun previewConflicts(

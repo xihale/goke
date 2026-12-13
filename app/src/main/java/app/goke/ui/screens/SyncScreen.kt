@@ -51,7 +51,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.CopyErrorButton
-import app.goke.ui.components.FormSection
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
@@ -131,164 +131,178 @@ private fun SystemCalendarSection() {
             }
         }
 
-    FormSection(stringResource(R.string.cal_sync_section)) {
-        if (!hasPerm) {
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(stringResource(R.string.cal_sync_enable), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        stringResource(R.string.cal_sync_enable_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                FilledTonalButton(
-                    onClick = {
-                        permLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
-                    },
-                ) {
-                    Text(stringResource(R.string.cal_sync_grant))
-                }
-            }
-        } else {
-            SwitchRow(
-                title = stringResource(R.string.cal_sync_enable),
-                subtitle = stringResource(R.string.cal_sync_enable_desc),
-                checked = state.prefs.enabled,
-                onChange = { app.calendarSync.setEnabled(it, app.uiActive.value) },
-            )
-            if (state.prefs.enabled) {
-                SwitchRow(
-                    title = stringResource(R.string.cal_sync_courses),
-                    subtitle = stringResource(R.string.cal_sync_courses_desc),
-                    checked = state.prefs.exportCourses,
-                    onChange = { app.calendarSync.setExportCourses(it) },
-                )
-                Text(
-                    stringResource(R.string.cal_sync_duplicate_reminder_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                )
-
-                Text(
-                    stringResource(R.string.cal_sync_accounts),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-                )
-
-                if (state.calendars.isEmpty()) {
-                    Text(
-                        stringResource(R.string.cal_sync_no_calendars),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
-                } else {
-                    state.calendars.forEach { cal ->
-                        val checked = cal.id in state.prefs.selectedCalendarIds
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .mintClickable(role = Role.Checkbox) { app.calendarSync.toggleCalendar(cal.id) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MintCheck(
-                                checked = checked,
-                                onChange = { app.calendarSync.toggleCalendar(cal.id) },
-                                size = 20.dp,
-                            )
-                            Box(
-                                Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(cal.color or 0xFF000000.toInt())),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(cal.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (cal.accountName.isNotBlank() && cal.accountName != cal.displayName) {
-                                    Text(
-                                        cal.accountName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                val hasLocalMint = state.calendars.any { it.accountName == SystemCalendarSync.LOCAL_ACCOUNT_NAME }
-                Row(
-                    Modifier.padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilledTonalButton(
-                        enabled = !state.syncing && state.prefs.selectedCalendarIds.isNotEmpty(),
-                        onClick = {
-                            scope.launch {
-                                val n = app.calendarSync.syncNow()
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
-                            }
-                        },
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        ExpressiveGroup(title = stringResource(R.string.cal_sync_section)) {
+            if (!hasPerm) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (state.syncing) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text(stringResource(R.string.sync_now))
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(stringResource(R.string.cal_sync_enable), style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                stringResource(R.string.cal_sync_enable_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                    }
-                    if (!hasLocalMint) {
-                        TextButton(
+                        FilledTonalButton(
                             onClick = {
-                                scope.launch {
-                                    if (app.calendarSync.ensureLocalCalendar() != null) {
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(ctx.getString(R.string.cal_sync_local_created))
-                                    }
-                                }
+                                permLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
                             },
                         ) {
-                            Text(stringResource(R.string.cal_sync_create_local))
+                            Text(stringResource(R.string.cal_sync_grant))
                         }
                     }
                 }
-
-                state.prefs.lastSyncAt?.let { ts ->
-                    InfoLine(stringResource(R.string.sync_last), syncStamp(ts))
+            } else {
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.cal_sync_enable),
+                        subtitle = stringResource(R.string.cal_sync_enable_desc),
+                        checked = state.prefs.enabled,
+                        onChange = { app.calendarSync.setEnabled(it, app.uiActive.value) },
+                    )
                 }
-                state.lastError?.let { err ->
-                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
-                    val reports by app.errors.reports.collectAsState()
-                    val extraContext =
-                        remember(state.prefs.enabled, state.prefs.exportCourses, state.prefs.selectedCalendarIds.size) {
-                            buildMap {
-                                put("source", "SystemCalendarSync")
-                                put("enabled", state.prefs.enabled.toString())
-                                put("exportCourses", state.prefs.exportCourses.toString())
-                                put(
-                                    "selectedCalendars",
-                                    state.prefs.selectedCalendarIds.size
-                                        .toString(),
+                if (state.prefs.enabled) {
+                    item {
+                        Column(Modifier.fillMaxWidth()) {
+                            SwitchRow(
+                                title = stringResource(R.string.cal_sync_courses),
+                                subtitle = stringResource(R.string.cal_sync_courses_desc),
+                                checked = state.prefs.exportCourses,
+                                onChange = { app.calendarSync.setExportCourses(it) },
+                            )
+                            Text(
+                                stringResource(R.string.cal_sync_duplicate_reminder_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (hasPerm && state.prefs.enabled) {
+            ExpressiveGroup(title = stringResource(R.string.cal_sync_accounts)) {
+                if (state.calendars.isEmpty()) {
+                    item {
+                        Text(
+                            stringResource(R.string.cal_sync_no_calendars),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
+                    }
+                } else {
+                    state.calendars.forEach { cal ->
+                        item {
+                            val checked = cal.id in state.prefs.selectedCalendarIds
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .mintClickable(role = Role.Checkbox) { app.calendarSync.toggleCalendar(cal.id) }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MintCheck(
+                                    checked = checked,
+                                    onChange = { app.calendarSync.toggleCalendar(cal.id) },
+                                    size = 20.dp,
                                 )
+                                Box(
+                                    Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(cal.color or 0xFF000000.toInt())),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(cal.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (cal.accountName.isNotBlank() && cal.accountName != cal.displayName) {
+                                        Text(
+                                            cal.accountName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    CopyErrorButton(
-                        errorSummary = err,
-                        reports = reports,
-                        extraContext = extraContext,
-                        reporter = app.errors,
-                    )
+                    }
+                }
+                item {
+                    val hasLocalMint = state.calendars.any { it.accountName == SystemCalendarSync.LOCAL_ACCOUNT_NAME }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilledTonalButton(
+                                enabled = !state.syncing && state.prefs.selectedCalendarIds.isNotEmpty(),
+                                onClick = {
+                                    scope.launch {
+                                        val n = app.calendarSync.syncNow()
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                        actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                                    }
+                                },
+                            ) {
+                                if (state.syncing) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text(stringResource(R.string.sync_now))
+                                }
+                            }
+                            if (!hasLocalMint) {
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            if (app.calendarSync.ensureLocalCalendar() != null) {
+                                                actions.feedback(FeedbackEvent.SUCCESS)
+                                                actions.toast(ctx.getString(R.string.cal_sync_local_created))
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.cal_sync_create_local))
+                                }
+                            }
+                        }
+
+                        state.prefs.lastSyncAt?.let { ts ->
+                            InfoLine(stringResource(R.string.sync_last), syncStamp(ts))
+                        }
+                        state.lastError?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+                            val reports by app.errors.reports.collectAsState()
+                            val extraContext =
+                                remember(state.prefs.enabled, state.prefs.exportCourses, state.prefs.selectedCalendarIds.size) {
+                                    buildMap {
+                                        put("source", "SystemCalendarSync")
+                                        put("enabled", state.prefs.enabled.toString())
+                                        put("exportCourses", state.prefs.exportCourses.toString())
+                                        put(
+                                            "selectedCalendars",
+                                            state.prefs.selectedCalendarIds.size
+                                                .toString(),
+                                        )
+                                    }
+                                }
+                            CopyErrorButton(
+                                errorSummary = err,
+                                reports = reports,
+                                extraContext = extraContext,
+                                reporter = app.errors,
+                            )
+                        }
+                    }
                 }
             }
         }

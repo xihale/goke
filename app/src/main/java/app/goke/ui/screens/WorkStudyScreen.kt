@@ -1,6 +1,7 @@
 package app.goke.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +62,8 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
@@ -69,6 +73,7 @@ import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.Work
 import app.goke.ui.monthDayWeekday
+import app.goke.ui.theme.LocalThemeScope
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -422,7 +427,12 @@ private fun WorkStudySummaryCard(
     val workedHours = summary.workedHours
     val workedWage = summary.workedWage
 
-    MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
+    val scheme = MaterialTheme.colorScheme
+    val campusTheme = LocalThemeScope.current.campus
+    val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
+    val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
+    val heroSubFg = if (campusTheme) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
+    ExpressiveHeroCard(containerColor = heroBg) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             SummaryColumn(
                 label = stringResource(R.string.work_study_worked_label),
@@ -430,6 +440,8 @@ private fun WorkStudySummaryCard(
                 hours = workedHours,
                 hasData = true,
                 emphasized = true,
+                fg = heroFg,
+                subFg = heroSubFg,
                 modifier = Modifier.weight(1f),
             )
             SummaryColumn(
@@ -438,6 +450,8 @@ private fun WorkStudySummaryCard(
                 hours = summary.totalHours,
                 hasData = hasLocalData,
                 emphasized = false,
+                fg = heroFg,
+                subFg = heroSubFg,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -445,7 +459,7 @@ private fun WorkStudySummaryCard(
         if (showCloudRow) {
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                color = heroFg.copy(alpha = 0.16f),
             )
             when {
                 isCheckingCloud -> {
@@ -453,11 +467,11 @@ private fun WorkStudySummaryCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = heroFg)
                         Text(
                             stringResource(R.string.work_study_cloud_checking),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = heroSubFg,
                         )
                     }
                 }
@@ -510,12 +524,7 @@ private fun WorkStudySummaryCard(
                                 )
                             }
                         }
-                    val statusColor =
-                        when {
-                            isOffline -> MaterialTheme.colorScheme.onSurfaceVariant
-                            !hasLocalData || diff.isMatched -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.tertiary
-                        }
+                    val statusColor = if (isOffline) heroSubFg else heroFg
                     Text(
                         statusText,
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
@@ -527,7 +536,7 @@ private fun WorkStudySummaryCard(
                     Text(
                         stringResource(R.string.work_study_cloud_offline_empty),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = heroSubFg,
                     )
                 }
             }
@@ -542,29 +551,31 @@ private fun SummaryColumn(
     hours: Double,
     hasData: Boolean,
     emphasized: Boolean,
+    fg: Color,
+    subFg: Color,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = subFg)
         if (hasData) {
             Text(
                 stringResource(R.string.work_study_wage_value, formatWorkStudyYuan(wage)),
                 style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.SemiBold,
-                color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (emphasized) fg else subFg,
                 maxLines = 1,
             )
             Text(
                 stringResource(R.string.work_study_hours_value, formatWorkStudyHours(hours)),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subFg,
             )
         } else {
             Text(
                 stringResource(R.string.work_study_no_data),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subFg,
                 maxLines = 1,
             )
         }
@@ -872,43 +883,46 @@ private fun WorkStudyShiftsCard(
     onRequestCancel: (LocalShiftOccurrence) -> Unit,
 ) {
     val ctx = LocalContext.current
-    MintCard {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         shifts.forEachIndexed { idx, shift ->
-            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            val timeLabel = "${shift.startTime.format(SHIFT_HM_FMT)}–${shift.endTime.format(SHIFT_HM_FMT)}"
-            val tone =
-                if (shift.worked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        ctx.monthDayWeekday(shift.date),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = tone,
-                    )
-                    Text(
-                        timeLabel,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    stringResource(R.string.work_study_hours_value, formatWorkStudyHours(shift.hours)),
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!shift.worked) {
-                    IconButton(onClick = { onRequestCancel(shift) }) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.work_study_shift_cancel),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+            ExpressiveGroupItem(index = idx, count = shifts.size) {
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    val timeLabel = "${shift.startTime.format(SHIFT_HM_FMT)}–${shift.endTime.format(SHIFT_HM_FMT)}"
+                    val tone =
+                        if (shift.worked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                ctx.monthDayWeekday(shift.date),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = tone,
+                            )
+                            Text(
+                                timeLabel,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.work_study_hours_value, formatWorkStudyHours(shift.hours)),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (!shift.worked) {
+                            IconButton(onClick = { onRequestCancel(shift) }) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.work_study_shift_cancel),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -483,6 +483,9 @@ interface ErkeAdapter {
     /** 加载单场活动详情及其签到/参与记录。 */
     suspend fun loadActivityDetail(activityId: Long): Result<ErkeActivityDetail>
 
+    /** 报名参加指定第二课堂活动（`POST /api/student/activity/apply`）。 */
+    suspend fun applyActivity(activityId: Long): Result<String>
+
     fun clearError()
 }
 

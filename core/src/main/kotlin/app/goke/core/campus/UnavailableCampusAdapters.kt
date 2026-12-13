@@ -515,6 +515,8 @@ private class UnavailableErkeAdapter : ErkeAdapter {
 
     override suspend fun loadActivityDetail(activityId: Long): Result<ErkeActivityDetail> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
 
+    override suspend fun applyActivity(activityId: Long): Result<String> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
     override fun clearError() {
         _state.update { cur ->
             if (cur.phase == ErkePhase.ERROR) {

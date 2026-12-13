@@ -76,6 +76,7 @@ import app.goke.ui.components.ChangeList
 import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -139,111 +140,129 @@ fun DataScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "import") {
-                FormSection(stringResource(R.string.section_import)) {
-                    NavRow(stringResource(R.string.import_file), null, Icons.Rounded.UploadFile) { nav.push(Route.Import(null)) }
+                ExpressiveGroup(title = stringResource(R.string.section_import)) {
+                    item {
+                        NavRow(stringResource(R.string.import_file), null, Icons.Rounded.UploadFile) { nav.push(Route.Import(null)) }
+                    }
                 }
             }
             item(key = "backup") {
-                FormSection(stringResource(R.string.section_backup)) {
-                    SwitchRow(stringResource(R.string.auto_backup), stringResource(R.string.auto_backup_desc, st.backupKeep), st.autoBackup) { v ->
-                        app.settings.update { it.copy(autoBackup = v) }
-                    }
-                    AnimatedVisibility(
-                        visible = st.autoBackup,
-                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                    ) {
-                        Column {
-                            Text(stringResource(R.string.backup_keep), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
-                            MinutesChoiceRow(listOf(7, 14, 30), st.backupKeep, 1..365, dialogTitle = stringResource(R.string.backup_keep), label = { stringResource(R.string.backup_keep_n, it) }) { v ->
-                                app.settings.update { it.copy(backupKeep = v) }
+                ExpressiveGroup(title = stringResource(R.string.section_backup)) {
+                    item {
+                        Column(Modifier.fillMaxWidth()) {
+                            SwitchRow(stringResource(R.string.auto_backup), stringResource(R.string.auto_backup_desc, st.backupKeep), st.autoBackup) { v ->
+                                app.settings.update { it.copy(autoBackup = v) }
+                            }
+                            AnimatedVisibility(
+                                visible = st.autoBackup,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            ) {
+                                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                                    Text(stringResource(R.string.backup_keep), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
+                                    MinutesChoiceRow(listOf(7, 14, 30), st.backupKeep, 1..365, dialogTitle = stringResource(R.string.backup_keep), label = { stringResource(R.string.backup_keep_n, it) }) { v ->
+                                        app.settings.update { it.copy(backupKeep = v) }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
             item(key = "export") {
-                FormSection(stringResource(R.string.section_export)) {
+                ExpressiveGroup(title = stringResource(R.string.section_export)) {
                     // 商店渠道禁用在线课表分享入口
                     if (!BuildConfig.STORE_BUILD) {
+                        item {
+                            NavRow(
+                                stringResource(R.string.timetable_export_quick_share),
+                                null,
+                                Icons.Rounded.IosShare,
+                                trailing = stringResource(R.string.share_experimental_tag),
+                                enabled = !busy,
+                            ) {
+                                nav.push(Route.TimetableShare)
+                            }
+                        }
+                    }
+                    item {
                         NavRow(
-                            stringResource(R.string.timetable_export_quick_share),
+                            stringResource(R.string.timetable_export_xlsx),
                             null,
                             Icons.Rounded.IosShare,
-                            trailing = stringResource(R.string.share_experimental_tag),
                             enabled = !busy,
                         ) {
-                            nav.push(Route.TimetableShare)
-                        }
-                    }
-                    NavRow(
-                        stringResource(R.string.timetable_export_xlsx),
-                        null,
-                        Icons.Rounded.IosShare,
-                        enabled = !busy,
-                    ) {
-                        scope.launch {
-                            busy = true
-                            try {
-                                val curSnap = app.repo.snapshot.value
-                                val shareName =
-                                    app.timetableShare.state.value.displayName
-                                        .takeIf { it.isNotBlank() }
-                                val f =
-                                    withContext(Dispatchers.IO) {
-                                        Sharing.exportTimetableXlsx(ctx, curSnap, showTeacher = st.showTeacher, displayName = shareName)
-                                    }
-                                Sharing.share(ctx, f, Sharing.MIME_XLSX)
-                            } catch (_: Throwable) {
-                                actions.toast(ctx.getString(R.string.export_failed))
-                            } finally {
-                                busy = false
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val curSnap = app.repo.snapshot.value
+                                    val shareName =
+                                        app.timetableShare.state.value.displayName
+                                            .takeIf { it.isNotBlank() }
+                                    val f =
+                                        withContext(Dispatchers.IO) {
+                                            Sharing.exportTimetableXlsx(ctx, curSnap, showTeacher = st.showTeacher, displayName = shareName)
+                                        }
+                                    Sharing.share(ctx, f, Sharing.MIME_XLSX)
+                                } catch (_: Throwable) {
+                                    actions.toast(ctx.getString(R.string.export_failed))
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
                     }
-                    NavRow(stringResource(R.string.export_ics), null, Icons.Rounded.IosShare, enabled = !busy) {
-                        scope.launch {
-                            busy = true
-                            try {
-                                val curSnap = app.repo.snapshot.value
-                                val f = withContext(Dispatchers.IO) { Sharing.exportIcs(ctx, curSnap) }
-                                Sharing.share(ctx, f, "text/calendar")
-                            } finally {
-                                busy = false
+                    item {
+                        NavRow(stringResource(R.string.export_ics), null, Icons.Rounded.IosShare, enabled = !busy) {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val curSnap = app.repo.snapshot.value
+                                    val f = withContext(Dispatchers.IO) { Sharing.exportIcs(ctx, curSnap) }
+                                    Sharing.share(ctx, f, "text/calendar")
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
                     }
-                    NavRow(stringResource(R.string.export_image), null, Icons.Rounded.Image, enabled = !busy) {
-                        scope.launch {
-                            busy = true
-                            try {
-                                val curSnap = app.repo.snapshot.value
-                                val sem = curSnap.currentSemester
-                                val week = sem?.let { SemesterCalendar(it).currentWeek(LocalDate.now()) } ?: 1
-                                val f = withContext(Dispatchers.Default) { Sharing.exportTimetableImage(ctx, curSnap, st, week) }
-                                if (f != null) Sharing.share(ctx, f, "image/png") else actions.toast(ctx.getString(R.string.export_failed))
-                            } finally {
-                                busy = false
+                    item {
+                        NavRow(stringResource(R.string.export_image), null, Icons.Rounded.Image, enabled = !busy) {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val curSnap = app.repo.snapshot.value
+                                    val sem = curSnap.currentSemester
+                                    val week = sem?.let { SemesterCalendar(it).currentWeek(LocalDate.now()) } ?: 1
+                                    val f = withContext(Dispatchers.Default) { Sharing.exportTimetableImage(ctx, curSnap, st, week) }
+                                    if (f != null) Sharing.share(ctx, f, "image/png") else actions.toast(ctx.getString(R.string.export_failed))
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
                     }
-                    NavRow(stringResource(R.string.export_json), null, Icons.Rounded.IosShare, enabled = !busy) {
-                        scope.launch {
-                            busy = true
-                            try {
-                                val f = withContext(Dispatchers.IO) { Sharing.exportJson(ctx, app.repo.snapshot.value) }
-                                Sharing.share(ctx, f, "application/json")
-                            } finally {
-                                busy = false
+                    item {
+                        NavRow(stringResource(R.string.export_json), null, Icons.Rounded.IosShare, enabled = !busy) {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val f = withContext(Dispatchers.IO) { Sharing.exportJson(ctx, app.repo.snapshot.value) }
+                                    Sharing.share(ctx, f, "application/json")
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
                     }
                 }
             }
             item(key = "restore") {
-                FormSection(stringResource(R.string.section_restore)) {
-                    NavRow(stringResource(R.string.restore_json), null, Icons.Rounded.Restore, enabled = !busy) {
-                        pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
+                ExpressiveGroup(title = stringResource(R.string.section_restore)) {
+                    item {
+                        NavRow(stringResource(R.string.restore_json), null, Icons.Rounded.Restore, enabled = !busy) {
+                            pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
+                        }
                     }
                 }
             }

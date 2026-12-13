@@ -51,6 +51,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import app.goke.R
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
@@ -115,7 +117,14 @@ fun LanWebScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            MintCard {
+            ExpressiveHeroCard(
+                containerColor =
+                    if (state.running) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+            ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -124,34 +133,43 @@ fun LanWebScreen(onBack: () -> Unit) {
                     Text(
                         stringResource(R.string.lan_web_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color =
+                            if (state.running) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         modifier = Modifier.weight(1f),
                     )
                     Tag(
                         text = stringResource(if (state.running) R.string.lan_web_status_on else R.string.lan_web_status_off),
                         bg =
                             if (state.running) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHighest
                             },
                         fg =
                             if (state.running) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
+                                MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                     )
                 }
+            }
 
-                SwitchRow(
-                    title = stringResource(R.string.lan_web_enable),
-                    subtitle = switchSubtitle,
-                    checked = state.running,
-                    onChange = { enabled ->
-                        if (enabled) app.lanWeb.start() else app.lanWeb.stop()
-                    },
-                )
+            ExpressiveGroup {
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.lan_web_enable),
+                        subtitle = switchSubtitle,
+                        checked = state.running,
+                        onChange = { enabled ->
+                            if (enabled) app.lanWeb.start() else app.lanWeb.stop()
+                        },
+                    )
+                }
             }
 
             AnimatedVisibility(

@@ -153,10 +153,130 @@ class TzcsCalculatorTest {
         assertEquals(225, TzcsCalculator.parseEnduranceSeconds("3分45秒"))
         assertEquals(225, TzcsCalculator.parseEnduranceSeconds("3.45"))
         assertEquals(225, TzcsCalculator.parseEnduranceSeconds("225"))
+        assertEquals(225, TzcsCalculator.parseEnduranceSeconds("225 秒"))
+        assertEquals(225, TzcsCalculator.parseEnduranceSeconds("225 s"))
+        assertEquals(240, TzcsCalculator.parseEnduranceSeconds("4分"))
+        assertEquals(240, TzcsCalculator.parseEnduranceSeconds("4'"))
+        assertEquals(226, TzcsCalculator.parseEnduranceSeconds("3'45.2\""))
+        assertEquals(225, TzcsCalculator.parseEnduranceSeconds("3'45.0"))
+        assertEquals(225, TzcsCalculator.parseEnduranceSeconds("３：４５"))
         assertEquals("3'45\"", TzcsCalculator.formatEnduranceSeconds(225))
         assertEquals("4'05\"", TzcsCalculator.formatEnduranceSeconds(245))
         assertNull(TzcsCalculator.parseEnduranceSeconds("3'65"))
         assertNull(TzcsCalculator.parseEnduranceSeconds("abc"))
+    }
+
+    @Test
+    fun `female 800m failing tiers step by 10 seconds per 10 points`() {
+        val base = TzcsCalcInput(gender = TzcsGender.FEMALE, gradeLevel = TzcsGradeLevel.FRESHMAN)
+        assertEquals(
+            60,
+            TzcsCalculator
+                .calculate(base.copy(enduranceSec = 274))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+        assertEquals(
+            50,
+            TzcsCalculator
+                .calculate(base.copy(enduranceSec = 284))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+        assertEquals(
+            40,
+            TzcsCalculator
+                .calculate(base.copy(enduranceSec = 294))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+        assertEquals(
+            10,
+            TzcsCalculator
+                .calculate(base.copy(enduranceSec = 324))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+        assertEquals(
+            0,
+            TzcsCalculator
+                .calculate(base.copy(enduranceSec = 325))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+
+        val upper = base.copy(gradeLevel = TzcsGradeLevel.JUNIOR)
+        assertEquals(
+            60,
+            TzcsCalculator
+                .calculate(upper.copy(enduranceSec = 272))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+        assertEquals(
+            50,
+            TzcsCalculator
+                .calculate(upper.copy(enduranceSec = 282))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+        assertEquals(
+            10,
+            TzcsCalculator
+                .calculate(upper.copy(enduranceSec = 322))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+        assertEquals(
+            0,
+            TzcsCalculator
+                .calculate(upper.copy(enduranceSec = 323))
+                .items
+                .first { it.metric == TzcsMetric.ENDURANCE }
+                .score,
+        )
+    }
+
+    @Test
+    fun `decimal and int parsers handle full-width punctuation and meter normalization`() {
+        assertEquals(-1.2, TzcsCalculator.parseDecimal("－1．2"))
+        assertEquals(7.5, TzcsCalculator.parseDecimal(" 7。5 "))
+        assertEquals(15, TzcsCalculator.parseIntCount("15.0"))
+        assertNull(TzcsCalculator.parseIntCount("15.5"))
+        assertEquals(175.0, TzcsCalculator.normalizeHeightCm(1.75))
+        assertEquals(175.0, TzcsCalculator.normalizeHeightCm(175.0))
+        assertEquals(242.0, TzcsCalculator.normalizeJumpCm(2.42))
+        assertEquals(242.0, TzcsCalculator.normalizeJumpCm(242.0))
+    }
+
+    @Test
+    fun `prefillFromReport extracts combined height and weight BMI row`() {
+        val report =
+            TzcsYearReport(
+                year = 2025,
+                items =
+                    listOf(
+                        TzcsItem(name = "身高 · 体重（BMI）", rawValue = "175.5 cm · 64.2 kg"),
+                        TzcsItem(name = "肺活量", rawValue = "4200 ml"),
+                        TzcsItem(name = "800米跑", rawValue = "3'50\""),
+                        TzcsItem(name = "1分钟仰卧起坐", rawValue = "48 次"),
+                    ),
+            )
+        val prefilled = TzcsCalculator.prefillFromReport(report, fallbackGender = TzcsGender.MALE)
+        assertEquals(TzcsGender.FEMALE, prefilled.gender)
+        assertEquals(175.5, prefilled.heightCm)
+        assertEquals(64.2, prefilled.weightKg)
+        assertEquals(4200.0, prefilled.vitalCapacityMl)
+        assertEquals(48, prefilled.strengthCount)
+        assertEquals(230, prefilled.enduranceSec)
     }
 
     @Test

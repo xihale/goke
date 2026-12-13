@@ -1,6 +1,9 @@
 package app.goke.core.repair
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 /** 总务报修页面加载/提交阶段。 */
 enum class RepairPhase {
@@ -81,8 +84,43 @@ data class RepairOrder(
     val isActive: Boolean
         get() = statusName.isNotBlank() && statusName !in TERMINAL_STATUSES
 
+    /**
+     * 服务端仍标记为受理中，但提交时间距今已满 [AUTO_COMPLETE_DAYS] 天（含）时，视为本地自动归档完成。
+     */
+    fun isAutoCompletedByAge(now: LocalDateTime = LocalDateTime.now()): Boolean {
+        if (!isActive) return false
+        val created = parseCreatedDateTime(dateCreated) ?: return false
+        return !created.isAfter(now.minusDays(AUTO_COMPLETE_DAYS))
+    }
+
+    /**
+     * 综合服务端状态、用户手动标记完成集合及 14 天自动归档规则，判断工单是否仍处于「处理中」。
+     */
+    fun isEffectivelyActive(
+        locallyCompletedIds: Set<String> = emptySet(),
+        now: LocalDateTime = LocalDateTime.now(),
+    ): Boolean {
+        if (!isActive) return false
+        if (id.toString() in locallyCompletedIds) return false
+        if (isAutoCompletedByAge(now)) return false
+        return true
+    }
+
     companion object {
+        const val AUTO_COMPLETE_DAYS = 14L
         private val TERMINAL_STATUSES = setOf("已取消", "已完工", "已完成", "已评价")
+        private val DATE_TIME_SECOND_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        private val DATE_TIME_MINUTE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        private val DATE_ONLY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+        internal fun parseCreatedDateTime(raw: String): LocalDateTime? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            runCatching { LocalDateTime.parse(trimmed, DATE_TIME_SECOND_FMT) }.getOrNull()?.let { return it }
+            runCatching { LocalDateTime.parse(trimmed, DATE_TIME_MINUTE_FMT) }.getOrNull()?.let { return it }
+            runCatching { LocalDate.parse(trimmed, DATE_ONLY_FMT).atStartOfDay() }.getOrNull()?.let { return it }
+            return null
+        }
     }
 }
 
@@ -156,6 +194,7 @@ data class RepairQuickDraftPrefs(
     val presets: List<RepairLocationPreset> = emptyList(),
     val activePresetId: String? = null,
     val recentFaultIds: List<String> = emptyList(),
+    val locallyCompletedOrderIds: Set<String> = emptySet(),
 )
 
 /** 总务报修页面订阅的不可变状态快照。 */

@@ -93,8 +93,10 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -456,7 +458,7 @@ fun TimetableScreen() {
     var highlightDiffTarget by remember { mutableStateOf<Pair<SyncDiffEntry, Long>?>(null) }
     LaunchedEffect(highlightDiffTarget) {
         if (highlightDiffTarget != null) {
-            delay(1500L)
+            delay(500L)
             highlightDiffTarget = null
         }
     }
@@ -615,22 +617,12 @@ fun TimetableScreen() {
                     }
                 }
                 if (syncDiff != null) {
-                    TextButton(
-                        onClick = { showSyncDiffList = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.sync_diff_detail_count, syncDiff.report.entries.size),
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                        )
-                    }
                     FilledTonalButton(
                         onClick = {
                             highlightDiffTarget = null
                             app.advanced.clearSyncDiffPreview()
                         },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     ) {
                         Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
                     }
@@ -666,6 +658,19 @@ fun TimetableScreen() {
                             }
                         },
                         onDiscard = { app.advanced.discard() },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = syncDiff != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            ) {
+                syncDiff?.let { diff ->
+                    SyncDiffStatusStrip(
+                        preview = diff,
+                        onOpenDetail = { showSyncDiffList = true },
                     )
                 }
             }
@@ -1128,6 +1133,85 @@ private fun ParcelDaySheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SyncDiffStatusStrip(
+    preview: SyncDiffPreview,
+    onOpenDetail: () -> Unit,
+) {
+    val colors = MintTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val report = preview.report
+    val itemStyle = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(scheme.surfaceContainerHigh)
+            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (report.addedCount > 0) {
+                SyncDiffDotStat(
+                    dotColor = colors.added,
+                    text = stringResource(R.string.sync_diff_added_pill, report.addedCount),
+                    textStyle = itemStyle,
+                )
+            }
+            if (report.modifiedCount > 0) {
+                SyncDiffDotStat(
+                    dotColor = colors.modified,
+                    text = stringResource(R.string.sync_diff_modified_pill, report.modifiedCount),
+                    textStyle = itemStyle,
+                )
+            }
+            if (report.removedCount > 0) {
+                SyncDiffDotStat(
+                    dotColor = colors.removed,
+                    text = stringResource(R.string.sync_diff_removed_pill, report.removedCount),
+                    textStyle = itemStyle,
+                )
+            }
+        }
+        TextButton(
+            onClick = onOpenDetail,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(stringResource(R.string.sync_diff_view_detail), maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun SyncDiffDotStat(
+    dotColor: Color,
+    text: String,
+    textStyle: TextStyle,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Text(
+            text = text,
+            style = textStyle,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
     }
 }
 
@@ -2926,27 +3010,39 @@ private fun CourseBlock(
     val resolvedBorder =
         when {
             isPreviewConflict -> 1.5.dp to colors.removed
-            diffAccent != Color.Transparent -> null
+            cell.kind == CellKind.ADDED -> 1.25.dp to colors.added
+            cell.kind == CellKind.MODIFIED -> 1.25.dp to colors.modified
+            cell.kind == CellKind.REMOVED -> null
             palette.borderWidth != null && palette.borderColor != null -> palette.borderWidth to palette.borderColor
             stacked -> 0.75.dp to textFg.copy(alpha = 0.14f)
             else -> null
         }
+    val cornerRadiusDp = cardStyle.effectiveCornerRadius(blockHeight, blockWidth)
     Box(
         if (interactive) modifier.mintPressable(pressedScale = 0.97f) { onClick() } else modifier,
     ) {
         Box(
             Modifier
                 .fillMaxSize()
-                .then(if (isRemoved) Modifier.graphicsLayer { alpha = 0.68f } else Modifier)
+                .then(if (isRemoved) Modifier.graphicsLayer { alpha = 0.72f } else Modifier)
                 .clip(blockShape)
                 .then(bgMod)
                 .then(
-                    if (diffAccent != Color.Transparent) {
+                    if (isRemoved) {
                         Modifier.drawBehind {
-                            drawRect(
-                                color = diffAccent,
-                                topLeft = Offset.Zero,
-                                size = Size(3.dp.toPx(), size.height),
+                            val strokePx = 1.25.dp.toPx()
+                            val inset = strokePx / 2f
+                            val radiusPx = cornerRadiusDp.toPx()
+                            drawRoundRect(
+                                color = colors.removed.copy(alpha = 0.75f),
+                                topLeft = Offset(inset, inset),
+                                size = Size(size.width - strokePx, size.height - strokePx),
+                                cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                style =
+                                    Stroke(
+                                        width = strokePx,
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()), 0f),
+                                    ),
                             )
                         }
                     } else {

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 全局禁用明文 HTTP，仅对学校后勤报修系统（仅开放 80 端口）单域名放行明文流量。 -->
+<!-- 全局禁用明文 HTTP，仅对学校后勤报修系统（hqgl）与体质测试平台（tzcs，均仅开放 80 端口）单域名放行明文流量。 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">hqgl.gdut.edu.cn</domain>
+        <domain includeSubdomains="false">tzcs.gdut.edu.cn</domain>
     </domain-config>
 </network-security-config>

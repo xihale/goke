@@ -61,12 +61,14 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.School
+import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
 import java.text.DecimalFormat
@@ -451,7 +453,12 @@ private fun GradesSummaryCard(
             else -> R.string.grades_weighted_gpa
         }
 
-    MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
+    val scheme = MaterialTheme.colorScheme
+    val campusTheme = LocalThemeScope.current.campus
+    val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
+    val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
+    val heroSubFg = if (campusTheme) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
+    ExpressiveHeroCard(containerColor = heroBg) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -461,13 +468,13 @@ private fun GradesSummaryCard(
                 Text(
                     stringResource(gpaTitleRes),
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = heroSubFg,
                 )
                 Text(
                     gpaDisplay,
                     style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = heroFg,
                 )
             }
             FilledTonalButton(
@@ -476,8 +483,8 @@ private fun GradesSummaryCard(
                 modifier = Modifier.heightIn(min = 48.dp),
                 colors =
                     ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
+                        containerColor = scheme.surfaceContainerHigh,
+                        contentColor = scheme.onSurface,
                     ),
             ) {
                 if (gradesState.busy) {
@@ -498,7 +505,7 @@ private fun GradesSummaryCard(
         Text(
             "$earnedCreditsText · $creditsText · $countText · $fetchedText",
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = heroSubFg,
         )
         if (hasFilter) {
             Spacer(Modifier.height(8.dp))
@@ -510,7 +517,7 @@ private fun GradesSummaryCard(
                 Text(
                     stringResource(R.string.grades_filter_excluded_count, excludedCount),
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = heroFg,
                 )
                 ChipPill(
                     label = stringResource(R.string.grades_filter_reset),

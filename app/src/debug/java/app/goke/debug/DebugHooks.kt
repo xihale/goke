@@ -1,7 +1,13 @@
 package app.goke.debug
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
@@ -16,20 +22,107 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import app.goke.GokeApp
 import app.goke.R
+import app.goke.core.agenda.TimetableDiff
 import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
+import app.goke.core.change.apply
+import app.goke.core.model.Course
 import app.goke.core.model.Semester
+import app.goke.core.model.Source
+import app.goke.core.time.SemesterCalendar
+import app.goke.core.util.Ids
 import app.goke.data.DemoData
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Tab
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FormSection
+import app.goke.ui.components.NavRow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 object DebugHooks {
     internal var suppressUiForShots: Boolean = false
+    private const val ACTION_MOCK_SYNC_DIFF = "app.goke.debug.ACTION_MOCK_SYNC_DIFF"
 
-    fun init(ctx: Context) = Unit
+    fun init(ctx: Context) {
+        val app = ctx.applicationContext as? GokeApp ?: return
+        val filter = IntentFilter(ACTION_MOCK_SYNC_DIFF)
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context?,
+                    intent: Intent?,
+                ) {
+                    if (intent?.action == ACTION_MOCK_SYNC_DIFF) {
+                        triggerMockSyncDiff(app)
+                    }
+                }
+            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            app.registerReceiver(receiver, filter)
+        }
+    }
+
+    fun triggerMockSyncDiff(app: GokeApp): Boolean {
+        val before =
+            app.repo.snapshot.value
+                .live()
+        val sem = before.currentSemester ?: return false
+        val cal = SemesterCalendar(sem)
+        val curWeek = cal.weekOf(LocalDate.now()).coerceIn(1, sem.totalWeeks)
+        val nextWeek = (curWeek + 1).coerceAtMost(sem.totalWeeks)
+        val weekCourses =
+            before.courses.filter {
+                it.semesterId == sem.id && it.deletedAt == null && curWeek in it.weeks
+            }
+        val changes = mutableListOf<Change>()
+        val targetModify = weekCourses.firstOrNull()
+        if (targetModify != null) {
+            val newRoom = if (targetModify.room.isBlank()) "Mock B-302" else "${targetModify.room} -> B-302"
+            changes += Change.Modify(targetModify, targetModify.copy(room = newRoom))
+        }
+        val targetRemove = weekCourses.drop(1).firstOrNull()
+        if (targetRemove != null) {
+            changes += Change.Remove(targetRemove)
+        }
+        val occupiedDays = weekCourses.map { it.dayOfWeek to it.startPeriod }.toSet()
+        val (addDow, addStart) =
+            (1..5)
+                .flatMap { d -> listOf(1, 3, 6, 8).map { p -> d to p } }
+                .firstOrNull { it !in occupiedDays }
+                ?: (3 to 6)
+        changes +=
+            Change.Add(
+                Course(
+                    id = "mock-diff-${Ids.next()}",
+                    semesterId = sem.id,
+                    name = "Mock Diff Lab",
+                    teacher = "Mock",
+                    room = "Lab-401",
+                    dayOfWeek = addDow,
+                    startPeriod = addStart,
+                    endPeriod = (addStart + 1).coerceAtMost(sem.periods.size.coerceAtLeast(1)),
+                    weeks = setOf(curWeek, nextWeek),
+                    colorIndex = 3,
+                    source = Source.IMPORT,
+                ),
+            )
+        val nowMs = System.currentTimeMillis()
+        val cs = ChangeSet(Ids.next(), "mock-sync-diff", Source.IMPORT, nowMs, changes)
+        val after = before.apply(cs, nowMs).live()
+        val report = TimetableDiff.fromChangeSet(before, cs)
+        if (report.isEmpty) return false
+        app.advanced.stageSyncDiffPreview(before, after, report)
+        return true
+    }
 
     @Composable
     fun DataScreenExtra() {
@@ -37,7 +130,26 @@ object DebugHooks {
     }
 
     @Composable
-    fun SettingsDebugSection() = Unit
+    fun SettingsDebugSection() {
+        if (suppressUiForShots) return
+        val app = LocalApp.current
+        val nav = LocalNav.current
+        ExpressiveGroup(title = "Debug") {
+            item {
+                NavRow(
+                    title = stringResource(R.string.sync_diff_title),
+                    subtitle = null,
+                    icon = Icons.Rounded.DateRange,
+                    onClick = {
+                        if (triggerMockSyncDiff(app)) {
+                            nav.tab = Tab.TIMETABLE
+                            nav.clearToRoot()
+                        }
+                    },
+                )
+            }
+        }
+    }
 
     @Composable
     fun JxfwDebugBanner() = Unit

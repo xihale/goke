@@ -53,8 +53,8 @@ import app.goke.R
 import app.goke.notify.Notifications
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
-import app.goke.ui.components.FormSection
-import app.goke.ui.components.MintCard
+import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
@@ -157,116 +157,138 @@ fun ReliabilityScreen(onBack: () -> Unit) {
         ) {
             if (!anyIssue) {
                 // 四项全部就绪时的安心状态卡，避免整屏看起来像坏了
-                FormSection(stringResource(R.string.reliability_checks)) {
-                    MintCard {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MintTheme.colors.success)
-                            Text(stringResource(R.string.settings_perm_desc_ok), style = MaterialTheme.typography.bodyLarge)
-                        }
+                ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            stringResource(R.string.settings_perm_desc_ok),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
                     }
                 }
             }
             if (anyIssue) {
-                FormSection(stringResource(R.string.reliability_checks)) {
+                ExpressiveGroup(title = stringResource(R.string.reliability_checks)) {
                     if (!notifOn) {
-                        CheckRow(stringResource(R.string.reliability_notif), stringResource(R.string.reliability_notif_desc), notifOn, stringResource(R.string.reliability_fix)) {
-                            open(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
+                        item {
+                            CheckRow(stringResource(R.string.reliability_notif), stringResource(R.string.reliability_notif_desc), notifOn, stringResource(R.string.reliability_fix)) {
+                                open(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
+                            }
                         }
                     }
                     if (!channelOn) {
-                        CheckRow(stringResource(R.string.reliability_channel), stringResource(R.string.reliability_channel_desc), channelOn, stringResource(R.string.reliability_fix)) {
-                            open(
-                                Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                    .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName)
-                                    .putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifications.CHANNEL_REMINDER),
-                            )
-                        }
-                    }
-                    if (!exactOn) {
-                        CheckRow(stringResource(R.string.reliability_exact), stringResource(R.string.reliability_exact_desc), exactOn, stringResource(R.string.reliability_fix)) {
-                            open(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
-                        }
-                    }
-                    if (!batteryOn) {
-                        CheckRow(stringResource(R.string.reliability_battery), stringResource(R.string.reliability_battery_desc), batteryOn, stringResource(R.string.reliability_fix)) {
-                            open(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        }
-                    }
-                }
-            }
-            FormSection(stringResource(vendorTitle)) {
-                MintCard {
-                    Text(stringResource(vendorDesc), style = MaterialTheme.typography.bodyMedium)
-                    if (vendorMatched) {
-                        TextButton(onClick = { showOtherVendors = !showOtherVendors }) { Text(stringResource(R.string.reliability_vendor_all_toggle)) }
-                        AnimatedVisibility(
-                            visible = showOtherVendors,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                        ) {
-                            Text(
-                                stringResource(R.string.reliability_vendor_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 4.dp),
-                            )
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { open(appDetails) }) { Text(stringResource(R.string.reliability_open_details)) }
-                    }
-                }
-            }
-            FormSection(stringResource(R.string.reliability_section_optional)) {
-                val parcelReady = state.parcelListenerOn && state.parcelChannelOn
-                OptionalCheckRow(
-                    title = stringResource(R.string.reliability_parcel_listener),
-                    desc = stringResource(R.string.reliability_parcel_listener_desc),
-                    ready = parcelReady,
-                    onAction = {
-                        when {
-                            !state.parcelListenerOn -> {
-                                open(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                            }
-
-                            !state.parcelChannelOn -> {
+                        item {
+                            CheckRow(stringResource(R.string.reliability_channel), stringResource(R.string.reliability_channel_desc), channelOn, stringResource(R.string.reliability_fix)) {
                                 open(
                                     Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                                         .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName)
-                                        .putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifications.CHANNEL_PARCEL),
+                                        .putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifications.CHANNEL_REMINDER),
                                 )
                             }
-
-                            else -> {
-                                open(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
+                    }
+                    if (!exactOn) {
+                        item {
+                            CheckRow(stringResource(R.string.reliability_exact), stringResource(R.string.reliability_exact_desc), exactOn, stringResource(R.string.reliability_fix)) {
+                                open(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
                             }
                         }
-                    },
-                )
-                OptionalCheckRow(
-                    title = stringResource(R.string.reliability_dnd_policy),
-                    desc = stringResource(R.string.reliability_dnd_policy_desc),
-                    ready = state.dndOn,
-                    onAction = { open(Intent(AndroidSettings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
-                )
-                OptionalCheckRow(
-                    title = stringResource(R.string.reliability_calendar_perm),
-                    desc = stringResource(R.string.reliability_calendar_perm_desc),
-                    ready = state.calendarPermOn,
-                    onAction = {
-                        if (!state.calendarPermOn) {
-                            calPermLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
-                        } else {
-                            open(appDetails)
+                    }
+                    if (!batteryOn) {
+                        item {
+                            CheckRow(stringResource(R.string.reliability_battery), stringResource(R.string.reliability_battery_desc), batteryOn, stringResource(R.string.reliability_fix)) {
+                                open(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
                         }
-                    },
-                )
+                    }
+                }
             }
-            FormSection(stringResource(R.string.reliability_test)) {
-                Button(onClick = {
-                    val ok = app.reminders.scheduleTest(ctx.getString(R.string.reliability_test_title), ctx.getString(R.string.reliability_test_text), 60)
-                    actions.toast(ctx.getString(if (ok) R.string.reliability_test_scheduled else R.string.reliability_test_failed))
-                }) { Text(stringResource(R.string.reliability_test_button)) }
+            ExpressiveGroup(title = stringResource(vendorTitle)) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(vendorDesc), style = MaterialTheme.typography.bodyMedium)
+                        if (vendorMatched) {
+                            TextButton(onClick = { showOtherVendors = !showOtherVendors }) { Text(stringResource(R.string.reliability_vendor_all_toggle)) }
+                            AnimatedVisibility(
+                                visible = showOtherVendors,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            ) {
+                                Text(
+                                    stringResource(R.string.reliability_vendor_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { open(appDetails) }) { Text(stringResource(R.string.reliability_open_details)) }
+                        }
+                    }
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.reliability_section_optional)) {
+                val parcelReady = state.parcelListenerOn && state.parcelChannelOn
+                item {
+                    OptionalCheckRow(
+                        title = stringResource(R.string.reliability_parcel_listener),
+                        desc = stringResource(R.string.reliability_parcel_listener_desc),
+                        ready = parcelReady,
+                        onAction = {
+                            when {
+                                !state.parcelListenerOn -> {
+                                    open(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                }
+
+                                !state.parcelChannelOn -> {
+                                    open(
+                                        Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                            .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName)
+                                            .putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifications.CHANNEL_PARCEL),
+                                    )
+                                }
+
+                                else -> {
+                                    open(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                }
+                            }
+                        },
+                    )
+                }
+                item {
+                    OptionalCheckRow(
+                        title = stringResource(R.string.reliability_dnd_policy),
+                        desc = stringResource(R.string.reliability_dnd_policy_desc),
+                        ready = state.dndOn,
+                        onAction = { open(Intent(AndroidSettings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
+                    )
+                }
+                item {
+                    OptionalCheckRow(
+                        title = stringResource(R.string.reliability_calendar_perm),
+                        desc = stringResource(R.string.reliability_calendar_perm_desc),
+                        ready = state.calendarPermOn,
+                        onAction = {
+                            if (!state.calendarPermOn) {
+                                calPermLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+                            } else {
+                                open(appDetails)
+                            }
+                        },
+                    )
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.reliability_test)) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Start) {
+                        Button(onClick = {
+                            val ok = app.reminders.scheduleTest(ctx.getString(R.string.reliability_test_title), ctx.getString(R.string.reliability_test_text), 60)
+                            actions.toast(ctx.getString(if (ok) R.string.reliability_test_scheduled else R.string.reliability_test_failed))
+                        }) { Text(stringResource(R.string.reliability_test_button)) }
+                    }
+                }
             }
         }
     }
@@ -280,7 +302,7 @@ private fun OptionalCheckRow(
     onAction: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -320,7 +342,7 @@ private fun CheckRow(
     fixLabel: String,
     onFix: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(
             if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
             null,

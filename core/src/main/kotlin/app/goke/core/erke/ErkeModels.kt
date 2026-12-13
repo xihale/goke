@@ -79,6 +79,7 @@ data class ErkeActivity(
     val applyStatus: String = "",
     val activityStatus: String = "",
     val coverUrl: String = "",
+    val isApplyNeedAudit: Boolean = false,
 )
 
 /** 活动签到/参与评分记录（`/api/student/activity/participate/record`）。 */
@@ -103,6 +104,7 @@ data class ErkeActivityDetail(
     val participateWay: String = "",
     val participateType: String = "",
     val isLocationLimit: Boolean = false,
+    val isApplied: Boolean = false,
     val participateRecords: List<ErkeParticipateRecord> = emptyList(),
 )
 

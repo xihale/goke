@@ -12,6 +12,12 @@ import kotlinx.serialization.json.Json
 
 enum class ThemeSource { DYNAMIC, PRESET, CUSTOM }
 
+enum class ThemePaletteStyle { EXPRESSIVE, TONAL_SPOT, VIBRANT, NEUTRAL, MONOCHROME, FIDELITY }
+
+enum class ThemeContrast { REDUCED, DEFAULT, MEDIUM, HIGH }
+
+enum class CourseColorMode { PLANT_CLASSIC, THEME_HARMONIZED, MONET_TONAL }
+
 enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 enum class UpdateInterval { STARTUP, DAILY, WEEKLY, OFF }
@@ -109,10 +115,18 @@ data class TimetableCardStyle(
 }
 
 data class Settings(
-    val themeSource: ThemeSource = ThemeSource.PRESET,
+    val themeSource: ThemeSource = ThemeSource.DYNAMIC,
     val preset: String = "mint",
     val seedColor: Int = 0xFF2E776C.toInt(),
     val darkMode: DarkMode = DarkMode.SYSTEM,
+    val paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
+    val contrastLevel: ThemeContrast = ThemeContrast.DEFAULT,
+    val amoledBlack: Boolean = false,
+    val expressiveColorSpec: Boolean = false,
+    val themeScopeShell: Boolean = true,
+    val themeScopeCampus: Boolean = true,
+    val courseColorMode: CourseColorMode = CourseColorMode.MONET_TONAL,
+    val themeScopeWidgets: Boolean = true,
     val timetableCardStyle: TimetableCardStyle = TimetableCardStyle.Default,
     val showTeacher: Boolean = true,
     val defaultBlockMinutes: Int = 30,
@@ -307,6 +321,14 @@ class SettingsStore(
             preset = sp.getString("preset", d.preset)!!,
             seedColor = sp.getInt("seedColor", d.seedColor),
             darkMode = runCatching { DarkMode.valueOf(sp.getString("darkMode", d.darkMode.name)!!) }.getOrDefault(d.darkMode),
+            paletteStyle = runCatching { ThemePaletteStyle.valueOf(sp.getString("paletteStyle", d.paletteStyle.name)!!) }.getOrDefault(d.paletteStyle),
+            contrastLevel = runCatching { ThemeContrast.valueOf(sp.getString("contrastLevel", d.contrastLevel.name)!!) }.getOrDefault(d.contrastLevel),
+            amoledBlack = sp.getBoolean("amoledBlack", d.amoledBlack),
+            expressiveColorSpec = sp.getBoolean("expressiveColorSpec", d.expressiveColorSpec),
+            themeScopeShell = sp.getBoolean("themeScopeShell", d.themeScopeShell),
+            themeScopeCampus = sp.getBoolean("themeScopeCampus", d.themeScopeCampus),
+            courseColorMode = runCatching { CourseColorMode.valueOf(sp.getString("courseColorMode", d.courseColorMode.name)!!) }.getOrDefault(d.courseColorMode),
+            themeScopeWidgets = sp.getBoolean("themeScopeWidgets", d.themeScopeWidgets),
             timetableCardStyle = cardStyle,
             showTeacher = sp.getBoolean("showTeacher", d.showTeacher),
             defaultBlockMinutes = sp.getInt("defaultBlockMinutes", d.defaultBlockMinutes),
@@ -390,6 +412,14 @@ class SettingsStore(
             .putString("preset", n.preset)
             .putInt("seedColor", n.seedColor)
             .putString("darkMode", n.darkMode.name)
+            .putString("paletteStyle", n.paletteStyle.name)
+            .putString("contrastLevel", n.contrastLevel.name)
+            .putBoolean("amoledBlack", n.amoledBlack)
+            .putBoolean("expressiveColorSpec", n.expressiveColorSpec)
+            .putBoolean("themeScopeShell", n.themeScopeShell)
+            .putBoolean("themeScopeCampus", n.themeScopeCampus)
+            .putString("courseColorMode", n.courseColorMode.name)
+            .putBoolean("themeScopeWidgets", n.themeScopeWidgets)
             .putFloat("timetableCardCornerRadiusF", style.cornerRadiusDp)
             .putFloat("timetableCardInsetDp", style.cardInsetDp)
             .putFloat("timetableCardBorderWidthDp", style.borderWidthDp)

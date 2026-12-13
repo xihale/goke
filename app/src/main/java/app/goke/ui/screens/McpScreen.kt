@@ -52,7 +52,8 @@ import app.goke.R
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
-import app.goke.ui.components.FormSection
+import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.LocalInExpressiveGroup
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
@@ -120,55 +121,66 @@ fun McpScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            FormSection {
-                SwitchRow(
-                    title = stringResource(R.string.mcp_enable),
-                    subtitle = enableSubtitle,
-                    checked = state.prefs.enabled,
-                    onChange = { app.mcp.setEnabled(it) },
-                )
-            }
-
-            FormSection(stringResource(R.string.mcp_section_connection)) {
-                SwitchRow(
-                    title = stringResource(R.string.mcp_allow_lan),
-                    subtitle = lanSubtitle,
-                    checked = state.prefs.allowLan,
-                    onChange = { app.mcp.setAllowLan(it) },
-                )
-                AnimatedVisibility(
-                    visible = state.prefs.allowLan,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                ) {
-                    Text(
-                        stringResource(R.string.mcp_lan_http_warning),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+            ExpressiveGroup {
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.mcp_enable),
+                        subtitle = enableSubtitle,
+                        checked = state.prefs.enabled,
+                        onChange = { app.mcp.setEnabled(it) },
                     )
                 }
-                ValueRow(
-                    label = stringResource(R.string.mcp_port),
-                    value = state.prefs.port.toString(),
-                    onClick = { editPort = true },
-                )
-                TabularActionRow(
-                    label = stringResource(R.string.mcp_endpoint),
-                    value = state.endpointUrl,
-                    icon = Icons.Rounded.ContentCopy,
-                    onClick = { copyText("MCP URL", state.endpointUrl, R.string.mcp_copied_url) },
-                )
-                TabularActionRow(
-                    label = stringResource(R.string.mcp_token),
-                    value = if (showToken) state.token else maskToken(state.token),
-                    icon = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    onClick = { showToken = !showToken },
-                )
             }
 
-            Spacer(Modifier.height(12.dp))
+            ExpressiveGroup(title = stringResource(R.string.mcp_section_connection)) {
+                item {
+                    Column(Modifier.fillMaxWidth()) {
+                        SwitchRow(
+                            title = stringResource(R.string.mcp_allow_lan),
+                            subtitle = lanSubtitle,
+                            checked = state.prefs.allowLan,
+                            onChange = { app.mcp.setAllowLan(it) },
+                        )
+                        AnimatedVisibility(
+                            visible = state.prefs.allowLan,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        ) {
+                            Text(
+                                stringResource(R.string.mcp_lan_http_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                            )
+                        }
+                    }
+                }
+                item {
+                    ValueRow(
+                        label = stringResource(R.string.mcp_port),
+                        value = state.prefs.port.toString(),
+                        onClick = { editPort = true },
+                    )
+                }
+                item {
+                    TabularActionRow(
+                        label = stringResource(R.string.mcp_endpoint),
+                        value = state.endpointUrl,
+                        icon = Icons.Rounded.ContentCopy,
+                        onClick = { copyText("MCP URL", state.endpointUrl, R.string.mcp_copied_url) },
+                    )
+                }
+                item {
+                    TabularActionRow(
+                        label = stringResource(R.string.mcp_token),
+                        value = if (showToken) state.token else maskToken(state.token),
+                        icon = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        onClick = { showToken = !showToken },
+                    )
+                }
+            }
 
             Row(
                 Modifier.fillMaxWidth(),
@@ -193,21 +205,18 @@ fun McpScreen(onBack: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                stringResource(R.string.mcp_footer_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(R.string.mcp_keepalive_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
+            Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.mcp_footer_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    stringResource(R.string.mcp_keepalive_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 
@@ -244,12 +253,13 @@ private fun TabularActionRow(
     icon: ImageVector,
     onClick: () -> Unit,
 ) {
+    val inGroup = LocalInExpressiveGroup.current
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = if (inGroup) 16.dp else 0.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

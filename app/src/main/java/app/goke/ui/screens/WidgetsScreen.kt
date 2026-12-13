@@ -78,6 +78,7 @@ import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -356,7 +357,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
         ) {
             if (shortcutPermGranted == false) {
                 item(key = "perm_banner") {
-                    MintCard {
+                    ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -367,11 +368,12 @@ fun WidgetsScreen(onBack: () -> Unit) {
                                     stringResource(R.string.widgets_perm_needed_title),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
                                 Text(
                                     stringResource(R.string.widgets_perm_needed_desc),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                                 )
                             }
                             TextButton(onClick = { openWidgetPermissionSettings(ctx) }) {

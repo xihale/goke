@@ -53,6 +53,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.mintClickable
@@ -234,16 +235,16 @@ internal fun JxfwNoticesContent(
                     }
                 }
 
-                items(visibleNotices, key = { it.id }) { notice ->
+                items(visibleNotices.size, key = { visibleNotices[it].id }) { idx ->
+                    val notice = visibleNotices[idx]
                     val unread = notice.id in activeUnreadIds
-                    NoticeRow(
-                        notice = notice,
-                        unread = unread,
-                        onClick = { onNoticeClick(notice) },
-                    )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    )
+                    ExpressiveGroupItem(index = idx, count = visibleNotices.size) {
+                        NoticeRow(
+                            notice = notice,
+                            unread = unread,
+                            onClick = { onNoticeClick(notice) },
+                        )
+                    }
                 }
             }
         }

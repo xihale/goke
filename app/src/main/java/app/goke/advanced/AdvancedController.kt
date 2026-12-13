@@ -1,7 +1,9 @@
 package app.goke.advanced
 
 import app.goke.GokeApp
+import app.goke.core.agenda.SyncDiffReport
 import app.goke.core.change.ChangeSet
+import app.goke.core.model.Snapshot
 import app.goke.core.util.Ids
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,10 +17,18 @@ data class PreviewPersonSwitcher(
     val onSelect: (String) -> Unit,
 )
 
+/** 教务同步后的只读课表变更预览（直接叠加在真实课表网格上展示）。 */
+data class SyncDiffPreview(
+    val before: Snapshot,
+    val after: Snapshot,
+    val report: SyncDiffReport,
+)
+
 data class AdvancedState(
     val changeSet: ChangeSet? = null,
     val previewOnTimetable: Boolean = false,
     val personSwitcher: PreviewPersonSwitcher? = null,
+    val syncDiffPreview: SyncDiffPreview? = null,
 )
 
 /**
@@ -49,6 +59,23 @@ class AdvancedController(
                 previewOnTimetable = showOnTimetable && (!changeSet.isEmpty || personSwitcher != null),
                 personSwitcher = personSwitcher,
             )
+    }
+
+    fun stageSyncDiffPreview(
+        before: Snapshot,
+        after: Snapshot,
+        report: SyncDiffReport,
+    ) {
+        _state.value =
+            _state.value.copy(
+                syncDiffPreview = SyncDiffPreview(before = before, after = after, report = report),
+            )
+    }
+
+    fun clearSyncDiffPreview() {
+        if (_state.value.syncDiffPreview != null) {
+            _state.value = _state.value.copy(syncDiffPreview = null)
+        }
     }
 
     fun discard() {

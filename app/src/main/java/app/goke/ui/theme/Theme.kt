@@ -34,19 +34,28 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.goke.R
+import app.goke.data.CourseColorMode
 import app.goke.data.DarkMode
 import app.goke.data.Settings
+import app.goke.data.ThemeContrast
+import app.goke.data.ThemePaletteStyle
 import app.goke.data.ThemeSource
+import com.materialkolor.Contrast
+import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
+import com.materialkolor.dynamiccolor.ColorSpec
 import kotlinx.coroutines.launch
 
 /** 预设主题：薄荷为品牌主题（手写 Token），其余由种子色生成。 */
@@ -114,11 +123,60 @@ private val DarkCourse =
         0xFF303A5E to 0xFFC9D3F5,
     )
 
-fun mintColors(dark: Boolean): MintColors {
-    val c = if (dark) DarkCourse else LightCourse
+@Immutable
+data class ThemeScope(
+    val shell: Boolean = true,
+    val campus: Boolean = true,
+    val courseColorMode: CourseColorMode = CourseColorMode.PLANT_CLASSIC,
+    val widgets: Boolean = false,
+)
+
+fun mintColors(
+    dark: Boolean,
+    scheme: ColorScheme? = null,
+    mode: CourseColorMode = CourseColorMode.PLANT_CLASSIC,
+): MintColors {
+    val base = if (dark) DarkCourse else LightCourse
+    val (courseBg, courseFg) =
+        when {
+            scheme == null || mode == CourseColorMode.PLANT_CLASSIC -> {
+                base.map { Color(it.first) } to base.map { Color(it.second) }
+            }
+
+            mode == CourseColorMode.THEME_HARMONIZED -> {
+                base.map { lerp(Color(it.first), scheme.primaryContainer, 0.15f) } to
+                    base.map { lerp(Color(it.second), scheme.primary, 0.15f) }
+            }
+
+            else -> {
+                val bgPairs =
+                    listOf(
+                        scheme.primaryContainer,
+                        scheme.secondaryContainer,
+                        scheme.tertiaryContainer,
+                        lerp(scheme.primaryContainer, scheme.secondaryContainer, 0.45f),
+                        lerp(scheme.secondaryContainer, scheme.tertiaryContainer, 0.45f),
+                        lerp(scheme.tertiaryContainer, scheme.primaryContainer, 0.45f),
+                        lerp(scheme.primaryContainer, scheme.surfaceContainerHighest, 0.35f),
+                        lerp(scheme.tertiaryContainer, scheme.surfaceContainerHighest, 0.35f),
+                    )
+                val fgPairs =
+                    listOf(
+                        scheme.onPrimaryContainer,
+                        scheme.onSecondaryContainer,
+                        scheme.onTertiaryContainer,
+                        lerp(scheme.onPrimaryContainer, scheme.onSecondaryContainer, 0.45f),
+                        lerp(scheme.onSecondaryContainer, scheme.onTertiaryContainer, 0.45f),
+                        lerp(scheme.onTertiaryContainer, scheme.onPrimaryContainer, 0.45f),
+                        lerp(scheme.onPrimaryContainer, scheme.onSurface, 0.25f),
+                        lerp(scheme.onTertiaryContainer, scheme.onSurface, 0.25f),
+                    )
+                bgPairs to fgPairs
+            }
+        }
     return MintColors(
-        courseBg = c.map { Color(it.first) },
-        courseFg = c.map { Color(it.second) },
+        courseBg = courseBg,
+        courseFg = courseFg,
         added = Color(0xFF46A171),
         modified = Color(0xFFD5A03B),
         onModified = if (dark) Color(0xFFF1CF8A) else Color(0xFF9A6B12),
@@ -150,6 +208,7 @@ fun MintColors.priorityColor(priority: Int): Color? =
 
 val LocalMintColors = compositionLocalOf { mintColors(false) }
 val LocalReduceMotion = compositionLocalOf { false }
+val LocalThemeScope = compositionLocalOf { ThemeScope() }
 
 /**
  * 只画键盘/无障碍焦点环。按下和悬停不铺底色：手机上的按下反馈交给缩放和触感。
@@ -250,10 +309,10 @@ private fun brandLight() =
         // 副文同时落在白卡和页面底上。#5E6F69 在 #F2F7F5 上 4.91:1，在白上 5.31:1
         onSurfaceVariant = Color(0xFF5E6F69),
         surfaceContainerLowest = Color(0xFFFFFFFF),
-        surfaceContainerLow = Color(0xFFFFFFFF),
-        surfaceContainer = Color(0xFFFFFFFF),
-        surfaceContainerHigh = Color(0xFFF7FAF9),
-        surfaceContainerHighest = Color(0xFFE9F1EE),
+        surfaceContainerLow = Color(0xFFF8FBFA),
+        surfaceContainer = Color(0xFFEFF5F3),
+        surfaceContainerHigh = Color(0xFFE6EFEC),
+        surfaceContainerHighest = Color(0xFFDCE7E3),
         outline = Color(0xFF6E7F7A),
         outlineVariant = Color(0xFFE4ECE9),
         error = Color(0xFFB23E50),
@@ -268,25 +327,25 @@ private fun brandDark() =
         onPrimary = Color(0xFF0B2A24),
         primaryContainer = Color(0xFF24413B),
         onPrimaryContainer = Color(0xFFBFEDE2),
-        secondary = Color(0xFFF6D5C3),
-        onSecondary = Color(0xFF4A3329),
-        secondaryContainer = Color(0xFF4A3329),
-        onSecondaryContainer = Color(0xFFF6D5C3),
+        secondary = Color(0xFFB3D8CF),
+        onSecondary = Color(0xFF14352F),
+        secondaryContainer = Color(0xFF1E3632),
+        onSecondaryContainer = Color(0xFFCDEBE3),
         tertiary = Color(0xFFC9C3F5),
         onTertiary = Color(0xFF2F2C45),
         tertiaryContainer = Color(0xFF2F2C45),
         onTertiaryContainer = Color(0xFFE4E0F6),
-        background = Color(0xFF141A19),
+        background = Color(0xFF111716),
         onBackground = Color(0xFFE6EEEB),
-        surface = Color(0xFF1E2624),
+        surface = Color(0xFF111716),
         onSurface = Color(0xFFE6EEEB),
         surfaceVariant = Color(0xFF2A3431),
         onSurfaceVariant = Color(0xFF93A39E),
-        surfaceContainerLowest = Color(0xFF141A19),
-        surfaceContainerLow = Color(0xFF1E2624),
+        surfaceContainerLowest = Color(0xFF0C1110),
+        surfaceContainerLow = Color(0xFF19201E),
         surfaceContainer = Color(0xFF1E2624),
         surfaceContainerHigh = Color(0xFF26302D),
-        surfaceContainerHighest = Color(0xFF2A3431),
+        surfaceContainerHighest = Color(0xFF2F3A37),
         outline = Color(0xFF6C7C77),
         outlineVariant = Color(0xFF2A3431),
         error = Color(0xFFFF8F84),
@@ -319,6 +378,35 @@ private val MintTypography =
         )
     }
 
+private fun ThemePaletteStyle.toKolor(): PaletteStyle =
+    when (this) {
+        ThemePaletteStyle.EXPRESSIVE -> PaletteStyle.Expressive
+        ThemePaletteStyle.TONAL_SPOT -> PaletteStyle.TonalSpot
+        ThemePaletteStyle.VIBRANT -> PaletteStyle.Vibrant
+        ThemePaletteStyle.NEUTRAL -> PaletteStyle.Neutral
+        ThemePaletteStyle.MONOCHROME -> PaletteStyle.Monochrome
+        ThemePaletteStyle.FIDELITY -> PaletteStyle.Fidelity
+    }
+
+private fun ThemeContrast.toKolor(): Contrast =
+    when (this) {
+        ThemeContrast.REDUCED -> Contrast.Reduced
+        ThemeContrast.DEFAULT -> Contrast.Default
+        ThemeContrast.MEDIUM -> Contrast.Medium
+        ThemeContrast.HIGH -> Contrast.High
+    }
+
+private fun ColorScheme.applyAmoled(): ColorScheme =
+    copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = lerp(Color(0xFF121212), surfaceContainerLow, 0.20f),
+        surfaceContainer = lerp(Color(0xFF181818), surfaceContainer, 0.20f),
+        surfaceContainerHigh = lerp(Color(0xFF202020), surfaceContainerHigh, 0.20f),
+        surfaceContainerHighest = lerp(Color(0xFF292929), surfaceContainerHighest, 0.20f),
+    )
+
 /** 解析最终配色：动态取色（Android 12+）→ 预设 → 自定义种子色；动态取色不可用时回退薄荷。 */
 @Composable
 fun resolveColorScheme(
@@ -326,24 +414,69 @@ fun resolveColorScheme(
     dark: Boolean,
 ): ColorScheme {
     val ctx = LocalContext.current
-    return remember(settings.themeSource, settings.preset, settings.seedColor, dark) {
-        when {
-            settings.themeSource == ThemeSource.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-            }
+    return remember(
+        settings.themeSource,
+        settings.preset,
+        settings.seedColor,
+        settings.paletteStyle,
+        settings.contrastLevel,
+        settings.amoledBlack,
+        settings.expressiveColorSpec,
+        dark,
+    ) {
+        val style = settings.paletteStyle.toKolor()
+        val contrast = settings.contrastLevel.toKolor()
+        val spec = ColorSpec.SpecVersion.SPEC_2021
+        val raw =
+            when {
+                settings.themeSource == ThemeSource.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                    if (settings.paletteStyle == ThemePaletteStyle.TONAL_SPOT &&
+                        settings.contrastLevel == ThemeContrast.DEFAULT
+                    ) {
+                        if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+                    } else {
+                        val seedInt =
+                            runCatching {
+                                ContextCompat.getColor(ctx, android.R.color.system_accent1_500)
+                            }.getOrDefault(Preset.MINT.seed.toArgb())
+                        dynamicColorScheme(
+                            seedColor = Color(seedInt),
+                            isDark = dark,
+                            isAmoled = settings.amoledBlack,
+                            style = style,
+                            contrastLevel = contrast.value,
+                            specVersion = spec,
+                        )
+                    }
+                }
 
-            settings.themeSource == ThemeSource.CUSTOM -> {
-                dynamicColorScheme(seedColor = Color(settings.seedColor), isDark = dark)
-            }
+                settings.themeSource == ThemeSource.CUSTOM -> {
+                    dynamicColorScheme(
+                        seedColor = Color(settings.seedColor),
+                        isDark = dark,
+                        isAmoled = settings.amoledBlack,
+                        style = style,
+                        contrastLevel = contrast.value,
+                        specVersion = spec,
+                    )
+                }
 
-            settings.themeSource == ThemeSource.PRESET && Preset.of(settings.preset) != Preset.MINT -> {
-                dynamicColorScheme(seedColor = Preset.of(settings.preset).seed, isDark = dark)
-            }
+                settings.themeSource == ThemeSource.PRESET && Preset.of(settings.preset) != Preset.MINT -> {
+                    dynamicColorScheme(
+                        seedColor = Preset.of(settings.preset).seed,
+                        isDark = dark,
+                        isAmoled = settings.amoledBlack,
+                        style = style,
+                        contrastLevel = contrast.value,
+                        specVersion = spec,
+                    )
+                }
 
-            else -> {
-                if (dark) brandDark() else brandLight()
+                else -> {
+                    if (dark) brandDark() else brandLight()
+                }
             }
-        }
+        if (dark && settings.amoledBlack) raw.applyAmoled() else raw
     }
 }
 
@@ -365,12 +498,27 @@ fun GokeTheme(
         reduce = runCatching { !android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)
     }
     val scheme = resolveColorScheme(settings, dark)
+    val themeScope =
+        remember(
+            settings.themeScopeShell,
+            settings.themeScopeCampus,
+            settings.courseColorMode,
+            settings.themeScopeWidgets,
+        ) {
+            ThemeScope(
+                shell = settings.themeScopeShell,
+                campus = settings.themeScopeCampus,
+                courseColorMode = settings.courseColorMode,
+                widgets = settings.themeScopeWidgets,
+            )
+        }
     // 按下不闪浅底。焦点环用主题色，键盘和 TalkBack 仍能看见当前位置。
-    // MintColors 是 4 个列表 + 20 个 Color 的对象：按明暗 remember，主题重组不再每次重建
-    val colors = remember(dark) { mintColors(dark) }
+    // MintColors 是 4 个列表 + 20 个 Color 的对象：按明暗/策略 remember，主题重组不再每次重建
+    val colors = remember(dark, scheme, settings.courseColorMode) { mintColors(dark, scheme, settings.courseColorMode) }
     CompositionLocalProvider(
         LocalMintColors provides colors,
         LocalReduceMotion provides reduce,
+        LocalThemeScope provides themeScope,
     ) {
         MaterialTheme(colorScheme = scheme, motionScheme = MotionScheme.standard(), shapes = MintShapes, typography = MintTypography) {
             CompositionLocalProvider(LocalIndication provides remember(scheme.primary) { FocusRingIndication(scheme.primary) }) {

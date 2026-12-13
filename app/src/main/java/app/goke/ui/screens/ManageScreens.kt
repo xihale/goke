@@ -9,14 +9,9 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -78,7 +73,8 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.FormSection
+import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
@@ -146,31 +142,33 @@ fun TrashScreen(onBack: () -> Unit) {
                 contentPadding =
                     androidx.compose.foundation.layout
                         .PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(trashed, key = { it.id }) { r ->
-                    MintCard {
-                        Text(r.displayTitle, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "${entityName(ctx, r)} · ${stamp(r.deletedAt ?: 0)}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = {
-                                scope.launch {
-                                    val deps: List<Record> =
-                                        when (r) {
-                                            is Course -> snap.exceptions.filter { it.courseId == r.id && it.deletedAt != null }
-                                            is Task -> snap.tasks.filter { it.parentId == r.id && it.deletedAt != null }
-                                            else -> emptyList()
-                                        }
-                                    app.repo.restoreFromTrash(r)
-                                    deps.forEach { app.repo.restoreFromTrash(it) }
-                                    actions.feedback(FeedbackEvent.UNDO)
-                                }
-                            }) { Text(stringResource(R.string.restore)) }
-                            TextButton(onClick = { purgeTarget = r }) { Text(stringResource(R.string.delete_forever), color = MaterialTheme.colorScheme.error) }
+                itemsIndexed(trashed, key = { _, r -> r.id }) { idx, r ->
+                    ExpressiveGroupItem(index = idx, count = trashed.size) {
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp)) {
+                            Text(r.displayTitle, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "${entityName(ctx, r)} · ${stamp(r.deletedAt ?: 0)}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        val deps: List<Record> =
+                                            when (r) {
+                                                is Course -> snap.exceptions.filter { it.courseId == r.id && it.deletedAt != null }
+                                                is Task -> snap.tasks.filter { it.parentId == r.id && it.deletedAt != null }
+                                                else -> emptyList()
+                                            }
+                                        app.repo.restoreFromTrash(r)
+                                        deps.forEach { app.repo.restoreFromTrash(it) }
+                                        actions.feedback(FeedbackEvent.UNDO)
+                                    }
+                                }) { Text(stringResource(R.string.restore)) }
+                                TextButton(onClick = { purgeTarget = r }) { Text(stringResource(R.string.delete_forever), color = MaterialTheme.colorScheme.error) }
+                            }
                         }
                     }
                 }
@@ -229,42 +227,44 @@ fun HistoryScreen(onBack: () -> Unit) {
                 contentPadding =
                     androidx.compose.foundation.layout
                         .PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(history, key = { it.id }) { op ->
-                    MintCard {
-                        Text(op.description.ifBlank { stringResource(R.string.history_unnamed) }, style = MaterialTheme.typography.titleMedium)
-                        val src =
-                            when (op.source) {
-                                "CODE" -> R.string.source_code
-                                "AI" -> R.string.source_ai
-                                "IMPORT" -> R.string.source_import
-                                "PARCEL" -> R.string.source_parcel
-                                else -> R.string.source_manual
-                            }
-                        Text(
-                            "${stamp(op.createdAt)} · ${ctx.getString(src)}" + if (op.undoneAt != null) " · " + ctx.getString(R.string.history_undone) else "",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val canUndo = app.repo.undoable(op, snapshot)
-                        val canRedo = app.repo.redoable(op, snapshot)
-                        if (canUndo || canRedo) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        val ok = if (canUndo) app.repo.undo(op.id) else app.repo.redo(op.id)
-                                        val msg =
-                                            if (!ok) {
-                                                R.string.history_blocked_toast
-                                            } else if (canUndo) {
-                                                R.string.undone_toast
-                                            } else {
-                                                R.string.redone_toast
-                                            }
-                                        actions.toast(ctx.getString(msg))
-                                    }
-                                }) { Text(stringResource(if (canUndo) R.string.undo else R.string.redo)) }
+                itemsIndexed(history, key = { _, op -> op.id }) { idx, op ->
+                    ExpressiveGroupItem(index = idx, count = history.size) {
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 10.dp)) {
+                            Text(op.description.ifBlank { stringResource(R.string.history_unnamed) }, style = MaterialTheme.typography.titleMedium)
+                            val src =
+                                when (op.source) {
+                                    "CODE" -> R.string.source_code
+                                    "AI" -> R.string.source_ai
+                                    "IMPORT" -> R.string.source_import
+                                    "PARCEL" -> R.string.source_parcel
+                                    else -> R.string.source_manual
+                                }
+                            Text(
+                                "${stamp(op.createdAt)} · ${ctx.getString(src)}" + if (op.undoneAt != null) " · " + ctx.getString(R.string.history_undone) else "",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            val canUndo = app.repo.undoable(op, snapshot)
+                            val canRedo = app.repo.redoable(op, snapshot)
+                            if (canUndo || canRedo) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            val ok = if (canUndo) app.repo.undo(op.id) else app.repo.redo(op.id)
+                                            val msg =
+                                                if (!ok) {
+                                                    R.string.history_blocked_toast
+                                                } else if (canUndo) {
+                                                    R.string.undone_toast
+                                                } else {
+                                                    R.string.redone_toast
+                                                }
+                                            actions.toast(ctx.getString(msg))
+                                        }
+                                    }) { Text(stringResource(if (canUndo) R.string.undo else R.string.redo)) }
+                                }
                             }
                         }
                     }
@@ -446,26 +446,26 @@ fun ParcelScreen(onBack: () -> Unit) {
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // 段 1：自动识别开关 + 通知使用权 / 短信直读状态（无框直落纸底）
-                FormSection {
-                    SwitchRow(stringResource(R.string.parcel_enable), null, st.parcelEnabled) { v ->
-                        app.settings.update { it.copy(parcelEnabled = v) }
-                        if (v && !granted) openListenerSettings()
+                // 段 1：自动识别开关 + 通知使用权 / 短信直读状态
+                ExpressiveGroup {
+                    item {
+                        SwitchRow(stringResource(R.string.parcel_enable), null, st.parcelEnabled) { v ->
+                            app.settings.update { it.copy(parcelEnabled = v) }
+                            if (v && !granted) openListenerSettings()
+                        }
                     }
-                    AnimatedVisibility(
-                        visible = st.parcelEnabled,
-                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (st.parcelEnabled) {
+                        item {
                             ValueRow(
                                 stringResource(R.string.parcel_enable_desc),
                                 stringResource(if (granted) R.string.settings_perm_allowed else R.string.parcel_grant),
                                 valueColor = if (granted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
                                 onClick = { if (!granted) openListenerSettings() },
                             )
-                            val showSmsRow = hasTelephony && !BuildConfig.STORE_BUILD
-                            if (showSmsRow) {
+                        }
+                        val showSmsRow = hasTelephony && !BuildConfig.STORE_BUILD
+                        if (showSmsRow) {
+                            item {
                                 ValueRow(
                                     stringResource(R.string.parcel_sms_perm),
                                     stringResource(if (smsGranted) R.string.settings_perm_allowed else R.string.parcel_grant),
@@ -479,9 +479,11 @@ fun ParcelScreen(onBack: () -> Unit) {
                                     },
                                 )
                             }
-                            val showRestrictedCard = !granted || (showSmsRow && !smsGranted)
-                            if (showRestrictedCard) {
-                                MintCard {
+                        }
+                        val showRestrictedCard = !granted || (showSmsRow && !smsGranted)
+                        if (showRestrictedCard) {
+                            item {
+                                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
                                     Text(
                                         stringResource(
                                             if (redactedDetected && hasTelephony && !smsGranted) {
@@ -504,83 +506,89 @@ fun ParcelScreen(onBack: () -> Unit) {
                     }
                 }
                 // 段 2：粘贴短信试一试
-                FormSection(stringResource(R.string.parcel_try)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TonalField(
-                            stringResource(R.string.parcel_sample_label),
-                            sample,
-                            {
-                                sample = it
-                                tried = false
-                            },
-                            singleLine = false,
-                            minLines = 3,
-                            placeholder = stringResource(R.string.parcel_test_placeholder),
-                        )
-                        FilledTonalButton(
-                            onClick = {
-                                result = rulesCfg.parse(sample, LocalDateTime.now())
-                                tried = true
-                            },
-                            enabled = sample.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(stringResource(R.string.parcel_recognize)) }
-                        val r = result
-                        if (tried && r == null) {
-                            Text(stringResource(R.string.parcel_not_found), style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = { sampleDraft = RuleDraft(ParcelRule(Ids.next(), "", RuleTemplate.fromSample(sample)), sample = sample, isNew = true) }) {
-                                Text(stringResource(R.string.parcel_rule_from_sample))
+                ExpressiveGroup(title = stringResource(R.string.parcel_try)) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TonalField(
+                                stringResource(R.string.parcel_sample_label),
+                                sample,
+                                {
+                                    sample = it
+                                    tried = false
+                                },
+                                singleLine = false,
+                                minLines = 3,
+                                placeholder = stringResource(R.string.parcel_test_placeholder),
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    result = rulesCfg.parse(sample, LocalDateTime.now())
+                                    tried = true
+                                },
+                                enabled = sample.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(stringResource(R.string.parcel_recognize)) }
+                            val r = result
+                            if (tried && r == null) {
+                                Text(stringResource(R.string.parcel_not_found), style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = { sampleDraft = RuleDraft(ParcelRule(Ids.next(), "", RuleTemplate.fromSample(sample)), sample = sample, isNew = true) }) {
+                                    Text(stringResource(R.string.parcel_rule_from_sample))
+                                }
                             }
-                        }
-                        if (r != null) {
-                            MintCard {
-                                ParcelCodeHeadline(
-                                    code = r.code,
-                                    done = false,
-                                    copyEnabled = true,
-                                )
-                                val subtitle =
-                                    listOfNotNull(
-                                        r.place.takeIf { it.isNotBlank() },
-                                        r.company.takeIf { it.isNotBlank() },
-                                        r.deadline?.format(STAMP),
-                                    ).joinToString(" · ")
-                                if (subtitle.isNotEmpty()) {
-                                    Text(
-                                        subtitle,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(top = 4.dp),
+                            if (r != null) {
+                                MintCard {
+                                    ParcelCodeHeadline(
+                                        code = r.code,
+                                        done = false,
+                                        copyEnabled = true,
                                     )
+                                    val subtitle =
+                                        listOfNotNull(
+                                            r.place.takeIf { it.isNotBlank() },
+                                            r.company.takeIf { it.isNotBlank() },
+                                            r.deadline?.format(STAMP),
+                                        ).joinToString(" · ")
+                                    if (subtitle.isNotEmpty()) {
+                                        Text(
+                                            subtitle,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(top = 4.dp),
+                                        )
+                                    }
+                                    (rulesCfg.user + ParcelRuleEngine.BUILTIN).firstOrNull { it.id == r.ruleId }?.let {
+                                        Text(
+                                            stringResource(R.string.parcel_test_matched_rule, it.name),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                    }
+                                    var addedForResult by remember(r) { mutableStateOf(false) }
+                                    Button(
+                                        enabled = !addedForResult,
+                                        onClick = {
+                                            addedForResult = true
+                                            val desc = ctx.getString(R.string.parcel_op_desc)
+                                            actions.commit(Edits.save(snap, ParcelTasks.build(ctx, r), desc, System.currentTimeMillis()), desc)
+                                        },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                                    ) { Text(stringResource(if (addedForResult) R.string.parcel_task_added else R.string.parcel_add_task)) }
                                 }
-                                (rulesCfg.user + ParcelRuleEngine.BUILTIN).firstOrNull { it.id == r.ruleId }?.let {
-                                    Text(
-                                        stringResource(R.string.parcel_test_matched_rule, it.name),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                }
-                                var addedForResult by remember(r) { mutableStateOf(false) }
-                                Button(
-                                    enabled = !addedForResult,
-                                    onClick = {
-                                        addedForResult = true
-                                        val desc = ctx.getString(R.string.parcel_op_desc)
-                                        actions.commit(Edits.save(snap, ParcelTasks.build(ctx, r), desc, System.currentTimeMillis()), desc)
-                                    },
-                                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                                ) { Text(stringResource(if (addedForResult) R.string.parcel_task_added else R.string.parcel_add_task)) }
                             }
                         }
                     }
                 }
                 // 段 4：识别规则渐进披露入口（模板语法收进二级页）
-                NavRow(
-                    stringResource(R.string.parcel_rules_manage),
-                    stringResource(R.string.parcel_rules_enabled_count, enabledCount),
-                    Icons.Rounded.Tune,
-                ) { showRules = true }
+                ExpressiveGroup {
+                    item {
+                        NavRow(
+                            stringResource(R.string.parcel_rules_manage),
+                            stringResource(R.string.parcel_rules_enabled_count, enabledCount),
+                            Icons.Rounded.Tune,
+                        ) { showRules = true }
+                    }
+                }
             }
         }
         if (rulesMounted) {

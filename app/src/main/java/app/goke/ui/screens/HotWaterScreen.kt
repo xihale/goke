@@ -54,6 +54,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -64,6 +65,7 @@ import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.icons.History
+import app.goke.ui.theme.LocalThemeScope
 import kotlinx.coroutines.launch
 
 private enum class HotWaterBindMode {
@@ -315,7 +317,11 @@ fun HotWaterScreen(onBack: () -> Unit) {
                         }
                     val isWorking = state.phase == HotWaterPhase.WORKING || state.busy
 
-                    MintCard {
+                    val campusTheme = LocalThemeScope.current.campus
+                    val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
+                    val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
+                    val heroSubFg = if (campusTheme) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
+                    ExpressiveHeroCard(containerColor = heroBg) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -327,6 +333,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                         text = state.config.dormLabel.ifBlank { stringResource(R.string.hotwater_title) },
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
+                                        color = heroFg,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -338,7 +345,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                                 stringResource(R.string.hotwater_no_meter)
                                             },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant,
+                                        color = heroSubFg,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -349,9 +356,9 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             val balanceYuan = state.canUseAmount / 100.0
                             val (balanceBg, balanceFg) =
                                 when {
-                                    state.isArrearage || balanceYuan <= 3.0 -> scheme.errorContainer to scheme.error
+                                    state.isArrearage || balanceYuan <= 3.0 -> scheme.errorContainer to scheme.onErrorContainer
                                     balanceYuan < 10.0 -> scheme.secondaryContainer to scheme.onSecondaryContainer
-                                    else -> scheme.primaryContainer to scheme.onPrimaryContainer
+                                    else -> scheme.surfaceContainerHigh to scheme.onSurface
                                 }
                             Tag(
                                 text = stringResource(R.string.hotwater_can_use_amount, balanceYuan),

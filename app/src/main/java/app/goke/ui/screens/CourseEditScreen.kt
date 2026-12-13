@@ -96,9 +96,9 @@ import app.goke.ui.Route
 import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintScreen
-import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
@@ -526,109 +526,137 @@ fun CourseEditScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // ── 第一段：课程身份与植物色（无边框纸面标题，对齐待办详情） ──
-            val nameHint = stringResource(R.string.course_name_placeholder)
-            BasicTextField(
-                value = name,
-                onValueChange = {
-                    name = it
-                    applySmartExamCheck(it, note)
-                },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .focusRequester(nameFocus)
-                        .semantics { contentDescription = nameHint }
-                        .padding(top = 4.dp, bottom = 8.dp),
-                textStyle =
-                    MaterialTheme.typography.headlineMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                decorationBox = { innerTextField ->
-                    Box {
-                        if (name.isEmpty()) {
+            // ── 第一段：课程身份、植物色与课程类型 ──
+            ExpressiveGroup {
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val nameHint = stringResource(R.string.course_name_placeholder)
+                        BasicTextField(
+                            value = name,
+                            onValueChange = {
+                                name = it
+                                applySmartExamCheck(it, note)
+                            },
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .focusRequester(nameFocus)
+                                    .semantics { contentDescription = nameHint },
+                            textStyle =
+                                MaterialTheme.typography.headlineMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            decorationBox = { innerTextField ->
+                                Box {
+                                    if (name.isEmpty()) {
+                                        Text(
+                                            nameHint,
+                                            modifier = Modifier.clearAndSetSemantics {},
+                                            style = MaterialTheme.typography.headlineMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                        )
+                        ColorPicker(color) { color = it }
+                        SegmentedPill(
+                            options =
+                                listOf(
+                                    EventKind.NORMAL to stringResource(R.string.course_kind_normal),
+                                    EventKind.EXAM to stringResource(R.string.course_kind_exam),
+                                ),
+                            selected = kind,
+                            onSelect = { next ->
+                                manualKindOverride = true
+                                kind = next
+                                if (next == EventKind.EXAM) {
+                                    remindPersistent = true
+                                }
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = kind == EventKind.EXAM,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        ) {
                             Text(
-                                nameHint,
-                                modifier = Modifier.clearAndSetSemantics {},
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                stringResource(R.string.course_exam_remind_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.padding(start = 2.dp),
                             )
                         }
-                        innerTextField()
                     }
-                },
-            )
-            ColorPicker(color) { color = it }
-            Spacer(Modifier.height(10.dp))
-            SegmentedPill(
-                options =
-                    listOf(
-                        EventKind.NORMAL to stringResource(R.string.course_kind_normal),
-                        EventKind.EXAM to stringResource(R.string.course_kind_exam),
-                    ),
-                selected = kind,
-                onSelect = { next ->
-                    manualKindOverride = true
-                    kind = next
-                    if (next == EventKind.EXAM) {
-                        remindPersistent = true
-                    }
-                },
-            )
-            AnimatedVisibility(
-                visible = kind == EventKind.EXAM,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-            ) {
-                Text(
-                    stringResource(R.string.course_exam_remind_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
-                )
+                }
             }
 
             // ── 第二段：上课时段与提醒 ──
-            SectionLabel(
-                stringResource(R.string.course_slots_section),
-                trailing = if (slots.size > 1) ctx.getString(R.string.courses_slots_count, slots.size) else null,
-                modifier = Modifier.padding(top = 14.dp),
-            )
             val showSlotTeacher =
                 remember(slots) {
                     slots.mapNotNull { it.teacher?.trim()?.takeIf { t -> t.isNotEmpty() } }.distinct().size > 1
                 }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val remindList = slots.firstOrNull()?.effectiveRemindMinutes.orEmpty()
+            val remindBase = if (remindList.isEmpty()) defaultRemindSummary else remindSummaryLabel(remindList)
+            val remindValue =
+                if (remindPersistent) {
+                    "$remindBase · ${stringResource(R.string.remind_persistent)}"
+                } else {
+                    remindBase
+                }
+            ExpressiveGroup(
+                title = stringResource(R.string.course_slots_section),
+                trailing = if (slots.size > 1) ctx.getString(R.string.courses_slots_count, slots.size) else null,
+            ) {
                 slots.forEach { s ->
-                    SlotRow(
-                        slot = s,
-                        color = color,
-                        clock = clockRange(periods, s.startPeriod, s.endPeriod, s.startTime, s.endTime),
-                        showTeacher = showSlotTeacher,
-                        onOpen = { openSlot = s.id },
+                    item {
+                        SlotRow(
+                            slot = s,
+                            color = color,
+                            clock = clockRange(periods, s.startPeriod, s.endPeriod, s.startTime, s.endTime),
+                            showTeacher = showSlotTeacher,
+                            onOpen = { openSlot = s.id },
+                        )
+                    }
+                }
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .mintClickable(pressedScale = 0.98f) { addSlot() }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            stringResource(R.string.course_add_slot),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                item {
+                    ValueRow(
+                        label = stringResource(if (kind == EventKind.EXAM) R.string.remind_exams else R.string.remind_courses),
+                        value = remindValue,
+                        onClick = { remindDlg = true },
+                        valueColor = if (remindList.isNotEmpty() || remindPersistent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .mintClickable(pressedScale = 0.98f) { addSlot() }
-                    .padding(horizontal = 4.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    stringResource(R.string.course_add_slot),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
             }
 
             AnimatedVisibility(
@@ -636,7 +664,7 @@ fun CourseEditScreen(
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
-                ConflictCard(title = stringResource(R.string.conflict_title), modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)) {
+                ConflictCard(title = stringResource(R.string.conflict_title)) {
                     preview.orEmpty().take(4).forEach {
                         Text(
                             stringResource(R.string.conflict_line, it.aTitle, it.bTitle, it.start.toLocalDate().toString()),
@@ -646,44 +674,38 @@ fun CourseEditScreen(
                 }
             }
 
-            val remindList = slots.firstOrNull()?.effectiveRemindMinutes.orEmpty()
-            val remindBase = if (remindList.isEmpty()) defaultRemindSummary else remindSummaryLabel(remindList)
-            val remindValue =
-                if (remindPersistent) {
-                    "$remindBase · ${stringResource(R.string.remind_persistent)}"
-                } else {
-                    remindBase
+            // ── 第三段：教师与备注 ──
+            ExpressiveGroup(title = stringResource(R.string.course_info_section)) {
+                item {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TonalField(
+                            label = stringResource(R.string.label_teacher),
+                            value = teacher,
+                            onChange = { next ->
+                                teacher = next
+                                slots = slots.map { s -> s.copy(teacher = next) }
+                            },
+                            placeholder = stringResource(R.string.course_teacher_placeholder),
+                        )
+                        TonalField(
+                            label = stringResource(R.string.label_note),
+                            value = note,
+                            onChange = {
+                                note = it
+                                applySmartExamCheck(name, it)
+                            },
+                            singleLine = false,
+                            minLines = 2,
+                            placeholder = stringResource(R.string.course_note_placeholder),
+                        )
+                    }
                 }
-            ValueRow(
-                label = stringResource(if (kind == EventKind.EXAM) R.string.remind_exams else R.string.remind_courses),
-                value = remindValue,
-                onClick = { remindDlg = true },
-                valueColor = if (remindList.isNotEmpty() || remindPersistent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            // ── 第三段：课程信息与关联待办 ──
-            SectionLabel(stringResource(R.string.course_info_section), modifier = Modifier.padding(top = 12.dp))
-            TonalField(
-                label = stringResource(R.string.label_teacher),
-                value = teacher,
-                onChange = { next ->
-                    teacher = next
-                    slots = slots.map { s -> s.copy(teacher = next) }
-                },
-                placeholder = stringResource(R.string.course_teacher_placeholder),
-            )
-            Spacer(Modifier.height(4.dp))
-            TonalField(
-                label = stringResource(R.string.label_note),
-                value = note,
-                onChange = {
-                    note = it
-                    applySmartExamCheck(name, it)
-                },
-                singleLine = false,
-                minLines = 2,
-                placeholder = stringResource(R.string.course_note_placeholder),
-            )
+            }
 
             if (origin != null) {
                 val courseIds =
@@ -701,56 +723,58 @@ fun CourseEditScreen(
                     }
                 if (courseExceptions.isNotEmpty()) {
                     val coursesById = remember(snap.courses) { snap.courses.associateBy { it.id } }
-                    SectionLabel(
-                        stringResource(R.string.course_exceptions_section),
+                    ExpressiveGroup(
+                        title = stringResource(R.string.course_exceptions_section),
                         trailing = courseExceptions.size.toString(),
-                        modifier = Modifier.padding(top = 16.dp),
-                    )
-                    courseExceptions.forEach { ex ->
-                        val baseCourse = coursesById[ex.courseId] ?: origin
-                        val summary =
-                            if (ex.type == ExceptionType.CANCEL) {
-                                stringResource(R.string.course_exception_cancel, ex.week)
-                            } else {
-                                val targetWeek = ex.newWeek ?: ex.week
-                                val targetDow = ex.newDayOfWeek ?: baseCourse.dayOfWeek
-                                val sp = ex.newStartPeriod ?: baseCourse.startPeriod
-                                val ep = ex.newEndPeriod ?: baseCourse.endPeriod
-                                val dowLabel = ctx.getString(R.string.weekday_prefix, ctx.weekdayShort(targetDow))
-                                val baseText =
-                                    if (sp == ep) {
-                                        stringResource(R.string.course_exception_move_single, ex.week, targetWeek, dowLabel, sp)
+                    ) {
+                        courseExceptions.forEach { ex ->
+                            item {
+                                val baseCourse = coursesById[ex.courseId] ?: origin
+                                val summary =
+                                    if (ex.type == ExceptionType.CANCEL) {
+                                        stringResource(R.string.course_exception_cancel, ex.week)
                                     } else {
-                                        stringResource(R.string.course_exception_move, ex.week, targetWeek, dowLabel, sp, ep)
+                                        val targetWeek = ex.newWeek ?: ex.week
+                                        val targetDow = ex.newDayOfWeek ?: baseCourse.dayOfWeek
+                                        val sp = ex.newStartPeriod ?: baseCourse.startPeriod
+                                        val ep = ex.newEndPeriod ?: baseCourse.endPeriod
+                                        val dowLabel = ctx.getString(R.string.weekday_prefix, ctx.weekdayShort(targetDow))
+                                        val baseText =
+                                            if (sp == ep) {
+                                                stringResource(R.string.course_exception_move_single, ex.week, targetWeek, dowLabel, sp)
+                                            } else {
+                                                stringResource(R.string.course_exception_move, ex.week, targetWeek, dowLabel, sp, ep)
+                                            }
+                                        val roomNote = ex.newRoom?.takeIf { it.isNotBlank() && it != baseCourse.room }
+                                        if (roomNote != null) "$baseText · $roomNote" else baseText
                                     }
-                                val roomNote = ex.newRoom?.takeIf { it.isNotBlank() && it != baseCourse.room }
-                                if (roomNote != null) "$baseText · $roomNote" else baseText
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        summary,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = {
+                                        actions.commit(
+                                            ChangeSet(
+                                                Ids.next(),
+                                                ctx.getString(R.string.restore_class_desc, origin.name),
+                                                Source.MANUAL,
+                                                System.currentTimeMillis(),
+                                                listOf(Change.Remove(ex)),
+                                            ),
+                                            ctx.getString(R.string.restore_class_toast),
+                                        )
+                                    }) { Text(stringResource(R.string.course_exception_restore)) }
+                                }
                             }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                summary,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = {
-                                actions.commit(
-                                    ChangeSet(
-                                        Ids.next(),
-                                        ctx.getString(R.string.restore_class_desc, origin.name),
-                                        Source.MANUAL,
-                                        System.currentTimeMillis(),
-                                        listOf(Change.Remove(ex)),
-                                    ),
-                                    ctx.getString(R.string.restore_class_toast),
-                                )
-                            }) { Text(stringResource(R.string.course_exception_restore)) }
                         }
                     }
                 }
@@ -758,28 +782,34 @@ fun CourseEditScreen(
                     remember(snap.tasks, snap.courses, origin) {
                         TaskLogic.forCourse(snap.tasks, snap.courses, origin)
                     }
-                SectionLabel(
-                    stringResource(R.string.course_todos),
+                ExpressiveGroup(
+                    title = stringResource(R.string.course_todos),
                     trailing = related.size.takeIf { it > 0 }?.toString(),
-                    modifier = Modifier.padding(top = 16.dp),
-                )
-                related.forEach { t -> TodoLine(t, snap, LocalDateTime.now(), Modifier.padding(vertical = 2.dp)) }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .mintClickable(pressedScale = 0.98f) { nav.push(Route.TodoEdit(courseId = origin.id)) }
-                        .padding(horizontal = 4.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(R.string.course_todos_add),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    related.forEach { t ->
+                        item {
+                            TodoLine(t, snap, LocalDateTime.now(), Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                        }
+                    }
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .mintClickable(pressedScale = 0.98f) { nav.push(Route.TodoEdit(courseId = origin.id)) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                stringResource(R.string.course_todos_add),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.navigationBarsPadding().height(24.dp))
@@ -909,10 +939,8 @@ private fun SlotRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(scheme.surfaceContainerHighest.copy(alpha = 0.65f))
             .mintClickable(pressedScale = 0.98f, onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

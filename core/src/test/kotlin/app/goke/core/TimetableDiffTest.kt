@@ -34,9 +34,19 @@ class TimetableDiffTest {
         val after = Snapshot(listOf(sem), listOf(a.copy(room = "A2"), Course("n", "s", "体育", dayOfWeek = 5, startPeriod = 1, endPeriod = 2, weeks = setOf(1))))
         val cells = TimetableDiff.week(before, after, 1)
         val kinds = cells.groupBy { it.kind }.mapValues { it.value.map { c -> c.occ.course.name } }
-        assertEquals(listOf("高数", "英语"), kinds[CellKind.REMOVED])
-        assertEquals(listOf("高数"), kinds[CellKind.MODIFIED]) // 新位置
+        // 原地改教室不叠加 REMOVED，仅保留单张 MODIFIED
+        assertEquals(listOf("英语"), kinds[CellKind.REMOVED])
+        assertEquals(listOf("高数"), kinds[CellKind.MODIFIED])
         assertEquals(listOf("体育"), kinds[CellKind.ADDED])
+    }
+
+    @Test fun moveSlotShowsRemovedOldAndModifiedNew() {
+        val after = Snapshot(listOf(sem), listOf(a.copy(dayOfWeek = 3, startPeriod = 5, endPeriod = 6), b))
+        val cells = TimetableDiff.week(before, after, 1)
+        val kinds = cells.groupBy { it.kind }.mapValues { it.value.map { c -> c.occ.course.name } }
+        assertEquals(listOf("英语"), kinds[CellKind.NORMAL])
+        assertEquals(listOf("高数"), kinds[CellKind.REMOVED])
+        assertEquals(listOf("高数"), kinds[CellKind.MODIFIED])
     }
 
     @Test fun structuredFromChangeSetCapturesFieldDiffsAndExceptions() {

@@ -4,9 +4,11 @@ import app.goke.core.change.apply
 import app.goke.core.erke.ErkeActivity
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
+import app.goke.core.repair.RepairBuilding
 import app.goke.core.repair.RepairCategoryGroup
 import app.goke.core.repair.RepairConstants
 import app.goke.core.repair.RepairFaultType
+import app.goke.core.repair.RepairOrder
 import app.goke.core.repair.RepairQuickDraftPrefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +16,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 class ErkeAndRepairHelpersTest {
@@ -130,5 +133,91 @@ class ErkeAndRepairHelpersTest {
         assertEquals("f7", picked.first().id)
         assertTrue(picked.any { it.id == RepairConstants.AC_FAULT_TYPE_ID })
         assertEquals("美的", sniffAcBrandFromContent("美的: 不制冷"))
+    }
+
+    @Test
+    fun repairOrderAutoCompletesAfter14DaysAndRespectsManualToggle() {
+        val now = LocalDateTime.of(2026, 5, 20, 12, 0, 0)
+        val recent = RepairOrder(id = 1, dateCreated = "2026-05-10 10:00:00", statusName = "受理中")
+        val exact14d = RepairOrder(id = 2, dateCreated = "2026-05-06 12:00:00", statusName = "受理中")
+        val olderDateOnly = RepairOrder(id = 3, dateCreated = "2026-05-01", statusName = "已派工")
+        val olderMinute = RepairOrder(id = 4, dateCreated = "2026-05-05 23:59", statusName = "受理中")
+        val serverDone = RepairOrder(id = 5, dateCreated = "2026-05-19 09:00:00", statusName = "已完工")
+
+        assertTrue(recent.isEffectivelyActive(emptySet(), now))
+        assertFalse(recent.isAutoCompletedByAge(now))
+
+        // Manual complete overrides active state
+        assertFalse(recent.isEffectivelyActive(setOf("1"), now))
+
+        // 14-day threshold auto-completes
+        assertTrue(exact14d.isAutoCompletedByAge(now))
+        assertFalse(exact14d.isEffectivelyActive(emptySet(), now))
+        assertTrue(olderDateOnly.isAutoCompletedByAge(now))
+        assertFalse(olderDateOnly.isEffectivelyActive(emptySet(), now))
+        assertTrue(olderMinute.isAutoCompletedByAge(now))
+        assertFalse(olderMinute.isEffectivelyActive(emptySet(), now))
+
+        // Server-completed order is not flagged as age-auto-completed
+        assertFalse(serverDone.isAutoCompletedByAge(now))
+        assertFalse(serverDone.isEffectivelyActive(emptySet(), now))
+    }
+
+    @Test
+    fun repairProfileUpsertPreservesLocalCompletedIdsAndFiltersSearch() {
+        val initial = RepairQuickDraftPrefs(locallyCompletedOrderIds = setOf("42"))
+        val saved =
+            upsertRepairProfile(
+                current = initial,
+                schoolId = "p002",
+                schoolName = "大学城校区生活区",
+                buildingId = "b2004",
+                buildingName = "东四栋",
+                address = "302室",
+                defaultAcBrand = "美的",
+                presetLabel = "宿舍",
+                nowMs = 1_000L,
+            )
+        assertEquals(setOf("42"), saved.locallyCompletedOrderIds)
+        assertEquals(1, saved.presets.size)
+        assertEquals("宿舍", saved.presets.first().label)
+        assertEquals(saved.presets.first().id, saved.activePresetId)
+
+        val buildings =
+            listOf(
+                RepairBuilding("b1", "东四栋"),
+                RepairBuilding("b2", "西三栋"),
+                RepairBuilding("b3", "工学一号馆"),
+            )
+        assertEquals(listOf("b1"), filterRepairBuildings(buildings, "东四").map { it.id })
+        assertEquals(3, filterRepairBuildings(buildings, "").size)
+
+        val cats =
+            listOf(
+                RepairCategoryGroup(
+                    largeName = "电器",
+                    items = listOf(RepairFaultType("f1", "学生宿舍空调", "电器"), RepairFaultType("f2", "光管", "电器")),
+                ),
+                RepairCategoryGroup(
+                    largeName = "水电",
+                    items = listOf(RepairFaultType("f3", "水龙头", "水电")),
+                ),
+            )
+        assertEquals(listOf("f1"), filterRepairFaults(cats, "空调").map { it.id })
+        assertEquals(listOf("f1", "f2"), filterRepairFaults(cats, "电器").map { it.id })
+    }
+
+    @Test
+    fun erkeApplyButtonStateHandlesAllStatuses() {
+        val open = ErkeActivity(id = 1L, name = "A", applyStatus = "ongoing", applyLimit = 10, enrolledCount = 3)
+        val full = ErkeActivity(id = 2L, name = "B", applyStatus = "ongoing", applyLimit = 10, enrolledCount = 10)
+        val notStarted = ErkeActivity(id = 3L, name = "C", applyStatus = "not_started")
+        val ended = ErkeActivity(id = 4L, name = "D", applyStatus = "ended")
+
+        assertEquals(ErkeApplyButtonState.CAN_APPLY, resolveErkeApplyState(open, isApplied = false))
+        assertEquals(ErkeApplyButtonState.APPLIED, resolveErkeApplyState(open, isApplied = true))
+        assertEquals(ErkeApplyButtonState.FULL, resolveErkeApplyState(full, isApplied = false))
+        assertEquals(ErkeApplyButtonState.NOT_STARTED, resolveErkeApplyState(notStarted, isApplied = false))
+        assertEquals(ErkeApplyButtonState.CLOSED, resolveErkeApplyState(ended, isApplied = false))
     }
 }

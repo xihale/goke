@@ -76,7 +76,10 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ChipChoice
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -85,6 +88,7 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Schedule
+import app.goke.ui.theme.LocalThemeScope
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
@@ -115,6 +119,39 @@ private enum class ErkeSquareSort(
     LATEST(1),
     SOONEST(2),
     HIGHEST_PERIODS(3),
+}
+
+internal enum class ErkeApplyButtonState {
+    CAN_APPLY,
+    APPLIED,
+    FULL,
+    NOT_STARTED,
+    CLOSED,
+}
+
+internal fun resolveErkeApplyState(
+    activity: ErkeActivity,
+    isApplied: Boolean,
+): ErkeApplyButtonState {
+    if (isApplied) return ErkeApplyButtonState.APPLIED
+    val status = activity.applyStatus.trim().lowercase()
+    return when {
+        status == "ongoing" -> {
+            if (activity.applyLimit > 0 && activity.enrolledCount >= activity.applyLimit) {
+                ErkeApplyButtonState.FULL
+            } else {
+                ErkeApplyButtonState.CAN_APPLY
+            }
+        }
+
+        status == "not_started" || status == "waiting" -> {
+            ErkeApplyButtonState.NOT_STARTED
+        }
+
+        else -> {
+            ErkeApplyButtonState.CLOSED
+        }
+    }
 }
 
 internal fun erkeEventId(activityId: Long): String = "$ERKE_EVENT_PREFIX$activityId"
@@ -398,11 +435,12 @@ fun ErkeScreen(onBack: () -> Unit) {
                 }
                 if (erkeState.modules.isNotEmpty()) {
                     item(key = "modules_section") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             SectionLabel(stringResource(R.string.erke_modules_section))
-                            MintCard {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    erkeState.modules.forEachIndexed { idx, mod ->
+                            val modCount = erkeState.modules.size
+                            erkeState.modules.forEachIndexed { idx, mod ->
+                                ExpressiveGroupItem(index = idx, count = modCount) {
+                                    Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                         ErkeModuleRow(
                                             module = mod,
                                             onClick = {
@@ -410,9 +448,6 @@ fun ErkeScreen(onBack: () -> Unit) {
                                                 activeTab = ErkeTab.PERIODS
                                             },
                                         )
-                                        if (idx < erkeState.modules.lastIndex) {
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                        }
                                     }
                                 }
                             }
@@ -612,6 +647,7 @@ fun ErkeScreen(onBack: () -> Unit) {
         ErkeActivityDetailSheet(
             activity = selected,
             inSchedule = erkeEventId(selected.id) in scheduledEventIds,
+            isApplied = allMyActivities.any { it.id == selected.id },
             onDismiss = { detailActivity = null },
             onAddToSchedule = { target ->
                 val cs =
@@ -631,13 +667,21 @@ fun ErkeScreen(onBack: () -> Unit) {
                     )
                 }
             },
+            onApplied = { msg ->
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.toast(msg)
+            },
         )
     }
 }
 
 @Composable
 private fun ErkeOverviewCard(overview: ErkeOverview) {
-    MintCard {
+    val scheme = MaterialTheme.colorScheme
+    val campusTheme = LocalThemeScope.current.campus
+    val heroBg = if (campusTheme) scheme.primaryContainer else scheme.surfaceContainerHigh
+    val heroFg = if (campusTheme) scheme.onPrimaryContainer else scheme.onSurface
+    ExpressiveHeroCard(containerColor = heroBg) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 verticalAlignment = Alignment.Bottom,
@@ -645,14 +689,14 @@ private fun ErkeOverviewCard(overview: ErkeOverview) {
             ) {
                 Text(
                     text = formatErkePeriods(overview.totalPeriods),
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = heroFg,
                 )
                 Text(
                     text = stringResource(R.string.erke_hours_unit),
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = heroFg.copy(alpha = 0.78f),
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
@@ -663,8 +707,8 @@ private fun ErkeOverviewCard(overview: ErkeOverview) {
                         overview.activitiesCount,
                         formatErkePeriods(overview.labourPeriods),
                     ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = heroFg.copy(alpha = 0.82f),
             )
             val meta =
                 listOf(overview.studentName, overview.collegeName, overview.majorName)
@@ -674,7 +718,7 @@ private fun ErkeOverviewCard(overview: ErkeOverview) {
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = heroFg.copy(alpha = 0.74f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -920,12 +964,20 @@ private fun ErkeBadge(
 private fun ErkeActivityDetailSheet(
     activity: ErkeActivity,
     inSchedule: Boolean,
+    isApplied: Boolean,
     onDismiss: () -> Unit,
     onAddToSchedule: (ErkeActivity) -> Unit,
+    onApplied: (String) -> Unit,
 ) {
+    val ctx = LocalContext.current
     val app = LocalApp.current
+    val scope = rememberCoroutineScope()
     var detail by remember(activity.id) { mutableStateOf<ErkeActivityDetail?>(null) }
     var loading by remember(activity.id) { mutableStateOf(true) }
+    var applying by remember(activity.id) { mutableStateOf(false) }
+    var justApplied by remember(activity.id) { mutableStateOf(false) }
+    var showApplyConfirm by remember(activity.id) { mutableStateOf(false) }
+    var applyError by remember(activity.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(activity.id) {
         loading = true
@@ -934,6 +986,8 @@ private fun ErkeActivityDetailSheet(
     }
 
     val shown = detail?.activity ?: activity
+    val effectivelyApplied = isApplied || detail?.isApplied == true || justApplied
+    val applyState = resolveErkeApplyState(shown, effectivelyApplied)
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1025,7 +1079,75 @@ private fun ErkeActivityDetailSheet(
                 }
             }
 
+            applyError?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
             Spacer(Modifier.height(4.dp))
+            when (applyState) {
+                ErkeApplyButtonState.CAN_APPLY -> {
+                    Button(
+                        enabled = !applying && app.erke.isSupported,
+                        onClick = { showApplyConfirm = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (applying) R.string.erke_applying else R.string.erke_apply_action,
+                            ),
+                        )
+                    }
+                }
+
+                ErkeApplyButtonState.APPLIED -> {
+                    FilledTonalButton(
+                        enabled = false,
+                        onClick = {},
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(stringResource(R.string.erke_apply_already_applied))
+                    }
+                }
+
+                ErkeApplyButtonState.FULL -> {
+                    FilledTonalButton(
+                        enabled = false,
+                        onClick = {},
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.erke_apply_full))
+                    }
+                }
+
+                ErkeApplyButtonState.NOT_STARTED -> {
+                    FilledTonalButton(
+                        enabled = false,
+                        onClick = {},
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.erke_apply_not_started))
+                    }
+                }
+
+                ErkeApplyButtonState.CLOSED -> {
+                    if (shown.applyStatus.isNotBlank()) {
+                        FilledTonalButton(
+                            enabled = false,
+                            onClick = {},
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.erke_apply_closed))
+                        }
+                    }
+                }
+            }
+
             if (inSchedule) {
                 FilledTonalButton(
                     onClick = { onAddToSchedule(shown) },
@@ -1036,7 +1158,7 @@ private fun ErkeActivityDetailSheet(
                     Text(stringResource(R.string.erke_already_in_schedule))
                 }
             } else {
-                Button(
+                FilledTonalButton(
                     onClick = { onAddToSchedule(shown) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
@@ -1047,6 +1169,40 @@ private fun ErkeActivityDetailSheet(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    if (showApplyConfirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.erke_apply_confirm_title),
+            text = stringResource(R.string.erke_apply_confirm_body, shown.name),
+            confirm = stringResource(R.string.erke_apply_action),
+            onConfirm = {
+                showApplyConfirm = false
+                scope.launch {
+                    applying = true
+                    applyError = null
+                    app.erke
+                        .applyActivity(shown.id)
+                        .onSuccess { serverMsg ->
+                            justApplied = true
+                            val toastMsg =
+                                if (shown.isApplyNeedAudit) {
+                                    ctx.getString(R.string.erke_apply_success_audit)
+                                } else {
+                                    serverMsg.ifBlank { ctx.getString(R.string.erke_apply_success) }
+                                }
+                            onApplied(toastMsg)
+                            app.erke.loadActivityDetail(shown.id).onSuccess { refreshed ->
+                                detail = refreshed
+                            }
+                        }.onFailure { err ->
+                            applyError = err.message ?: ctx.getString(R.string.erke_apply_failed)
+                        }
+                    applying = false
+                }
+            },
+            onDismiss = { showApplyConfirm = false },
+        )
     }
 }
 

@@ -387,14 +387,25 @@ fun ChipPill(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val onPrimary = LocalOnPrimaryContainer.current
     val on = on == true
     val bg by animateColorAsState(
-        if (on) scheme.primaryContainer else scheme.surfaceContainerHighest,
+        when {
+            on && onPrimary -> scheme.primary
+            on -> scheme.primaryContainer
+            onPrimary -> scheme.onPrimaryContainer.copy(alpha = 0.12f)
+            else -> scheme.surfaceContainerHighest
+        },
         MintTheme.spec(),
         label = "chip-bg",
     )
     val fg by animateColorAsState(
-        if (on) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        when {
+            on && onPrimary -> scheme.onPrimary
+            on -> scheme.onPrimaryContainer
+            onPrimary -> scheme.onPrimaryContainer
+            else -> scheme.onSurfaceVariant
+        },
         MintTheme.spec(),
         label = "chip-fg",
     )
@@ -430,12 +441,13 @@ fun ValueRow(
     onClick: () -> Unit,
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
+    val inGroup = LocalInExpressiveGroup.current
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = if (inGroup) 16.dp else 0.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -446,7 +458,7 @@ fun ValueRow(
         )
         Text(
             value,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
             color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

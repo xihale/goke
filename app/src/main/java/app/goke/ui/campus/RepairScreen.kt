@@ -38,13 +38,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -101,6 +104,7 @@ import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintFab
@@ -108,6 +112,7 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.theme.LocalThemeScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -200,11 +205,79 @@ internal fun upsertRepairPrefsOnSubmit(
         (listOf(faultId) + current.recentFaultIds.filterNot { it == faultId })
             .filter { it.isNotBlank() }
             .take(MAX_RECENT_FAULTS)
-    return RepairQuickDraftPrefs(
+    return current.copy(
         presets = mergedPresets,
         activePresetId = nextPreset.id,
         recentFaultIds = mergedFaults,
     )
+}
+
+internal fun upsertRepairProfile(
+    current: RepairQuickDraftPrefs,
+    schoolId: String,
+    schoolName: String,
+    buildingId: String,
+    buildingName: String,
+    address: String,
+    defaultAcBrand: String,
+    presetLabel: String = "",
+    editingPresetId: String? = null,
+    nowMs: Long = System.currentTimeMillis(),
+): RepairQuickDraftPrefs {
+    val cleanAddress = address.trim()
+    val cleanLabel =
+        presetLabel.trim().ifBlank {
+            listOf(buildingName.trim(), cleanAddress).filter { it.isNotBlank() }.joinToString(" · ")
+        }
+    val existing =
+        current.presets.firstOrNull { it.id == editingPresetId }
+            ?: current.presets.firstOrNull {
+                it.schoolId == schoolId &&
+                    it.buildingId == buildingId &&
+                    it.address.equals(cleanAddress, ignoreCase = true)
+            }
+    val nextPreset =
+        RepairLocationPreset(
+            id = existing?.id ?: Ids.next(),
+            label = cleanLabel,
+            schoolId = schoolId,
+            schoolName = schoolName,
+            buildingId = buildingId,
+            buildingName = buildingName,
+            address = cleanAddress,
+            defaultAcBrand = defaultAcBrand.trim(),
+            lastUsedAt = nowMs,
+        )
+    val mergedPresets =
+        (listOf(nextPreset) + current.presets.filterNot { it.id == nextPreset.id })
+            .sortedByDescending { it.lastUsedAt }
+            .take(MAX_SAVED_PRESETS)
+    return current.copy(
+        presets = mergedPresets,
+        activePresetId = nextPreset.id,
+    )
+}
+
+internal fun filterRepairBuildings(
+    buildings: List<RepairBuilding>,
+    query: String,
+): List<RepairBuilding> {
+    val q = query.trim()
+    if (q.isEmpty()) return buildings
+    return buildings.filter { it.name.contains(q, ignoreCase = true) }
+}
+
+internal fun filterRepairFaults(
+    categories: List<RepairCategoryGroup>,
+    query: String,
+): List<RepairFaultType> {
+    val q = query.trim()
+    if (q.isEmpty()) return emptyList()
+    return categories
+        .asSequence()
+        .flatMap { it.items.asSequence() }
+        .filter { it.name.contains(q, ignoreCase = true) || it.largeName.contains(q, ignoreCase = true) }
+        .toList()
 }
 
 internal fun pickQuickFaultTypes(
@@ -345,12 +418,46 @@ fun RepairScreen(onBack: () -> Unit) {
     val settings by app.settings.flow.collectAsState()
 
     var showSubmitSheet by remember { mutableStateOf(false) }
+    var showProfilesSheet by remember { mutableStateOf(false) }
+    var showProfileEditor by remember { mutableStateOf(false) }
+    var editingProfile by remember { mutableStateOf<RepairLocationPreset?>(null) }
+    var returnToSubmitAfterProfile by remember { mutableStateOf(false) }
     var submitSeed by remember { mutableStateOf<RepairSubmitSeed?>(null) }
     var detailOrder by remember { mutableStateOf<RepairOrder?>(null) }
     var cancelTarget by remember { mutableStateOf<RepairOrder?>(null) }
     var rateTarget by remember { mutableStateOf<RepairOrder?>(null) }
 
     val isBusy = repairState.phase == RepairPhase.LOADING || repairState.phase == RepairPhase.SUBMITTING
+    val locallyCompletedIds = settings.repairDraftPrefs.locallyCompletedOrderIds
+
+    fun openNewRepairFlow() {
+        submitSeed = null
+        if (settings.repairDraftPrefs.presets.isEmpty()) {
+            editingProfile = null
+            returnToSubmitAfterProfile = true
+            showProfileEditor = true
+        } else {
+            showSubmitSheet = true
+        }
+    }
+
+    fun setOrderLocallyCompleted(
+        orderId: Int,
+        completed: Boolean,
+    ) {
+        val key = orderId.toString()
+        app.settings.update { cur ->
+            val prev = cur.repairDraftPrefs.locallyCompletedOrderIds
+            val next = if (completed) prev + key else prev - key
+            cur.copy(repairDraftPrefs = cur.repairDraftPrefs.copy(locallyCompletedOrderIds = next))
+        }
+        actions.feedback(FeedbackEvent.SUCCESS)
+        actions.toast(
+            ctx.getString(
+                if (completed) R.string.repair_marked_complete_toast else R.string.repair_restored_active_toast,
+            ),
+        )
+    }
 
     fun refreshNow(showToast: Boolean) {
         if (!app.repair.isSupported) return
@@ -374,14 +481,28 @@ fun RepairScreen(onBack: () -> Unit) {
         }
     }
 
-    val activeOrders = remember(repairState.orders) { repairState.orders.filter { it.isActive } }
-    val historyOrders = remember(repairState.orders) { repairState.orders.filterNot { it.isActive } }
+    val activeOrders =
+        remember(repairState.orders, locallyCompletedIds) {
+            repairState.orders.filter { it.isEffectivelyActive(locallyCompletedIds) }
+        }
+    val historyOrders =
+        remember(repairState.orders, locallyCompletedIds) {
+            repairState.orders.filterNot { it.isEffectivelyActive(locallyCompletedIds) }
+        }
 
     MintScreen(
         title = stringResource(R.string.repair_title),
         onBack = onBack,
         actions = {
             if (app.repair.isSupported && jxfwState.loggedIn) {
+                IconButton(
+                    onClick = {
+                        returnToSubmitAfterProfile = false
+                        showProfilesSheet = true
+                    },
+                ) {
+                    Icon(Icons.Rounded.Person, contentDescription = stringResource(R.string.repair_profiles_action))
+                }
                 IconButton(
                     enabled = !isBusy,
                     onClick = { refreshNow(showToast = true) },
@@ -452,10 +573,7 @@ fun RepairScreen(onBack: () -> Unit) {
                                 hint = stringResource(R.string.repair_empty_hint),
                                 icon = Icons.Rounded.Build,
                                 actionLabel = stringResource(R.string.repair_new_action),
-                                onAction = {
-                                    submitSeed = null
-                                    showSubmitSheet = true
-                                },
+                                onAction = { openNewRepairFlow() },
                             )
                         }
                     } else {
@@ -466,8 +584,12 @@ fun RepairScreen(onBack: () -> Unit) {
                             items(activeOrders, key = { "act-${it.id}" }) { order ->
                                 RepairOrderCard(
                                     order = order,
+                                    effectivelyActive = true,
+                                    isManuallyCompleted = false,
+                                    isAutoCompleted = false,
                                     onClick = { detailOrder = order },
                                     onDial = { dialPhone(ctx, order.workerPhone) },
+                                    onMarkComplete = { setOrderLocallyCompleted(order.id, completed = true) },
                                     onCancel = { cancelTarget = order },
                                     onRate = { rateTarget = order },
                                 )
@@ -478,10 +600,16 @@ fun RepairScreen(onBack: () -> Unit) {
                                 SectionLabel(stringResource(R.string.repair_section_history))
                             }
                             items(historyOrders, key = { "his-${it.id}" }) { order ->
+                                val manualDone = order.isActive && order.id.toString() in locallyCompletedIds
+                                val autoDone = !manualDone && order.isAutoCompletedByAge()
                                 RepairOrderCard(
                                     order = order,
+                                    effectivelyActive = false,
+                                    isManuallyCompleted = manualDone,
+                                    isAutoCompleted = autoDone,
                                     onClick = { detailOrder = order },
                                     onDial = { dialPhone(ctx, order.workerPhone) },
+                                    onMarkComplete = null,
                                     onCancel = { cancelTarget = order },
                                     onRate = { rateTarget = order },
                                 )
@@ -493,10 +621,7 @@ fun RepairScreen(onBack: () -> Unit) {
 
             MintFab(
                 visible = app.repair.isSupported && jxfwState.loggedIn,
-                onClick = {
-                    submitSeed = null
-                    showSubmitSheet = true
-                },
+                onClick = { openNewRepairFlow() },
                 description = stringResource(R.string.repair_new_action),
                 modifier =
                     Modifier
@@ -507,11 +632,91 @@ fun RepairScreen(onBack: () -> Unit) {
         }
     }
 
+    if (showProfilesSheet) {
+        RepairProfilesSheet(
+            prefs = settings.repairDraftPrefs,
+            savedPhone = app.secrets.repairPhone().orEmpty(),
+            onDismiss = {
+                showProfilesSheet = false
+                if (returnToSubmitAfterProfile && settings.repairDraftPrefs.presets.isNotEmpty()) {
+                    returnToSubmitAfterProfile = false
+                    showSubmitSheet = true
+                } else {
+                    returnToSubmitAfterProfile = false
+                }
+            },
+            onSelectProfile = { preset ->
+                app.settings.update { cur ->
+                    cur.copy(repairDraftPrefs = cur.repairDraftPrefs.copy(activePresetId = preset.id))
+                }
+                showProfilesSheet = false
+                if (returnToSubmitAfterProfile) {
+                    returnToSubmitAfterProfile = false
+                    submitSeed = null
+                    showSubmitSheet = true
+                }
+            },
+            onAddProfile = {
+                showProfilesSheet = false
+                editingProfile = null
+                showProfileEditor = true
+            },
+            onEditProfile = { preset ->
+                showProfilesSheet = false
+                editingProfile = preset
+                showProfileEditor = true
+            },
+            onDeleteProfile = { preset ->
+                app.settings.update { cur ->
+                    val remaining = cur.repairDraftPrefs.presets.filterNot { it.id == preset.id }
+                    val nextActive =
+                        if (cur.repairDraftPrefs.activePresetId == preset.id) {
+                            remaining.firstOrNull()?.id
+                        } else {
+                            cur.repairDraftPrefs.activePresetId
+                        }
+                    cur.copy(
+                        repairDraftPrefs = cur.repairDraftPrefs.copy(presets = remaining, activePresetId = nextActive),
+                    )
+                }
+                actions.toast(ctx.getString(R.string.repair_profile_deleted_toast))
+            },
+        )
+    }
+
+    if (showProfileEditor) {
+        RepairProfileEditorSheet(
+            prefs = settings.repairDraftPrefs,
+            editingPreset = editingProfile,
+            savedPhone = app.secrets.repairPhone().orEmpty(),
+            orders = repairState.orders,
+            schools = repairState.schools,
+            buildingsBySchool = repairState.buildingsBySchool,
+            onDismiss = {
+                showProfileEditor = false
+                editingProfile = null
+                returnToSubmitAfterProfile = false
+            },
+            onSaved = { nextPrefs, phone ->
+                app.settings.update { it.copy(repairDraftPrefs = nextPrefs) }
+                if (phone.isNotBlank()) app.secrets.setRepairPhone(phone.trim())
+                showProfileEditor = false
+                editingProfile = null
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.toast(ctx.getString(R.string.repair_profile_saved_toast))
+                if (returnToSubmitAfterProfile) {
+                    returnToSubmitAfterProfile = false
+                    submitSeed = null
+                    showSubmitSheet = true
+                }
+            },
+        )
+    }
+
     if (showSubmitSheet) {
         RepairQuickSubmitSheet(
             prefs = settings.repairDraftPrefs,
             savedPhone = app.secrets.repairPhone().orEmpty(),
-            orders = repairState.orders,
             schools = repairState.schools,
             buildingsBySchool = repairState.buildingsBySchool,
             faultCategories = repairState.faultCategories,
@@ -520,6 +725,11 @@ fun RepairScreen(onBack: () -> Unit) {
                 app.repair.resetPendingPhotos()
                 showSubmitSheet = false
                 submitSeed = null
+            },
+            onManageProfiles = {
+                showSubmitSheet = false
+                returnToSubmitAfterProfile = true
+                showProfilesSheet = true
             },
             onSavePrefs = { nextPrefs, phone ->
                 app.settings.update { it.copy(repairDraftPrefs = nextPrefs) }
@@ -535,10 +745,22 @@ fun RepairScreen(onBack: () -> Unit) {
     }
 
     detailOrder?.let { order ->
+        val effectivelyActive = order.isEffectivelyActive(locallyCompletedIds)
+        val manualDone = order.isActive && order.id.toString() in locallyCompletedIds
+        val autoDone = !manualDone && order.isAutoCompletedByAge()
         RepairOrderDetailSheet(
             order = order,
+            effectivelyActive = effectivelyActive,
+            isManuallyCompleted = manualDone,
+            isAutoCompleted = autoDone,
             onDismiss = { detailOrder = null },
             onDial = { dialPhone(ctx, order.workerPhone) },
+            onMarkComplete = {
+                setOrderLocallyCompleted(order.id, completed = true)
+            },
+            onRestoreActive = {
+                setOrderLocallyCompleted(order.id, completed = false)
+            },
             onRepeat = {
                 detailOrder = null
                 submitSeed =
@@ -602,13 +824,30 @@ fun RepairScreen(onBack: () -> Unit) {
 @Composable
 private fun RepairOrderCard(
     order: RepairOrder,
+    effectivelyActive: Boolean,
+    isManuallyCompleted: Boolean,
+    isAutoCompleted: Boolean,
     onClick: () -> Unit,
     onDial: () -> Unit,
+    onMarkComplete: (() -> Unit)?,
     onCancel: () -> Unit,
     onRate: () -> Unit,
 ) {
-    MintCard(
-        modifier = Modifier.mintClickable(role = Role.Button, onClick = onClick),
+    val scheme = MaterialTheme.colorScheme
+    val highlighted = effectivelyActive && LocalThemeScope.current.campus
+    val heroBg = if (highlighted) scheme.primaryContainer else scheme.surfaceContainerLow
+    val heroFg = if (highlighted) scheme.onPrimaryContainer else scheme.onSurface
+    val heroSubFg = if (highlighted) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
+    val badgeText =
+        if (isManuallyCompleted || isAutoCompleted) {
+            stringResource(R.string.repair_status_completed)
+        } else {
+            order.statusName
+        }
+    ExpressiveHeroCard(
+        containerColor = heroBg,
+        onClick = onClick,
+        contentPadding = PaddingValues(16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -620,12 +859,13 @@ private fun RepairOrderCard(
                     text = order.smallName.ifBlank { stringResource(R.string.repair_title) },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = heroFg,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (order.statusName.isNotBlank()) {
-                    RepairStatusBadge(text = order.statusName, active = order.isActive)
+                if (badgeText.isNotBlank()) {
+                    RepairStatusBadge(text = badgeText, active = effectivelyActive, onPrimaryContainer = highlighted)
                 }
             }
             val loc =
@@ -636,7 +876,7 @@ private fun RepairOrderCard(
                 Text(
                     text = loc,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = heroSubFg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -645,7 +885,7 @@ private fun RepairOrderCard(
                 Text(
                     text = order.content,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = heroFg,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -653,60 +893,83 @@ private fun RepairOrderCard(
             if (order.dateCreated.isNotBlank()) {
                 Text(
                     text = order.dateCreated,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = heroSubFg,
                 )
             }
             val hasWorker = order.workerName.isNotBlank() || order.workerPhone.isNotBlank()
-            if (hasWorker || order.canCancel || order.canRate) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            val showCancel = effectivelyActive && order.canCancel
+            val showMarkComplete = effectivelyActive && onMarkComplete != null
+            if (hasWorker) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (hasWorker) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Text(
+                        text =
+                            listOf(order.workerName, order.workerPhone)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = heroSubFg,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (order.workerPhone.isNotBlank()) {
+                        IconButton(
+                            onClick = onDial,
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            Text(
-                                text =
-                                    listOf(order.workerName, order.workerPhone)
-                                        .filter { it.isNotBlank() }
-                                        .joinToString(" · "),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f, fill = false),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Icon(
+                                Icons.Rounded.Call,
+                                contentDescription = stringResource(R.string.repair_dial_worker),
+                                tint = heroFg,
+                                modifier = Modifier.size(18.dp),
                             )
-                            if (order.workerPhone.isNotBlank()) {
-                                IconButton(
-                                    onClick = onDial,
-                                    modifier = Modifier.size(36.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Call,
-                                        contentDescription = stringResource(R.string.repair_dial_worker),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
                         }
-                    } else {
-                        Spacer(Modifier.weight(1f))
                     }
-                    if (order.canCancel) {
-                        TextButton(onClick = onCancel) {
+                }
+            }
+            if (showCancel || showMarkComplete || order.canRate) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                ) {
+                    if (showCancel) {
+                        TextButton(
+                            onClick = onCancel,
+                            colors =
+                                ButtonDefaults.textButtonColors(
+                                    contentColor = if (highlighted) heroSubFg else scheme.error,
+                                ),
+                        ) {
                             Text(stringResource(R.string.repair_cancel_action))
                         }
                     }
                     if (order.canRate) {
-                        TextButton(onClick = onRate) {
+                        TextButton(
+                            onClick = onRate,
+                            colors = ButtonDefaults.textButtonColors(contentColor = heroFg),
+                        ) {
                             Text(stringResource(R.string.repair_rate_action))
+                        }
+                    }
+                    if (showMarkComplete) {
+                        FilledTonalButton(
+                            onClick = onMarkComplete!!,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            colors =
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = scheme.surfaceContainerHigh,
+                                    contentColor = scheme.onSurface,
+                                ),
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text(stringResource(R.string.repair_mark_complete_action))
                         }
                     }
                 }
@@ -719,18 +982,19 @@ private fun RepairOrderCard(
 private fun RepairStatusBadge(
     text: String,
     active: Boolean,
+    onPrimaryContainer: Boolean = false,
 ) {
     val bg =
-        if (active) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
+        when {
+            active && onPrimaryContainer -> MaterialTheme.colorScheme.surfaceContainerHigh
+            active -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest
         }
     val fg =
-        if (active) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        when {
+            active && onPrimaryContainer -> MaterialTheme.colorScheme.onSurface
+            active -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
     Box(
         modifier =
@@ -752,8 +1016,13 @@ private fun RepairStatusBadge(
 @Composable
 private fun RepairOrderDetailSheet(
     order: RepairOrder,
+    effectivelyActive: Boolean,
+    isManuallyCompleted: Boolean,
+    isAutoCompleted: Boolean,
     onDismiss: () -> Unit,
     onDial: () -> Unit,
+    onMarkComplete: () -> Unit,
+    onRestoreActive: () -> Unit,
     onRepeat: () -> Unit,
     onCancel: () -> Unit,
     onRate: () -> Unit,
@@ -767,6 +1036,13 @@ private fun RepairOrderDetailSheet(
         detail = app.repair.fetchOrderDetail(order.id).getOrNull()
         loading = false
     }
+
+    val badgeText =
+        if (isManuallyCompleted || isAutoCompleted) {
+            stringResource(R.string.repair_status_completed)
+        } else {
+            order.statusName
+        }
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -790,8 +1066,8 @@ private fun RepairOrderDetailSheet(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (order.statusName.isNotBlank()) {
-                    RepairStatusBadge(text = order.statusName, active = order.isActive)
+                if (badgeText.isNotBlank()) {
+                    RepairStatusBadge(text = badgeText, active = effectivelyActive)
                 }
             }
 
@@ -911,6 +1187,23 @@ private fun RepairOrderDetailSheet(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            if (effectivelyActive) {
+                Button(
+                    onClick = onMarkComplete,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.repair_mark_complete_action))
+                }
+            } else if (isManuallyCompleted) {
+                FilledTonalButton(
+                    onClick = onRestoreActive,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.repair_restore_active_action))
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -921,10 +1214,11 @@ private fun RepairOrderDetailSheet(
                 ) {
                     Text(stringResource(R.string.repair_repeat_action))
                 }
-                if (order.canCancel) {
+                if (effectivelyActive && order.canCancel) {
                     TextButton(
                         onClick = onCancel,
                         modifier = Modifier.heightIn(min = 48.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     ) {
                         Text(stringResource(R.string.repair_cancel_action))
                     }
@@ -1115,15 +1409,387 @@ private fun RepairRatingSheet(
 }
 
 @Composable
+private fun RepairProfilesSheet(
+    prefs: RepairQuickDraftPrefs,
+    savedPhone: String,
+    onDismiss: () -> Unit,
+    onSelectProfile: (RepairLocationPreset) -> Unit,
+    onAddProfile: () -> Unit,
+    onEditProfile: (RepairLocationPreset) -> Unit,
+    onDeleteProfile: (RepairLocationPreset) -> Unit,
+) {
+    val activeId = prefs.activePresetId ?: prefs.presets.firstOrNull()?.id
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.repair_profiles_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            if (prefs.presets.isEmpty()) {
+                EmptyState(
+                    title = stringResource(R.string.repair_profiles_empty_title),
+                    hint = stringResource(R.string.repair_profiles_empty_hint),
+                    icon = Icons.Rounded.Place,
+                    actionLabel = stringResource(R.string.repair_profile_add),
+                    onAction = onAddProfile,
+                )
+            } else {
+                prefs.presets.forEach { preset ->
+                    val isActive = preset.id == activeId
+                    MintCard(
+                        color =
+                            if (isActive) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                        modifier = Modifier.mintClickable(role = Role.Button) { onSelectProfile(preset) },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Place,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = preset.label.ifBlank { "${preset.buildingName} ${preset.address}".trim() },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (isActive) {
+                                        RepairStatusBadge(
+                                            text = stringResource(R.string.repair_profile_active_badge),
+                                            active = true,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text =
+                                        listOf(preset.schoolName, preset.buildingName, preset.address)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val subMeta =
+                                    listOf(
+                                        maskPhoneNumber(savedPhone),
+                                        preset.defaultAcBrand,
+                                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (subMeta.isNotBlank()) {
+                                    Text(
+                                        text = subMeta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { onEditProfile(preset) }) {
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = stringResource(R.string.repair_edit_location),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(onClick = { onDeleteProfile(preset) }) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = stringResource(R.string.repair_preset_delete),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onAddProfile,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.repair_profile_add))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun RepairProfileEditorSheet(
+    prefs: RepairQuickDraftPrefs,
+    editingPreset: RepairLocationPreset?,
+    savedPhone: String,
+    orders: List<RepairOrder>,
+    schools: List<RepairSchool>,
+    buildingsBySchool: Map<String, List<RepairBuilding>>,
+    onDismiss: () -> Unit,
+    onSaved: (RepairQuickDraftPrefs, String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val app = LocalApp.current
+
+    var presetLabel by remember(editingPreset?.id) { mutableStateOf(editingPreset?.label.orEmpty()) }
+    var schoolId by remember(editingPreset?.id) { mutableStateOf(editingPreset?.schoolId.orEmpty()) }
+    var schoolName by remember(editingPreset?.id) { mutableStateOf(editingPreset?.schoolName.orEmpty()) }
+    var buildingId by remember(editingPreset?.id) { mutableStateOf(editingPreset?.buildingId.orEmpty()) }
+    var buildingName by remember(editingPreset?.id) { mutableStateOf(editingPreset?.buildingName.orEmpty()) }
+    var buildingQuery by remember(editingPreset?.id) { mutableStateOf("") }
+    var address by remember(editingPreset?.id) { mutableStateOf(editingPreset?.address.orEmpty()) }
+    var phone by remember(editingPreset?.id) { mutableStateOf(savedPhone) }
+    var acBrand by remember(editingPreset?.id) { mutableStateOf(editingPreset?.defaultAcBrand.orEmpty()) }
+    var loadingSchools by remember { mutableStateOf(false) }
+    var coldBackfilled by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val buildings = remember(buildingsBySchool, schoolId) { buildingsBySchool[schoolId].orEmpty() }
+    val filteredBuildings = remember(buildings, buildingQuery) { filterRepairBuildings(buildings, buildingQuery) }
+
+    LaunchedEffect(Unit) {
+        if (schools.isEmpty()) {
+            loadingSchools = true
+            app.repair.fetchSchools()
+            loadingSchools = false
+        }
+    }
+
+    LaunchedEffect(schoolId) {
+        if (schoolId.isNotBlank() && buildingsBySchool[schoolId].isNullOrEmpty()) {
+            app.repair.fetchBuildings(schoolId)
+        }
+    }
+
+    // 冷启动无档案时从最新历史报修单自动回填
+    LaunchedEffect(schools, orders, editingPreset) {
+        if (coldBackfilled || editingPreset != null || prefs.presets.isNotEmpty()) return@LaunchedEffect
+        val sourceOrder =
+            orders.firstOrNull { it.schoolName.isNotBlank() || it.buildingName.isNotBlank() || it.address.isNotBlank() }
+                ?: return@LaunchedEffect
+        if (address.isBlank() && sourceOrder.address.isNotBlank()) address = sourceOrder.address
+        if (phone.isBlank() && sourceOrder.phone.isNotBlank()) phone = sourceOrder.phone
+        if (acBrand.isBlank()) acBrand = sniffAcBrandFromContent(sourceOrder.content)
+        if (schoolId.isBlank() && sourceOrder.schoolName.isNotBlank() && schools.isNotEmpty()) {
+            val matchedSchool =
+                schools.firstOrNull { it.name == sourceOrder.schoolName }
+                    ?: schools.firstOrNull { it.name.contains(sourceOrder.schoolName) || sourceOrder.schoolName.contains(it.name) }
+            if (matchedSchool != null) {
+                schoolId = matchedSchool.id
+                schoolName = matchedSchool.name
+            }
+        }
+        if (buildingName.isBlank() && sourceOrder.buildingName.isNotBlank()) {
+            buildingName = sourceOrder.buildingName
+        }
+        if (schools.isNotEmpty()) coldBackfilled = true
+    }
+
+    LaunchedEffect(buildings, buildingName) {
+        if (buildingId.isBlank() && buildingName.isNotBlank() && buildings.isNotEmpty()) {
+            val matched =
+                buildings.firstOrNull { it.name == buildingName }
+                    ?: buildings.firstOrNull { it.name.contains(buildingName) || buildingName.contains(it.name) }
+            if (matched != null) {
+                buildingId = matched.id
+                buildingName = matched.name
+            }
+        }
+    }
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        if (editingPreset != null) R.string.repair_profile_edit_title else R.string.repair_profile_create_title,
+                    ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            if (loadingSchools) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
+            }
+
+            SectionLabel(stringResource(R.string.repair_location_section))
+
+            TonalField(
+                label = stringResource(R.string.repair_preset_name_label),
+                value = presetLabel,
+                onChange = { presetLabel = it.take(24) },
+                placeholder = stringResource(R.string.repair_preset_name_placeholder),
+            )
+
+            if (schools.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.repair_school_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ChipChoice(
+                    options = schools.map { it.id to it.name },
+                    selected = schoolId,
+                    onSelect = { nextId ->
+                        if (nextId != schoolId) {
+                            schoolId = nextId
+                            schoolName = schools.firstOrNull { it.id == nextId }?.name.orEmpty()
+                            buildingId = ""
+                            buildingName = ""
+                            buildingQuery = ""
+                        }
+                    },
+                )
+            }
+
+            if (schoolId.isNotBlank()) {
+                Text(
+                    stringResource(R.string.repair_building_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (buildings.isEmpty()) {
+                    Text(
+                        stringResource(R.string.repair_loading_buildings),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    TonalField(
+                        label = "",
+                        value = buildingQuery,
+                        onChange = { buildingQuery = it.take(30) },
+                        placeholder = stringResource(R.string.repair_building_search_placeholder),
+                    )
+                    if (filteredBuildings.isEmpty()) {
+                        Text(
+                            stringResource(R.string.repair_building_search_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        ChipChoice(
+                            options = filteredBuildings.map { it.id to it.name },
+                            selected = buildingId,
+                            onSelect = { nextId ->
+                                buildingId = nextId
+                                buildingName = buildings.firstOrNull { it.id == nextId }?.name.orEmpty()
+                            },
+                        )
+                    }
+                }
+            }
+
+            TonalField(
+                label = stringResource(R.string.repair_address_label),
+                value = address,
+                onChange = { address = it.take(RepairConstants.MAX_ADDRESS_LENGTH) },
+                placeholder = stringResource(R.string.repair_address_placeholder),
+            )
+            TonalField(
+                label = stringResource(R.string.repair_phone_label),
+                value = phone,
+                onChange = { phone = it.take(RepairConstants.MAX_PHONE_LENGTH) },
+                number = true,
+                placeholder = stringResource(R.string.repair_phone_placeholder),
+            )
+
+            Text(
+                stringResource(R.string.repair_profile_ac_brand_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ChipChoice(
+                options = RepairConstants.AC_BRANDS.map { it to it },
+                selected = acBrand,
+                onSelect = { next -> acBrand = if (acBrand == next) "" else next },
+            )
+
+            errorMsg?.let { err ->
+                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+
+            Button(
+                onClick = {
+                    val cleanAddress = address.trim()
+                    val cleanPhone = phone.trim()
+                    when {
+                        schoolId.isBlank() || buildingId.isBlank() || cleanAddress.isBlank() -> {
+                            errorMsg = ctx.getString(R.string.repair_err_location_required)
+                        }
+
+                        cleanPhone.isBlank() -> {
+                            errorMsg = ctx.getString(R.string.repair_err_phone_required)
+                        }
+
+                        else -> {
+                            val nextPrefs =
+                                upsertRepairProfile(
+                                    current = prefs,
+                                    schoolId = schoolId,
+                                    schoolName = schoolName,
+                                    buildingId = buildingId,
+                                    buildingName = buildingName,
+                                    address = cleanAddress,
+                                    defaultAcBrand = acBrand,
+                                    presetLabel = presetLabel,
+                                    editingPresetId = editingPreset?.id,
+                                )
+                            onSaved(nextPrefs, cleanPhone)
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.repair_profile_save))
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
 private fun RepairQuickSubmitSheet(
     prefs: RepairQuickDraftPrefs,
     savedPhone: String,
-    orders: List<RepairOrder>,
     schools: List<RepairSchool>,
     buildingsBySchool: Map<String, List<RepairBuilding>>,
     faultCategories: List<RepairCategoryGroup>,
     seed: RepairSubmitSeed?,
     onDismiss: () -> Unit,
+    onManageProfiles: () -> Unit,
     onSavePrefs: (RepairQuickDraftPrefs, String) -> Unit,
     onSubmitted: (String) -> Unit,
 ) {
@@ -1136,19 +1802,20 @@ private fun RepairQuickSubmitSheet(
             prefs.presets.firstOrNull { it.id == prefs.activePresetId } ?: prefs.presets.firstOrNull()
         }
 
-    var selectedPresetId by remember { mutableStateOf(if (seed != null) null else activePreset?.id) }
-    var editingLocation by remember { mutableStateOf(activePreset == null || seed != null) }
-
-    var schoolId by remember { mutableStateOf(if (seed != null) "" else activePreset?.schoolId.orEmpty()) }
-    var schoolName by remember { mutableStateOf(seed?.schoolName ?: activePreset?.schoolName.orEmpty()) }
-    var buildingId by remember { mutableStateOf(if (seed != null) "" else activePreset?.buildingId.orEmpty()) }
-    var buildingName by remember { mutableStateOf(seed?.buildingName ?: activePreset?.buildingName.orEmpty()) }
-    var address by remember { mutableStateOf(seed?.address ?: activePreset?.address.orEmpty()) }
-    var phone by remember { mutableStateOf(seed?.phone?.ifBlank { savedPhone } ?: savedPhone) }
-    var presetLabel by remember { mutableStateOf(if (seed != null) "" else activePreset?.label.orEmpty()) }
-    var acBrand by remember { mutableStateOf(seed?.acBrand?.ifBlank { activePreset?.defaultAcBrand.orEmpty() } ?: activePreset?.defaultAcBrand.orEmpty()) }
+    var selectedPresetId by remember(activePreset?.id, seed) { mutableStateOf(if (seed != null) null else activePreset?.id) }
+    var schoolId by remember(activePreset?.id, seed) { mutableStateOf(if (seed != null) "" else activePreset?.schoolId.orEmpty()) }
+    var schoolName by remember(activePreset?.id, seed) { mutableStateOf(seed?.schoolName ?: activePreset?.schoolName.orEmpty()) }
+    var buildingId by remember(activePreset?.id, seed) { mutableStateOf(if (seed != null) "" else activePreset?.buildingId.orEmpty()) }
+    var buildingName by remember(activePreset?.id, seed) { mutableStateOf(seed?.buildingName ?: activePreset?.buildingName.orEmpty()) }
+    var address by remember(activePreset?.id, seed) { mutableStateOf(seed?.address ?: activePreset?.address.orEmpty()) }
+    var phone by remember(activePreset?.id, seed, savedPhone) { mutableStateOf(seed?.phone?.ifBlank { savedPhone } ?: savedPhone) }
+    var presetLabel by remember(activePreset?.id, seed) { mutableStateOf(if (seed != null) "" else activePreset?.label.orEmpty()) }
+    var acBrand by remember(activePreset?.id, seed) {
+        mutableStateOf(seed?.acBrand?.ifBlank { activePreset?.defaultAcBrand.orEmpty() } ?: activePreset?.defaultAcBrand.orEmpty())
+    }
 
     var selectedFaultId by remember { mutableStateOf("") }
+    var faultQuery by remember { mutableStateOf("") }
     var showAllFaults by remember { mutableStateOf(false) }
     var selectedCategoryName by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
@@ -1159,7 +1826,6 @@ private fun RepairQuickSubmitSheet(
     var submitting by remember { mutableStateOf(false) }
     var loadingMeta by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var coldBackfilled by remember { mutableStateOf(false) }
 
     val quickFaultHints =
         stringResource(R.string.repair_quick_fault_hints)
@@ -1172,6 +1838,7 @@ private fun RepairQuickSubmitSheet(
             pickQuickFaultTypes(faultCategories, prefs.recentFaultIds, quickFaultHints)
         }
     val allFaults = remember(faultCategories) { faultCategories.flatMap { it.items } }
+    val searchedFaults = remember(faultCategories, faultQuery) { filterRepairFaults(faultCategories, faultQuery) }
     val selectedFault = remember(allFaults, selectedFaultId) { allFaults.firstOrNull { it.id == selectedFaultId } }
     val buildings = remember(buildingsBySchool, schoolId) { buildingsBySchool[schoolId].orEmpty() }
 
@@ -1179,7 +1846,6 @@ private fun RepairQuickSubmitSheet(
         onDispose { app.repair.resetPendingPhotos() }
     }
 
-    // 拉取校区与故障类别字典
     LaunchedEffect(Unit) {
         loadingMeta = true
         app.repair.fetchSchools()
@@ -1187,52 +1853,26 @@ private fun RepairQuickSubmitSheet(
         loadingMeta = false
     }
 
-    // 选中校区后拉取该校区楼宇
     LaunchedEffect(schoolId) {
         if (schoolId.isNotBlank() && buildingsBySchool[schoolId].isNullOrEmpty()) {
             app.repair.fetchBuildings(schoolId)
         }
     }
 
-    // 首次冷启动自动回填：无本地预设时从最新历史报修单自动带出地点、手机号与空调品牌
-    LaunchedEffect(schools, orders, seed) {
-        if (coldBackfilled) return@LaunchedEffect
-        val sourceOrder =
-            if (seed == null && prefs.presets.isEmpty()) {
-                orders.firstOrNull { it.schoolName.isNotBlank() || it.buildingName.isNotBlank() || it.address.isNotBlank() }
-            } else {
-                null
-            }
-        val targetSchoolName = seed?.schoolName?.ifBlank { null } ?: sourceOrder?.schoolName?.ifBlank { null }
-        val targetBuildingName = seed?.buildingName?.ifBlank { null } ?: sourceOrder?.buildingName?.ifBlank { null }
-        val targetAddress = seed?.address?.ifBlank { null } ?: sourceOrder?.address?.ifBlank { null }
-        val targetPhone = seed?.phone?.ifBlank { null } ?: sourceOrder?.phone?.ifBlank { null }
-
-        if (sourceOrder != null || seed != null) {
-            if (address.isBlank() && !targetAddress.isNullOrBlank()) address = targetAddress
-            if (phone.isBlank() && !targetPhone.isNullOrBlank()) phone = targetPhone
-            if (acBrand.isBlank() && sourceOrder != null) {
-                acBrand = sniffAcBrandFromContent(sourceOrder.content)
-            }
-            if (schoolId.isBlank() && !targetSchoolName.isNullOrBlank() && schools.isNotEmpty()) {
-                val matchedSchool =
-                    schools.firstOrNull { it.name == targetSchoolName }
-                        ?: schools.firstOrNull { it.name.contains(targetSchoolName) || targetSchoolName.contains(it.name) }
-                if (matchedSchool != null) {
-                    schoolId = matchedSchool.id
-                    schoolName = matchedSchool.name
-                }
-            }
-            if (buildingName.isBlank() && !targetBuildingName.isNullOrBlank()) {
-                buildingName = targetBuildingName
-            }
-            if (schools.isNotEmpty()) {
-                coldBackfilled = true
+    // 再次报修时自动反查 schoolId / buildingId
+    LaunchedEffect(schools, seed) {
+        val targetSchoolName = seed?.schoolName?.ifBlank { null } ?: return@LaunchedEffect
+        if (schoolId.isBlank() && schools.isNotEmpty()) {
+            val matched =
+                schools.firstOrNull { it.name == targetSchoolName }
+                    ?: schools.firstOrNull { it.name.contains(targetSchoolName) || targetSchoolName.contains(it.name) }
+            if (matched != null) {
+                schoolId = matched.id
+                schoolName = matched.name
             }
         }
     }
 
-    // 当楼宇字典加载完成后，若仅有 buildingName（冷启动回填或再次报修），自动反查 buildingId
     LaunchedEffect(buildings, buildingName) {
         if (buildingId.isBlank() && buildingName.isNotBlank() && buildings.isNotEmpty()) {
             val matched =
@@ -1279,20 +1919,6 @@ private fun RepairQuickSubmitSheet(
             }
         }
 
-    fun applyPreset(preset: RepairLocationPreset) {
-        selectedPresetId = preset.id
-        schoolId = preset.schoolId
-        schoolName = preset.schoolName
-        buildingId = preset.buildingId
-        buildingName = preset.buildingName
-        address = preset.address
-        presetLabel = preset.label
-        if (preset.defaultAcBrand.isNotBlank()) {
-            acBrand = preset.defaultAcBrand
-        }
-        editingLocation = false
-    }
-
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier =
@@ -1312,186 +1938,90 @@ private fun RepairQuickSubmitSheet(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(CircleShape))
             }
 
-            // 1. 多地点预设胶囊 + 可折叠地点摘要卡
-            if (prefs.presets.isNotEmpty()) {
-                FlowRow(
+            // 1. 当前报修档案摘要卡（点击切换/管理档案）
+            MintCard(
+                modifier = Modifier.mintClickable(role = Role.Button, onClick = onManageProfiles),
+            ) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    prefs.presets.forEach { preset ->
-                        ChipPill(
-                            label = preset.label.ifBlank { "${preset.buildingName} ${preset.address}".trim() },
-                            on = selectedPresetId == preset.id,
-                            onClick = { applyPreset(preset) },
-                        )
-                    }
-                    ChipPill(
-                        label = stringResource(R.string.repair_preset_add),
-                        on = null,
-                        onClick = {
-                            selectedPresetId = null
-                            schoolId = ""
-                            schoolName = ""
-                            buildingId = ""
-                            buildingName = ""
-                            address = ""
-                            presetLabel = ""
-                            editingLocation = true
-                        },
+                    Icon(
+                        Icons.Rounded.Place,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
-                }
-            }
-
-            val hasReadyLocation = schoolId.isNotBlank() && buildingId.isNotBlank() && address.isNotBlank() && phone.isNotBlank()
-            if (hasReadyLocation && !editingLocation) {
-                MintCard(
-                    modifier = Modifier.mintClickable(role = Role.Button) { editingLocation = true },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Place,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val titleLine =
+                            presetLabel
+                                .ifBlank {
+                                    listOf(buildingName, address).filter { it.isNotBlank() }.joinToString(" · ")
+                                }.ifBlank { stringResource(R.string.repair_profiles_empty_title) }
+                        Text(
+                            text = titleLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val detailLine =
+                            listOf(schoolName, buildingName, address, maskPhoneNumber(phone))
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                                .joinToString(" · ")
+                        if (detailLine.isNotBlank()) {
                             Text(
-                                text = listOf(buildingName, address).filter { it.isNotBlank() }.joinToString(" · "),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = listOf(schoolName, maskPhoneNumber(phone)).filter { it.isNotBlank() }.joinToString(" · "),
+                                text = detailLine,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Icon(
-                            Icons.Rounded.Edit,
-                            contentDescription = stringResource(R.string.repair_edit_location),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    }
+                    TextButton(onClick = onManageProfiles) {
+                        Text(stringResource(R.string.repair_profile_switch_action))
                     }
                 }
             }
 
-            AnimatedVisibility(visible = editingLocation || !hasReadyLocation) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        SectionLabel(stringResource(R.string.repair_location_section))
-                        val deletingPreset = prefs.presets.firstOrNull { it.id == selectedPresetId }
-                        if (deletingPreset != null) {
-                            TextButton(
-                                onClick = {
-                                    val remaining = prefs.presets.filterNot { it.id == deletingPreset.id }
-                                    val nextActive = remaining.firstOrNull()
-                                    onSavePrefs(
-                                        prefs.copy(presets = remaining, activePresetId = nextActive?.id),
-                                        phone,
-                                    )
-                                    if (nextActive != null) {
-                                        applyPreset(nextActive)
-                                    } else {
-                                        selectedPresetId = null
-                                        schoolId = ""
-                                        schoolName = ""
-                                        buildingId = ""
-                                        buildingName = ""
-                                        address = ""
-                                        presetLabel = ""
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.size(4.dp))
-                                Text(stringResource(R.string.repair_preset_delete))
-                            }
-                        }
-                    }
-
-                    if (schools.isNotEmpty()) {
-                        Text(
-                            stringResource(R.string.repair_school_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        ChipChoice(
-                            options = schools.map { it.id to it.name },
-                            selected = schoolId,
-                            onSelect = { nextId ->
-                                if (nextId != schoolId) {
-                                    schoolId = nextId
-                                    schoolName = schools.firstOrNull { it.id == nextId }?.name.orEmpty()
-                                    buildingId = ""
-                                    buildingName = ""
-                                }
-                            },
-                        )
-                    }
-
-                    if (schoolId.isNotBlank()) {
-                        Text(
-                            stringResource(R.string.repair_building_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (buildings.isEmpty()) {
-                            Text(
-                                stringResource(R.string.repair_loading_buildings),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            ChipChoice(
-                                options = buildings.map { it.id to it.name },
-                                selected = buildingId,
-                                onSelect = { nextId ->
-                                    buildingId = nextId
-                                    buildingName = buildings.firstOrNull { it.id == nextId }?.name.orEmpty()
-                                },
-                            )
-                        }
-                    }
-
-                    TonalField(
-                        label = stringResource(R.string.repair_address_label),
-                        value = address,
-                        onChange = { address = it.take(RepairConstants.MAX_ADDRESS_LENGTH) },
-                        placeholder = stringResource(R.string.repair_address_placeholder),
-                    )
-                    TonalField(
-                        label = stringResource(R.string.repair_phone_label),
-                        value = phone,
-                        onChange = { phone = it.take(RepairConstants.MAX_PHONE_LENGTH) },
-                        number = true,
-                        placeholder = stringResource(R.string.repair_phone_placeholder),
-                    )
-                    TonalField(
-                        label = stringResource(R.string.repair_preset_name_label),
-                        value = presetLabel,
-                        onChange = { presetLabel = it.take(24) },
-                        placeholder = stringResource(R.string.repair_preset_name_placeholder),
-                    )
-                }
-            }
-
-            // 2. 故障类型：6 个高频快捷胶囊 + 全部两级选择
+            // 2. 故障类型：可搜索 + 快捷胶囊 + 全部两级分类
             SectionLabel(stringResource(R.string.repair_fault_section))
-            if (quickFaults.isNotEmpty()) {
+            TonalField(
+                label = "",
+                value = faultQuery,
+                onChange = { faultQuery = it.take(30) },
+                placeholder = stringResource(R.string.repair_fault_search_placeholder),
+            )
+
+            if (faultQuery.isNotBlank()) {
+                if (searchedFaults.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.repair_fault_search_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        searchedFaults.forEach { fault ->
+                            ChipPill(
+                                label = "${fault.largeName} · ${fault.name}",
+                                on = selectedFaultId == fault.id,
+                                onClick = {
+                                    selectedFaultId = fault.id
+                                    faultQuery = ""
+                                },
+                            )
+                        }
+                    }
+                }
+            } else if (quickFaults.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1520,7 +2050,7 @@ private fun RepairQuickSubmitSheet(
                 }
             }
 
-            if (selectedFault != null && quickFaults.none { it.id == selectedFault.id }) {
+            if (selectedFault != null && (faultQuery.isNotBlank() || quickFaults.none { it.id == selectedFault.id })) {
                 Text(
                     text = stringResource(R.string.repair_selected_fault_hint, selectedFault.largeName, selectedFault.name),
                     style = MaterialTheme.typography.bodySmall,
@@ -1528,7 +2058,7 @@ private fun RepairQuickSubmitSheet(
                 )
             }
 
-            AnimatedVisibility(visible = showAllFaults && faultCategories.isNotEmpty()) {
+            AnimatedVisibility(visible = faultQuery.isBlank() && showAllFaults && faultCategories.isNotEmpty()) {
                 MintCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         ChipChoice(
@@ -1664,12 +2194,10 @@ private fun RepairQuickSubmitSheet(
                     val cleanContent = content.trim()
                     when {
                         schoolId.isBlank() || buildingId.isBlank() || cleanAddress.isBlank() -> {
-                            editingLocation = true
                             errorMsg = ctx.getString(R.string.repair_err_location_required)
                         }
 
                         cleanPhone.isBlank() -> {
-                            editingLocation = true
                             errorMsg = ctx.getString(R.string.repair_err_phone_required)
                         }
 
