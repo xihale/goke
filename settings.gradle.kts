@@ -7,10 +7,12 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
-        mavenCentral()
+        // Google GCS Maven Central 镜像优先：CI 共享 IP 易触发 repo.maven.apache.org 429，
+        // Gradle 遇 429 会直接失败而不回退；镜像未同步的新包返回 404 时会自动回退到 mavenCentral()
         maven {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
+        mavenCentral()
         gradlePluginPortal()
     }
 }
@@ -28,10 +30,11 @@ dependencyResolutionManagement {
             }
         }
         google()
-        mavenCentral()
+        // Google GCS Maven Central 镜像优先，避免 CI 触发 Maven Central 429；404 自动回退到 mavenCentral()
         maven {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
+        mavenCentral()
     }
 }
 
