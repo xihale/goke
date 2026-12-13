@@ -23,10 +23,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -158,6 +160,15 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             isTopLevel = true,
         ),
         SettingsSearchSpec(
+            id = "erke",
+            titleRes = R.string.erke_title,
+            sectionRes = R.string.me_section_academic,
+            keywordsRes = R.string.settings_search_kw_erke,
+            icon = Icons.Rounded.Star,
+            route = Route.Erke,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
             id = "course_selection",
             titleRes = R.string.xk_title,
             sectionRes = R.string.me_section_academic,
@@ -200,6 +211,15 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             keywordsRes = R.string.settings_search_kw_work_study,
             icon = Icons.Rounded.Work,
             route = Route.WorkStudy,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
+            id = "repair",
+            titleRes = R.string.repair_title,
+            sectionRes = R.string.me_section_campus_tools,
+            keywordsRes = R.string.settings_search_kw_repair,
+            icon = Icons.Rounded.Build,
+            route = Route.Repair,
             isTopLevel = true,
         ),
         SettingsSearchSpec(

@@ -3,10 +3,12 @@ package app.goke.data
 import android.content.Context
 import android.content.SharedPreferences
 import app.goke.core.model.Reminders
+import app.goke.core.repair.RepairQuickDraftPrefs
 import app.goke.core.todo.QuickAddConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
 
 enum class ThemeSource { DYNAMIC, PRESET, CUSTOM }
 
@@ -181,6 +183,8 @@ data class Settings(
     val workStudyOnePeriodOneHour: Boolean = false,
     /** 上课前与上课中的实时课程通知（Android 16 实况更新 / 状态栏胶囊），默认开启。 */
     val liveClassEnabled: Boolean = true,
+    /** 总务报修本地常用地点预设与最近故障偏好（仅存本机，不进跨设备同步包）。 */
+    val repairDraftPrefs: RepairQuickDraftPrefs = RepairQuickDraftPrefs(),
 ) {
     val quickAddConfig: QuickAddConfig
         get() =
@@ -209,6 +213,7 @@ class SettingsStore(
     context: Context,
 ) {
     private val sp: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
     private val _flow = MutableStateFlow(read())
     val flow: StateFlow<Settings> = _flow.asStateFlow()
     val value: Settings get() = _flow.value
@@ -350,6 +355,10 @@ class SettingsStore(
             workStudyTargetHours = sp.getFloat("workStudyTargetHours", d.workStudyTargetHours).coerceIn(1f, 200f),
             workStudyOnePeriodOneHour = sp.getBoolean("workStudyOnePeriodOneHour", d.workStudyOnePeriodOneHour),
             liveClassEnabled = sp.getBoolean("liveClassEnabled", d.liveClassEnabled),
+            repairDraftPrefs =
+                sp.getString("repairDraftPrefs", null)?.let { raw ->
+                    runCatching { json.decodeFromString<RepairQuickDraftPrefs>(raw) }.getOrNull()
+                } ?: d.repairDraftPrefs,
         )
     }
 
@@ -443,6 +452,7 @@ class SettingsStore(
             .putFloat("workStudyTargetHours", n.workStudyTargetHours.coerceIn(1f, 200f))
             .putBoolean("workStudyOnePeriodOneHour", n.workStudyOnePeriodOneHour)
             .putBoolean("liveClassEnabled", n.liveClassEnabled)
+            .putString("repairDraftPrefs", json.encodeToString(RepairQuickDraftPrefs.serializer(), n.repairDraftPrefs))
             .apply()
         _flow.value = n
     }

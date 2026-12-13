@@ -1,5 +1,9 @@
 package app.goke.core.campus
 
+import app.goke.core.erke.ErkeActivityDetail
+import app.goke.core.erke.ErkeActivityPage
+import app.goke.core.erke.ErkePhase
+import app.goke.core.erke.ErkeState
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.ClassroomOccupancy
 import app.goke.core.jxfw.ClassroomRoom
@@ -20,6 +24,15 @@ import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.jxfw.XkFailureKind
+import app.goke.core.repair.RepairBuilding
+import app.goke.core.repair.RepairCategoryGroup
+import app.goke.core.repair.RepairOrder
+import app.goke.core.repair.RepairOrderDetail
+import app.goke.core.repair.RepairPhase
+import app.goke.core.repair.RepairRating
+import app.goke.core.repair.RepairSchool
+import app.goke.core.repair.RepairState
+import app.goke.core.repair.RepairSubmitRequest
 import app.goke.core.workstudy.PlannedTimesheetEntry
 import app.goke.hotwater.HotWaterApiResult
 import app.goke.hotwater.HotWaterErrorCode
@@ -63,6 +76,16 @@ object UnavailableCampusAdapterFactory : CampusAdapterFactory {
         context: Any,
         host: CampusHost,
     ): WorkStudyAdapter = UnavailableWorkStudyAdapter()
+
+    override fun createErke(
+        context: Any,
+        host: CampusHost,
+    ): ErkeAdapter = UnavailableErkeAdapter()
+
+    override fun createRepair(
+        context: Any,
+        host: CampusHost,
+    ): RepairAdapter = UnavailableRepairAdapter()
 }
 
 private class UnavailableJxfwAdapter(
@@ -462,5 +485,111 @@ private class UnavailableWorkStudyAdapter : WorkStudyAdapter {
 
     companion object {
         private const val UNSUPPORTED_MESSAGE = "Work-study adapter is unavailable in open-source build"
+    }
+}
+
+private class UnavailableErkeAdapter : ErkeAdapter {
+    override val isSupported: Boolean = false
+
+    private val _state = MutableStateFlow(ErkeState())
+    override val state: StateFlow<ErkeState> = _state.asStateFlow()
+
+    override fun hydrate() = Unit
+
+    override suspend fun refreshOverview(force: Boolean): Result<ErkeState> {
+        _state.update { it.copy(phase = ErkePhase.ERROR, message = UNSUPPORTED_MESSAGE) }
+        return Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+    }
+
+    override suspend fun loadMyActivities(
+        page: Int,
+        query: String,
+    ): Result<ErkeActivityPage> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun loadSquareActivities(
+        page: Int,
+        query: String,
+        status: String,
+        sortType: Int?,
+    ): Result<ErkeActivityPage> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun loadActivityDetail(activityId: Long): Result<ErkeActivityDetail> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override fun clearError() {
+        _state.update { cur ->
+            if (cur.phase == ErkePhase.ERROR) {
+                cur.copy(phase = ErkePhase.IDLE, message = null)
+            } else {
+                cur.copy(message = null)
+            }
+        }
+    }
+
+    companion object {
+        private const val UNSUPPORTED_MESSAGE = "Erke adapter is unavailable in open-source build"
+    }
+}
+
+private class UnavailableRepairAdapter : RepairAdapter {
+    override val isSupported: Boolean = false
+
+    private val _state = MutableStateFlow(RepairState())
+    override val state: StateFlow<RepairState> = _state.asStateFlow()
+
+    override fun hydrate() = Unit
+
+    override suspend fun refreshOrders(): Result<List<RepairOrder>> {
+        _state.update { it.copy(phase = RepairPhase.ERROR, message = UNSUPPORTED_MESSAGE) }
+        return Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+    }
+
+    override suspend fun fetchSchools(forceRefresh: Boolean): Result<List<RepairSchool>> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun fetchBuildings(
+        schoolId: String,
+        forceRefresh: Boolean,
+    ): Result<List<RepairBuilding>> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun fetchFaultTypes(forceRefresh: Boolean): Result<List<RepairCategoryGroup>> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun fetchOrderDetail(orderId: Int): Result<RepairOrderDetail> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun uploadPhoto(
+        jpegBytes: ByteArray,
+        fileName: String,
+    ): Result<Int> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun deletePhoto(index: Int): Result<Unit> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override fun resetPendingPhotos() = Unit
+
+    override suspend fun submitRepair(request: RepairSubmitRequest): Result<String> {
+        _state.update { it.copy(phase = RepairPhase.ERROR, message = UNSUPPORTED_MESSAGE) }
+        return Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+    }
+
+    override suspend fun cancelOrder(orderId: Int): Result<Unit> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun fetchRatings(orderId: Int): Result<List<RepairRating>> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override suspend fun submitRating(
+        orderId: Int,
+        num: Int,
+        stars: Int,
+        memo: String,
+    ): Result<String> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
+
+    override fun clearError() {
+        _state.update { cur ->
+            if (cur.phase == RepairPhase.ERROR) {
+                cur.copy(phase = RepairPhase.IDLE, message = null)
+            } else {
+                cur.copy(message = null)
+            }
+        }
+    }
+
+    companion object {
+        private const val UNSUPPORTED_MESSAGE = "Repair adapter is unavailable in open-source build"
     }
 }

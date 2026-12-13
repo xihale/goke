@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 自建同步服务器可能只在内网提供 http；是否使用由用户决定，App 的「账号与同步」页会对 http 地址给出风险提示。 -->
+<!-- 全局禁用明文 HTTP，仅对学校后勤报修系统（仅开放 80 端口）单域名放行明文流量。 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">hqgl.gdut.edu.cn</domain>
+    </domain-config>
 </network-security-config>

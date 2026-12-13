@@ -157,6 +157,16 @@ class SecretStore(
 
     override fun setHotWaterUuid(plain: String) = put("hw_uuid", plain)
 
+    /** 第二课堂 Sanctum Bearer Token：加密落盘，退出或 401 失效时覆盖/清除。 */
+    override fun erkeToken(): String? = get("erke_token")
+
+    override fun setErkeToken(plain: String) = put("erke_token", plain)
+
+    /** 总务报修常用联系电话：加密落盘，仅存于本机不进备份导出。 */
+    override fun repairPhone(): String? = get("repair_phone")
+
+    override fun setRepairPhone(plain: String) = put("repair_phone", plain)
+
     companion object {
         // 历史命名（曾是 AI Key 的别名）；换名会生成新密钥，导致旧密文（同步令牌/教务密码）无法解密
         private const val ALIAS = "goke_ai_key"

@@ -1,6 +1,9 @@
 package app.goke.core.campus
 
 import app.goke.core.change.ChangeSet
+import app.goke.core.erke.ErkeActivityDetail
+import app.goke.core.erke.ErkeActivityPage
+import app.goke.core.erke.ErkeState
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.ClassroomOccupancy
 import app.goke.core.jxfw.ClassroomRoom
@@ -19,6 +22,14 @@ import app.goke.core.jxfw.XkActionResult
 import app.goke.core.jxfw.XkCourseDetail
 import app.goke.core.jxfw.XkCourseItem
 import app.goke.core.model.Snapshot
+import app.goke.core.repair.RepairBuilding
+import app.goke.core.repair.RepairCategoryGroup
+import app.goke.core.repair.RepairOrder
+import app.goke.core.repair.RepairOrderDetail
+import app.goke.core.repair.RepairRating
+import app.goke.core.repair.RepairSchool
+import app.goke.core.repair.RepairState
+import app.goke.core.repair.RepairSubmitRequest
 import app.goke.core.workstudy.PlannedTimesheetEntry
 import app.goke.hotwater.HotWaterApiResult
 import app.goke.hotwater.HotWaterOpResult
@@ -49,6 +60,14 @@ interface CampusVault : HotWaterVault {
     fun tzcsCookies(): String?
 
     fun setTzcsCookies(plain: String)
+
+    fun erkeToken(): String? = null
+
+    fun setErkeToken(plain: String) = Unit
+
+    fun repairPhone(): String? = null
+
+    fun setRepairPhone(plain: String) = Unit
 }
 
 /** 仓库访问契约，避免适配器模块直接依赖 app 模块实现类。 */
@@ -437,6 +456,93 @@ interface WorkStudyAdapter {
     fun clearError()
 }
 
+/** 第二课堂（`erke.gdut.edu.cn`）只读 UI 门面接口：开源构建回退为桩实现，完整协议实现位于私有模块。 */
+interface ErkeAdapter {
+    val isSupported: Boolean
+    val state: StateFlow<ErkeState>
+
+    fun hydrate()
+
+    /** 刷新个人总览、五大模块学时进度、学时明细与首页我的活动（自动复用缓存 Token，401 自动重登 CAS 并持久化新 Token）。 */
+    suspend fun refreshOverview(force: Boolean = false): Result<ErkeState>
+
+    /** 分页加载「我的活动」列表。 */
+    suspend fun loadMyActivities(
+        page: Int = 1,
+        query: String = "",
+    ): Result<ErkeActivityPage>
+
+    /** 分页浏览/搜索全校活动广场（只读）。 */
+    suspend fun loadSquareActivities(
+        page: Int = 1,
+        query: String = "",
+        status: String = "",
+        sortType: Int? = null,
+    ): Result<ErkeActivityPage>
+
+    /** 加载单场活动详情及其签到/参与记录。 */
+    suspend fun loadActivityDetail(activityId: Long): Result<ErkeActivityDetail>
+
+    fun clearError()
+}
+
+/** 总务报修（`hqgl.gdut.edu.cn/wechat/`）UI 门面接口：前台按需登录（严禁后台静默走明文 HTTP），开源构建回退为桩实现。 */
+interface RepairAdapter {
+    val isSupported: Boolean
+    val state: StateFlow<RepairState>
+
+    fun hydrate()
+
+    /** 拉取我的报修单列表并更新状态快照。 */
+    suspend fun refreshOrders(): Result<List<RepairOrder>>
+
+    /** 拉取校区/区域字典。 */
+    suspend fun fetchSchools(forceRefresh: Boolean = false): Result<List<RepairSchool>>
+
+    /** 按校区拉取楼宇字典。 */
+    suspend fun fetchBuildings(
+        schoolId: String,
+        forceRefresh: Boolean = false,
+    ): Result<List<RepairBuilding>>
+
+    /** 拉取两级故障类别字典（`lbs323` 标记 `requiresAcBrand = true`）。 */
+    suspend fun fetchFaultTypes(forceRefresh: Boolean = false): Result<List<RepairCategoryGroup>>
+
+    /** 拉取报修单详情（含附图 URL 与受理时间线）。 */
+    suspend fun fetchOrderDetail(orderId: Int): Result<RepairOrderDetail>
+
+    /** 上传故障附图（JPEG 字节，返回当前会话 0-based 暂存索引）。 */
+    suspend fun uploadPhoto(
+        jpegBytes: ByteArray,
+        fileName: String = "photo.jpg",
+    ): Result<Int>
+
+    /** 删除当前会话中已上传的暂存附图。 */
+    suspend fun deletePhoto(index: Int): Result<Unit>
+
+    /** 重置当前未提交表单的暂存照片索引（例如取消新建报修时）。 */
+    fun resetPendingPhotos()
+
+    /** 提交报修单（成功后自动刷新订单列表并重置会话图片标记）。 */
+    suspend fun submitRepair(request: RepairSubmitRequest): Result<String>
+
+    /** 取消报修单（仅 `canCancel == true` 时可用，成功后自动刷新订单列表）。 */
+    suspend fun cancelOrder(orderId: Int): Result<Unit>
+
+    /** 查询订单已有服务评价记录（空列表表示尚未评价）。 */
+    suspend fun fetchRatings(orderId: Int): Result<List<RepairRating>>
+
+    /** 提交完工服务评价。 */
+    suspend fun submitRating(
+        orderId: Int,
+        num: Int,
+        stars: Int,
+        memo: String,
+    ): Result<String>
+
+    fun clearError()
+}
+
 /** 私有适配器工厂契约（由私有模块通过固定类名实现，开源构建缺失时自动回退至桩实现）。 */
 interface CampusAdapterFactory {
     fun createJxfw(
@@ -458,4 +564,14 @@ interface CampusAdapterFactory {
         context: Any,
         host: CampusHost,
     ): WorkStudyAdapter = UnavailableCampusAdapterFactory.createWorkStudy(context, host)
+
+    fun createErke(
+        context: Any,
+        host: CampusHost,
+    ): ErkeAdapter = UnavailableCampusAdapterFactory.createErke(context, host)
+
+    fun createRepair(
+        context: Any,
+        host: CampusHost,
+    ): RepairAdapter = UnavailableCampusAdapterFactory.createRepair(context, host)
 }

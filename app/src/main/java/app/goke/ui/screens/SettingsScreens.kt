@@ -47,11 +47,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -356,6 +358,7 @@ fun SettingsScreen() {
                             GradesNavRow { nav.push(Route.Grades) }
                             ExamsNavRow { nav.push(Route.Exams) }
                             PhysicalTestNavRow { nav.push(Route.PhysicalTest) }
+                            ErkeNavRow { nav.push(Route.Erke) }
                             NavRow(
                                 stringResource(R.string.xk_title),
                                 null,
@@ -408,6 +411,7 @@ fun SettingsScreen() {
                                 trailing = stringResource(if (st.parcelEnabled) R.string.parcel_status_on else R.string.parcel_status_off),
                             ) { nav.push(Route.Parcel) }
                             WorkStudyNavRow { nav.push(Route.WorkStudy) }
+                            RepairNavRow { nav.push(Route.Repair) }
                         }
                     }
                     item(key = "settings_section", contentType = "form_section") {
@@ -1093,6 +1097,52 @@ private fun WorkStudyNavRow(onOpen: () -> Unit) {
         stringResource(R.string.work_study_title),
         null,
         Icons.Rounded.Work,
+        trailing = trailing,
+        onClick = onOpen,
+    )
+}
+
+@Composable
+private fun ErkeNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val erkeState by app.erke.state.collectAsState()
+    LaunchedEffect(app.erke.isSupported) {
+        if (app.erke.isSupported) app.erke.hydrate()
+    }
+    val totalPeriods = erkeState.overview?.totalPeriods
+    val trailing =
+        if (totalPeriods != null && erkeState.lastSyncAt != null) {
+            stringResource(R.string.erke_nav_hours, formatWorkStudyHours(totalPeriods))
+        } else {
+            null
+        }
+    NavRow(
+        stringResource(R.string.erke_title),
+        null,
+        Icons.Rounded.Star,
+        trailing = trailing,
+        onClick = onOpen,
+    )
+}
+
+@Composable
+private fun RepairNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val repairState by app.repair.state.collectAsState()
+    LaunchedEffect(app.repair.isSupported) {
+        if (app.repair.isSupported) app.repair.hydrate()
+    }
+    val activeCount = remember(repairState.orders) { repairState.orders.count { it.isActive } }
+    val trailing =
+        if (activeCount > 0) {
+            stringResource(R.string.repair_nav_active_count, activeCount)
+        } else {
+            null
+        }
+    NavRow(
+        stringResource(R.string.repair_title),
+        null,
+        Icons.Rounded.Build,
         trailing = trailing,
         onClick = onOpen,
     )

@@ -16,9 +16,11 @@ import app.goke.core.campus.CampusAdapterFactory
 import app.goke.core.campus.CampusHost
 import app.goke.core.campus.CampusRepoPort
 import app.goke.core.campus.CampusVault
+import app.goke.core.campus.ErkeAdapter
 import app.goke.core.campus.HotWaterAdapter
 import app.goke.core.campus.JxfwAdapter
 import app.goke.core.campus.JxfwStrings
+import app.goke.core.campus.RepairAdapter
 import app.goke.core.campus.TzcsAdapter
 import app.goke.core.campus.TzcsStrings
 import app.goke.core.campus.UnavailableCampusAdapterFactory
@@ -107,6 +109,10 @@ open class GokeApp : Application() {
         private set
     lateinit var workStudy: WorkStudyAdapter
         private set
+    lateinit var erke: ErkeAdapter
+        private set
+    lateinit var repair: RepairAdapter
+        private set
     lateinit var workStudySync: WorkStudySyncManager
         private set
     lateinit var timetableShare: TimetableShareManager
@@ -160,6 +166,8 @@ open class GokeApp : Application() {
         tzcs = adapterFactory.createTzcs(this, campusHost)
         hotWater = adapterFactory.createHotWater(this, campusHost)
         workStudy = adapterFactory.createWorkStudy(this, campusHost)
+        erke = adapterFactory.createErke(this, campusHost)
+        repair = adapterFactory.createRepair(this, campusHost)
         mcp =
             LocalMcpManager(
                 repo = repo,
@@ -215,6 +223,9 @@ open class GokeApp : Application() {
                 tzcs.hydrate()
                 hotWater.hydrate()
                 workStudy.hydrate()
+                erke.hydrate()
+                // 仅读取本机缓存快照，绝不在后台触发明文 HTTP 会话登录
+                repair.hydrate()
                 PeriodicSync.cancelLegacyCloudSync(this@GokeApp)
                 updateChecker.clearStalePendingUpdate(cacheDir)
                 Notifications.ensureChannels(this@GokeApp)

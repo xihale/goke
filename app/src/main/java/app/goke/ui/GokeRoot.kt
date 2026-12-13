@@ -80,6 +80,8 @@ import app.goke.GokeApp
 import app.goke.R
 import app.goke.data.ReleaseInfo
 import app.goke.data.UpdateChecker
+import app.goke.ui.campus.ErkeScreen
+import app.goke.ui.campus.RepairScreen
 import app.goke.ui.components.ErrorReportDialog
 import app.goke.ui.components.FloatingNavBar
 import app.goke.ui.components.NavClearance
@@ -873,6 +875,14 @@ private fun RouteContent(
 
         Route.WorkStudy -> {
             WorkStudyScreen(onBack)
+        }
+
+        Route.Erke -> {
+            ErkeScreen(onBack)
+        }
+
+        Route.Repair -> {
+            RepairScreen(onBack)
         }
 
         Route.Mcp -> {

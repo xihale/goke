@@ -56,6 +56,10 @@ sealed interface Route {
 
     @Serializable data object WorkStudy : Route
 
+    @Serializable data object Erke : Route
+
+    @Serializable data object Repair : Route
+
     @Serializable data object Mcp : Route
 
     @Serializable data object LanWeb : Route
