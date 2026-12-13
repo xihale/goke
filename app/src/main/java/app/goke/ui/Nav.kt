@@ -104,6 +104,11 @@ sealed interface Route {
         val id: String? = null,
         val initialDow: Int? = null,
         val initialPeriod: Int? = null,
+        val initialEndPeriod: Int? = null,
+        val initialWeek: Int? = null,
+        val initialKind: String? = null,
+        val initialName: String? = null,
+        val initialRoom: String? = null,
     ) : Route
 
     /** 唯一的编辑页：新建 / 修改共用；[id] 为空时 [text] 是带过来的草稿标题。 */

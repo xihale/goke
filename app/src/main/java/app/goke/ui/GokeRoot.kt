@@ -957,7 +957,17 @@ private fun RouteContent(
         }
 
         is Route.CourseEdit -> {
-            CourseEditScreen(route.id, route.initialDow, route.initialPeriod, onBack)
+            CourseEditScreen(
+                id = route.id,
+                initialDow = route.initialDow,
+                initialPeriod = route.initialPeriod,
+                initialEndPeriod = route.initialEndPeriod,
+                initialWeek = route.initialWeek,
+                initialKind = route.initialKind,
+                initialName = route.initialName,
+                initialRoom = route.initialRoom,
+                onBack = onBack,
+            )
         }
 
         is Route.TodoEdit -> {

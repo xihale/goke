@@ -471,7 +471,13 @@ fun TimetableScreen() {
     // 调课「课表选位」模式：选定课程后翻周点击目标格，自动带入周/星期/节次进入调课确认面板
     var pickingRescheduleFor by remember { mutableStateOf<CourseOccurrence?>(null) }
     var reschedulePrefill by remember { mutableStateOf<ReschedulePrefill?>(null) }
+    // 统一快速创建抽屉（日程 / 排班 / 课程 / 考试）、连续排班画笔模式与多周卡片拖拽确认
+    var quickSlotDraft by remember { mutableStateOf<QuickSlotDraft?>(null) }
+    var lastQuickSlotKind by remember { mutableStateOf(QuickSlotKind.TODO) }
+    var quickShiftBrush by remember { mutableStateOf<QuickShiftBrush?>(null) }
+    var pendingCourseDrag by remember { mutableStateOf<CourseDragPending?>(null) }
     BackHandler(enabled = LocalTabVisible.current.value && pickingRescheduleFor != null) { pickingRescheduleFor = null }
+    BackHandler(enabled = LocalTabVisible.current.value && quickShiftBrush != null) { quickShiftBrush = null }
     // 同一时段多条安排：先列出让人挑，再进各自的详情
     var slotPick by remember { mutableStateOf<List<SlotEntry>?>(null) }
     var parcelSheet by remember { mutableStateOf<Pair<LocalDate, List<Task>>?>(null) }
@@ -806,6 +812,19 @@ fun TimetableScreen() {
             }
 
             AnimatedVisibility(
+                visible = quickShiftBrush != null && pickingRescheduleFor == null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            ) {
+                quickShiftBrush?.let { brush ->
+                    QuickShiftBrushBanner(
+                        brush = brush,
+                        onDone = { quickShiftBrush = null },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
                 visible = snap.courses.isEmpty() && previewCs == null && !emptyBannerDismissed,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
@@ -959,32 +978,48 @@ fun TimetableScreen() {
                                 ctx.getString(R.string.edit_task_desc, task.title),
                             )
                         },
+                        onMoveCourse = { occ, targetDow, targetStart, targetEnd ->
+                            val pending = CourseDragPending(occ, week, targetDow, targetStart, targetEnd)
+                            if (occ.course.weeks.size <= 1) {
+                                commitCourseDragAllWeeks(ctx, actions, snap, pending)
+                            } else {
+                                pendingCourseDrag = pending
+                            }
+                        },
                         onBoxSelect = { days, s, e ->
                             val picking = pickingRescheduleFor
-                            if (picking != null) {
-                                pickRescheduleTarget(picking, days.last, s, e)
-                            } else {
-                                val startP = periods.firstOrNull { it.index == s } ?: return@WeekGrid
-                                val endP = periods.firstOrNull { it.index == e } ?: return@WeekGrid
-                                val dates = days.map { cal.dateOf(week, it) }
-                                val first = dates.first()
-                                nav.push(
-                                    Route.TodoEdit(
-                                        id = null,
-                                        date = first.toString(),
-                                        start = first.atTime(startP.start).toString(),
-                                        end = first.atTime(endP.end).toString(),
-                                        extraDates = dates.drop(1).joinToString(",") { it.toString() },
-                                    ),
-                                )
+                            val brush = quickShiftBrush
+                            when {
+                                picking != null -> {
+                                    pickRescheduleTarget(picking, days.last, s, e)
+                                }
+
+                                brush != null -> {
+                                    commitQuickShiftBrush(ctx, actions, snap, sem, brush, week, days, s, e)
+                                }
+
+                                else -> {
+                                    quickSlotDraft = QuickSlotDraft(week, days, s, e, fromDrag = true)
+                                }
                             }
                         },
                         onEmptySlotClick = { dow, period ->
                             val picking = pickingRescheduleFor
-                            if (picking != null) {
-                                pickRescheduleTarget(picking, dow, period, null)
-                            } else {
-                                nav.push(Route.CourseEdit(id = null, initialDow = dow, initialPeriod = period))
+                            val brush = quickShiftBrush
+                            val maxP = periods.size.coerceAtLeast(1)
+                            val ep = (period + 1).coerceAtMost(maxP)
+                            when {
+                                picking != null -> {
+                                    pickRescheduleTarget(picking, dow, period, null)
+                                }
+
+                                brush != null -> {
+                                    commitQuickShiftBrush(ctx, actions, snap, sem, brush, week, dow..dow, period, ep)
+                                }
+
+                                else -> {
+                                    quickSlotDraft = QuickSlotDraft(week, dow..dow, period, ep, fromDrag = false)
+                                }
                             }
                         },
                     )
@@ -1016,6 +1051,33 @@ fun TimetableScreen() {
                 selected = null
                 reschedulePrefill = null
             },
+        )
+        TimetableQuickSlotSheet(
+            draft = quickSlotDraft,
+            initialKind = lastQuickSlotKind,
+            sem = sem,
+            cal = cal,
+            snap = snap,
+            periods = periods,
+            defaultShiftTitle = settings.shiftPersonName,
+            onKindChanged = { lastQuickSlotKind = it },
+            onStartBrush = { brush ->
+                quickShiftBrush = brush
+                lastQuickSlotKind = QuickSlotKind.SHIFT
+            },
+            onDismiss = { quickSlotDraft = null },
+        )
+        CourseDragConfirmSheet(
+            pending = pendingCourseDrag,
+            onOnlyThisWeek = { pending ->
+                pendingCourseDrag = null
+                commitCourseDragThisWeek(ctx, actions, snap, pending)
+            },
+            onAllWeeks = { pending ->
+                pendingCourseDrag = null
+                commitCourseDragAllWeeks(ctx, actions, snap, pending)
+            },
+            onDismiss = { pendingCourseDrag = null },
         )
         TimetableImportSheet(
             visible = showImportSheet,
@@ -1487,6 +1549,7 @@ internal fun WeekGrid(
     onSlotClick: (List<SlotEntry>) -> Unit = {},
     onParcelClick: (LocalDate, List<Task>) -> Unit = { _, _ -> },
     onMoveTask: (Task, LocalDateTime, Int) -> Unit = { _, _, _ -> },
+    onMoveCourse: (CourseOccurrence, Int, Int, Int) -> Unit = { _, _, _, _ -> },
     onBoxSelect: (days: IntRange, startPeriod: Int, endPeriod: Int) -> Unit = { _, _, _ -> },
     onEmptySlotClick: (dow: Int, period: Int) -> Unit = { _, _ -> },
 ) {
@@ -2188,11 +2251,20 @@ internal fun WeekGrid(
                         animationSpec = MintTheme.press(),
                         label = "diff-highlight-ring",
                     )
+                    val colWPx = with(gridDensity) { colW.toPx() }
+                    val rowHPx = with(gridDensity) { rowH.toPx() }
                     CourseBlock(
                         cell = cell,
                         showTeacher = showTeacher,
                         showRoom = showRoom,
                         interactive = interactive,
+                        allowDrag = interactive && !reschedulePicking && !inPreview && cell.kind == CellKind.NORMAL,
+                        periodCount = n,
+                        colWidthPx = colWPx,
+                        rowHeightPx = rowHPx,
+                        onDragCommit = { targetDow, targetStart, targetEnd ->
+                            onMoveCourse(o, targetDow, targetStart, targetEnd)
+                        },
                         overlap = slot.overlap,
                         stacked = slot.stacked,
                         isPreviewConflict = isPreviewConflict,
@@ -3043,6 +3115,11 @@ private fun CourseBlock(
     showTeacher: Boolean,
     showRoom: Boolean = true,
     interactive: Boolean = true,
+    allowDrag: Boolean = false,
+    periodCount: Int = 12,
+    colWidthPx: Float = 0f,
+    rowHeightPx: Float = 0f,
+    onDragCommit: (targetDow: Int, targetStartPeriod: Int, targetEndPeriod: Int) -> Unit = { _, _, _ -> },
     /** 同时段块数；>1 时卡片底角显示叠放计数，点开由这张正面卡列出全部。 */
     overlap: Int,
     stacked: Boolean = false,
@@ -3124,8 +3201,127 @@ private fun CourseBlock(
             else -> null
         }
     val cornerRadiusDp = cardStyle.effectiveCornerRadius(blockHeight, blockWidth)
+    val haptics = LocalHapticFeedback.current
+    var hPx by remember { mutableFloatStateOf(0f) }
+    // 0 不动 / 1 整体移动（跨星期+跨节次） / 2 拖上边调开始节次 / 3 拖下边调结束节次
+    var dragMode by remember { mutableIntStateOf(0) }
+    var dragDayDelta by remember { mutableIntStateOf(0) }
+    var dragPeriodDelta by remember { mutableIntStateOf(0) }
+    val dragActive = dragMode != 0
+    val origDow = o.date.dayOfWeek.value
+    val origStart = o.startPeriod
+    val origEnd = o.endPeriod
+    val stepRowPx = rowHeightPx.takeIf { it > 0f } ?: (hPx / rows.toFloat().coerceAtLeast(1f))
+    val dragLayer =
+        when (dragMode) {
+            1 -> {
+                Modifier.graphicsLayer {
+                    translationX = dragDayDelta * colWidthPx
+                    translationY = dragPeriodDelta * stepRowPx
+                }
+            }
+
+            2 -> {
+                val dy = dragPeriodDelta * stepRowPx
+                Modifier.graphicsLayer {
+                    translationY = dy
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    scaleY = ((hPx - dy) / hPx.coerceAtLeast(1f)).coerceIn(0.2f, 6f)
+                }
+            }
+
+            3 -> {
+                val dy = dragPeriodDelta * stepRowPx
+                Modifier.graphicsLayer {
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                    scaleY = ((hPx + dy) / hPx.coerceAtLeast(1f)).coerceIn(0.2f, 6f)
+                }
+            }
+
+            else -> {
+                Modifier
+            }
+        }
+    val dragGestureMod =
+        if (allowDrag && colWidthPx > 0f && stepRowPx > 0f) {
+            Modifier.pointerInput(origDow, origStart, origEnd, periodCount, colWidthPx, stepRowPx, allowDrag) {
+                val minResizePx = 48.dp.toPx()
+                val edgePx = minOf(16.dp.toPx(), hPx * 0.25f)
+                var accX = 0f
+                var accY = 0f
+                val maxP = periodCount.coerceAtLeast(1)
+                val span = (origEnd - origStart).coerceAtLeast(0)
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { off ->
+                        val canResize = hPx >= minResizePx
+                        dragMode =
+                            when {
+                                canResize && off.y < edgePx -> 2
+                                canResize && off.y > hPx - edgePx -> 3
+                                else -> 1
+                            }
+                        accX = 0f
+                        accY = 0f
+                        dragDayDelta = 0
+                        dragPeriodDelta = 0
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        accX += amount.x
+                        accY += amount.y
+                        val nextDay =
+                            if (dragMode == 1) {
+                                (accX / colWidthPx).roundToInt().coerceIn(1 - origDow, 7 - origDow)
+                            } else {
+                                0
+                            }
+                        val rawPeriodDelta = (accY / stepRowPx).roundToInt()
+                        val nextPeriod =
+                            when (dragMode) {
+                                1 -> rawPeriodDelta.coerceIn(1 - origStart, maxP - origEnd)
+                                2 -> rawPeriodDelta.coerceIn(1 - origStart, span)
+                                3 -> rawPeriodDelta.coerceIn(-span, maxP - origEnd)
+                                else -> 0
+                            }
+                        if (nextDay != dragDayDelta || nextPeriod != dragPeriodDelta) {
+                            dragDayDelta = nextDay
+                            dragPeriodDelta = nextPeriod
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        }
+                    },
+                    onDragEnd = {
+                        val m = dragMode
+                        val dDelta = dragDayDelta
+                        val pDelta = dragPeriodDelta
+                        dragMode = 0
+                        dragDayDelta = 0
+                        dragPeriodDelta = 0
+                        if (dDelta != 0 || pDelta != 0) {
+                            when (m) {
+                                1 -> onDragCommit(origDow + dDelta, origStart + pDelta, origEnd + pDelta)
+                                2 -> onDragCommit(origDow, origStart + pDelta, origEnd)
+                                3 -> onDragCommit(origDow, origStart, origEnd + pDelta)
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        dragMode = 0
+                        dragDayDelta = 0
+                        dragPeriodDelta = 0
+                    },
+                )
+            }
+        } else {
+            Modifier
+        }
     Box(
-        if (interactive) modifier.mintPressable(pressedScale = 0.97f) { onClick() } else modifier,
+        modifier
+            .zIndex(if (dragActive) 4f else 0f)
+            .onSizeChanged { hPx = it.height.toFloat() }
+            .then(dragLayer)
+            .then(if (interactive) Modifier.mintPressable(pressedScale = if (dragActive) 1f else 0.97f) { onClick() } else Modifier)
+            .then(dragGestureMod),
     ) {
         Box(
             Modifier
@@ -3133,6 +3329,7 @@ private fun CourseBlock(
                 .then(if (isRemoved) Modifier.graphicsLayer { alpha = 0.72f } else Modifier)
                 .clip(blockShape)
                 .then(bgMod)
+                .then(if (dragActive) Modifier.border(2.dp, scheme.primary, blockShape) else Modifier)
                 .then(
                     if (isRemoved) {
                         Modifier.drawBehind {

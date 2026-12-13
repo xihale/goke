@@ -159,6 +159,11 @@ fun CourseEditScreen(
     id: String?,
     initialDow: Int? = null,
     initialPeriod: Int? = null,
+    initialEndPeriod: Int? = null,
+    initialWeek: Int? = null,
+    initialKind: String? = null,
+    initialName: String? = null,
+    initialRoom: String? = null,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -180,13 +185,19 @@ fun CourseEditScreen(
     val totalWeeks = sem.totalWeeks
     val periods = remember(sem) { sem.periods.sortedBy { it.index } }
 
+    val parsedInitialKind =
+        remember(initialKind) {
+            initialKind?.let { runCatching { EventKind.valueOf(it) }.getOrNull() }
+        }
     // ── 课程级字段：一门课只有一套，保存时统一落到全部时段上 ──
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
+    var name by remember { mutableStateOf(existing?.name ?: initialName.orEmpty()) }
     var color by remember { mutableIntStateOf(existing?.colorIndex ?: (snap.courses.size % 8)) }
     var note by remember { mutableStateOf(existing?.note.orEmpty()) }
-    var kind by remember(id) { mutableStateOf(existing?.kind ?: EventKind.NORMAL) }
-    var manualKindOverride by remember(id) { mutableStateOf(false) }
-    var remindPersistent by remember(id) { mutableStateOf(existing?.remindPersistent ?: false) }
+    var kind by remember(id) { mutableStateOf(existing?.kind ?: parsedInitialKind ?: EventKind.NORMAL) }
+    var manualKindOverride by remember(id) { mutableStateOf(parsedInitialKind != null) }
+    var remindPersistent by remember(id) {
+        mutableStateOf(existing?.remindPersistent ?: (parsedInitialKind == EventKind.EXAM))
+    }
 
     fun applySmartExamCheck(
         nextName: String,
@@ -223,7 +234,17 @@ fun CourseEditScreen(
                     }
             } else {
                 val sp = (initialPeriod ?: 1).coerceIn(1, periodCount)
-                val ep = (sp + 1).coerceAtMost(periodCount).coerceAtLeast(sp)
+                val ep = (initialEndPeriod ?: (sp + 1)).coerceIn(sp, periodCount)
+                val defaultWeeks =
+                    when {
+                        initialWeek != null && (parsedInitialKind == EventKind.SHIFT || parsedInitialKind == EventKind.EXAM) -> {
+                            setOf(initialWeek.coerceIn(1, totalWeeks))
+                        }
+
+                        else -> {
+                            WeekSets.all(totalWeeks)
+                        }
+                    }
                 listOf(
                     SlotDraft(
                         id = Ids.next(),
@@ -231,8 +252,8 @@ fun CourseEditScreen(
                         dayOfWeek = (initialDow ?: 1).coerceIn(1, 7),
                         startPeriod = sp,
                         endPeriod = ep,
-                        weeks = WeekSets.all(totalWeeks),
-                        room = "",
+                        weeks = defaultWeeks,
+                        room = initialRoom.orEmpty(),
                         remindMinutes = null,
                         teacher = "",
                         remindMinutesList = emptyList(),
