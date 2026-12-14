@@ -963,6 +963,10 @@ private fun OverlayQuickAddCard(
         canSubmit = hasBodyText,
         onSubmit = { submit() },
         onOpenWhenPanel = { whenPanel = true },
+        onSetPanelRemind = { mins, persistent ->
+            panelRemindList = mins
+            panelPersistent = persistent
+        },
         onClearPanelRemind = {
             panelRemindList = emptyList()
             panelPersistent = false

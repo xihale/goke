@@ -145,7 +145,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /** 工具栏就地展开的选择面板（不弹浮层，键盘不动）。 */
-internal enum class QuickPanel { LIST, TAG, COURSE, REMIND }
+internal enum class QuickPanel { LIST, TAG, COURSE }
 
 /** 优先级档位的快捷语法文字：`!高` / `!中` / `!低`，与 [QuickAdd] 的解析口径一致。 */
 internal fun priorityToken(v: Int): Int =
@@ -492,10 +492,9 @@ internal fun QuickAddSheet(
                 canSubmit = hasBodyText && !submitted,
                 onSubmit = { finish() },
                 onOpenWhenPanel = { whenPanel = true },
-                onOpenRemindSettings = {
-                    clearDraft()
-                    onDismiss()
-                    nav.push(Route.Reminders)
+                onSetPanelRemind = { mins, persistent ->
+                    panelRemindList = mins
+                    panelPersistent = persistent
                 },
                 onClearPanelRemind = {
                     panelRemindList = emptyList()
@@ -597,7 +596,7 @@ internal fun QuickAddComposer(
     linkedCourse: Course? = null,
     panelPersistent: Boolean = false,
     quickAddConfig: QuickAddConfig = QuickAddConfig.DEFAULT,
-    onOpenRemindSettings: (() -> Unit)? = null,
+    onSetPanelRemind: ((List<Int>, Boolean) -> Unit)? = null,
     onClearPanelRemind: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
@@ -739,7 +738,6 @@ internal fun QuickAddComposer(
             QuickPanel.LIST -> QuickPanel.LIST
             QuickPanel.TAG -> QuickPanel.TAG
             QuickPanel.COURSE -> if (linkedCourse == null && activeCourses.isNotEmpty()) QuickPanel.COURSE else null
-            QuickPanel.REMIND -> QuickPanel.REMIND
             null -> null
         }
     var lastVisiblePanel by remember { mutableStateOf<QuickPanel?>(null) }
@@ -950,68 +948,6 @@ internal fun QuickAddComposer(
                         }
                     }
                 }
-
-                QuickPanel.REMIND -> {
-                    val kw = quickAddConfig.normalizedKeyword
-                    val parsedHasRemind = parsed?.remindMinutesList?.isNotEmpty() == true
-                    val needsTime =
-                        effectiveRemindList.isNotEmpty() &&
-                            panelWhen == null &&
-                            parsed?.due == null &&
-                            defaultDateLabel == null &&
-                            parsed?.courseName == null &&
-                            linkedCourse == null
-                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                        if (kw.isNotEmpty()) {
-                            val normalOn = parsedHasRemind && !parsed.remindPersistent && panelRemindList.isEmpty()
-                            FlatOptionRow(
-                                label = kw,
-                                selected = normalOn,
-                                onClick = {
-                                    onClearPanelRemind?.invoke()
-                                    onRewriteToken(setOf(QuickTokenKind.REMIND), if (normalOn) null else kw)
-                                    onToolPanelChange(null)
-                                },
-                            )
-                            val bangOn = parsedHasRemind && parsed.remindPersistent && panelRemindList.isEmpty()
-                            FlatOptionRow(
-                                label = "$kw!",
-                                selected = bangOn,
-                                onClick = {
-                                    onClearPanelRemind?.invoke()
-                                    onRewriteToken(setOf(QuickTokenKind.REMIND), if (bangOn) null else "$kw!")
-                                    onToolPanelChange(null)
-                                },
-                            )
-                        }
-                        FlatOptionRow(
-                            label = stringResource(R.string.quick_add_remind_custom),
-                            selected = panelRemindList.isNotEmpty(),
-                            onClick = {
-                                onToolPanelChange(null)
-                                onOpenWhenPanel()
-                            },
-                        )
-                        if (onOpenRemindSettings != null) {
-                            FlatOptionRow(
-                                label = stringResource(R.string.quick_add_remind_settings),
-                                selected = false,
-                                onClick = {
-                                    onToolPanelChange(null)
-                                    onOpenRemindSettings()
-                                },
-                            )
-                        }
-                        if (needsTime) {
-                            Text(
-                                stringResource(R.string.quick_add_remind_needs_time),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 6.dp, start = 2.dp),
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -1066,42 +1002,85 @@ internal fun QuickAddComposer(
                 }
             }
 
-            val remindDesc = stringResource(R.string.quick_add_remind)
-            val remindTint by animateColorAsState(
-                when {
-                    effectivePersistent -> scheme.error
-                    effectiveRemindList.isNotEmpty() -> scheme.primary
-                    else -> scheme.onSurfaceVariant
-                },
-                MintTheme.fastEffects(),
-                label = "quick-remind-tint",
-            )
-            Row(
-                modifier =
-                    Modifier
-                        .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                            onToolPanelChange(if (toolPanel == QuickPanel.REMIND) null else QuickPanel.REMIND)
-                        }.semantics { contentDescription = remindDesc }
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    if (effectivePersistent) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
-                    null,
-                    tint = remindTint,
-                    modifier = Modifier.size(19.dp),
+            val quickRemindOptions =
+                listOf(
+                    HoldDragOption(1, stringResource(R.string.quick_add_remind), dotColor = scheme.primary),
+                    HoldDragOption(2, stringResource(R.string.remind_persistent), dotColor = scheme.error),
                 )
-                if (effectiveRemindList.isNotEmpty()) {
-                    Text(
-                        remindSummaryLabel(effectiveRemindList),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = remindTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 96.dp),
+            val remindDesc = stringResource(R.string.quick_add_remind)
+            val currentRemindMode =
+                when {
+                    effectiveRemindList.isEmpty() -> 0
+                    effectivePersistent -> 2
+                    else -> 1
+                }
+            val remindScale = remember { Animatable(1f) }
+            var remindPopReady by remember { mutableStateOf(false) }
+            val remindPopSpec = MintTheme.expressivePop<Float>()
+            LaunchedEffect(currentRemindMode) {
+                if (!remindPopReady) {
+                    remindPopReady = true
+                    return@LaunchedEffect
+                }
+                if (reduce) {
+                    remindScale.snapTo(1f)
+                } else {
+                    remindScale.snapTo(0.86f)
+                    remindScale.animateTo(1f, remindPopSpec, initialVelocity = 3.0f)
+                }
+            }
+            HoldDragMenu(
+                options = quickRemindOptions,
+                selected = currentRemindMode,
+                onSelect = { mode ->
+                    val kw = quickAddConfig.normalizedKeyword
+                    if (mode == currentRemindMode) {
+                        onClearPanelRemind?.invoke()
+                        onRewriteToken(setOf(QuickTokenKind.REMIND), null)
+                    } else if (kw.isNotEmpty()) {
+                        onClearPanelRemind?.invoke()
+                        onRewriteToken(setOf(QuickTokenKind.REMIND), if (mode == 2) "$kw!" else kw)
+                    } else {
+                        onRewriteToken(setOf(QuickTokenKind.REMIND), null)
+                        val mins =
+                            if (mode == 2) {
+                                quickAddConfig.effectivePersistentRemindMinutes
+                            } else {
+                                quickAddConfig.effectiveRemindMinutes
+                            }
+                        onSetPanelRemind?.invoke(mins, mode == 2)
+                    }
+                },
+                onOpenChange = { if (it) onToolPanelChange(null) },
+            ) { expanded ->
+                val remindTint by animateColorAsState(
+                    when {
+                        expanded -> scheme.primary
+                        currentRemindMode == 2 -> scheme.error
+                        currentRemindMode == 1 -> scheme.primary
+                        else -> scheme.onSurfaceVariant
+                    },
+                    MintTheme.fastEffects(),
+                    label = "quick-remind-tint",
+                )
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .semantics { contentDescription = remindDesc },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (currentRemindMode == 2) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                        null,
+                        tint = remindTint,
+                        modifier =
+                            Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    val s = remindScale.value
+                                    scaleX = s
+                                    scaleY = s
+                                },
                     )
                 }
             }

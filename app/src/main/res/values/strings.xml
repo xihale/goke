@@ -1202,9 +1202,6 @@
     <string name="quick_remind_keyword_off">已关闭</string>
     <string name="quick_remind_keyword_hint">留空关闭</string>
     <string name="quick_add_remind">提醒</string>
-    <string name="quick_add_remind_custom">自定义</string>
-    <string name="quick_add_remind_settings">设置</string>
-    <string name="quick_add_remind_needs_time">设时间后生效</string>
     <string name="reminders_section_assist">每日与快捷</string>
     <string name="reminders_section_delivery">权限与送达</string>
     <string name="reminders_enabled_count">已开启 %1$d 项</string>
@@ -1787,13 +1784,19 @@
     <string name="live_class_exam_in_progress">考试中</string>
     <string name="live_class_short_upcoming">%1$d分后</string>
     <string name="live_class_short_remaining">剩%1$d分</string>
-    <string name="live_class_title_format">%1$s · %2$s</string>
-    <string name="live_class_body_room_time">%1$s · %2$s–%3$s</string>
-    <string name="live_class_body_time_only">%1$s–%2$s</string>
+    <string name="live_class_time_range">%1$s–%2$s</string>
+    <string name="live_class_body_room_time">%1$s · %2$s · %3$s</string>
+    <string name="live_class_body_time_only">%1$s · %2$s</string>
     <string name="live_class_next_prefix">下节：%1$s</string>
     <string name="live_class_next_with_room">下节：%1$s · %2$s</string>
     <string name="live_class_pending_tasks">%1$d 项待办</string>
     <string name="live_class_sub_join">%1$s · %2$s</string>
+    <string name="live_class_period_single">第 %1$d 节</string>
+    <string name="live_class_period_range">第 %1$d–%2$d 节</string>
+    <string name="live_class_island_start">%1$s 上课</string>
+    <string name="live_class_island_end">%1$s 下课</string>
+    <string name="live_class_island_exam_start">%1$s 开考</string>
+    <string name="live_class_island_exam_end">%1$s 结束</string>
 
     <!-- [phys-ui] -->
     <string name="tzcs_tab_scores">成绩查询</string>
