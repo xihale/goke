@@ -44,18 +44,10 @@ import java.time.LocalDate
 class TodoEditWorkStudyTest {
     @get:Rule val rule = createComposeRule()
 
-    private fun saveShot(
-        name: String,
-        mirrorToArtifactDir: Boolean = false,
-    ) {
+    private fun saveShot(name: String) {
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
         val dir = File("build/shots").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        if (mirrorToArtifactDir) {
-            val artifactDir =
-                File("/home/xihale/.gemini/antigravity/brain/881432a0-e47b-4fac-84ff-beedef21f73c").apply { mkdirs() }
-            File(artifactDir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
     }
 
     private fun seedWorkStudySemester(app: GokeApp) {
@@ -144,13 +136,13 @@ class TodoEditWorkStudyTest {
         rule.onNodeWithText("仅本周").assertIsDisplayed()
         rule.onNodeWithText("到月底").assertIsDisplayed()
         rule.onNodeWithText("自定义").assertIsDisplayed()
-        saveShot("todo_edit_shift_dark", mirrorToArtifactDir = true)
+        saveShot("todo_edit_shift_dark")
 
         rule.onNodeWithText("自定义").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("显示更早周次").assertIsDisplayed()
         rule.onNodeWithText("已选第 16 · 1").assertIsDisplayed()
-        saveShot("todo_edit_shift_custom_dark", mirrorToArtifactDir = true)
+        saveShot("todo_edit_shift_custom_dark")
 
         rule.onNodeWithText("仅本周").performClick()
         rule.waitForIdle()
