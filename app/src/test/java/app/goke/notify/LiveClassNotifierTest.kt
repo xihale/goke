@@ -157,4 +157,42 @@ class LiveClassNotifierTest {
         assertNotNull(state)
         assertTrue(state!!.isExam)
     }
+
+    @Test
+    fun nextRefreshAtTracksLeadStartClassStartAndClassEnd() {
+        val snap =
+            baseSnapshot(
+                listOf(
+                    course("c1", "Calculus", startPeriod = 1, endPeriod = 2),
+                    course("c2", "Linear Algebra", startPeriod = 3, endPeriod = 4),
+                ),
+            )
+        // Before 30-min lead window -> schedules at 07:30
+        assertEquals(
+            LocalDateTime.of(monday, LocalTime.of(7, 30, 0)),
+            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(7, 0, 0))),
+        )
+        // Inside UPCOMING window -> schedules at class start 08:00
+        assertEquals(
+            LocalDateTime.of(monday, LocalTime.of(8, 0, 0)),
+            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(7, 45, 0))),
+        )
+        // Inside IN_PROGRESS -> schedules at class end 09:40
+        assertEquals(
+            LocalDateTime.of(monday, LocalTime.of(9, 40, 0)),
+            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(8, 30, 0))),
+        )
+        // Right at class end (09:40) -> next course starts at 10:00 (already within 30-min lead), schedules at 10:00
+        assertEquals(
+            LocalDateTime.of(monday, LocalTime.of(10, 0, 0)),
+            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(9, 40, 0))),
+        )
+        // After all courses in horizon -> returns null
+        assertNull(
+            LiveClassNotifier.nextRefreshAt(
+                baseSnapshot(emptyList()),
+                LocalDateTime.of(monday, LocalTime.of(8, 0, 0)),
+            ),
+        )
+    }
 }

@@ -200,4 +200,51 @@ class LiveClassNotifierBuildTest {
         assertNull(notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
         assertEquals(0, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
     }
+
+    @Test
+    fun buildNotificationsSetExactTimeoutAfterToPreventNegativeCountdown() {
+        val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val zone = ZoneId.of("Asia/Shanghai")
+        val inProgress = sampleState(phase = LiveClassPhase.IN_PROGRESS)
+        val nowInProgressMillis =
+            LocalDateTime
+                .of(2026, 3, 2, 9, 0)
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+        val expectedInProgressTimeout = 40L * 60L * 1000L
+
+        val promoted =
+            LiveClassNotifier.buildPromotedNotification(
+                ctx = ctx,
+                state = inProgress,
+                zoneId = zone,
+                nowEpochMillis = nowInProgressMillis,
+            )
+        val compat =
+            LiveClassNotifier.buildCompatNotification(
+                ctx = ctx,
+                state = inProgress,
+                zoneId = zone,
+                nowEpochMillis = nowInProgressMillis,
+            )
+
+        assertEquals(expectedInProgressTimeout, promoted.timeoutAfter)
+        assertEquals(expectedInProgressTimeout, compat.timeoutAfter)
+
+        val pastNowMillis =
+            inProgress.end
+                .plusMinutes(5)
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+        val expiredCompat =
+            LiveClassNotifier.buildCompatNotification(
+                ctx = ctx,
+                state = inProgress,
+                zoneId = zone,
+                nowEpochMillis = pastNowMillis,
+            )
+        assertEquals(LiveClassNotifier.MIN_TIMEOUT_MILLIS, expiredCompat.timeoutAfter)
+    }
 }

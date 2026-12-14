@@ -1,5 +1,6 @@
 package app.goke.notify
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -53,6 +54,10 @@ object LiveClassNotifier {
     const val CHANNEL_LIVE_CLASS = "live_class"
     const val NOTIFY_LIVE_CLASS_ID = 9004
     const val DEFAULT_LEAD_WINDOW_MINUTES = 30
+    const val ACTION_REFRESH = "app.goke.action.REFRESH_LIVE_CLASS"
+    internal const val MIN_TIMEOUT_MILLIS = 1_000L
+    private const val REFRESH_BUFFER_MILLIS = 1_000L
+    private const val REFRESH_HORIZON_DAYS = 7L
 
     private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -147,7 +152,27 @@ object LiveClassNotifier {
     }
 
     /**
-     * 根据最新课表快照刷新实时课程通知。
+     * 计算下一次需要刷新实时课程通知的时间边界：
+     * - 尚未进入课前窗口：在 `occ.start - leadWindowMinutes` 触发，展示「即将上课」
+     * - 即将上课阶段：在 `occ.start` 触发，无缝切换为「上课中」
+     * - 上课中阶段：在 `occ.end` 触发，下课后撤回通知或切换到紧接的下一节课
+     */
+    internal fun nextRefreshAt(
+        snap: Snapshot,
+        now: LocalDateTime = LocalDateTime.now(),
+        leadWindowMinutes: Int = DEFAULT_LEAD_WINDOW_MINUTES,
+    ): LocalDateTime? {
+        val occ = NextUps.find(snap, now, horizonDays = REFRESH_HORIZON_DAYS)?.occurrence ?: return null
+        val leadStart = occ.start.minusMinutes(leadWindowMinutes.toLong())
+        return when {
+            now.isBefore(leadStart) -> leadStart
+            now.isBefore(occ.start) -> occ.start
+            else -> occ.end
+        }
+    }
+
+    /**
+     * 根据最新课表快照刷新实时课程通知，并预约下一次状态切换边界的后台刷新闹钟。
      * 当 [enabled] 为 false 或当前无进行中/即将开始的课程时，自动清除已有通知。
      */
     fun refresh(
@@ -159,12 +184,17 @@ object LiveClassNotifier {
     ): LiveClassState? {
         if (!enabled) {
             dismiss(ctx)
+            cancelScheduledRefresh(ctx)
             return null
         }
-        if (!Notifications.canPost(ctx)) return null
+        if (!Notifications.canPost(ctx)) {
+            cancelScheduledRefresh(ctx)
+            return null
+        }
         val state = resolve(snap, now)
         if (state == null) {
             dismiss(ctx)
+            scheduleNextRefresh(ctx, snap, now, zoneId)
             return null
         }
         ensureChannel(ctx)
@@ -180,12 +210,50 @@ object LiveClassNotifier {
                 buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
             }
         runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_LIVE_CLASS_ID, notification) }
+        scheduleNextRefresh(ctx, snap, now, zoneId)
         return state
     }
 
     fun dismiss(ctx: Context) {
         runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_LIVE_CLASS_ID) }
     }
+
+    internal fun scheduleNextRefresh(
+        ctx: Context,
+        snap: Snapshot,
+        now: LocalDateTime = LocalDateTime.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ) {
+        val nextAt = nextRefreshAt(snap, now)
+        if (nextAt == null) {
+            cancelScheduledRefresh(ctx)
+            return
+        }
+        val triggerAtMillis = nextAt.atZone(zoneId).toInstant().toEpochMilli() + REFRESH_BUFFER_MILLIS
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pi = refreshPendingIntent(ctx)
+        runCatching {
+            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+            if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+            }
+        }
+    }
+
+    internal fun cancelScheduledRefresh(ctx: Context) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        runCatching { am.cancel(refreshPendingIntent(ctx)) }
+    }
+
+    private fun refreshPendingIntent(ctx: Context): PendingIntent =
+        PendingIntent.getBroadcast(
+            ctx,
+            NOTIFY_LIVE_CLASS_ID,
+            Intent(ctx, LiveClassRefreshReceiver::class.java).setAction(ACTION_REFRESH),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
 
     internal fun buildPromotedNotification(
         ctx: Context,
@@ -196,6 +264,7 @@ object LiveClassNotifier {
         val body = formatBody(ctx, state)
         val shortText = formatShortCriticalText(ctx, state)
         val targetEpochMillis = targetMillis(state, zoneId)
+        val timeoutMillis = (targetEpochMillis - nowEpochMillis).coerceAtLeast(MIN_TIMEOUT_MILLIS)
         val accentColor = ContextCompat.getColor(ctx, R.color.widget_accent)
         val progressSegment =
             NotificationCompat.ProgressStyle
@@ -225,6 +294,7 @@ object LiveClassNotifier {
             .setWhen(targetEpochMillis)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
+            .setTimeoutAfter(timeoutMillis)
             .setStyle(progressStyle)
             .apply {
                 OemIslandAdapter.applyHyperOsExtras(
@@ -247,6 +317,7 @@ object LiveClassNotifier {
         val body = formatBody(ctx, state)
         val expandedDetail = formatExpandedDetail(ctx, state)
         val targetEpochMillis = targetMillis(state, zoneId)
+        val timeoutMillis = (targetEpochMillis - nowEpochMillis).coerceAtLeast(MIN_TIMEOUT_MILLIS)
         val accentColor = ContextCompat.getColor(ctx, R.color.widget_accent)
 
         return NotificationCompat
@@ -266,6 +337,7 @@ object LiveClassNotifier {
             .setWhen(targetEpochMillis)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
+            .setTimeoutAfter(timeoutMillis)
             .apply {
                 if (expandedDetail != null) {
                     setStyle(

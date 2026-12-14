@@ -46,6 +46,7 @@ import app.goke.jxfw.JxfwReceiver
 import app.goke.lanweb.LanWebManager
 import app.goke.mcp.LocalMcpManager
 import app.goke.mcp.McpStore
+import app.goke.notify.LiveClassNotifier
 import app.goke.notify.Notifications
 import app.goke.notify.ParcelCapture
 import app.goke.notify.ParcelListenerService
@@ -300,6 +301,7 @@ open class GokeApp : Application() {
                 .debounce(800)
                 .collect { (snap, st) ->
                     reminders.reschedule(snap, st)
+                    LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
                     if (st.quickAddNotif) Notifications.postQuickAdd(this@GokeApp) else Notifications.cancelQuickAdd(this@GokeApp)
                     launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
                     launch(Dispatchers.Default) {
