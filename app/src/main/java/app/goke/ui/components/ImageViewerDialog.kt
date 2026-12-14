@@ -21,18 +21,16 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -56,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -397,31 +396,50 @@ private fun ZoomableImagePage(
                             val canceled = event.changes.any { it.isConsumed }
                             val pressedCount = event.changes.count { it.pressed }
                             val currentScale = scaleAnim.value
-                            if (!canceled && (pressedCount >= 2 || currentScale > 1.01f)) {
-                                val zoomChange = event.calculateZoom()
-                                val panChange = event.calculatePan()
+                            if (!canceled && pressedCount >= 1 && (pressedCount >= 2 || currentScale > 1.01f)) {
+                                val rawZoom = event.calculateZoom()
+                                val zoomChange = if (rawZoom.isFinite() && rawZoom > 0f) rawZoom else 1f
+                                val rawPan = event.calculatePan()
+                                val panChange =
+                                    if (rawPan.isSpecified && rawPan.x.isFinite() && rawPan.y.isFinite()) {
+                                        rawPan
+                                    } else {
+                                        Offset.Zero
+                                    }
                                 val newScale = (currentScale * zoomChange).coerceIn(1f, 5f)
                                 val zoomFactor = if (currentScale > 0f) newScale / currentScale else 1f
                                 val center = Offset(size.width / 2f, size.height / 2f)
                                 val centroid = event.calculateCentroid(useCurrent = true)
-                                val maxX = size.width * (newScale - 1f) / 2f
-                                val maxY = size.height * (newScale - 1f) / 2f
+                                val maxX = (size.width * (newScale - 1f) / 2f).coerceAtLeast(0f)
+                                val maxY = (size.height * (newScale - 1f) / 2f).coerceAtLeast(0f)
+                                val currentOffset =
+                                    offsetAnim.value.takeIf { it.isSpecified && it.x.isFinite() && it.y.isFinite() } ?: Offset.Zero
                                 val nextOffset =
                                     if (newScale <= 1.01f) {
                                         Offset.Zero
                                     } else {
-                                        val candidate =
-                                            offsetAnim.value * zoomFactor +
-                                                (center - centroid) * (zoomFactor - 1f) +
-                                                panChange
+                                        val zoomOffset =
+                                            if (
+                                                zoomFactor != 1f &&
+                                                centroid.isSpecified &&
+                                                centroid.x.isFinite() &&
+                                                centroid.y.isFinite()
+                                            ) {
+                                                (center - centroid) * (zoomFactor - 1f)
+                                            } else {
+                                                Offset.Zero
+                                            }
+                                        val candidate = currentOffset * zoomFactor + zoomOffset + panChange
                                         Offset(
                                             candidate.x.coerceIn(-maxX, maxX),
                                             candidate.y.coerceIn(-maxY, maxY),
                                         )
                                     }
-                                scope.launch {
-                                    scaleAnim.snapTo(newScale)
-                                    offsetAnim.snapTo(nextOffset)
+                                if (newScale.isFinite() && nextOffset.x.isFinite() && nextOffset.y.isFinite()) {
+                                    scope.launch {
+                                        scaleAnim.snapTo(newScale)
+                                        offsetAnim.snapTo(nextOffset)
+                                    }
                                 }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
@@ -446,10 +464,13 @@ private fun ZoomableImagePage(
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = scaleAnim.value
-                            scaleY = scaleAnim.value
-                            translationX = offsetAnim.value.x
-                            translationY = offsetAnim.value.y
+                            val sx = scaleAnim.value.takeIf { it.isFinite() && it > 0f } ?: 1f
+                            val tx = offsetAnim.value.x.takeIf { it.isFinite() } ?: 0f
+                            val ty = offsetAnim.value.y.takeIf { it.isFinite() } ?: 0f
+                            scaleX = sx
+                            scaleY = sx
+                            translationX = tx
+                            translationY = ty
                         },
             )
         }
@@ -463,29 +484,24 @@ private fun ViewerActionItem(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    Column(
+    Box(
         modifier =
             Modifier
-                .clip(RoundedCornerShape(14.dp))
+                .size(48.dp)
+                .clip(CircleShape)
                 .mintClickable(
                     enabled = enabled,
                     pressedScale = 0.92f,
                     role = Role.Button,
                     onClick = onClick,
-                ).padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+                ),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
-            contentDescription = null,
+            contentDescription = label,
             tint = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
+            modifier = Modifier.size(24.dp),
         )
     }
 }

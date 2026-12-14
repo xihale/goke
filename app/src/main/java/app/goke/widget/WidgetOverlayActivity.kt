@@ -168,6 +168,7 @@ import app.goke.ui.dueLabel
 import app.goke.ui.formatAllRooms
 import app.goke.ui.hm
 import app.goke.ui.icons.Alarm
+import app.goke.ui.icons.AttachFile
 import app.goke.ui.icons.Bedtime
 import app.goke.ui.icons.ContentCopy
 import app.goke.ui.icons.DeleteOutline
@@ -1807,7 +1808,7 @@ private fun OverlayTaskCard(
         val noteHint = stringResource(R.string.label_note)
         OverlayFieldRow(
             icon = Icons.Rounded.Notes,
-            iconTint = if (note.isNotBlank()) scheme.onSurfaceVariant else scheme.onSurfaceVariant.copy(alpha = 0.6f),
+            iconTint = if (note.isNotBlank() || task.attachments.isNotEmpty()) scheme.onSurfaceVariant else scheme.onSurfaceVariant.copy(alpha = 0.6f),
             alignTop = true,
         ) {
             Box(
@@ -1830,6 +1831,34 @@ private fun OverlayTaskCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
+            }
+            if (task.attachments.isNotEmpty()) {
+                val attachDesc = stringResource(R.string.attachment_count_desc, task.attachments.size)
+                Row(
+                    modifier =
+                        Modifier
+                            .padding(start = 8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .mintClickable(pressedScale = 0.94f, role = Role.Button) {
+                                saveAndMaybe(closeAfter = false, thenOpenUri = DeepLinks.taskUri(task.id))
+                            }.padding(horizontal = 4.dp, vertical = 2.dp)
+                            .semantics(mergeDescendants = true) { contentDescription = attachDesc },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AttachFile,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "${task.attachments.size}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
                     )
                 }
             }
