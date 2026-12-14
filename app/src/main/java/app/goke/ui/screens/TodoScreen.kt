@@ -450,7 +450,6 @@ fun TodoScreen() {
                     hasLists = snap.lists.isNotEmpty(),
                     selectedListName = selectedListName,
                     listFilter = listFilter,
-                    priorityFilter = priorityFilter,
                     listMenu = listMenu,
                     lists = if (listMenu) snap.lists else emptyList(),
                     searchFocus = searchFocus,
@@ -459,7 +458,6 @@ fun TodoScreen() {
                     onSearchSubmit = onSearchSubmit,
                     onToggleListMenu = onToggleListMenu,
                     onPickListFilter = onPickListFilter,
-                    onClearFilters = onClearFilters,
                 )
             }
             if (sections.isEmpty()) {
@@ -775,7 +773,6 @@ private fun TodoFilterBar(
     hasLists: Boolean,
     selectedListName: String?,
     listFilter: String?,
-    priorityFilter: Int,
     listMenu: Boolean,
     lists: List<TaskList>,
     searchFocus: FocusRequester,
@@ -784,7 +781,6 @@ private fun TodoFilterBar(
     onSearchSubmit: () -> Unit,
     onToggleListMenu: () -> Unit,
     onPickListFilter: (String?) -> Unit,
-    onClearFilters: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -792,7 +788,6 @@ private fun TodoFilterBar(
     val trayColor = scheme.surfaceContainerLow
     val panelEnter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects())
     val panelExit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects())
-    val hasActiveChipFilter = listFilter != null || priorityFilter != 0
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AnimatedVisibility(
             visible = searching,
@@ -839,30 +834,19 @@ private fun TodoFilterBar(
                 }
             }
         }
-        if (hasLists || hasActiveChipFilter) {
+        if (hasLists) {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (hasLists) {
-                    FilterPill(
-                        icon = Icons.Rounded.FolderOpen,
-                        label = selectedListName ?: stringResource(R.string.todo_all_lists),
-                        active = selectedListName != null || listMenu,
-                        expanded = listMenu,
-                        onClick = onToggleListMenu,
-                    )
-                }
-                if (hasActiveChipFilter) {
-                    FilterPill(
-                        icon = Icons.Rounded.Close,
-                        label = stringResource(R.string.todo_clear_filter),
-                        active = false,
-                        showChevron = false,
-                        onClick = onClearFilters,
-                    )
-                }
+                FilterPill(
+                    icon = Icons.Rounded.FolderOpen,
+                    label = selectedListName ?: stringResource(R.string.todo_all_lists),
+                    active = selectedListName != null || listMenu,
+                    expanded = listMenu,
+                    onClick = onToggleListMenu,
+                )
             }
         }
         // 同窗口内轻量展开筛选条，彻底消除弹窗 Window 的 Binder 阻塞
