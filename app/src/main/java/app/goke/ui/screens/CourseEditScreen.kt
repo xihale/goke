@@ -95,7 +95,6 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRouteBackHolder
 import app.goke.ui.Route
-import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.ExpressiveGroup
@@ -105,6 +104,7 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
+import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.formatRooms
@@ -862,6 +862,7 @@ fun CourseEditScreen(
         }
     }
 
+    val currentWeek = remember(sem, totalWeeks) { SemesterCalendar(sem).weekOf(LocalDate.now()).coerceIn(1, totalWeeks) }
     val editingPending = pendingNewSlot
     val editingSlot = editingPending ?: openSlot?.let { key -> slots.firstOrNull { it.id == key } }
     if (openSlot != null && editingSlot == null) {
@@ -871,6 +872,7 @@ fun CourseEditScreen(
         SlotEditorSheet(
             periods = periods,
             totalWeeks = totalWeeks,
+            anchorWeek = (initialWeek ?: currentWeek).coerceIn(1, totalWeeks),
             slot = editingSlot,
             onChange = { updated ->
                 val nextSlots =
@@ -936,7 +938,6 @@ fun CourseEditScreen(
             remember(snap.courses, sem.id, ownCourseIds) {
                 snap.courses.filter { it.deletedAt == null && it.semesterId == sem.id && it.id !in ownCourseIds }
             }
-        val currentWeek = remember(sem) { SemesterCalendar(sem).weekOf(LocalDate.now()).coerceIn(1, totalWeeks) }
         val lastSlot = slots.lastOrNull()
         CourseSlotGridPicker(
             courseName = name,
@@ -1072,7 +1073,7 @@ private fun SlotRow(
 }
 
 /**
- * 时段编辑抽屉：星期胶囊 → 单一 6×2 节次区间网格（一点起点、二点终点）→ 教室 → 5×4 周次网格。
+ * 时段编辑抽屉：星期胶囊 → 单一 6×2 节次区间网格（一点起点、二点终点）→ 教室 → 极简周次轨道。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1083,6 +1084,7 @@ internal fun SlotEditorSheet(
     onChange: (SlotDraft) -> Unit,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    anchorWeek: Int = 1,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -1217,70 +1219,72 @@ internal fun SlotEditorSheet(
                 placeholder = stringResource(R.string.course_teacher_placeholder),
             )
 
-            // 周次（5 列矩阵：20 周正好 4×5 满行对齐）
-            Row(Modifier.padding(top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 周次：极简轨道 + 轻文字预设
+            val safeTotal = totalWeeks.coerceAtLeast(1)
+            val safeAnchor = anchorWeek.coerceIn(1, safeTotal)
+            val presetAll = remember(safeTotal) { WeekSets.all(safeTotal) }
+            val presetOdd = remember(safeTotal) { WeekSets.odd(safeTotal) }
+            val presetEven = remember(safeTotal) { WeekSets.even(safeTotal) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text(
                     stringResource(R.string.week_label),
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f).padding(start = 2.dp),
                 )
+                val presets =
+                    listOf(
+                        presetAll to stringResource(R.string.quick_slot_week_all),
+                        presetOdd to stringResource(R.string.quick_slot_week_odd),
+                        presetEven to stringResource(R.string.quick_slot_week_even),
+                    )
+                presets.forEach { (wkSet, label) ->
+                    val active = draft.weeks == wkSet
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (active) scheme.primary else scheme.onSurfaceVariant,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier =
+                            Modifier
+                                .clip(CircleShape)
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = active) {
+                                    draft = draft.copy(weeks = wkSet)
+                                }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
                 if (draft.weeks.isNotEmpty()) {
                     Text(
-                        stringResource(R.string.weeks_value, WeekSets.format(draft.weeks)),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = scheme.primary,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(end = 2.dp),
+                        text = stringResource(R.string.course_weeks_clear),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier =
+                            Modifier
+                                .clip(CircleShape)
+                                .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                    draft = draft.copy(weeks = emptySet())
+                                }.padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
             }
-            ChipChoice(
-                options =
-                    listOf(
-                        WeekSets.all(totalWeeks) to stringResource(R.string.weeks_all),
-                        WeekSets.odd(totalWeeks) to stringResource(R.string.weeks_odd),
-                        WeekSets.even(totalWeeks) to stringResource(R.string.weeks_even),
-                        emptySet<Int>() to stringResource(R.string.course_weeks_clear),
-                    ),
-                selected = draft.weeks,
-                onSelect = { draft = draft.copy(weeks = it) },
+            WeekRangeTrack(
+                selectedWeeks = draft.weeks,
+                totalWeeks = safeTotal,
+                anchorWeek = safeAnchor,
+                onChange = { draft = draft.copy(weeks = it) },
+                expandPastLabel = stringResource(R.string.weeks_all),
+                collapsePastLabel = stringResource(R.string.slot_picker_weeks_collapse),
+                summaryPrefix = "${stringResource(R.string.week_label)} ",
+                emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
+                startBoundLabel = stringResource(R.string.week_n, safeAnchor),
+                endBoundLabel = stringResource(R.string.week_n, safeTotal),
             )
-            Spacer(Modifier.height(8.dp))
-            val cols = 5
-            val rows = (totalWeeks + cols - 1) / cols
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (r in 0 until rows) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (c in 0 until cols) {
-                            val w = r * cols + c + 1
-                            if (w <= totalWeeks) {
-                                val on = w in draft.weeks
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (on) scheme.primaryContainer else scheme.surfaceContainerHighest)
-                                        .mintClickable(pressedScale = 0.96f, role = Role.Checkbox, selected = on) {
-                                            draft = draft.copy(weeks = if (on) draft.weeks - w else draft.weeks + w)
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        "$w",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = if (on) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                }
-                            } else {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
 
             Spacer(Modifier.height(16.dp))
             Button(

@@ -1,11 +1,6 @@
 package app.goke.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -15,8 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,8 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +65,7 @@ import app.goke.core.model.Semester
 import app.goke.core.time.WeekSets
 import app.goke.core.util.Ids
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
 import app.goke.ui.theme.MintTheme
@@ -203,7 +195,6 @@ internal fun toggleGridCellSelection(
  * 中间真实周课表直接轻点单选或按住拖动框选多个节次与跨天时段，已有课程半透明展示以便避开冲突，
  * 底部汇总已选时段胶囊并支持一键移除。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CourseSlotGridPicker(
     courseName: String,
@@ -248,7 +239,6 @@ internal fun CourseSlotGridPicker(
                 }
         mutableStateOf(seed)
     }
-    var weeksExpanded by remember { mutableStateOf(false) }
     var dragRect by remember { mutableStateOf<GridDragRect?>(null) }
 
     BackHandler(enabled = true) { onDismiss() }
@@ -310,185 +300,83 @@ internal fun CourseSlotGridPicker(
                     .fillMaxSize()
                     .navigationBarsPadding(),
         ) {
-            // ── 顶部明确周次选择器 ──
-            Surface(
-                color = scheme.surfaceContainerLow,
-                shape = RoundedCornerShape(16.dp),
+            // ── 顶部极简周次轨道选择器（无嵌套卡片、无 20 格按钮阵）──
+            val presetAll = remember(totalWeeks) { WeekSets.all(totalWeeks) }
+            val presetOdd = remember(totalWeeks) { WeekSets.odd(totalWeeks) }
+            val presetEven = remember(totalWeeks) { WeekSets.even(totalWeeks) }
+            val presetThis = remember(focusWeek) { setOf(focusWeek) }
+
+            Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .mintClickable { weeksExpanded = !weeksExpanded }
-                                .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Text(
+                        text = stringResource(R.string.slot_picker_active_weeks_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                    val presets =
+                        listOf(
+                            presetThis to stringResource(R.string.quick_slot_week_this, focusWeek),
+                            presetAll to stringResource(R.string.quick_slot_week_all),
+                            presetOdd to stringResource(R.string.quick_slot_week_odd),
+                            presetEven to stringResource(R.string.quick_slot_week_even),
+                        )
+                    presets.forEach { (wkSet, label) ->
+                        val selected = activeWeeks == wkSet
                         Text(
-                            text = stringResource(R.string.slot_picker_active_weeks_label),
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            modifier =
+                                Modifier
+                                    .clip(CircleShape)
+                                    .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = selected) {
+                                        activeWeeks = wkSet
+                                    }.padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
+                    if (activeWeeks.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.course_weeks_clear),
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        val weekSummaryText =
-                            if (activeWeeks.isEmpty()) {
-                                stringResource(R.string.slot_picker_weeks_empty)
-                            } else {
-                                stringResource(
-                                    R.string.slot_picker_weeks_summary,
-                                    WeekSets.format(activeWeeks),
-                                    activeWeeks.size,
-                                )
-                            }
-                        Text(
-                            text = weekSummaryText,
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (activeWeeks.isEmpty()) scheme.error else scheme.primary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                            modifier =
+                                Modifier
+                                    .clip(CircleShape)
+                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                        activeWeeks = emptySet()
+                                    }.padding(horizontal = 8.dp, vertical = 6.dp),
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text =
-                                    stringResource(
-                                        if (weeksExpanded) R.string.slot_picker_weeks_collapse else R.string.slot_picker_weeks_expand,
-                                    ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = scheme.primary,
-                            )
-                            Icon(
-                                imageVector = if (weeksExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-
-                    // 4 个明确快捷周次预设 + 清空
-                    val presetAll = remember(totalWeeks) { WeekSets.all(totalWeeks) }
-                    val presetOdd = remember(totalWeeks) { WeekSets.odd(totalWeeks) }
-                    val presetEven = remember(totalWeeks) { WeekSets.even(totalWeeks) }
-                    val presetThis = remember(focusWeek) { setOf(focusWeek) }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val presets =
-                            listOf(
-                                presetThis to stringResource(R.string.quick_slot_week_this, focusWeek),
-                                presetAll to stringResource(R.string.quick_slot_week_all),
-                                presetOdd to stringResource(R.string.quick_slot_week_odd),
-                                presetEven to stringResource(R.string.quick_slot_week_even),
-                            )
-                        presets.forEach { (wkSet, label) ->
-                            val selected = activeWeeks == wkSet
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) scheme.primary else scheme.surfaceContainerHigh)
-                                        .mintClickable(role = Role.RadioButton, selected = selected) {
-                                            activeWeeks = wkSet
-                                        }.padding(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            }
-                        }
-                        if (weeksExpanded && activeWeeks.isNotEmpty()) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(scheme.surfaceContainerHigh)
-                                        .mintClickable { activeWeeks = emptySet() }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.course_weeks_clear),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    // 可展开 1..totalWeeks 精确周次矩阵
-                    AnimatedVisibility(
-                        visible = weeksExpanded,
-                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                    ) {
-                        val cols = 5
-                        val rows = (totalWeeks + cols - 1) / cols
-                        Column(
-                            modifier = Modifier.padding(top = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            for (r in 0 until rows) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    for (c in 0 until cols) {
-                                        val w = r * cols + c + 1
-                                        if (w <= totalWeeks) {
-                                            val on = w in activeWeeks
-                                            val isCur = w == safeCurrentWeek
-                                            Box(
-                                                modifier =
-                                                    Modifier
-                                                        .weight(1f)
-                                                        .heightIn(min = 36.dp)
-                                                        .clip(RoundedCornerShape(9.dp))
-                                                        .background(if (on) scheme.primary else scheme.surfaceContainerHighest)
-                                                        .then(
-                                                            if (isCur && !on) {
-                                                                Modifier.border(
-                                                                    1.dp,
-                                                                    scheme.primary.copy(alpha = 0.65f),
-                                                                    RoundedCornerShape(9.dp),
-                                                                )
-                                                            } else {
-                                                                Modifier
-                                                            },
-                                                        ).mintClickable(pressedScale = 0.95f, role = Role.Checkbox, selected = on) {
-                                                            activeWeeks = if (on) activeWeeks - w else activeWeeks + w
-                                                        },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = "$w",
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                                    color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
-                                                    fontWeight = if (on || isCur) FontWeight.SemiBold else FontWeight.Normal,
-                                                )
-                                            }
-                                        } else {
-                                            Spacer(Modifier.weight(1f))
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
+                WeekRangeTrack(
+                    selectedWeeks = activeWeeks,
+                    totalWeeks = totalWeeks,
+                    anchorWeek = safeCurrentWeek,
+                    onChange = { activeWeeks = it },
+                    expandPastLabel = stringResource(R.string.weeks_all),
+                    collapsePastLabel = stringResource(R.string.slot_picker_weeks_collapse),
+                    summaryPrefix = "${stringResource(R.string.week_label)} ",
+                    emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
+                    startBoundLabel = stringResource(R.string.week_n, safeCurrentWeek),
+                    endBoundLabel = stringResource(R.string.week_n, totalWeeks),
+                )
             }
 
             // ── 操作提示行 ──
@@ -646,7 +534,6 @@ internal fun CourseSlotGridPicker(
                                             if (offset.x < timeColPx) return@detectTapGestures
                                             val wks = latestActiveWeeks
                                             if (wks.isEmpty()) {
-                                                weeksExpanded = true
                                                 return@detectTapGestures
                                             }
                                             val dow = colOf(offset.x)
@@ -670,7 +557,6 @@ internal fun CourseSlotGridPicker(
                                             onDragStart = { offset ->
                                                 if (offset.x < timeColPx) return@detectDragGestures
                                                 if (latestActiveWeeks.isEmpty()) {
-                                                    weeksExpanded = true
                                                     return@detectDragGestures
                                                 }
                                                 val d = colOf(offset.x)

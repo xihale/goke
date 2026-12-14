@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -92,7 +90,9 @@ import app.goke.core.change.ChangeSet
 import app.goke.core.change.Edits
 import app.goke.core.change.clashesOf
 import app.goke.core.model.Course
+import app.goke.core.model.EventKind
 import app.goke.core.model.Freq
+import app.goke.core.model.PeriodTime
 import app.goke.core.model.Recurrence
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
@@ -100,6 +100,7 @@ import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.RecurrenceEngine
 import app.goke.core.time.SemesterCalendar
+import app.goke.core.time.WeekSets
 import app.goke.core.todo.QuickAdd
 import app.goke.core.todo.QuickTokenKind
 import app.goke.core.todo.TaskLogic
@@ -110,13 +111,14 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalRouteBackHolder
 import app.goke.ui.Tab
 import app.goke.ui.components.AttachmentEditor
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintScreen
-import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
+import app.goke.ui.components.WeekRangeTrack
+import app.goke.ui.components.WeekTrackMath
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberFileAttachmentPicker
 import app.goke.ui.components.rememberImageAttachmentPicker
@@ -129,6 +131,7 @@ import app.goke.ui.icons.Image
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.icons.UploadFile
+import app.goke.ui.icons.Work
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.reduceMotion
@@ -140,9 +143,13 @@ import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 /** 底栏上方就地展开的选择面板（不弹浮层，键盘不动）。 */
-private enum class BarPanel { LIST, PRIORITY, COURSE }
+private enum class BarPanel { LIST, PRIORITY, COURSE, SHIFT }
+
+/** 勤工俭学排班周次范围模式。 */
+private enum class ShiftWeekMode { THIS_WEEK, UNTIL_MONTH_END, CUSTOM }
 
 /**
  * 唯一的编辑页：新建和修改都是它。版式对齐 TickTick 详情：
@@ -151,7 +158,6 @@ private enum class BarPanel { LIST, PRIORITY, COURSE }
  * 修改返回即保存（空标题等于放弃）；新建要点顶栏「确定」才落库，返回先确认放弃（空白草稿直接走）。
  * 标题里识别到的日期时间就地高亮。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodoEditScreen(
     id: String?,
@@ -252,6 +258,30 @@ fun TodoEditScreen(
     }
     var picked by remember { mutableStateOf(initWhen) }
     var cleared by remember { mutableStateOf(false) }
+    val currentSem = snap.currentSemester
+    val currentCal = remember(currentSem) { currentSem?.let { SemesterCalendar(it) } }
+    val recentShifts =
+        remember(snap.courses, currentSem?.id) {
+            if (currentSem == null) {
+                emptyList()
+            } else {
+                snap.courses
+                    .filter { it.deletedAt == null && it.semesterId == currentSem.id && it.isShift && it.name.isNotBlank() }
+                    .sortedByDescending { it.updatedAt }
+                    .distinctBy { it.name }
+                    .take(4)
+            }
+        }
+    val fallbackShiftName =
+        remember(recentShifts, settings.shiftPersonName) {
+            recentShifts.firstOrNull()?.name ?: settings.shiftPersonName.trim()
+        }
+    var asShift by remember { mutableStateOf(false) }
+    var shiftWeekMode by remember { mutableStateOf(ShiftWeekMode.THIS_WEEK) }
+    var customShiftWeeks by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var shiftColor by remember(recentShifts, snap.courses.size) {
+        mutableIntStateOf(recentShifts.firstOrNull()?.colorIndex ?: (snap.courses.size % 8))
+    }
     val initRemindList =
         remember(existing, remindArg, remindListArg) {
             if (existing != null) {
@@ -427,7 +457,7 @@ fun TodoEditScreen(
                             byDays != (existing?.repeat?.byDays ?: emptySet<Int>()) || byMonths != (existing?.repeat?.byMonths ?: emptySet<Int>())
                     )
             ) ||
-            whenChanged || newSub.isNotBlank()
+            whenChanged || newSub.isNotBlank() || asShift
 
     // 退出即保存：有内容且有改动就静默落盘；空标题等于放弃这条
     val ranges =
@@ -477,6 +507,79 @@ fun TodoEditScreen(
         }
         if (title.isEmpty()) return
         val ms = System.currentTimeMillis()
+        val w = whenPick
+        if (asShift && currentSem != null && currentCal != null) {
+            val semPeriods = currentSem.periods.sortedBy { it.index }
+            val totalWeeks = currentSem.totalWeeks.coerceAtLeast(1)
+            val baseDate = w?.date ?: argDate ?: today
+            val extras =
+                extraDatesArg
+                    .orEmpty()
+                    .split(',')
+                    .mapNotNull { runCatching { LocalDate.parse(it.trim()) }.getOrNull() }
+                    .filter { it != baseDate }
+            val allDates = (listOf(baseDate) + extras).distinct()
+            val (sp, ep, customStart, customEnd) = resolveShiftPeriods(semPeriods, w?.start, w?.minutes, settings.defaultBlockMinutes)
+            val targetEntries =
+                when (shiftWeekMode) {
+                    ShiftWeekMode.THIS_WEEK -> {
+                        allDates.map { d -> d.dayOfWeek.value to setOf(currentCal.weekOf(d).coerceIn(1, totalWeeks)) }
+                    }
+
+                    ShiftWeekMode.UNTIL_MONTH_END -> {
+                        val wkSet = WeekTrackMath.weeksUntilMonthEnd(currentCal, baseDate, totalWeeks)
+                        allDates.map { it.dayOfWeek.value }.distinct().map { dow -> dow to wkSet }
+                    }
+
+                    ShiftWeekMode.CUSTOM -> {
+                        val anchorW = currentCal.weekOf(baseDate).coerceIn(1, totalWeeks)
+                        val wkSet = customShiftWeeks.ifEmpty { setOf(anchorW) }
+                        allDates.map { it.dayOfWeek.value }.distinct().map { dow -> dow to wkSet }
+                    }
+                }
+            val shiftCourses =
+                targetEntries.map { (dow, wkSet) ->
+                    Course(
+                        id = Ids.next(),
+                        semesterId = currentSem.id,
+                        name = title,
+                        room = location.trim(),
+                        dayOfWeek = dow.coerceIn(1, 7),
+                        startPeriod = sp,
+                        endPeriod = ep,
+                        weeks = wkSet,
+                        colorIndex = shiftColor,
+                        remindMinutes = effectiveRemindList.firstOrNull(),
+                        note = note.trim(),
+                        source = Source.MANUAL,
+                        remindMinutesList = effectiveRemindList,
+                        kind = EventKind.SHIFT,
+                        remindPersistent = effectiveRemindList.isNotEmpty() && effectivePersistent,
+                        startTime = customStart,
+                        endTime = customEnd,
+                        userModified = true,
+                    )
+                }
+            val shiftDesc = ctx.getString(R.string.quick_slot_add_desc, title)
+            val saveSet = Edits.saveAll(snap, shiftCourses, shiftDesc, ms)
+            val allChanges =
+                if (existing != null) {
+                    saveSet.changes + Edits.delete(snap, existing, shiftDesc, ms).changes
+                } else {
+                    saveSet.changes
+                }
+            val toast =
+                if (shiftCourses.size == 1) {
+                    ctx.getString(R.string.quick_slot_added_toast, title)
+                } else {
+                    ctx.getString(R.string.quick_slot_added_multi_toast, shiftCourses.size, title)
+                }
+            committed = true
+            actions.feedback(FeedbackEvent.SUCCESS)
+            actions.commit(ChangeSet(Ids.next(), shiftDesc, Source.MANUAL, ms, allChanges), toast, undoable = true)
+            onBack()
+            return
+        }
         val base =
             existing ?: Task(
                 Ids.next(),
@@ -485,7 +588,6 @@ fun TodoEditScreen(
                 dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
                 sortOrder = (snap.tasks.maxOfOrNull { it.sortOrder } ?: 0) + 1,
             )
-        val w = whenPick
         // 日程：blockStart + blockMinutes；待办带时刻：只写 due（带时分）；仅日期：当天 23:59、不带时间
         var blockStartAt: LocalDateTime? = null
         var dueAt: LocalDateTime? = null
@@ -864,41 +966,59 @@ fun TodoEditScreen(
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
-                SegmentedPill(
-                    options =
-                        listOf(3 to R.string.priority_3, 2 to R.string.priority_2, 1 to R.string.priority_1, 0 to R.string.priority_0)
-                            .map { it.first to stringResource(it.second) },
-                    selected = priority,
-                    onSelect = {
-                        priority = it
-                        barPanel = null
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
+                val options =
+                    listOf(
+                        3 to R.string.priority_3,
+                        2 to R.string.priority_2,
+                        1 to R.string.priority_1,
+                        0 to R.string.priority_0,
+                    )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    options.forEach { (value, labelRes) ->
+                        FlatOptionRow(
+                            label = stringResource(labelRes),
+                            selected = priority == value,
+                            onClick = {
+                                priority = value
+                                barPanel = null
+                            },
+                        )
+                    }
+                }
             }
             AnimatedVisibility(
                 visible = barPanel == BarPanel.LIST,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
-                FlowRow(
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 132.dp)
+                        .heightIn(max = 200.dp)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
-                    ChipPill(stringResource(R.string.bucket_inbox), on = listId == null) {
-                        listId = null
-                        barPanel = null
-                    }
-                    snap.lists.sortedBy { it.sort }.forEach { l ->
-                        ChipPill(l.name, on = listId == l.id) {
-                            listId = l.id
+                    FlatOptionRow(
+                        label = stringResource(R.string.bucket_inbox),
+                        selected = listId == null,
+                        onClick = {
+                            listId = null
                             barPanel = null
-                        }
+                        },
+                    )
+                    snap.lists.sortedBy { it.sort }.forEach { l ->
+                        FlatOptionRow(
+                            label = l.name,
+                            selected = listId == l.id,
+                            onClick = {
+                                listId = l.id
+                                barPanel = null
+                            },
+                        )
                     }
                 }
             }
@@ -1041,6 +1161,117 @@ fun TodoEditScreen(
                     }
                 }
             }
+            AnimatedVisibility(
+                visible = barPanel == BarPanel.SHIFT && currentSem != null && currentCal != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            ) {
+                val sem = currentSem ?: return@AnimatedVisibility
+                val cal = currentCal ?: return@AnimatedVisibility
+                val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
+                val anchorDate = whenPick?.date ?: argDate ?: today
+                val anchorWeek = cal.weekOf(anchorDate).coerceIn(1, totalWeeks)
+                val monthEndWeeks =
+                    remember(cal, anchorDate, totalWeeks) {
+                        WeekTrackMath.weeksUntilMonthEnd(cal, anchorDate, totalWeeks)
+                    }
+                val thisWeekDetail = stringResource(R.string.week_n, anchorWeek)
+                val monthEndDetail =
+                    if (monthEndWeeks.size <= 1) {
+                        stringResource(R.string.week_n, monthEndWeeks.firstOrNull() ?: anchorWeek)
+                    } else {
+                        stringResource(R.string.todo_edit_shift_week_range, monthEndWeeks.min(), monthEndWeeks.max())
+                    }
+                val effectiveCustomWeeks = customShiftWeeks.ifEmpty { setOf(anchorWeek) }
+                val customDetail =
+                    if (shiftWeekMode == ShiftWeekMode.CUSTOM) {
+                        stringResource(R.string.weeks_value, WeekSets.format(effectiveCustomWeeks))
+                    } else {
+                        null
+                    }
+                val showPresets =
+                    recentShifts.size > 1 ||
+                        (recentShifts.isNotEmpty() && field.text.trim() != recentShifts.first().name)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.todo_edit_shift_badge),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                asShift = false
+                                barPanel = null
+                            },
+                        ) {
+                            Text(stringResource(R.string.todo_edit_convert_to_todo))
+                        }
+                    }
+                    if (showPresets) {
+                        recentShifts.take(3).forEach { preset ->
+                            FlatOptionRow(
+                                label = preset.name,
+                                detail = preset.room.takeIf { it.isNotBlank() },
+                                selected = field.text.trim() == preset.name,
+                                onClick = {
+                                    field = TextFieldValue(preset.name, TextRange(preset.name.length))
+                                    if (preset.room.isNotBlank()) location = preset.room
+                                    shiftColor = preset.colorIndex
+                                },
+                            )
+                        }
+                    }
+                    FlatOptionRow(
+                        label = stringResource(R.string.todo_edit_shift_week_this),
+                        detail = thisWeekDetail,
+                        selected = shiftWeekMode == ShiftWeekMode.THIS_WEEK,
+                        onClick = { shiftWeekMode = ShiftWeekMode.THIS_WEEK },
+                    )
+                    FlatOptionRow(
+                        label = stringResource(R.string.todo_edit_shift_week_month_end),
+                        detail = monthEndDetail,
+                        selected = shiftWeekMode == ShiftWeekMode.UNTIL_MONTH_END,
+                        onClick = { shiftWeekMode = ShiftWeekMode.UNTIL_MONTH_END },
+                    )
+                    FlatOptionRow(
+                        label = stringResource(R.string.todo_edit_shift_week_custom),
+                        detail = customDetail,
+                        selected = shiftWeekMode == ShiftWeekMode.CUSTOM,
+                        onClick = {
+                            if (customShiftWeeks.isEmpty()) customShiftWeeks = setOf(anchorWeek)
+                            shiftWeekMode = ShiftWeekMode.CUSTOM
+                        },
+                    )
+                    AnimatedVisibility(
+                        visible = shiftWeekMode == ShiftWeekMode.CUSTOM,
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    ) {
+                        WeekRangeTrack(
+                            selectedWeeks = effectiveCustomWeeks,
+                            totalWeeks = totalWeeks,
+                            anchorWeek = anchorWeek,
+                            onChange = { customShiftWeeks = it },
+                            modifier = Modifier.padding(top = 4.dp),
+                            expandPastLabel = stringResource(R.string.week_track_expand_past),
+                            collapsePastLabel = stringResource(R.string.week_track_collapse_past),
+                            summaryPrefix = stringResource(R.string.week_track_summary_prefix),
+                            emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
+                            startBoundLabel = stringResource(R.string.week_n, anchorWeek),
+                            endBoundLabel = stringResource(R.string.week_n, totalWeeks),
+                        )
+                    }
+                }
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.background,
@@ -1053,28 +1284,38 @@ fun TodoEditScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val currentList = snap.lists.firstOrNull { it.id == listId }
-                    val listTint = currentList?.let { MintTheme.colors.fg(it.colorIndex) } ?: MaterialTheme.colorScheme.outline
+                    val badgeTint =
+                        if (asShift) {
+                            MintTheme.colors.fg(shiftColor)
+                        } else {
+                            currentList?.let { MintTheme.colors.fg(it.colorIndex) } ?: MaterialTheme.colorScheme.outline
+                        }
                     Row(
                         Modifier
                             .widthIn(max = 180.dp)
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .mintClickable(pressedScale = 0.95f, role = Role.Button) {
-                                barPanel = if (barPanel == BarPanel.LIST) null else BarPanel.LIST
+                                val target = if (asShift) BarPanel.SHIFT else BarPanel.LIST
+                                barPanel = if (barPanel == target) null else target
                             }.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(listTint))
+                        Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(badgeTint))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            currentList?.name ?: stringResource(R.string.bucket_inbox),
+                            if (asShift) {
+                                stringResource(R.string.todo_edit_shift_badge)
+                            } else {
+                                currentList?.name ?: stringResource(R.string.bucket_inbox)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    if (existing != null) {
+                    if (existing != null && !asShift) {
                         IconButton(onClick = { subsOpen = !subsOpen }) {
                             Icon(
                                 Icons.Rounded.Checklist,
@@ -1083,7 +1324,45 @@ fun TodoEditScreen(
                             )
                         }
                     }
-                    if (semesterCourses.isNotEmpty() || linkedCourse != null) {
+                    if (currentSem != null) {
+                        val shiftActive = asShift || barPanel == BarPanel.SHIFT
+                        IconButton(
+                            onClick = {
+                                if (!asShift) {
+                                    asShift = true
+                                    barPanel = BarPanel.SHIFT
+                                    linkedCourseId = null
+                                    linkedCourseWeek = null
+                                    dueBeforeNextClass = false
+                                    if (field.text.isBlank() && fallbackShiftName.isNotBlank()) {
+                                        field = TextFieldValue(fallbackShiftName, TextRange(fallbackShiftName.length))
+                                        val lastRoom = recentShifts.firstOrNull()?.room.orEmpty()
+                                        if (location.isBlank() && lastRoom.isNotBlank()) location = lastRoom
+                                    }
+                                } else {
+                                    barPanel = if (barPanel == BarPanel.SHIFT) null else BarPanel.SHIFT
+                                }
+                            },
+                        ) {
+                            Box {
+                                Icon(
+                                    Icons.Rounded.Work,
+                                    stringResource(R.string.todo_edit_convert_to_shift),
+                                    tint = if (shiftActive) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                )
+                                if (asShift) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (!asShift && (semesterCourses.isNotEmpty() || linkedCourse != null)) {
                         val courseActive = linkedCourse != null || barPanel == BarPanel.COURSE
                         IconButton(onClick = { barPanel = if (barPanel == BarPanel.COURSE) null else BarPanel.COURSE }) {
                             Box {
@@ -1392,5 +1671,46 @@ private fun FlatField(
  * 优先级旗子颜色：走 MintTheme.colors 语义色（低灰绿 / 中金 / 高红，深浅主题各有一档），
  * 与待办行、批量菜单同源；0 档回退中性灰。
  */
+private data class ShiftPeriodMatch(
+    val startPeriod: Int,
+    val endPeriod: Int,
+    val startTime: LocalTime?,
+    val endTime: LocalTime?,
+)
+
+private fun resolveShiftPeriods(
+    periods: List<PeriodTime>,
+    start: LocalTime?,
+    minutes: Int?,
+    defaultMinutes: Int,
+): ShiftPeriodMatch {
+    if (periods.isEmpty()) return ShiftPeriodMatch(1, 1, start, start?.plusMinutes((minutes ?: defaultMinutes).toLong()))
+    if (start == null) {
+        val sp = periods.first().index
+        val ep = periods.getOrNull(1)?.index ?: sp
+        return ShiftPeriodMatch(sp, ep, null, null)
+    }
+    val dur = (minutes ?: defaultMinutes).coerceAtLeast(15)
+    val end = start.plusMinutes(dur.toLong())
+    val overlapping = periods.filter { it.end > start && it.start < end }
+    val sp =
+        overlapping.firstOrNull()?.index
+            ?: periods.minByOrNull { kotlin.math.abs(Duration.between(it.start, start).toMinutes()) }?.index
+            ?: periods.first().index
+    val ep =
+        overlapping.lastOrNull()?.index?.coerceAtLeast(sp)
+            ?: periods.minByOrNull { kotlin.math.abs(Duration.between(it.end, end).toMinutes()) }?.index?.coerceAtLeast(sp)
+            ?: sp
+    val startP = periods.firstOrNull { it.index == sp }
+    val endP = periods.firstOrNull { it.index == ep }
+    val exactMatch = startP?.start == start && endP?.end == end
+    return ShiftPeriodMatch(
+        startPeriod = sp,
+        endPeriod = ep,
+        startTime = if (exactMatch) null else start,
+        endTime = if (exactMatch) null else end,
+    )
+}
+
 @Composable
 private fun priorityColor(p: Int): Color = MintTheme.colors.priorityColor(p) ?: MaterialTheme.colorScheme.outline

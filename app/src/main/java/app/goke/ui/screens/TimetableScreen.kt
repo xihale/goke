@@ -194,6 +194,7 @@ import app.goke.ui.components.TimetableDiffSheet
 import app.goke.ui.components.TimetableWallpaperLayer
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
+import app.goke.ui.components.WeekScrubberBar
 import app.goke.ui.components.courseMutedBg
 import app.goke.ui.components.courseProgressBackground
 import app.goke.ui.components.effectiveCornerRadius
@@ -471,13 +472,9 @@ fun TimetableScreen() {
     // 调课「课表选位」模式：选定课程后翻周点击目标格，自动带入周/星期/节次进入调课确认面板
     var pickingRescheduleFor by remember { mutableStateOf<CourseOccurrence?>(null) }
     var reschedulePrefill by remember { mutableStateOf<ReschedulePrefill?>(null) }
-    // 统一快速创建抽屉（日程 / 排班 / 课程 / 考试）、连续排班画笔模式与多周卡片拖拽确认
-    var quickSlotDraft by remember { mutableStateOf<QuickSlotDraft?>(null) }
-    var lastQuickSlotKind by remember { mutableStateOf(QuickSlotKind.TODO) }
-    var quickShiftBrush by remember { mutableStateOf<QuickShiftBrush?>(null) }
+    // 多周卡片拖拽确认
     var pendingCourseDrag by remember { mutableStateOf<CourseDragPending?>(null) }
     BackHandler(enabled = LocalTabVisible.current.value && pickingRescheduleFor != null) { pickingRescheduleFor = null }
-    BackHandler(enabled = LocalTabVisible.current.value && quickShiftBrush != null) { quickShiftBrush = null }
     // 同一时段多条安排：先列出让人挑，再进各自的详情
     var slotPick by remember { mutableStateOf<List<SlotEntry>?>(null) }
     var parcelSheet by remember { mutableStateOf<Pair<LocalDate, List<Task>>?>(null) }
@@ -812,19 +809,6 @@ fun TimetableScreen() {
             }
 
             AnimatedVisibility(
-                visible = quickShiftBrush != null && pickingRescheduleFor == null,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-            ) {
-                quickShiftBrush?.let { brush ->
-                    QuickShiftBrushBanner(
-                        brush = brush,
-                        onDone = { quickShiftBrush = null },
-                    )
-                }
-            }
-
-            AnimatedVisibility(
                 visible = snap.courses.isEmpty() && previewCs == null && !emptyBannerDismissed,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
@@ -988,38 +972,30 @@ fun TimetableScreen() {
                         },
                         onBoxSelect = { days, s, e ->
                             val picking = pickingRescheduleFor
-                            val brush = quickShiftBrush
-                            when {
-                                picking != null -> {
-                                    pickRescheduleTarget(picking, days.last, s, e)
-                                }
-
-                                brush != null -> {
-                                    commitQuickShiftBrush(ctx, actions, snap, sem, brush, week, days, s, e)
-                                }
-
-                                else -> {
-                                    quickSlotDraft = QuickSlotDraft(week, days, s, e, fromDrag = true)
-                                }
+                            if (picking != null) {
+                                pickRescheduleTarget(picking, days.last, s, e)
+                            } else {
+                                val startP = periods.firstOrNull { it.index == s } ?: return@WeekGrid
+                                val endP = periods.firstOrNull { it.index == e } ?: return@WeekGrid
+                                val dates = days.map { cal.dateOf(week, it) }
+                                val first = dates.first()
+                                nav.push(
+                                    Route.TodoEdit(
+                                        id = null,
+                                        date = first.toString(),
+                                        start = first.atTime(startP.start).toString(),
+                                        end = first.atTime(endP.end).toString(),
+                                        extraDates = dates.drop(1).joinToString(",") { it.toString() }.takeIf { it.isNotEmpty() },
+                                    ),
+                                )
                             }
                         },
                         onEmptySlotClick = { dow, period ->
                             val picking = pickingRescheduleFor
-                            val brush = quickShiftBrush
-                            val maxP = periods.size.coerceAtLeast(1)
-                            val ep = (period + 1).coerceAtMost(maxP)
-                            when {
-                                picking != null -> {
-                                    pickRescheduleTarget(picking, dow, period, null)
-                                }
-
-                                brush != null -> {
-                                    commitQuickShiftBrush(ctx, actions, snap, sem, brush, week, dow..dow, period, ep)
-                                }
-
-                                else -> {
-                                    quickSlotDraft = QuickSlotDraft(week, dow..dow, period, ep, fromDrag = false)
-                                }
+                            if (picking != null) {
+                                pickRescheduleTarget(picking, dow, period, null)
+                            } else {
+                                nav.push(Route.CourseEdit(id = null, initialDow = dow, initialPeriod = period))
                             }
                         },
                     )
@@ -1051,21 +1027,6 @@ fun TimetableScreen() {
                 selected = null
                 reschedulePrefill = null
             },
-        )
-        TimetableQuickSlotSheet(
-            draft = quickSlotDraft,
-            initialKind = lastQuickSlotKind,
-            sem = sem,
-            cal = cal,
-            snap = snap,
-            periods = periods,
-            defaultShiftTitle = settings.shiftPersonName,
-            onKindChanged = { lastQuickSlotKind = it },
-            onStartBrush = { brush ->
-                quickShiftBrush = brush
-                lastQuickSlotKind = QuickSlotKind.SHIFT
-            },
-            onDismiss = { quickSlotDraft = null },
         )
         CourseDragConfirmSheet(
             pending = pendingCourseDrag,
@@ -1115,11 +1076,6 @@ fun TimetableScreen() {
             cal = cal,
             selectedWeek = pager.currentPage + 1,
             currentWeek = currentWeek,
-            nonEmptyWeeks = {
-                (1..sem.totalWeeks).filterTo(HashSet()) { w ->
-                    weekDiffCache.getOrPut(w) { TimetableDiff.week(snap, afterSnap, w) }.isNotEmpty()
-                }
-            },
             onSelectWeek = { w ->
                 showWeekPicker = false
                 if (w in 1..sem.totalWeeks && w != pager.currentPage + 1) {
@@ -4798,145 +4754,65 @@ private fun WeekPickerSheet(
     cal: SemesterCalendar,
     selectedWeek: Int,
     currentWeek: Int,
-    nonEmptyWeeks: () -> Set<Int>,
     onSelectWeek: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
-    val activeWeeks = remember(sem.id, sem.totalWeeks) { nonEmptyWeeks() }
+    val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val cols = 5
-    val rows = (sem.totalWeeks + cols - 1) / cols
+    val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
+    var previewWeek by remember(selectedWeek, totalWeeks) {
+        mutableIntStateOf(selectedWeek.coerceIn(1, totalWeeks))
+    }
+    val start = remember(cal, previewWeek) { cal.weekStart(previewWeek) }
+    val end = remember(cal, previewWeek) { cal.weekEnd(previewWeek) }
+    val dateRange =
+        if (start.monthValue == end.monthValue) {
+            stringResource(R.string.week_range_same_month, start.monthValue, start.dayOfMonth, end.dayOfMonth)
+        } else {
+            stringResource(R.string.week_range, start.monthValue, start.dayOfMonth, end.monthValue, end.dayOfMonth)
+        }
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .width(4.dp)
-                            .height(22.dp)
-                            .clip(CircleShape)
-                            .background(scheme.primary),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        stringResource(R.string.timetable_pick_week),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                if (selectedWeek != currentWeek && currentWeek in 1..sem.totalWeeks) {
-                    Box(
-                        Modifier
-                            .heightIn(min = 30.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(scheme.primaryContainer)
-                            .mintClickable(pressedScale = 0.96f, role = Role.Button) { onSelectWeek(currentWeek) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            stringResource(R.string.back_to_this_week),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = scheme.onPrimaryContainer,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
+            if (sem.name.isNotBlank()) {
+                Text(
+                    text = stringResource(R.string.timetable_pick_week_subtitle, sem.name, totalWeeks),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            val subtitle =
-                if (sem.name.isNotBlank()) {
-                    stringResource(R.string.timetable_pick_week_subtitle, sem.name, sem.totalWeeks)
-                } else {
-                    stringResource(R.string.week_n_total, sem.totalWeeks)
-                }
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 14.dp),
+            WeekScrubberBar(
+                selectedWeek = previewWeek,
+                currentWeek = currentWeek,
+                totalWeeks = totalWeeks,
+                subtitle = dateRange,
+                weekTitle = { w -> ctx.getString(R.string.week_n, w) },
+                currentWeekBadge = stringResource(R.string.bucket_this_week),
+                jumpToCurrentLabel =
+                    if (currentWeek in 1..totalWeeks) {
+                        stringResource(R.string.back_to_this_week)
+                    } else {
+                        ""
+                    },
+                onSelect = { w -> previewWeek = w },
+                onJumpCurrent = { onSelectWeek(currentWeek) },
             )
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Button(
+                onClick = { onSelectWeek(previewWeek) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(14.dp),
             ) {
-                for (r in 0 until rows) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        for (c in 0 until cols) {
-                            val w = r * cols + c + 1
-                            if (w <= sem.totalWeeks) {
-                                val isSelected = w == selectedWeek
-                                val isCurrent = w == currentWeek
-                                val isEmpty = w !in activeWeeks
-                                val bg =
-                                    when {
-                                        isSelected -> scheme.primary
-                                        isCurrent -> scheme.primaryContainer
-                                        else -> scheme.surfaceContainerHighest
-                                    }
-                                val fg =
-                                    when {
-                                        isSelected -> scheme.onPrimary
-                                        isCurrent -> scheme.onPrimaryContainer
-                                        else -> scheme.onSurface
-                                    }
-                                val start = cal.weekStart(w)
-                                val sub =
-                                    if (isCurrent) {
-                                        stringResource(R.string.bucket_this_week)
-                                    } else {
-                                        "${start.monthValue}/${start.dayOfMonth}"
-                                    }
-                                Column(
-                                    Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 54.dp)
-                                        .alpha(if (isEmpty && !isSelected && !isCurrent) 0.56f else 1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(bg)
-                                        .mintClickable(pressedScale = 0.95f, role = Role.Button) { onSelectWeek(w) }
-                                        .padding(horizontal = 4.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Text(
-                                        "$w",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = fg,
-                                    )
-                                    Text(
-                                        sub,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, fontFeatureSettings = "tnum"),
-                                        fontWeight = if (isSelected || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = fg.copy(alpha = if (isSelected || isCurrent) 0.92f else 0.72f),
-                                        maxLines = 1,
-                                    )
-                                }
-                            } else {
-                                Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
+                Text(stringResource(R.string.ok))
             }
         }
     }
