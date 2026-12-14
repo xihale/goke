@@ -966,6 +966,7 @@ private fun RouteContent(
                 initialKind = route.initialKind,
                 initialName = route.initialName,
                 initialRoom = route.initialRoom,
+                openSlotPicker = route.openSlotPicker,
                 onBack = onBack,
             )
         }

@@ -1403,6 +1403,7 @@
     <string name="xk_weekday_sat">周六</string>
     <string name="xk_weekday_sun">周日</string>
     <string name="course_kind_normal">普通课程</string>
+    <string name="course_kind_shift">排班</string>
     <string name="course_kind_exam">考试</string>
     <string name="course_exam_remind_hint">考试类型将使用重要提醒通道并默认开启强提醒</string>
     <string name="course_note_copied">已复制备注</string>
@@ -2053,7 +2054,7 @@
     <string name="quick_slot_save">保存</string>
     <string name="quick_slot_save_count">保存 %1$d 条</string>
     <string name="quick_slot_brush_enter">连续排班</string>
-    <string name="quick_slot_brush_banner">连续排班「%1$s」· 拖动空白格松手即添加</string>
+    <string name="quick_slot_brush_banner">连续排班「%1$s」· 第 %2$s 周 · 拖选空格即添加</string>
     <string name="quick_slot_brush_done">完成</string>
     <string name="quick_slot_brush_default_name">排班</string>
     <string name="quick_slot_added_toast">已添加「%1$s」</string>
@@ -2068,4 +2069,21 @@
     <string name="course_drag_all_weeks">修改全部周次</string>
     <string name="course_drag_moved_all_desc">调整 %1$s 时间</string>
     <string name="course_drag_moved_all_toast">已调整「%1$s」</string>
+    <string name="quick_slot_grid_pick">课表框选</string>
+    <string name="course_pick_slots_on_grid">在课表上框选时段</string>
+    <string name="slot_picker_title_course">课表选时段</string>
+    <string name="slot_picker_title_shift">排班选时段</string>
+    <string name="slot_picker_title_exam">考试选时段</string>
+    <string name="slot_picker_confirm_count">完成（%1$d）</string>
+    <string name="slot_picker_active_weeks_label">当前周次</string>
+    <string name="slot_picker_weeks_summary">第 %1$s 周（共 %2$d 周）</string>
+    <string name="slot_picker_weeks_empty">未选周次</string>
+    <string name="slot_picker_weeks_expand">选具体周</string>
+    <string name="slot_picker_weeks_collapse">收起</string>
+    <string name="slot_picker_gesture_hint">轻点格子单选/取消 · 按住拖动框选多节多天 · 半透明为已有课程</string>
+    <string name="slot_picker_dragging_hint">框选：%1$s %2$s</string>
+    <string name="slot_picker_clear_all">清空</string>
+    <string name="slot_picker_selected_badge">已选</string>
+    <string name="slot_picker_conflict_badge">冲突</string>
+    <string name="slot_picker_empty_bar">在上方课表轻点或按住拖动框选时段</string>
 </resources>

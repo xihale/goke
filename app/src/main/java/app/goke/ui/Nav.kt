@@ -109,6 +109,7 @@ sealed interface Route {
         val initialKind: String? = null,
         val initialName: String? = null,
         val initialRoom: String? = null,
+        val openSlotPicker: Boolean = false,
     ) : Route
 
     /** 唯一的编辑页：新建 / 修改共用；[id] 为空时 [text] 是带过来的草稿标题。 */

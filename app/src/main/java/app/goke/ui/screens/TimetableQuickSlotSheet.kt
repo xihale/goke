@@ -1,6 +1,11 @@
 package app.goke.ui.screens
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,11 +20,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +70,7 @@ import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
+import app.goke.core.time.WeekSets
 import app.goke.core.util.Ids
 import app.goke.ui.Actions
 import app.goke.ui.FeedbackEvent
@@ -70,6 +81,7 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
+import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import java.time.Duration
 
@@ -98,7 +110,7 @@ internal data class QuickSlotDraft(
 internal data class QuickShiftBrush(
     val title: String,
     val room: String,
-    val weekScope: QuickWeekScope,
+    val weeks: Set<Int>,
     val colorIndex: Int,
 )
 
@@ -139,7 +151,11 @@ internal fun commitQuickShiftBrush(
     val maxP = sem.periods.size.coerceAtLeast(1)
     val sp = startPeriod.coerceIn(1, maxP)
     val ep = endPeriod.coerceIn(sp, maxP)
-    val weeks = resolveQuickWeeks(brush.weekScope, week, sem.totalWeeks)
+    val weeks =
+        brush.weeks
+            .filter { it in 1..sem.totalWeeks }
+            .toSet()
+            .ifEmpty { setOf(week.coerceIn(1, sem.totalWeeks)) }
     val title = brush.title.trim().ifEmpty { ctx.getString(R.string.quick_slot_brush_default_name) }
     val room = brush.room.trim()
     val records =
@@ -305,14 +321,16 @@ internal fun TimetableQuickSlotSheet(
     var roomOrNote by remember(draft) {
         mutableStateOf(if (initialKind == QuickSlotKind.SHIFT) lastShift?.room.orEmpty() else "")
     }
-    var weekScope by remember(draft, initialKind) {
+    val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
+    var selectedWeeks by remember(draft, initialKind, totalWeeks) {
         mutableStateOf(
             when (initialKind) {
-                QuickSlotKind.COURSE -> QuickWeekScope.ALL_WEEKS
-                else -> QuickWeekScope.THIS_WEEK
+                QuickSlotKind.COURSE -> WeekSets.all(totalWeeks)
+                else -> setOf(draft.week.coerceIn(1, totalWeeks))
             },
         )
     }
+    var weeksMatrixExpanded by remember(draft) { mutableStateOf(false) }
     var shiftColor by remember(draft) {
         mutableIntStateOf(lastShift?.colorIndex ?: ((snap.courses.size) % 8))
     }
@@ -354,14 +372,14 @@ internal fun TimetableQuickSlotSheet(
             title = ""
             if (roomOrNote == lastShift?.room.orEmpty()) roomOrNote = ""
         }
-        weekScope =
+        selectedWeeks =
             when (next) {
-                QuickSlotKind.COURSE -> QuickWeekScope.ALL_WEEKS
-                else -> QuickWeekScope.THIS_WEEK
+                QuickSlotKind.COURSE -> WeekSets.all(totalWeeks)
+                else -> setOf(draft.week.coerceIn(1, totalWeeks))
             }
     }
 
-    fun openFullEditor() {
+    fun openFullEditor(openSlotPicker: Boolean = false) {
         val dates = draft.days.map { cal.dateOf(draft.week, it) }
         val firstDate = dates.first()
         val trimmedTitle = title.trim().takeIf { it.isNotEmpty() }
@@ -401,6 +419,7 @@ internal fun TimetableQuickSlotSheet(
                         initialKind = eventKind.name,
                         initialName = trimmedTitle,
                         initialRoom = trimmedExtra,
+                        openSlotPicker = openSlotPicker,
                     ),
                 )
             }
@@ -457,9 +476,9 @@ internal fun TimetableQuickSlotSheet(
                     }
                 val weeks =
                     if (kind == QuickSlotKind.EXAM) {
-                        setOf(draft.week.coerceIn(1, sem.totalWeeks))
+                        setOf(draft.week.coerceIn(1, totalWeeks))
                     } else {
-                        resolveQuickWeeks(weekScope, draft.week, sem.totalWeeks)
+                        selectedWeeks.filter { it in 1..totalWeeks }.toSet().ifEmpty { setOf(draft.week.coerceIn(1, totalWeeks)) }
                     }
                 val colorIdx =
                     if (kind == QuickSlotKind.SHIFT) {
@@ -504,6 +523,7 @@ internal fun TimetableQuickSlotSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -532,7 +552,12 @@ internal fun TimetableQuickSlotSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                TextButton(onClick = { openFullEditor() }) {
+                if (kind == QuickSlotKind.SHIFT || kind == QuickSlotKind.COURSE) {
+                    TextButton(onClick = { openFullEditor(openSlotPicker = true) }) {
+                        Text(stringResource(R.string.quick_slot_grid_pick))
+                    }
+                }
+                TextButton(onClick = { openFullEditor(openSlotPicker = false) }) {
                     Text(stringResource(R.string.quick_slot_more_settings))
                 }
             }
@@ -671,34 +696,137 @@ internal fun TimetableQuickSlotSheet(
                 }
             }
 
-            // 周次快选（排班 / 课程）
+            // 周次明确选择（排班 / 课程）：显示精确周次 + 4 快捷预设 + 可展开 1..N 周矩阵
             if (kind == QuickSlotKind.SHIFT || kind == QuickSlotKind.COURSE) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val scopes =
-                        listOf(
-                            QuickWeekScope.THIS_WEEK to stringResource(R.string.quick_slot_week_this, draft.week),
-                            QuickWeekScope.ALL_WEEKS to stringResource(R.string.quick_slot_week_all),
-                            QuickWeekScope.ODD_WEEKS to stringResource(R.string.quick_slot_week_odd),
-                            QuickWeekScope.EVEN_WEEKS to stringResource(R.string.quick_slot_week_even),
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .mintClickable { weeksMatrixExpanded = !weeksMatrixExpanded }
+                                .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.week_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
                         )
-                    scopes.forEach { (sc, label) ->
-                        val selected = weekScope == sc
-                        Box(
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh)
-                                    .mintClickable { weekScope = sc }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text =
+                                if (selectedWeeks.isEmpty()) {
+                                    stringResource(R.string.slot_picker_weeks_empty)
+                                } else {
+                                    stringResource(
+                                        R.string.slot_picker_weeks_summary,
+                                        WeekSets.format(selectedWeeks),
+                                        selectedWeeks.size,
+                                    )
+                                },
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selectedWeeks.isEmpty()) scheme.error else scheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                text =
+                                    stringResource(
+                                        if (weeksMatrixExpanded) R.string.slot_picker_weeks_collapse else R.string.slot_picker_weeks_expand,
+                                    ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.primary,
                             )
+                            Icon(
+                                imageVector = if (weeksMatrixExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    val presetThis = remember(draft.week, totalWeeks) { setOf(draft.week.coerceIn(1, totalWeeks)) }
+                    val presetAll = remember(totalWeeks) { WeekSets.all(totalWeeks) }
+                    val presetOdd = remember(totalWeeks) { WeekSets.odd(totalWeeks) }
+                    val presetEven = remember(totalWeeks) { WeekSets.even(totalWeeks) }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val scopes =
+                            listOf(
+                                presetThis to stringResource(R.string.quick_slot_week_this, draft.week),
+                                presetAll to stringResource(R.string.quick_slot_week_all),
+                                presetOdd to stringResource(R.string.quick_slot_week_odd),
+                                presetEven to stringResource(R.string.quick_slot_week_even),
+                            )
+                        scopes.forEach { (wkSet, label) ->
+                            val selected = selectedWeeks == wkSet
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                                        .mintClickable { selectedWeeks = wkSet }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = weeksMatrixExpanded,
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    ) {
+                        val cols = 5
+                        val rows = (totalWeeks + cols - 1) / cols
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (r in 0 until rows) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (c in 0 until cols) {
+                                        val w = r * cols + c + 1
+                                        if (w <= totalWeeks) {
+                                            val on = w in selectedWeeks
+                                            Box(
+                                                modifier =
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 36.dp)
+                                                        .clip(RoundedCornerShape(9.dp))
+                                                        .background(if (on) scheme.primary else scheme.surfaceContainerHigh)
+                                                        .mintClickable(pressedScale = 0.95f, role = Role.Checkbox, selected = on) {
+                                                            selectedWeeks = if (on) selectedWeeks - w else selectedWeeks + w
+                                                        },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "$w",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                    color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
+                                                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                                )
+                                            }
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -723,7 +851,7 @@ internal fun TimetableQuickSlotSheet(
                                 QuickShiftBrush(
                                     title = brushTitle,
                                     room = roomOrNote.trim(),
-                                    weekScope = weekScope,
+                                    weeks = selectedWeeks.ifEmpty { setOf(draft.week.coerceIn(1, totalWeeks)) },
                                     colorIndex = shiftColor,
                                 ),
                             )
@@ -739,7 +867,7 @@ internal fun TimetableQuickSlotSheet(
                 val count = draft.days.last - draft.days.first + 1
                 Button(
                     onClick = { save() },
-                    enabled = title.trim().isNotEmpty(),
+                    enabled = title.trim().isNotEmpty() && (kind == QuickSlotKind.TODO || kind == QuickSlotKind.EXAM || selectedWeeks.isNotEmpty()),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
                     Text(
@@ -823,7 +951,7 @@ internal fun QuickShiftBrushBanner(
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                stringResource(R.string.quick_slot_brush_banner, brush.title),
+                stringResource(R.string.quick_slot_brush_banner, brush.title, WeekSets.format(brush.weeks)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f),

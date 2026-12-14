@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -84,6 +85,7 @@ import app.goke.core.model.ExceptionType
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Reminders
 import app.goke.core.model.Source
+import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.WeekSets
 import app.goke.core.todo.TaskLogic
 import app.goke.core.util.Ids
@@ -114,6 +116,7 @@ import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
@@ -164,6 +167,7 @@ fun CourseEditScreen(
     initialKind: String? = null,
     initialName: String? = null,
     initialRoom: String? = null,
+    openSlotPicker: Boolean = false,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -276,6 +280,7 @@ fun CourseEditScreen(
     var slots by remember(id) { mutableStateOf(initialSlots) }
     var openSlot by remember { mutableStateOf<String?>(null) }
     var pendingNewSlot by remember { mutableStateOf<SlotDraft?>(null) }
+    var showSlotGridPicker by remember(id, openSlotPicker) { mutableStateOf(openSlotPicker) }
     var committed by remember { mutableStateOf(false) }
     var remindDlg by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -284,8 +289,8 @@ fun CourseEditScreen(
     val noFocusPopup = rememberNoFocusPopup()
     val nameFocus = remember { FocusRequester() }
     val reduce = reduceMotion()
-    LaunchedEffect(existing == null) {
-        if (existing == null) {
+    LaunchedEffect(existing == null, openSlotPicker) {
+        if (existing == null && !openSlotPicker) {
             // 延迟到路由进入动画完成后再拉起软键盘，避免首帧触发同步 IMM/WMS Binder 交易与窗口重排
             delay(if (reduce) 16L else 280L)
             nameFocus.requestFocus()
@@ -485,10 +490,10 @@ fun CourseEditScreen(
         }
     }
     val needsDiscardConfirm = (name.isBlank() && dirty) || (origin == null && dirty) || (origin != null && dirty && !valid)
-    BackHandler(enabled = !committed && needsDiscardConfirm) { requestBack() }
+    BackHandler(enabled = !showSlotGridPicker && !committed && needsDiscardConfirm) { requestBack() }
     val backHolder = LocalRouteBackHolder.current
     SideEffect {
-        backHolder?.onCommitBack = if (!committed && !needsDiscardConfirm) ::requestBack else null
+        backHolder?.onCommitBack = if (!showSlotGridPicker && !committed && !needsDiscardConfirm) ::requestBack else null
     }
     DisposableEffect(backHolder) {
         onDispose { backHolder?.onCommitBack = null }
@@ -596,6 +601,7 @@ fun CourseEditScreen(
                             options =
                                 listOf(
                                     EventKind.NORMAL to stringResource(R.string.course_kind_normal),
+                                    EventKind.SHIFT to stringResource(R.string.course_kind_shift),
                                     EventKind.EXAM to stringResource(R.string.course_kind_exam),
                                 ),
                             selected = kind,
@@ -656,17 +662,36 @@ fun CourseEditScreen(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .mintClickable(pressedScale = 0.98f) { showSlotGridPicker = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.DateRange, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            stringResource(R.string.course_pick_slots_on_grid),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .mintClickable(pressedScale = 0.98f) { addSlot() }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             stringResource(R.string.course_add_slot),
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -900,6 +925,38 @@ fun CourseEditScreen(
             remindPersistent = persistent
             remindDlg = false
         }
+    }
+
+    if (showSlotGridPicker) {
+        val ownCourseIds =
+            remember(initialSlots) {
+                initialSlots.mapNotNull { it.base?.id }.toSet()
+            }
+        val otherCourses =
+            remember(snap.courses, sem.id, ownCourseIds) {
+                snap.courses.filter { it.deletedAt == null && it.semesterId == sem.id && it.id !in ownCourseIds }
+            }
+        val currentWeek = remember(sem) { SemesterCalendar(sem).weekOf(LocalDate.now()).coerceIn(1, totalWeeks) }
+        val lastSlot = slots.lastOrNull()
+        CourseSlotGridPicker(
+            courseName = name,
+            kind = kind,
+            colorIndex = color,
+            sem = sem,
+            currentWeek = currentWeek,
+            initialFocusWeek = initialWeek ?: currentWeek,
+            existingOtherCourses = otherCourses,
+            initialSlots = slots,
+            defaultRoom = lastSlot?.room ?: initialRoom.orEmpty(),
+            defaultTeacher = lastSlot?.teacher ?: teacher,
+            defaultRemindMinutes = lastSlot?.effectiveRemindMinutes?.firstOrNull(),
+            defaultRemindList = lastSlot?.effectiveRemindMinutes.orEmpty(),
+            onConfirm = { picked ->
+                slots = picked
+                showSlotGridPicker = false
+            },
+            onDismiss = { showSlotGridPicker = false },
+        )
     }
 
     if (confirmDiscard) {
