@@ -129,12 +129,12 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
-import app.goke.ui.components.ChipChoice
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorLogListDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -1744,12 +1744,12 @@ fun AppearanceScreen(onBack: () -> Unit) {
                         Text(stringResource(R.string.theme_palette_style), style = typography.bodyMedium, color = onSurfaceVariantColor)
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             paletteStyles.forEach { (style, label) ->
-                                ChipPill(
+                                InlineTabItem(
                                     label = label,
-                                    on = st.paletteStyle == style,
+                                    selected = st.paletteStyle == style,
                                     onClick = { app.settings.update { it.copy(paletteStyle = style) } },
                                 )
                             }
@@ -2582,7 +2582,12 @@ internal fun MinutesChoiceRow(
             presets.forEach { m -> add(m to label(m)) }
             add(null to customLabel)
         }
-    ChipChoice(options, if (custom) null else current, { v -> if (v == null) editing = true else onSelect(v) })
+    InlineTabStrip(
+        options = options,
+        selected = if (custom) null else current,
+        onSelect = { v -> if (v == null) editing = true else onSelect(v) },
+        contentPadding = PaddingValues(0.dp),
+    )
     if (editing) {
         MinutesDialog(range = range, initial = current, title = dialogTitle, zeroHint = zeroHint, onDismiss = { editing = false }, onConfirm = onSelect)
     }

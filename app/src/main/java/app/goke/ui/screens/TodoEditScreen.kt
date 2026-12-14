@@ -1,11 +1,21 @@
 package app.goke.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +71,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -84,6 +95,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.change.ChangeSet
@@ -114,6 +126,8 @@ import app.goke.ui.components.AttachmentEditor
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.FlatOptionRow
+import app.goke.ui.components.HoldDragMenu
+import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
@@ -146,7 +160,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /** 底栏上方就地展开的选择面板（不弹浮层，键盘不动）。 */
-private enum class BarPanel { LIST, PRIORITY, COURSE, SHIFT }
+private enum class BarPanel { LIST, COURSE, SHIFT }
 
 /** 勤工俭学排班周次范围模式。 */
 private enum class ShiftWeekMode { THIS_WEEK, UNTIL_MONTH_END, CUSTOM }
@@ -960,315 +974,331 @@ fun TodoEditScreen(
                 }
             }
             // 底部快捷操作条直接落在纸面底色上，不再抬高一层白
-            // 清单 / 优先级在栏上方就地展开（与子任务同一套展开方式），不弹浮层
-            AnimatedVisibility(
-                visible = barPanel == BarPanel.PRIORITY,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-            ) {
-                val options =
-                    listOf(
-                        3 to R.string.priority_3,
-                        2 to R.string.priority_2,
-                        1 to R.string.priority_1,
-                        0 to R.string.priority_0,
-                    )
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    options.forEach { (value, labelRes) ->
-                        FlatOptionRow(
-                            label = stringResource(labelRes),
-                            selected = priority == value,
-                            onClick = {
-                                priority = value
-                                barPanel = null
-                            },
-                        )
-                    }
+            // 清单 / 课程 / 排班在栏上方就地展开，优先级走按住滑选浮层
+            val visiblePanel: BarPanel? =
+                when (barPanel) {
+                    BarPanel.LIST -> BarPanel.LIST
+                    BarPanel.COURSE -> if (semesterCourses.isNotEmpty() || linkedCourse != null) BarPanel.COURSE else null
+                    BarPanel.SHIFT -> if (currentSem != null && currentCal != null) BarPanel.SHIFT else null
+                    null -> null
                 }
-            }
+            var lastVisiblePanel by remember { mutableStateOf<BarPanel?>(null) }
+            if (visiblePanel != null) lastVisiblePanel = visiblePanel
             AnimatedVisibility(
-                visible = barPanel == BarPanel.LIST,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                visible = visiblePanel != null,
+                enter = expandVertically(MintTheme.spec(), expandFrom = Alignment.Bottom) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.tuckExit(), shrinkTowards = Alignment.Bottom) + fadeOut(MintTheme.fastEffects()),
             ) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 200.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    FlatOptionRow(
-                        label = stringResource(R.string.bucket_inbox),
-                        selected = listId == null,
-                        onClick = {
-                            listId = null
-                            barPanel = null
-                        },
-                    )
-                    snap.lists.sortedBy { it.sort }.forEach { l ->
-                        FlatOptionRow(
-                            label = l.name,
-                            selected = listId == l.id,
-                            onClick = {
-                                listId = l.id
-                                barPanel = null
-                            },
-                        )
-                    }
-                }
-            }
-            AnimatedVisibility(
-                visible = barPanel == BarPanel.COURSE && (semesterCourses.isNotEmpty() || linkedCourse != null),
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-            ) {
-                val scheme = MaterialTheme.colorScheme
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(R.string.quick_add_link_course),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (linkedCourse != null) {
-                            TextButton(
-                                onClick = {
-                                    linkedCourseId = null
-                                    linkedCourseWeek = null
-                                    dueBeforeNextClass = false
-                                    barPanel = null
-                                },
-                            ) {
-                                Text(stringResource(R.string.quick_add_unlink_course))
-                            }
+                val activePanel = visiblePanel ?: lastVisiblePanel ?: return@AnimatedVisibility
+                val panelFadeIn = fadeIn(MintTheme.effects())
+                val panelFadeOut = fadeOut(MintTheme.fastEffects())
+                val panelSizeSpec = MintTheme.spec<IntSize>()
+                AnimatedContent(
+                    targetState = activePanel,
+                    transitionSpec = {
+                        if (reduce) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (panelFadeIn togetherWith panelFadeOut).using(
+                                SizeTransform(clip = true) { _, _ -> panelSizeSpec },
+                            )
                         }
-                    }
-                    if (linkedCourse != null) {
-                        val isPinnedSession = linkedCourseWeek != null && targetCourseOcc != null
-                        val sub =
-                            when {
-                                isPinnedSession -> {
-                                    stringResource(
-                                        R.string.course_link_before_session_desc_time,
-                                        ctx.dueLabel(targetCourseOcc.start, true, today),
-                                    )
-                                }
-
-                                targetCourseOcc != null -> {
-                                    stringResource(
-                                        R.string.course_link_before_class_desc_time,
-                                        ctx.dueLabel(targetCourseOcc.start, true, today),
-                                    )
-                                }
-
-                                else -> {
-                                    stringResource(R.string.course_link_before_class_desc)
-                                }
-                            }
-                        SwitchRow(
-                            title = stringResource(if (isPinnedSession) R.string.course_link_before_session else R.string.course_link_before_class),
-                            subtitle = sub,
-                            checked = dueBeforeNextClass,
-                            onChange = { on ->
-                                dueBeforeNextClass = on
-                                if (on) {
-                                    picked = null
-                                    cleared = true
-                                    freq = null
-                                    until = null
-                                    byDays = emptySet()
-                                    byMonths = emptySet()
-                                }
-                            },
-                        )
-                    }
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 176.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        semesterCourses.forEach { c ->
-                            val selected =
-                                linkedCourse != null &&
-                                    (c.id == linkedCourse.id || (c.semesterId == linkedCourse.semesterId && c.name.trim() == linkedCourse.name.trim()))
-                            Row(
+                    },
+                    label = "todo-edit-bar-panel",
+                ) { panel ->
+                    when (panel) {
+                        BarPanel.LIST -> {
+                            Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) scheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
-                                    .semantics { this.selected = selected }
-                                    .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
-                                        if (!selected) {
-                                            linkedCourseId = c.id
-                                            linkedCourseWeek = null
-                                            if (whenPick == null) dueBeforeNextClass = true
-                                        }
-                                        barPanel = null
-                                    }.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .heightIn(max = 200.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
                             ) {
-                                Box(
-                                    Modifier
-                                        .width(4.dp)
-                                        .height(16.dp)
-                                        .clip(CircleShape)
-                                        .background(MintTheme.colors.fg(c.colorIndex)),
+                                FlatOptionRow(
+                                    label = stringResource(R.string.bucket_inbox),
+                                    selected = listId == null,
+                                    onClick = {
+                                        listId = null
+                                        barPanel = null
+                                    },
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        c.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                snap.lists.sortedBy { it.sort }.forEach { l ->
+                                    FlatOptionRow(
+                                        label = l.name,
+                                        selected = listId == l.id,
+                                        onClick = {
+                                            listId = l.id
+                                            barPanel = null
+                                        },
                                     )
-                                    if (c.teacher.isNotBlank()) {
-                                        Text(
-                                            c.teacher,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                }
+                            }
+                        }
+
+                        BarPanel.COURSE -> {
+                            val scheme = MaterialTheme.colorScheme
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.quick_add_link_course),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (linkedCourse != null) {
+                                        TextButton(
+                                            onClick = {
+                                                linkedCourseId = null
+                                                linkedCourseWeek = null
+                                                dueBeforeNextClass = false
+                                                barPanel = null
+                                            },
+                                        ) {
+                                            Text(stringResource(R.string.quick_add_unlink_course))
+                                        }
+                                    }
+                                }
+                                if (linkedCourse != null) {
+                                    val isPinnedSession = linkedCourseWeek != null && targetCourseOcc != null
+                                    val sub =
+                                        when {
+                                            isPinnedSession -> {
+                                                stringResource(
+                                                    R.string.course_link_before_session_desc_time,
+                                                    ctx.dueLabel(targetCourseOcc.start, true, today),
+                                                )
+                                            }
+
+                                            targetCourseOcc != null -> {
+                                                stringResource(
+                                                    R.string.course_link_before_class_desc_time,
+                                                    ctx.dueLabel(targetCourseOcc.start, true, today),
+                                                )
+                                            }
+
+                                            else -> {
+                                                stringResource(R.string.course_link_before_class_desc)
+                                            }
+                                        }
+                                    SwitchRow(
+                                        title = stringResource(if (isPinnedSession) R.string.course_link_before_session else R.string.course_link_before_class),
+                                        subtitle = sub,
+                                        checked = dueBeforeNextClass,
+                                        onChange = { on ->
+                                            dueBeforeNextClass = on
+                                            if (on) {
+                                                picked = null
+                                                cleared = true
+                                                freq = null
+                                                until = null
+                                                byDays = emptySet()
+                                                byMonths = emptySet()
+                                            }
+                                        },
+                                    )
+                                }
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 176.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    semesterCourses.forEach { c ->
+                                        val selected =
+                                            linkedCourse != null &&
+                                                (c.id == linkedCourse.id || (c.semesterId == linkedCourse.semesterId && c.name.trim() == linkedCourse.name.trim()))
+                                        val rowBg by animateColorAsState(
+                                            if (selected) scheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
+                                            MintTheme.fastEffects(),
+                                            label = "todo-edit-course-bg",
+                                        )
+                                        val checkProgress by animateFloatAsState(
+                                            if (selected) 1f else 0f,
+                                            if (selected) MintTheme.expressivePop() else MintTheme.tuckExit(),
+                                            label = "todo-edit-course-check",
+                                        )
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 42.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(rowBg)
+                                                .semantics { this.selected = selected }
+                                                .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
+                                                    if (!selected) {
+                                                        linkedCourseId = c.id
+                                                        linkedCourseWeek = null
+                                                        if (whenPick == null) dueBeforeNextClass = true
+                                                    }
+                                                    barPanel = null
+                                                }.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .width(4.dp)
+                                                    .height(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MintTheme.colors.fg(c.colorIndex)),
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    c.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (c.teacher.isNotBlank()) {
+                                                    Text(
+                                                        c.teacher,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = scheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                                                if (selected || checkProgress > 0.01f) {
+                                                    Icon(
+                                                        Icons.Rounded.Check,
+                                                        null,
+                                                        tint = scheme.primary,
+                                                        modifier =
+                                                            Modifier
+                                                                .size(16.dp)
+                                                                .graphicsLayer {
+                                                                    val p = checkProgress
+                                                                    scaleX = 0.55f + 0.45f * p
+                                                                    scaleY = 0.55f + 0.45f * p
+                                                                    alpha = p.coerceIn(0f, 1f)
+                                                                },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        BarPanel.SHIFT -> {
+                            val sem = currentSem ?: return@AnimatedContent
+                            val cal = currentCal ?: return@AnimatedContent
+                            val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
+                            val anchorDate = whenPick?.date ?: argDate ?: today
+                            val anchorWeek = cal.weekOf(anchorDate).coerceIn(1, totalWeeks)
+                            val monthEndWeeks =
+                                remember(cal, anchorDate, totalWeeks) {
+                                    WeekTrackMath.weeksUntilMonthEnd(cal, anchorDate, totalWeeks)
+                                }
+                            val thisWeekDetail = stringResource(R.string.week_n, anchorWeek)
+                            val monthEndDetail =
+                                if (monthEndWeeks.size <= 1) {
+                                    stringResource(R.string.week_n, monthEndWeeks.firstOrNull() ?: anchorWeek)
+                                } else {
+                                    stringResource(R.string.todo_edit_shift_week_range, monthEndWeeks.min(), monthEndWeeks.max())
+                                }
+                            val effectiveCustomWeeks = customShiftWeeks.ifEmpty { setOf(anchorWeek) }
+                            val customDetail =
+                                if (shiftWeekMode == ShiftWeekMode.CUSTOM) {
+                                    stringResource(R.string.weeks_value, WeekSets.format(effectiveCustomWeeks))
+                                } else {
+                                    null
+                                }
+                            val showPresets =
+                                recentShifts.size > 1 ||
+                                    (recentShifts.isNotEmpty() && field.text.trim() != recentShifts.first().name)
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.todo_edit_shift_badge),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            asShift = false
+                                            barPanel = null
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.todo_edit_convert_to_todo))
+                                    }
+                                }
+                                if (showPresets) {
+                                    recentShifts.take(3).forEach { preset ->
+                                        FlatOptionRow(
+                                            label = preset.name,
+                                            detail = preset.room.takeIf { it.isNotBlank() },
+                                            selected = field.text.trim() == preset.name,
+                                            onClick = {
+                                                field = TextFieldValue(preset.name, TextRange(preset.name.length))
+                                                if (preset.room.isNotBlank()) location = preset.room
+                                                shiftColor = preset.colorIndex
+                                            },
                                         )
                                     }
                                 }
-                                if (selected) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        null,
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(16.dp),
+                                FlatOptionRow(
+                                    label = stringResource(R.string.todo_edit_shift_week_this),
+                                    detail = thisWeekDetail,
+                                    selected = shiftWeekMode == ShiftWeekMode.THIS_WEEK,
+                                    onClick = { shiftWeekMode = ShiftWeekMode.THIS_WEEK },
+                                )
+                                FlatOptionRow(
+                                    label = stringResource(R.string.todo_edit_shift_week_month_end),
+                                    detail = monthEndDetail,
+                                    selected = shiftWeekMode == ShiftWeekMode.UNTIL_MONTH_END,
+                                    onClick = { shiftWeekMode = ShiftWeekMode.UNTIL_MONTH_END },
+                                )
+                                FlatOptionRow(
+                                    label = stringResource(R.string.todo_edit_shift_week_custom),
+                                    detail = customDetail,
+                                    selected = shiftWeekMode == ShiftWeekMode.CUSTOM,
+                                    onClick = {
+                                        if (customShiftWeeks.isEmpty()) customShiftWeeks = setOf(anchorWeek)
+                                        shiftWeekMode = ShiftWeekMode.CUSTOM
+                                    },
+                                )
+                                AnimatedVisibility(
+                                    visible = shiftWeekMode == ShiftWeekMode.CUSTOM,
+                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                                ) {
+                                    WeekRangeTrack(
+                                        selectedWeeks = effectiveCustomWeeks,
+                                        totalWeeks = totalWeeks,
+                                        anchorWeek = anchorWeek,
+                                        onChange = { customShiftWeeks = it },
+                                        modifier = Modifier.padding(top = 4.dp),
+                                        expandPastLabel = stringResource(R.string.week_track_expand_past),
+                                        collapsePastLabel = stringResource(R.string.week_track_collapse_past),
+                                        summaryPrefix = stringResource(R.string.week_track_summary_prefix),
+                                        emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
+                                        startBoundLabel = stringResource(R.string.week_n, anchorWeek),
+                                        endBoundLabel = stringResource(R.string.week_n, totalWeeks),
                                     )
                                 }
                             }
                         }
-                    }
-                }
-            }
-            AnimatedVisibility(
-                visible = barPanel == BarPanel.SHIFT && currentSem != null && currentCal != null,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-            ) {
-                val sem = currentSem ?: return@AnimatedVisibility
-                val cal = currentCal ?: return@AnimatedVisibility
-                val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
-                val anchorDate = whenPick?.date ?: argDate ?: today
-                val anchorWeek = cal.weekOf(anchorDate).coerceIn(1, totalWeeks)
-                val monthEndWeeks =
-                    remember(cal, anchorDate, totalWeeks) {
-                        WeekTrackMath.weeksUntilMonthEnd(cal, anchorDate, totalWeeks)
-                    }
-                val thisWeekDetail = stringResource(R.string.week_n, anchorWeek)
-                val monthEndDetail =
-                    if (monthEndWeeks.size <= 1) {
-                        stringResource(R.string.week_n, monthEndWeeks.firstOrNull() ?: anchorWeek)
-                    } else {
-                        stringResource(R.string.todo_edit_shift_week_range, monthEndWeeks.min(), monthEndWeeks.max())
-                    }
-                val effectiveCustomWeeks = customShiftWeeks.ifEmpty { setOf(anchorWeek) }
-                val customDetail =
-                    if (shiftWeekMode == ShiftWeekMode.CUSTOM) {
-                        stringResource(R.string.weeks_value, WeekSets.format(effectiveCustomWeeks))
-                    } else {
-                        null
-                    }
-                val showPresets =
-                    recentShifts.size > 1 ||
-                        (recentShifts.isNotEmpty() && field.text.trim() != recentShifts.first().name)
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(R.string.todo_edit_shift_badge),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = {
-                                asShift = false
-                                barPanel = null
-                            },
-                        ) {
-                            Text(stringResource(R.string.todo_edit_convert_to_todo))
-                        }
-                    }
-                    if (showPresets) {
-                        recentShifts.take(3).forEach { preset ->
-                            FlatOptionRow(
-                                label = preset.name,
-                                detail = preset.room.takeIf { it.isNotBlank() },
-                                selected = field.text.trim() == preset.name,
-                                onClick = {
-                                    field = TextFieldValue(preset.name, TextRange(preset.name.length))
-                                    if (preset.room.isNotBlank()) location = preset.room
-                                    shiftColor = preset.colorIndex
-                                },
-                            )
-                        }
-                    }
-                    FlatOptionRow(
-                        label = stringResource(R.string.todo_edit_shift_week_this),
-                        detail = thisWeekDetail,
-                        selected = shiftWeekMode == ShiftWeekMode.THIS_WEEK,
-                        onClick = { shiftWeekMode = ShiftWeekMode.THIS_WEEK },
-                    )
-                    FlatOptionRow(
-                        label = stringResource(R.string.todo_edit_shift_week_month_end),
-                        detail = monthEndDetail,
-                        selected = shiftWeekMode == ShiftWeekMode.UNTIL_MONTH_END,
-                        onClick = { shiftWeekMode = ShiftWeekMode.UNTIL_MONTH_END },
-                    )
-                    FlatOptionRow(
-                        label = stringResource(R.string.todo_edit_shift_week_custom),
-                        detail = customDetail,
-                        selected = shiftWeekMode == ShiftWeekMode.CUSTOM,
-                        onClick = {
-                            if (customShiftWeeks.isEmpty()) customShiftWeeks = setOf(anchorWeek)
-                            shiftWeekMode = ShiftWeekMode.CUSTOM
-                        },
-                    )
-                    AnimatedVisibility(
-                        visible = shiftWeekMode == ShiftWeekMode.CUSTOM,
-                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                    ) {
-                        WeekRangeTrack(
-                            selectedWeeks = effectiveCustomWeeks,
-                            totalWeeks = totalWeeks,
-                            anchorWeek = anchorWeek,
-                            onChange = { customShiftWeeks = it },
-                            modifier = Modifier.padding(top = 4.dp),
-                            expandPastLabel = stringResource(R.string.week_track_expand_past),
-                            collapsePastLabel = stringResource(R.string.week_track_collapse_past),
-                            summaryPrefix = stringResource(R.string.week_track_summary_prefix),
-                            emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
-                            startBoundLabel = stringResource(R.string.week_n, anchorWeek),
-                            endBoundLabel = stringResource(R.string.week_n, totalWeeks),
-                        )
                     }
                 }
             }
@@ -1284,12 +1314,15 @@ fun TodoEditScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val currentList = snap.lists.firstOrNull { it.id == listId }
-                    val badgeTint =
+                    val badgeTint by animateColorAsState(
                         if (asShift) {
                             MintTheme.colors.fg(shiftColor)
                         } else {
                             currentList?.let { MintTheme.colors.fg(it.colorIndex) } ?: MaterialTheme.colorScheme.outline
-                        }
+                        },
+                        MintTheme.fastEffects(),
+                        label = "todo-edit-badge-tint",
+                    )
                     Row(
                         Modifier
                             .widthIn(max = 180.dp)
@@ -1316,16 +1349,26 @@ fun TodoEditScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     if (existing != null && !asShift) {
+                        val subsTint by animateColorAsState(
+                            if (subsOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            MintTheme.fastEffects(),
+                            label = "todo-edit-subs-tint",
+                        )
                         IconButton(onClick = { subsOpen = !subsOpen }) {
                             Icon(
                                 Icons.Rounded.Checklist,
                                 stringResource(R.string.add_subtask),
-                                tint = if (subsOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                tint = subsTint,
                             )
                         }
                     }
                     if (currentSem != null) {
                         val shiftActive = asShift || barPanel == BarPanel.SHIFT
+                        val shiftTint by animateColorAsState(
+                            if (shiftActive) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            MintTheme.fastEffects(),
+                            label = "todo-edit-shift-tint",
+                        )
                         IconButton(
                             onClick = {
                                 if (!asShift) {
@@ -1348,12 +1391,16 @@ fun TodoEditScreen(
                                 Icon(
                                     Icons.Rounded.Work,
                                     stringResource(R.string.todo_edit_convert_to_shift),
-                                    tint = if (shiftActive) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                    tint = shiftTint,
                                 )
-                                if (asShift) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = asShift,
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                    enter = scaleIn(MintTheme.expressivePop()) + fadeIn(MintTheme.fastEffects()),
+                                    exit = scaleOut(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                                ) {
                                     Box(
                                         Modifier
-                                            .align(Alignment.TopEnd)
                                             .size(7.dp)
                                             .clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.primary),
@@ -1364,17 +1411,26 @@ fun TodoEditScreen(
                     }
                     if (!asShift && (semesterCourses.isNotEmpty() || linkedCourse != null)) {
                         val courseActive = linkedCourse != null || barPanel == BarPanel.COURSE
+                        val courseTint by animateColorAsState(
+                            if (courseActive) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            MintTheme.fastEffects(),
+                            label = "todo-edit-course-tint",
+                        )
                         IconButton(onClick = { barPanel = if (barPanel == BarPanel.COURSE) null else BarPanel.COURSE }) {
                             Box {
                                 Icon(
                                     Icons.Rounded.School,
                                     stringResource(R.string.quick_add_link_course),
-                                    tint = if (courseActive) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                    tint = courseTint,
                                 )
-                                if (linkedCourse != null) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = linkedCourse != null,
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                    enter = scaleIn(MintTheme.expressivePop()) + fadeIn(MintTheme.fastEffects()),
+                                    exit = scaleOut(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                                ) {
                                     Box(
                                         Modifier
-                                            .align(Alignment.TopEnd)
                                             .size(7.dp)
                                             .clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.primary),
@@ -1383,8 +1439,55 @@ fun TodoEditScreen(
                             }
                         }
                     }
-                    IconButton(onClick = { barPanel = if (barPanel == BarPanel.PRIORITY) null else BarPanel.PRIORITY }) {
-                        Icon(Icons.Rounded.Flag, stringResource(R.string.label_priority), tint = priorityColor(priority))
+                    val priorityOptions =
+                        listOf(
+                            HoldDragOption(3, stringResource(R.string.priority_3), dotColor = priorityColor(3)),
+                            HoldDragOption(2, stringResource(R.string.priority_2), dotColor = priorityColor(2)),
+                            HoldDragOption(1, stringResource(R.string.priority_1), dotColor = priorityColor(1)),
+                            HoldDragOption(0, stringResource(R.string.priority_0), dotColor = priorityColor(0)),
+                        )
+                    val flagScale = remember { Animatable(1f) }
+                    var priorityPopReady by remember { mutableStateOf(false) }
+                    val flagPopSpec = MintTheme.expressivePop<Float>()
+                    LaunchedEffect(priority) {
+                        if (!priorityPopReady) {
+                            priorityPopReady = true
+                            return@LaunchedEffect
+                        }
+                        if (reduce) {
+                            flagScale.snapTo(1f)
+                        } else {
+                            flagScale.snapTo(0.86f)
+                            flagScale.animateTo(1f, flagPopSpec, initialVelocity = 3.0f)
+                        }
+                    }
+                    HoldDragMenu(
+                        options = priorityOptions,
+                        selected = priority,
+                        onSelect = { priority = it },
+                        onOpenChange = { if (it) barPanel = null },
+                    ) { expanded ->
+                        val flagTint by animateColorAsState(
+                            if (expanded) MaterialTheme.colorScheme.primary else priorityColor(priority),
+                            MintTheme.fastEffects(),
+                            label = "todo-edit-flag-tint",
+                        )
+                        Box(
+                            Modifier.size(48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Flag,
+                                stringResource(R.string.label_priority),
+                                tint = flagTint,
+                                modifier =
+                                    Modifier.graphicsLayer {
+                                        val s = flagScale.value
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                            )
+                        }
                     }
                     IconButton(onClick = pickImage) { Icon(Icons.Rounded.Image, stringResource(R.string.attach_image)) }
                     IconButton(onClick = pickFile) { Icon(Icons.Rounded.UploadFile, stringResource(R.string.attach_file)) }

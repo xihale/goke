@@ -32,9 +32,9 @@ import app.goke.core.parcel.ParcelRuleEngine
 import app.goke.core.parcel.RuleTemplate
 import app.goke.core.util.Ids
 import app.goke.data.ParcelRuleStore
-import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FieldText
+import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.mintClickable
 
@@ -222,7 +222,7 @@ fun RuleEditSheet(
             FieldText(stringResource(R.string.parcel_rule_company), rule.company.orEmpty(), { rule = rule.copy(company = it.ifBlank { null }) })
 
             Text(stringResource(R.string.parcel_rule_deadline), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ChipChoice(
+            FlatOptionGroup(
                 options =
                     listOf(
                         DeadlineSpec.None to stringResource(R.string.parcel_deadline_none),

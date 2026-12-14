@@ -102,11 +102,13 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ChipChoice
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.FlatOptionGroup
+import app.goke.ui.components.FlatOptionRow
+import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintFab
@@ -1679,7 +1681,7 @@ private fun RepairProfileEditorSheet(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                ChipChoice(
+                InlineTabStrip(
                     options = schools.map { it.id to it.name },
                     selected = schoolId,
                     onSelect = { nextId ->
@@ -1691,6 +1693,7 @@ private fun RepairProfileEditorSheet(
                             buildingQuery = ""
                         }
                     },
+                    contentPadding = PaddingValues(0.dp),
                 )
             }
 
@@ -1720,7 +1723,7 @@ private fun RepairProfileEditorSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        ChipChoice(
+                        FlatOptionGroup(
                             options = filteredBuildings.map { it.id to it.name },
                             selected = buildingId,
                             onSelect = { nextId ->
@@ -1751,10 +1754,11 @@ private fun RepairProfileEditorSheet(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            ChipChoice(
+            InlineTabStrip(
                 options = RepairConstants.AC_BRANDS.map { it to it },
                 selected = acBrand,
                 onSelect = { next -> acBrand = if (acBrand == next) "" else next },
+                contentPadding = PaddingValues(0.dp),
             )
 
             errorMsg?.let { err ->
@@ -2024,15 +2028,11 @@ private fun RepairQuickSubmitSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Column(Modifier.fillMaxWidth()) {
                         searchedFaults.forEach { fault ->
-                            ChipPill(
+                            FlatOptionRow(
                                 label = "${fault.largeName} · ${fault.name}",
-                                on = selectedFaultId == fault.id,
+                                selected = selectedFaultId == fault.id,
                                 onClick = {
                                     selectedFaultId = fault.id
                                     faultQuery = ""
@@ -2044,22 +2044,22 @@ private fun RepairQuickSubmitSheet(
             } else if (quickFaults.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     quickFaults.forEach { fault ->
-                        ChipPill(
+                        InlineTabItem(
                             label = fault.name,
-                            on = selectedFaultId == fault.id,
+                            selected = selectedFaultId == fault.id,
                             onClick = { selectedFaultId = fault.id },
                         )
                     }
-                    ChipPill(
+                    InlineTabItem(
                         label =
                             stringResource(
                                 if (showAllFaults) R.string.repair_fault_collapse_all else R.string.repair_fault_show_all,
                             ),
-                        on = null,
+                        selected = null,
                         onClick = {
                             showAllFaults = !showAllFaults
                             if (showAllFaults && selectedCategoryName.isBlank()) {
@@ -2081,14 +2081,15 @@ private fun RepairQuickSubmitSheet(
             AnimatedVisibility(visible = faultQuery.isBlank() && showAllFaults && faultCategories.isNotEmpty()) {
                 MintCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ChipChoice(
+                        InlineTabStrip(
                             options = faultCategories.map { it.largeName to it.largeName },
                             selected = selectedCategoryName,
                             onSelect = { selectedCategoryName = it },
+                            contentPadding = PaddingValues(0.dp),
                         )
                         val group = faultCategories.firstOrNull { it.largeName == selectedCategoryName } ?: faultCategories.first()
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                        ChipChoice(
+                        FlatOptionGroup(
                             options = group.items.map { it.id to it.name },
                             selected = selectedFaultId,
                             onSelect = { nextId ->
@@ -2104,10 +2105,11 @@ private fun RepairQuickSubmitSheet(
             AnimatedVisibility(visible = selectedFault?.requiresAcBrand == true) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionLabel(stringResource(R.string.repair_ac_brand_label))
-                    ChipChoice(
+                    InlineTabStrip(
                         options = RepairConstants.AC_BRANDS.map { it to it },
                         selected = acBrand,
                         onSelect = { acBrand = it },
+                        contentPadding = PaddingValues(0.dp),
                     )
                 }
             }

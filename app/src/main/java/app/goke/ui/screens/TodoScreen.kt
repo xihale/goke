@@ -2,6 +2,8 @@ package app.goke.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -80,9 +83,9 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Tab
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintFab
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.expressiveItemShape
@@ -738,8 +741,8 @@ private fun TodoFilterBar(
     val typography = MaterialTheme.typography
     val onSurfaceVariant = scheme.onSurfaceVariant
     val trayColor = scheme.surfaceContainerLow
-    val panelEnter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec())
-    val panelExit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec())
+    val panelEnter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects())
+    val panelExit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects())
     val hasActiveChipFilter = listFilter != null || priorityFilter != 0
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AnimatedVisibility(
@@ -797,6 +800,7 @@ private fun TodoFilterBar(
                     icon = Icons.Rounded.FolderOpen,
                     label = selectedListName ?: stringResource(R.string.todo_all_lists),
                     active = selectedListName != null || listMenu,
+                    expanded = listMenu,
                     onClick = onToggleListMenu,
                 )
             }
@@ -810,6 +814,7 @@ private fun TodoFilterBar(
                         else -> stringResource(R.string.label_priority)
                     },
                 active = priorityFilter != 0 || priorityMenu,
+                expanded = priorityMenu,
                 onClick = onTogglePriorityMenu,
             )
             if (hasActiveChipFilter) {
@@ -823,61 +828,48 @@ private fun TodoFilterBar(
             }
         }
         // 同窗口内轻量展开筛选条，彻底消除弹窗 Window 的 Binder 阻塞
+        val allListsLabel = stringResource(R.string.todo_all_lists)
+        val listOptions =
+            remember(lists, allListsLabel) {
+                buildList {
+                    add(null to allListsLabel)
+                    lists.sortedBy { it.sort }.forEach { l -> add(l.id to l.name) }
+                }
+            }
         AnimatedVisibility(
             visible = listMenu,
             enter = panelEnter,
             exit = panelExit,
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(FilterTrayShape)
-                    .background(trayColor)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ChipPill(
-                    label = stringResource(R.string.todo_all_lists),
-                    on = listFilter == null,
-                ) {
-                    onPickListFilter(null)
-                }
-                lists.sortedBy { it.sort }.forEach { l ->
-                    ChipPill(
-                        label = l.name,
-                        on = listFilter == l.id,
-                    ) {
-                        onPickListFilter(l.id)
-                    }
-                }
-            }
+            InlineTabStrip(
+                options = listOptions,
+                selected = listFilter,
+                onSelect = onPickListFilter,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(FilterTrayShape)
+                        .background(trayColor),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+            )
         }
+        val priorityOptions = PriorityOptions.map { (v, labelRes) -> v to stringResource(labelRes) }
         AnimatedVisibility(
             visible = priorityMenu,
             enter = panelEnter,
             exit = panelExit,
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(FilterTrayShape)
-                    .background(trayColor)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PriorityOptions.forEach { (v, labelRes) ->
-                    ChipPill(
-                        label = stringResource(labelRes),
-                        on = priorityFilter == v,
-                    ) {
-                        onPickPriorityFilter(v)
-                    }
-                }
-            }
+            InlineTabStrip(
+                options = priorityOptions,
+                selected = priorityFilter,
+                onSelect = onPickPriorityFilter,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(FilterTrayShape)
+                        .background(trayColor),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+            )
         }
     }
 }
@@ -887,12 +879,31 @@ private fun FilterPill(
     icon: ImageVector,
     label: String,
     active: Boolean,
+    expanded: Boolean = false,
     showChevron: Boolean = true,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bg = if (active) scheme.primaryContainer else scheme.surfaceContainerLow
-    val fg = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val bg by animateColorAsState(
+        if (active) scheme.primaryContainer else scheme.surfaceContainerLow,
+        MintTheme.fastEffects(),
+        label = "filter-pill-bg",
+    )
+    val fg by animateColorAsState(
+        if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        MintTheme.fastEffects(),
+        label = "filter-pill-fg",
+    )
+    val labelColor by animateColorAsState(
+        if (active) scheme.onPrimaryContainer else scheme.onSurface,
+        MintTheme.fastEffects(),
+        label = "filter-pill-label",
+    )
+    val chevronRot by animateFloatAsState(
+        if (expanded) 180f else 0f,
+        MintTheme.spec(),
+        label = "filter-pill-chevron",
+    )
     Box(
         Modifier
             .heightIn(min = 48.dp)
@@ -913,12 +924,17 @@ private fun FilterPill(
                 label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (active) fg else scheme.onSurface,
+                color = labelColor,
                 maxLines = 1,
                 softWrap = false,
             )
             if (showChevron) {
-                Icon(Icons.Rounded.ExpandMore, null, Modifier.size(15.dp), tint = fg)
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    null,
+                    Modifier.size(15.dp).graphicsLayer { rotationZ = chevronRot },
+                    tint = fg,
+                )
             }
         }
     }

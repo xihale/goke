@@ -77,11 +77,11 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -535,11 +535,12 @@ fun ErkeScreen(onBack: () -> Unit) {
                                         add(null to stringResource(R.string.erke_filter_all))
                                         erkeState.modules.forEach { add(it.id to it.name) }
                                     }
-                                Box(Modifier.padding(bottom = 10.dp)) {
-                                    ChipChoice(
+                                Box(Modifier.padding(bottom = 6.dp)) {
+                                    InlineTabStrip(
                                         options = options,
                                         selected = selectedModuleId,
                                         onSelect = { selectedModuleId = it },
+                                        contentPadding = PaddingValues(0.dp),
                                     )
                                 }
                             }
@@ -595,7 +596,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                                         Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.erke_search_action))
                                     }
                                 }
-                                ChipChoice(
+                                InlineTabStrip(
                                     options =
                                         listOf(
                                             ErkeSquareSort.DEFAULT to stringResource(R.string.erke_sort_default),
@@ -610,6 +611,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                                             loadSquare(reset = true)
                                         }
                                     },
+                                    contentPadding = PaddingValues(0.dp),
                                 )
                             }
                         }

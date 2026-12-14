@@ -21,7 +21,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -176,13 +175,13 @@ import app.goke.ui.LocalNav
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.CourseNoteBox
 import app.goke.ui.components.CourseProgressAxis
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FieldText
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintCheck
@@ -621,6 +620,11 @@ fun TimetableScreen() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(if (compactHeader) 6.dp else 8.dp),
                 ) {
+                    val weekChevronRotation by animateFloatAsState(
+                        targetValue = if (showWeekPicker) 180f else 0f,
+                        animationSpec = MintTheme.spec(),
+                        label = "week-picker-chevron",
+                    )
                     AnimatedContent(
                         targetState = pager.currentPage,
                         modifier = Modifier.weight(1f, fill = false),
@@ -651,7 +655,7 @@ fun TimetableScreen() {
                                     Icons.Rounded.ExpandMore,
                                     contentDescription = stringResource(R.string.timetable_pick_week),
                                     tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = weekChevronRotation },
                                 )
                             }
                             Text(
@@ -1457,19 +1461,18 @@ private fun PreviewBanner(
                 }
             }
         }
-        if (personSwitcher != null && personSwitcher.people.size > 1) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                personSwitcher.people.forEach { person ->
-                    ChipPill(
-                        label = person,
-                        on = person == personSwitcher.selected,
-                        onClick = { personSwitcher.onSelect(person) },
-                    )
-                }
-            }
+        AnimatedVisibility(
+            visible = personSwitcher != null && personSwitcher.people.size > 1,
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+        ) {
+            val switcher = personSwitcher ?: return@AnimatedVisibility
+            InlineTabStrip(
+                options = remember(switcher.people) { switcher.people.map { it to it } },
+                selected = switcher.selected,
+                onSelect = switcher.onSelect,
+                contentPadding = PaddingValues(end = 8.dp),
+            )
         }
     }
 }

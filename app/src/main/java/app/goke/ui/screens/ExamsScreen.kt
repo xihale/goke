@@ -65,10 +65,10 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -226,20 +226,20 @@ internal fun ExamsContent(
             if (examSemesters.size >= 2) {
                 item(key = "semesters") {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         item(key = "sem-all") {
-                            ChipPill(
+                            InlineTabItem(
                                 label = stringResource(R.string.exams_all_semesters),
-                                on = activeSemId == null,
+                                selected = activeSemId == null,
                                 onClick = { selectedSemId = null },
                             )
                         }
                         items(examSemesters, key = { it.id }) { sem ->
-                            ChipPill(
+                            InlineTabItem(
                                 label = sem.name,
-                                on = activeSemId == sem.id,
+                                selected = activeSemId == sem.id,
                                 onClick = { selectedSemId = sem.id },
                             )
                         }

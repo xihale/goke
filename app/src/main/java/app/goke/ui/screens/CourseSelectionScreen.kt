@@ -106,12 +106,12 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -926,9 +926,9 @@ private fun XkSearchAndFilterPanel(
                 ),
                 key = { it.first },
             ) { (key, labelRes) ->
-                ChipPill(
+                InlineTabItem(
                     label = stringResource(labelRes),
-                    on = searchKey == key,
+                    selected = searchKey == key,
                     onClick = { onSearchKeyChange(key) },
                 )
             }
@@ -941,16 +941,18 @@ private fun XkSearchAndFilterPanel(
                 )
             }
             item(key = "only-seats") {
-                ChipPill(
+                InlineTabItem(
                     label = stringResource(R.string.xk_filter_has_seats),
-                    on = onlyHasSeats,
+                    selected = onlyHasSeats,
+                    role = Role.Checkbox,
                     onClick = onToggleHasSeats,
                 )
             }
             item(key = "no-conflict") {
-                ChipPill(
+                InlineTabItem(
                     label = stringResource(R.string.xk_filter_no_conflict),
-                    on = onlyNoConflict,
+                    selected = onlyNoConflict,
+                    role = Role.Checkbox,
                     onClick = onToggleNoConflict,
                 )
             }

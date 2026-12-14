@@ -52,10 +52,10 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -518,12 +518,13 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                ChipChoice(
+                                InlineTabStrip(
                                     options = thresholdChoices,
                                     selected = state.config.arrearsThresholdYuan,
                                     onSelect = { yuan ->
                                         app.hotWater.updateArrearsConfig(state.config.arrearsTodoEnabled, yuan)
                                     },
+                                    contentPadding = PaddingValues(0.dp),
                                 )
                             }
                         }

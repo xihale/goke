@@ -3,9 +3,11 @@ package app.goke.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1246,10 +1248,15 @@ internal fun SlotEditorSheet(
                     )
                 presets.forEach { (wkSet, label) ->
                     val active = draft.weeks == wkSet
+                    val presetColor by animateColorAsState(
+                        if (active) scheme.primary else scheme.onSurfaceVariant,
+                        MintTheme.fastEffects(),
+                        label = "course-edit-week-preset",
+                    )
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (active) scheme.primary else scheme.onSurfaceVariant,
+                        color = presetColor,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         modifier =
                             Modifier
@@ -1259,7 +1266,11 @@ internal fun SlotEditorSheet(
                                 }.padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
-                if (draft.weeks.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = draft.weeks.isNotEmpty(),
+                    enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
+                    exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
+                ) {
                     Text(
                         text = stringResource(R.string.course_weeks_clear),
                         style = MaterialTheme.typography.labelMedium,

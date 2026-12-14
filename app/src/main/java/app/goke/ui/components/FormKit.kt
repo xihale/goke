@@ -114,6 +114,7 @@ import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * 圆角微色阶输入容器（12dp surfaceContainerHighest）：取代底边横线输入，
@@ -283,11 +284,19 @@ fun <T> SegmentedPill(
     val rawIndex = options.indexOfFirst { it.first == selected }
     val selectedIndex = rawIndex.coerceAtLeast(0)
     val travel = remember { Animatable(selectedIndex.toFloat()) }
+    var hasInitialized by remember { mutableStateOf(rawIndex >= 0) }
+    val reduce = LocalReduceMotion.current
     // 与底栏同构：滑块是手指下的即时状态，走 fast spatial，不拖尾巴
     val spec = MintTheme.press<Float>()
-    LaunchedEffect(rawIndex) {
-        if (rawIndex >= 0 && travel.value != rawIndex.toFloat()) {
-            travel.animateTo(rawIndex.toFloat(), spec)
+    LaunchedEffect(rawIndex, reduce) {
+        if (rawIndex >= 0) {
+            val target = rawIndex.toFloat()
+            if (!hasInitialized || reduce) {
+                travel.snapTo(target)
+                hasInitialized = true
+            } else if (travel.value != target) {
+                travel.animateTo(target, spec)
+            }
         }
     }
     val scheme = MaterialTheme.colorScheme
@@ -311,11 +320,23 @@ fun <T> SegmentedPill(
                 val slot = size.width / options.size
                 val w = (slot - inset * 2).coerceAtLeast(0f)
                 val h = (size.height - inset * 2).coerceAtLeast(0f)
-                val left = travel.value * slot + inset
+                val baseLeft = travel.value * slot + inset
+                val stretch =
+                    if (reduce) {
+                        0f
+                    } else {
+                        (abs(travel.velocity) * 0.010f).coerceIn(0f, 0.07f) * slot
+                    }
+                val centerX = baseLeft + w * 0.5f
+                val stretchedW = w + stretch
+                val minLeft = inset
+                val maxRight = (size.width - inset).coerceAtLeast(minLeft)
+                val left = (centerX - stretchedW * 0.5f).coerceIn(minLeft, (maxRight - stretchedW).coerceAtLeast(minLeft))
+                val clampedW = stretchedW.coerceAtMost(maxRight - left).coerceAtLeast(0f)
                 drawRoundRect(
                     color = thumb,
                     topLeft = Offset(left, inset),
-                    size = Size(w, h),
+                    size = Size(clampedW, h),
                     cornerRadius = CornerRadius(h / 2f, h / 2f),
                 )
             }
@@ -324,7 +345,11 @@ fun <T> SegmentedPill(
             options.forEach { (v, label) ->
                 val on = v == selected
                 val interaction = remember { MutableInteractionSource() }
-                val fg = if (on) activeFg else inactiveFg
+                val fg by animateColorAsState(
+                    if (on) activeFg else inactiveFg,
+                    MintTheme.fastEffects(),
+                    label = "seg-pill-fg",
+                )
                 Box(
                     Modifier
                         .weight(1f)
@@ -351,82 +376,6 @@ fun <T> SegmentedPill(
                 }
             }
         }
-    }
-}
-
-/** 流式胶囊单选（5 项及以上或不定宽标签）：清晰底色包裹，不再裸浮文字。 */
-@Composable
-fun <T> ChipChoice(
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    FlowRow(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        options.forEach { (v, label) ->
-            ChipPill(label = label, on = v == selected, onClick = { onSelect(v) })
-        }
-    }
-}
-
-/**
- * 一枚胶囊芯片，芯片视觉的唯一定义：选中走主色容器，未选落清晰底色。
- * [on] 为 null 表示这是一枚「做事」的芯片（如新建），不带选中语义。
- * 单选传 [Role.RadioButton]、多选传 [Role.Checkbox]；选中态同时走语义，不只靠颜色。
- */
-@Composable
-fun ChipPill(
-    label: String,
-    on: Boolean?,
-    modifier: Modifier = Modifier,
-    role: Role = if (on == null) Role.Button else Role.RadioButton,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val onPrimary = LocalOnPrimaryContainer.current
-    val on = on == true
-    val bg by animateColorAsState(
-        when {
-            on && onPrimary -> scheme.primary
-            on -> scheme.primaryContainer
-            onPrimary -> scheme.onPrimaryContainer.copy(alpha = 0.12f)
-            else -> scheme.surfaceContainerHighest
-        },
-        MintTheme.spec(),
-        label = "chip-bg",
-    )
-    val fg by animateColorAsState(
-        when {
-            on && onPrimary -> scheme.onPrimary
-            on -> scheme.onPrimaryContainer
-            onPrimary -> scheme.onPrimaryContainer
-            else -> scheme.onSurfaceVariant
-        },
-        MintTheme.spec(),
-        label = "chip-fg",
-    )
-    Box(
-        modifier
-            .heightIn(min = 40.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .semantics {
-                this.role = role
-                if (role != Role.Button) selected = on
-            }.mintClickable(pressedScale = 0.96f) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = fg,
-            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-        )
     }
 }
 

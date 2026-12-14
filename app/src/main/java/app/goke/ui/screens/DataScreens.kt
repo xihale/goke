@@ -73,10 +73,10 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ChangeList
-import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -484,7 +484,7 @@ fun ImportScreen(
                                 }
 
                                 FormSection(stringResource(R.string.shift_who_are_you)) {
-                                    ChipChoice<String?>(
+                                    FlatOptionGroup<String?>(
                                         options =
                                             schedule.people.map { name ->
                                                 name to stringResource(R.string.shift_person_chip, name, schedule.shiftCounts[name] ?: 0)

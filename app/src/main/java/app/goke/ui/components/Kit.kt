@@ -252,7 +252,7 @@ fun MintCard(
 /** 指示当前行是否位于 [ExpressiveGroup] 分段卡片内部，便于自动补齐水平内边距。 */
 val LocalInExpressiveGroup = compositionLocalOf { false }
 
-/** 指示当前内容位于主色容器（primaryContainer）之上，避免内部 ChipPill 等组件与容器底色撞色。 */
+/** 指示当前内容位于主色容器（primaryContainer）之上，避免内部 InlineTabItem 等组件与容器底色撞色。 */
 val LocalOnPrimaryContainer = compositionLocalOf { false }
 
 /** MD3 Expressive 分段列表圆角：单项 24dp，首项上 24/下 4，中项 4，末项上 4/下 24。 */

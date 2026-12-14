@@ -79,13 +79,13 @@ import app.goke.jxfw.TzcsState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -235,19 +235,19 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                         item(key = "years") {
                             LazyRow(
                                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 item(key = "year-all") {
-                                    ChipPill(
+                                    InlineTabItem(
                                         label = stringResource(R.string.tzcs_all_years),
-                                        on = showAllYears,
+                                        selected = showAllYears,
                                         onClick = { selectedYear = ALL_YEARS_FILTER },
                                     )
                                 }
                                 items(reports, key = { it.year }) { report ->
-                                    ChipPill(
+                                    InlineTabItem(
                                         label = stringResource(R.string.tzcs_year_chip, report.year),
-                                        on = !showAllYears && activeReport?.year == report.year,
+                                        selected = !showAllYears && activeReport?.year == report.year,
                                         onClick = { selectedYear = report.year },
                                     )
                                 }

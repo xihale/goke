@@ -150,10 +150,10 @@ import app.goke.notify.SnoozeOption
 import app.goke.notify.SnoozePlan
 import app.goke.notify.SnoozePlanner
 import app.goke.ui.FeedbackEvent
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CourseNoteBox
 import app.goke.ui.components.ErrorReportDialog
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintSheetOverlay
 import app.goke.ui.components.ProvideMintModalScope
@@ -1884,25 +1884,31 @@ private fun OverlayTaskCard(
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
-                FlowRow(
+                Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 132.dp)
+                            .heightIn(max = 160.dp)
                             .verticalScroll(rememberScrollState())
                             .padding(start = OverlayLeadW, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ChipPill(stringResource(R.string.widget_overlay_no_list), on = listId == null) {
-                        listId = null
-                        listPanel = false
-                    }
-                    snap.lists.sortedBy { it.sort }.forEach { l ->
-                        ChipPill("#${l.name}", on = listId == l.id) {
-                            listId = l.id
+                    FlatOptionRow(
+                        label = stringResource(R.string.widget_overlay_no_list),
+                        selected = listId == null,
+                        onClick = {
+                            listId = null
                             listPanel = false
-                        }
+                        },
+                    )
+                    snap.lists.sortedBy { it.sort }.forEach { l ->
+                        FlatOptionRow(
+                            label = "#${l.name}",
+                            selected = listId == l.id,
+                            onClick = {
+                                listId = l.id
+                                listPanel = false
+                            },
+                        )
                     }
                 }
             }

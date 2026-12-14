@@ -62,11 +62,11 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.Tab
-import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
@@ -660,8 +660,8 @@ private fun AccountPanel(
     ExpressiveGroup(title = stringResource(R.string.jxfw_term_picker)) {
         item {
             val currentLabel = stringResource(R.string.jxfw_term_current)
-            Box(Modifier.padding(16.dp)) {
-                ChipChoice(
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                FlatOptionGroup(
                     options =
                         terms.map { code ->
                             val label = jxfwTermLabel(ctx, code)

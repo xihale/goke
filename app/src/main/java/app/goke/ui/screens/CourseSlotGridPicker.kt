@@ -1,6 +1,12 @@
 package app.goke.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -336,12 +342,18 @@ internal fun CourseSlotGridPicker(
                         )
                     presets.forEach { (wkSet, label) ->
                         val selected = activeWeeks == wkSet
+                        val presetColor by animateColorAsState(
+                            if (selected) scheme.primary else scheme.onSurfaceVariant,
+                            MintTheme.fastEffects(),
+                            label = "slot-grid-week-preset",
+                        )
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                            color = presetColor,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier =
                                 Modifier
                                     .clip(CircleShape)
@@ -350,12 +362,17 @@ internal fun CourseSlotGridPicker(
                                     }.padding(horizontal = 8.dp, vertical = 6.dp),
                         )
                     }
-                    if (activeWeeks.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = activeWeeks.isNotEmpty(),
+                        enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
+                        exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
+                    ) {
                         Text(
                             text = stringResource(R.string.course_weeks_clear),
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier =
                                 Modifier
                                     .clip(CircleShape)

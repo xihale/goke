@@ -125,8 +125,8 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
@@ -973,20 +973,20 @@ private fun ClassroomFinderView(
 
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     item(key = "only-free") {
-                        ChipPill(
+                        InlineTabItem(
                             label = stringResource(R.string.classroom_only_free),
-                            on = onlyFree,
+                            selected = onlyFree,
                             role = Role.Checkbox,
                             onClick = onToggleOnlyFree,
                         )
                     }
                     items(PeriodGroup.entries, key = { it.code }) { grp ->
-                        ChipPill(
+                        InlineTabItem(
                             label = grp.code,
-                            on = grp in selectedPeriodGroups,
+                            selected = grp in selectedPeriodGroups,
                             role = Role.Checkbox,
                             onClick = { onTogglePeriodGroup(grp) },
                         )
@@ -1215,12 +1215,12 @@ private fun ClassroomBuildingPickerSheet(
             if (campuses.size > 1 && query.isBlank()) {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(campuses, key = { it }) { campus ->
-                        ChipPill(
+                        InlineTabItem(
                             label = campus,
-                            on = campus == sheetCampus,
+                            selected = campus == sheetCampus,
                             onClick = { sheetCampus = campus },
                         )
                     }
@@ -1516,9 +1516,9 @@ private fun ClassroomRoomScheduleView(
                 onNext = { onWeekChange(week + 1) },
                 modifier = Modifier.weight(1f),
             )
-            ChipPill(
+            InlineTabItem(
                 label = stringResource(R.string.classroom_overlay_personal),
-                on = overlayPersonal,
+                selected = overlayPersonal,
                 role = Role.Checkbox,
                 onClick = onToggleOverlay,
             )

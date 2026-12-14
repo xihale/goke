@@ -2,7 +2,9 @@ package app.goke.ui.theme
 
 import android.os.Build
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.FocusInteraction
@@ -285,6 +287,40 @@ object MintTheme {
      */
     @Composable
     fun <T> press(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.fastSpatialSpec()
+
+    /**
+     * 颜色、透明度、背景染色等非位移过渡用 M3 default effects（临界阻尼 1.0 / 刚度 1600，零过冲）。
+     */
+    @Composable
+    fun <T> effects(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.defaultEffectsSpec()
+
+    /**
+     * 悬停文字色、浮层淡入淡出、列表与分段标签着色用 M3 fast effects（临界阻尼 1.0 / 刚度 3800）。
+     */
+    @Composable
+    fun <T> fastEffects(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.fastEffectsSpec()
+
+    /**
+     * 浮层绽放、气泡升起、勾选弹出等轻盈前景强调（阻尼 0.78 / 刚度 760）。
+     */
+    @Composable
+    fun <T> expressivePop(): FiniteAnimationSpec<T> =
+        if (LocalReduceMotion.current) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.78f, stiffness = 760f)
+        }
+
+    /**
+     * 浮层收拢退场、气泡回缩、面板收缩（无回弹临界阻尼 / 刚度 1100）。
+     */
+    @Composable
+    fun <T> tuckExit(): FiniteAnimationSpec<T> =
+        if (LocalReduceMotion.current) {
+            snap()
+        } else {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1100f)
+        }
 }
 
 private fun brandLight() =

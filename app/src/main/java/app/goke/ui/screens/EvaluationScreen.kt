@@ -69,9 +69,9 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintDialog
@@ -582,11 +582,11 @@ private fun EvalSummaryCard(
 
         if (pending > 0) {
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 EvalPreset.entries.forEach { p ->
-                    ChipPill(
+                    InlineTabItem(
                         label = presetLabel(p),
-                        on = preset == p,
+                        selected = preset == p,
                         onClick = { if (!evalState.batchRunning) onPresetChange(p) },
                     )
                 }
@@ -922,11 +922,11 @@ private fun EvaluationDetailSheet(
                 }
 
                 else -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         EvalPreset.entries.forEach { p ->
-                            ChipPill(
+                            InlineTabItem(
                                 label = presetLabel(p),
-                                on = null,
+                                selected = null,
                                 onClick = {
                                     answers = EvalLogic.buildPresetAnswers(form, p)
                                     impressionScore = p.impressionDefault
@@ -973,13 +973,13 @@ private fun EvaluationDetailSheet(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     q.options.forEach { opt ->
-                                        ChipPill(
+                                        InlineTabItem(
                                             label = opt.label,
-                                            on = answers[q.id] == opt.id,
+                                            selected = answers[q.id] == opt.id,
                                             onClick = { answers = answers + (q.id to opt.id) },
                                         )
                                     }

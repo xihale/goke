@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,9 +63,9 @@ import app.goke.share.TimetableShareManager
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
-import app.goke.ui.components.ChipChoice
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CuteQrCode
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -380,10 +381,11 @@ fun TimetableShareScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    ChipChoice(
+                    InlineTabStrip(
                         options = presets.map { it.expiresAt to presetLabel(it.key) },
                         selected = selectedExpiresAt,
                         onSelect = { selectedExpiresAt = it },
+                        contentPadding = PaddingValues(0.dp),
                     )
                 }
             } else {

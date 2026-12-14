@@ -60,9 +60,9 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
@@ -259,20 +259,20 @@ internal fun GradesContent(
             if (terms.isNotEmpty()) {
                 item(key = "terms") {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         item(key = "term-all") {
-                            ChipPill(
+                            InlineTabItem(
                                 label = stringResource(R.string.grades_all_terms),
-                                on = activeTerm == null,
+                                selected = activeTerm == null,
                                 onClick = { selectedTerm = null },
                             )
                         }
                         items(terms, key = { it }) { term ->
-                            ChipPill(
+                            InlineTabItem(
                                 label = JxfwParse.termLabel(term),
-                                on = activeTerm == term,
+                                selected = activeTerm == term,
                                 onClick = { selectedTerm = term },
                             )
                         }
@@ -290,21 +290,21 @@ internal fun GradesContent(
                 item(key = "categories") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         item(key = "category-all") {
-                            ChipPill(
+                            InlineTabItem(
                                 label = stringResource(R.string.grades_filter_all),
-                                on = activeExcludedCategories.isEmpty(),
+                                selected = activeExcludedCategories.isEmpty(),
                                 role = Role.Checkbox,
                                 onClick = { excludedCategories = emptySet() },
                             )
                         }
                         items(categories, key = { it }) { category ->
                             val included = category !in activeExcludedCategories
-                            ChipPill(
+                            InlineTabItem(
                                 label = category,
-                                on = included,
+                                selected = included,
                                 role = Role.Checkbox,
                                 onClick = {
                                     excludedCategories =
@@ -530,9 +530,9 @@ private fun GradesSummaryCard(
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = heroFg,
                 )
-                ChipPill(
+                InlineTabItem(
                     label = stringResource(R.string.grades_filter_reset),
-                    on = null,
+                    selected = null,
                     onClick = onResetFilter,
                 )
             }

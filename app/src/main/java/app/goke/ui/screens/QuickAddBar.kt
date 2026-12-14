@@ -1,19 +1,25 @@
 package app.goke.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +71,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +91,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.change.Change
@@ -110,10 +118,11 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
-import app.goke.ui.components.ChipPill
 import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.FlatOptionRow
+import app.goke.ui.components.HoldDragMenu
+import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.MintAlertDialog
-import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
 import app.goke.ui.dueLabel
@@ -127,6 +136,7 @@ import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInFull
 import app.goke.ui.icons.Repeat
 import app.goke.ui.icons.School
+import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
@@ -135,7 +145,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /** 工具栏就地展开的选择面板（不弹浮层，键盘不动）。 */
-internal enum class QuickPanel { PRIORITY, LIST, TAG, COURSE, REMIND }
+internal enum class QuickPanel { LIST, TAG, COURSE, REMIND }
 
 /** 优先级档位的快捷语法文字：`!高` / `!中` / `!低`，与 [QuickAdd] 的解析口径一致。 */
 internal fun priorityToken(v: Int): Int =
@@ -180,7 +190,6 @@ internal fun rewriteQuickField(
  * 日期、优先级、清单与关联课程在工具条上；点右上角可展开详细编辑。
  * [anchorDate] 不写进输入框，只在没写日期时作为这一天的默认落点。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun QuickAddSheet(
     snap: Snapshot,
@@ -559,7 +568,6 @@ internal fun QuickAddSheet(
  * 右上角展开全屏编辑，中部留白输入区带行内语法着色，底栏左侧可横向滑动容纳日期/优先级/标签/清单/课程，右侧固定发送，
  * 选中属性直接体现在底栏图标或文案上，不再在下方堆砌胶囊。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun QuickAddComposer(
     snap: Snapshot,
@@ -726,228 +734,284 @@ internal fun QuickAddComposer(
         }
     }
 
+    val visiblePanel: QuickPanel? =
+        when (toolPanel) {
+            QuickPanel.LIST -> QuickPanel.LIST
+            QuickPanel.TAG -> QuickPanel.TAG
+            QuickPanel.COURSE -> if (linkedCourse == null && activeCourses.isNotEmpty()) QuickPanel.COURSE else null
+            QuickPanel.REMIND -> QuickPanel.REMIND
+            null -> null
+        }
+    var lastVisiblePanel by remember { mutableStateOf<QuickPanel?>(null) }
+    if (visiblePanel != null) lastVisiblePanel = visiblePanel
+    val reduce = reduceMotion()
+
     AnimatedVisibility(
-        visible = toolPanel == QuickPanel.PRIORITY,
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+        visible = visiblePanel != null,
+        enter = expandVertically(MintTheme.spec(), expandFrom = Alignment.Bottom) + fadeIn(MintTheme.effects()),
+        exit = shrinkVertically(MintTheme.tuckExit(), shrinkTowards = Alignment.Bottom) + fadeOut(MintTheme.fastEffects()),
     ) {
-        SegmentedPill(
-            options =
-                listOf(
-                    3 to stringResource(R.string.priority_3),
-                    2 to stringResource(R.string.priority_2),
-                    1 to stringResource(R.string.priority_1),
-                    0 to stringResource(R.string.priority_0),
-                ),
-            selected = parsed?.priority ?: 0,
-            onSelect = { v ->
-                onRewriteToken(setOf(QuickTokenKind.PRIORITY), if (v == 0) null else "!" + ctx.getString(priorityToken(v)))
-                onToolPanelChange(null)
+        val activePanel = visiblePanel ?: lastVisiblePanel ?: return@AnimatedVisibility
+        val panelFadeIn = fadeIn(MintTheme.effects())
+        val panelFadeOut = fadeOut(MintTheme.fastEffects())
+        val panelSizeSpec = MintTheme.spec<IntSize>()
+        AnimatedContent(
+            targetState = activePanel,
+            transitionSpec = {
+                if (reduce) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    (panelFadeIn togetherWith panelFadeOut).using(
+                        SizeTransform(clip = true) { _, _ -> panelSizeSpec },
+                    )
+                }
             },
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-    }
-
-    AnimatedVisibility(
-        visible = toolPanel == QuickPanel.LIST,
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-    ) {
-        FlowRow(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 132.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ChipPill(stringResource(R.string.bucket_inbox), on = parsed?.listName == null && defaultListLabel == null) {
-                onRewriteToken(setOf(QuickTokenKind.LIST), null)
-                onToolPanelChange(null)
-            }
-            snap.lists.sortedBy { it.sort }.forEach { l ->
-                ChipPill("#${l.name}", on = parsed?.listName == l.name) {
-                    onRewriteToken(setOf(QuickTokenKind.LIST), "#${l.name}")
-                    onToolPanelChange(null)
-                }
-            }
-            ChipPill(stringResource(R.string.quick_add_new_list), on = false) {
-                onRewriteToken(setOf(QuickTokenKind.LIST), "#")
-                onToolPanelChange(null)
-            }
-        }
-    }
-
-    AnimatedVisibility(
-        visible = toolPanel == QuickPanel.TAG,
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-    ) {
-        FlowRow(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 132.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            existingTags.forEach { tag ->
-                val selected = tag in parsed?.tags.orEmpty()
-                ChipPill("@$tag", on = selected) {
-                    if (selected) {
-                        val cleaned = text.replace(Regex("@${Regex.escape(tag)}\\s*"), "").replace(Regex("\\s+"), " ").trimStart()
-                        onFieldChange(TextFieldValue(cleaned, TextRange(cleaned.length)))
-                    } else {
-                        onRewriteToken(emptySet(), "@$tag")
-                    }
-                    onToolPanelChange(null)
-                }
-            }
-            ChipPill(stringResource(R.string.quick_add_new_tag), on = false) {
-                onRewriteToken(emptySet(), "@")
-                onToolPanelChange(null)
-            }
-        }
-    }
-
-    AnimatedVisibility(
-        visible = toolPanel == QuickPanel.COURSE && linkedCourse == null && activeCourses.isNotEmpty(),
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.quick_add_course_hint),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                if (parsed?.courseName != null) {
-                    Box(
-                        Modifier
-                            .clip(CircleShape)
-                            .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                onRewriteToken(setOf(QuickTokenKind.COURSE), null)
-                                onToolPanelChange(null)
-                            }.padding(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.quick_add_unlink_course),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.primary,
-                        )
-                    }
-                }
-            }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 176.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                activeCourses.forEach { c ->
-                    val shortName = c.name.replace(" ", "")
-                    val selected = parsed?.courseName?.equals(shortName, ignoreCase = true) == true
-                    Row(
+            label = "quick-add-panel",
+        ) { panel ->
+            when (panel) {
+                QuickPanel.LIST -> {
+                    Column(
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) scheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
-                            .semantics { this.selected = selected }
-                            .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
-                                onRewriteToken(setOf(QuickTokenKind.COURSE), if (selected) null else "/$shortName")
-                                onToolPanelChange(null)
-                            }.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .heightIn(max = 180.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 6.dp),
                     ) {
-                        Box(
+                        FlatOptionRow(
+                            label = stringResource(R.string.bucket_inbox),
+                            selected = parsed?.listName == null && defaultListLabel == null,
+                            onClick = {
+                                onRewriteToken(setOf(QuickTokenKind.LIST), null)
+                                onToolPanelChange(null)
+                            },
+                        )
+                        snap.lists.sortedBy { it.sort }.forEach { l ->
+                            FlatOptionRow(
+                                label = "#${l.name}",
+                                selected = parsed?.listName == l.name,
+                                onClick = {
+                                    onRewriteToken(setOf(QuickTokenKind.LIST), "#${l.name}")
+                                    onToolPanelChange(null)
+                                },
+                            )
+                        }
+                        FlatOptionRow(
+                            label = stringResource(R.string.quick_add_new_list),
+                            selected = false,
+                            onClick = {
+                                onRewriteToken(setOf(QuickTokenKind.LIST), "#")
+                                onToolPanelChange(null)
+                            },
+                        )
+                    }
+                }
+
+                QuickPanel.TAG -> {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 6.dp),
+                    ) {
+                        existingTags.forEach { tag ->
+                            val selected = tag in parsed?.tags.orEmpty()
+                            FlatOptionRow(
+                                label = "@$tag",
+                                selected = selected,
+                                onClick = {
+                                    if (selected) {
+                                        val cleaned = text.replace(Regex("@${Regex.escape(tag)}\\s*"), "").replace(Regex("\\s+"), " ").trimStart()
+                                        onFieldChange(TextFieldValue(cleaned, TextRange(cleaned.length)))
+                                    } else {
+                                        onRewriteToken(emptySet(), "@$tag")
+                                    }
+                                    onToolPanelChange(null)
+                                },
+                            )
+                        }
+                        FlatOptionRow(
+                            label = stringResource(R.string.quick_add_new_tag),
+                            selected = false,
+                            onClick = {
+                                onRewriteToken(emptySet(), "@")
+                                onToolPanelChange(null)
+                            },
+                        )
+                    }
+                }
+
+                QuickPanel.COURSE -> {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Row(
                             Modifier
-                                .width(4.dp)
-                                .height(16.dp)
-                                .clip(CircleShape)
-                                .background(colors.fg(c.colorIndex)),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            c.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (selected) {
-                            Icon(Icons.Rounded.Check, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.quick_add_course_hint),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (parsed?.courseName != null) {
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                            onRewriteToken(setOf(QuickTokenKind.COURSE), null)
+                                            onToolPanelChange(null)
+                                        }.padding(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.quick_add_unlink_course),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 176.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            activeCourses.forEach { c ->
+                                val shortName = c.name.replace(" ", "")
+                                val selected = parsed?.courseName?.equals(shortName, ignoreCase = true) == true
+                                val rowBg by animateColorAsState(
+                                    if (selected) scheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+                                    MintTheme.fastEffects(),
+                                    label = "quick-course-bg",
+                                )
+                                val rowFg by animateColorAsState(
+                                    if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                    MintTheme.fastEffects(),
+                                    label = "quick-course-fg",
+                                )
+                                val checkProgress by animateFloatAsState(
+                                    if (selected) 1f else 0f,
+                                    if (selected) MintTheme.expressivePop() else MintTheme.tuckExit(),
+                                    label = "quick-course-check",
+                                )
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(rowBg)
+                                        .semantics { this.selected = selected }
+                                        .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
+                                            onRewriteToken(setOf(QuickTokenKind.COURSE), if (selected) null else "/$shortName")
+                                            onToolPanelChange(null)
+                                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .width(4.dp)
+                                            .height(16.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.fg(c.colorIndex)),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        c.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = rowFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                                        if (selected || checkProgress > 0.01f) {
+                                            Icon(
+                                                Icons.Rounded.Check,
+                                                null,
+                                                tint = scheme.primary,
+                                                modifier =
+                                                    Modifier
+                                                        .size(18.dp)
+                                                        .graphicsLayer {
+                                                            val p = checkProgress
+                                                            scaleX = 0.55f + 0.45f * p
+                                                            scaleY = 0.55f + 0.45f * p
+                                                            alpha = p.coerceIn(0f, 1f)
+                                                        },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-    }
 
-    AnimatedVisibility(
-        visible = toolPanel == QuickPanel.REMIND,
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-    ) {
-        val kw = quickAddConfig.normalizedKeyword
-        val parsedHasRemind = parsed?.remindMinutesList?.isNotEmpty() == true
-        val needsTime =
-            effectiveRemindList.isNotEmpty() &&
-                panelWhen == null &&
-                parsed?.due == null &&
-                defaultDateLabel == null &&
-                parsed?.courseName == null &&
-                linkedCourse == null
-        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (kw.isNotEmpty()) {
-                    val normalOn = parsedHasRemind && !parsed.remindPersistent && panelRemindList.isEmpty()
-                    ChipPill(kw, on = normalOn) {
-                        onClearPanelRemind?.invoke()
-                        onRewriteToken(setOf(QuickTokenKind.REMIND), if (normalOn) null else kw)
-                        onToolPanelChange(null)
-                    }
-                    val bangOn = parsedHasRemind && parsed.remindPersistent && panelRemindList.isEmpty()
-                    ChipPill("$kw!", on = bangOn) {
-                        onClearPanelRemind?.invoke()
-                        onRewriteToken(setOf(QuickTokenKind.REMIND), if (bangOn) null else "$kw!")
-                        onToolPanelChange(null)
+                QuickPanel.REMIND -> {
+                    val kw = quickAddConfig.normalizedKeyword
+                    val parsedHasRemind = parsed?.remindMinutesList?.isNotEmpty() == true
+                    val needsTime =
+                        effectiveRemindList.isNotEmpty() &&
+                            panelWhen == null &&
+                            parsed?.due == null &&
+                            defaultDateLabel == null &&
+                            parsed?.courseName == null &&
+                            linkedCourse == null
+                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                        if (kw.isNotEmpty()) {
+                            val normalOn = parsedHasRemind && !parsed.remindPersistent && panelRemindList.isEmpty()
+                            FlatOptionRow(
+                                label = kw,
+                                selected = normalOn,
+                                onClick = {
+                                    onClearPanelRemind?.invoke()
+                                    onRewriteToken(setOf(QuickTokenKind.REMIND), if (normalOn) null else kw)
+                                    onToolPanelChange(null)
+                                },
+                            )
+                            val bangOn = parsedHasRemind && parsed.remindPersistent && panelRemindList.isEmpty()
+                            FlatOptionRow(
+                                label = "$kw!",
+                                selected = bangOn,
+                                onClick = {
+                                    onClearPanelRemind?.invoke()
+                                    onRewriteToken(setOf(QuickTokenKind.REMIND), if (bangOn) null else "$kw!")
+                                    onToolPanelChange(null)
+                                },
+                            )
+                        }
+                        FlatOptionRow(
+                            label = stringResource(R.string.quick_add_remind_custom),
+                            selected = panelRemindList.isNotEmpty(),
+                            onClick = {
+                                onToolPanelChange(null)
+                                onOpenWhenPanel()
+                            },
+                        )
+                        if (onOpenRemindSettings != null) {
+                            FlatOptionRow(
+                                label = stringResource(R.string.quick_add_remind_settings),
+                                selected = false,
+                                onClick = {
+                                    onToolPanelChange(null)
+                                    onOpenRemindSettings()
+                                },
+                            )
+                        }
+                        if (needsTime) {
+                            Text(
+                                stringResource(R.string.quick_add_remind_needs_time),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp, start = 2.dp),
+                            )
+                        }
                     }
                 }
-                ChipPill(stringResource(R.string.quick_add_remind_custom), on = panelRemindList.isNotEmpty()) {
-                    onToolPanelChange(null)
-                    onOpenWhenPanel()
-                }
-                if (onOpenRemindSettings != null) {
-                    ChipPill(stringResource(R.string.quick_add_remind_settings), on = false) {
-                        onToolPanelChange(null)
-                        onOpenRemindSettings()
-                    }
-                }
-            }
-            if (needsTime) {
-                Text(
-                    stringResource(R.string.quick_add_remind_needs_time),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, start = 2.dp),
-                )
             }
         }
     }
@@ -962,6 +1026,11 @@ internal fun QuickAddComposer(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             val pickDateDesc = stringResource(R.string.detail_editor_pick_date)
+            val whenTint by animateColorAsState(
+                if (whenActive) scheme.primary else scheme.onSurfaceVariant,
+                MintTheme.fastEffects(),
+                label = "quick-when-tint",
+            )
             Row(
                 modifier =
                     Modifier
@@ -976,14 +1045,14 @@ internal fun QuickAddComposer(
                 Icon(
                     Icons.Rounded.Event,
                     null,
-                    tint = if (whenActive) scheme.primary else scheme.onSurfaceVariant,
+                    tint = whenTint,
                     modifier = Modifier.size(19.dp),
                 )
                 if (whenLabel != null) {
                     Text(
                         whenLabel,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (whenActive) scheme.primary else scheme.onSurfaceVariant,
+                        color = whenTint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 96.dp),
@@ -998,12 +1067,15 @@ internal fun QuickAddComposer(
             }
 
             val remindDesc = stringResource(R.string.quick_add_remind)
-            val remindTint =
+            val remindTint by animateColorAsState(
                 when {
                     effectivePersistent -> scheme.error
                     effectiveRemindList.isNotEmpty() -> scheme.primary
                     else -> scheme.onSurfaceVariant
-                }
+                },
+                MintTheme.fastEffects(),
+                label = "quick-remind-tint",
+            )
             Row(
                 modifier =
                     Modifier
@@ -1034,17 +1106,74 @@ internal fun QuickAddComposer(
                 }
             }
 
-            QuickComposerIconBtn(
-                icon = Icons.Rounded.Flag,
-                contentDescription = stringResource(R.string.label_priority),
-                tint = colors.priorityColor(parsed?.priority ?: 0) ?: scheme.onSurfaceVariant,
-                onClick = { onToolPanelChange(if (toolPanel == QuickPanel.PRIORITY) null else QuickPanel.PRIORITY) },
-            )
+            val quickPriorityOptions =
+                listOf(
+                    HoldDragOption(3, stringResource(R.string.priority_3), dotColor = colors.priorityColor(3)),
+                    HoldDragOption(2, stringResource(R.string.priority_2), dotColor = colors.priorityColor(2)),
+                    HoldDragOption(1, stringResource(R.string.priority_1), dotColor = colors.priorityColor(1)),
+                    HoldDragOption(0, stringResource(R.string.priority_0), dotColor = scheme.outline),
+                )
+            val priorityDesc = stringResource(R.string.label_priority)
+            val currentPriority = parsed?.priority ?: 0
+            val flagScale = remember { Animatable(1f) }
+            var priorityPopReady by remember { mutableStateOf(false) }
+            val flagPopSpec = MintTheme.expressivePop<Float>()
+            LaunchedEffect(currentPriority) {
+                if (!priorityPopReady) {
+                    priorityPopReady = true
+                    return@LaunchedEffect
+                }
+                if (reduce) {
+                    flagScale.snapTo(1f)
+                } else {
+                    flagScale.snapTo(0.86f)
+                    flagScale.animateTo(1f, flagPopSpec, initialVelocity = 3.0f)
+                }
+            }
+            HoldDragMenu(
+                options = quickPriorityOptions,
+                selected = currentPriority,
+                onSelect = { v ->
+                    onRewriteToken(setOf(QuickTokenKind.PRIORITY), if (v == 0) null else "!" + ctx.getString(priorityToken(v)))
+                },
+                onOpenChange = { if (it) onToolPanelChange(null) },
+            ) { expanded ->
+                val flagTint by animateColorAsState(
+                    if (expanded) scheme.primary else (colors.priorityColor(currentPriority) ?: scheme.onSurfaceVariant),
+                    MintTheme.fastEffects(),
+                    label = "quick-flag-tint",
+                )
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .semantics { contentDescription = priorityDesc },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Flag,
+                        null,
+                        tint = flagTint,
+                        modifier =
+                            Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    val s = flagScale.value
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                    )
+                }
+            }
 
+            val tagTint by animateColorAsState(
+                if (tagActive) scheme.secondary else scheme.onSurfaceVariant,
+                MintTheme.fastEffects(),
+                label = "quick-tag-tint",
+            )
             QuickComposerIconBtn(
                 icon = Icons.Outlined.LocalOffer,
                 contentDescription = stringResource(R.string.field_tags),
-                tint = if (tagActive) scheme.secondary else scheme.onSurfaceVariant,
+                tint = tagTint,
                 onClick = {
                     if (existingTags.isEmpty()) {
                         onRewriteToken(emptySet(), "@")
@@ -1056,6 +1185,11 @@ internal fun QuickAddComposer(
             )
 
             val listDesc = stringResource(R.string.label_list)
+            val listTint by animateColorAsState(
+                if (listActive) scheme.primary else scheme.onSurfaceVariant,
+                MintTheme.fastEffects(),
+                label = "quick-list-tint",
+            )
             Row(
                 modifier =
                     Modifier
@@ -1076,13 +1210,13 @@ internal fun QuickAddComposer(
                 Icon(
                     Icons.Rounded.Inbox,
                     null,
-                    tint = if (listActive) scheme.primary else scheme.onSurfaceVariant,
+                    tint = listTint,
                     modifier = Modifier.size(19.dp),
                 )
                 Text(
                     listLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (listActive) scheme.primary else scheme.onSurfaceVariant,
+                    color = listTint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 76.dp),
@@ -1090,15 +1224,25 @@ internal fun QuickAddComposer(
             }
 
             if (linkedCourse == null && activeCourses.isNotEmpty()) {
+                val courseTint by animateColorAsState(
+                    if (courseActive) scheme.primary else scheme.onSurfaceVariant,
+                    MintTheme.fastEffects(),
+                    label = "quick-course-tint",
+                )
                 QuickComposerIconBtn(
                     icon = Icons.Rounded.School,
                     contentDescription = stringResource(R.string.quick_add_link_course),
-                    tint = if (courseActive) scheme.primary else scheme.onSurfaceVariant,
+                    tint = courseTint,
                     onClick = { onToolPanelChange(if (toolPanel == QuickPanel.COURSE) null else QuickPanel.COURSE) },
                 )
             }
         }
 
+        val sendTint by animateColorAsState(
+            if (canSubmit) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.38f),
+            MintTheme.fastEffects(),
+            label = "quick-send-tint",
+        )
         Box(
             modifier =
                 Modifier
@@ -1111,7 +1255,7 @@ internal fun QuickAddComposer(
             Icon(
                 Icons.AutoMirrored.Rounded.Send,
                 null,
-                tint = if (canSubmit) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.38f),
+                tint = sendTint,
                 modifier = Modifier.size(22.dp),
             )
         }
