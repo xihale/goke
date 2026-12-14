@@ -28,10 +28,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        var hasMini = false
         for (id in appWidgetIds) {
-            val size = WidgetKit.sizeClass(context, manager, id)
-            if (size.isMini) hasMini = true
             manager.updateAppWidget(
                 id,
                 WidgetKit.buildResponsive(context, manager, id) { s ->
@@ -40,9 +37,6 @@ class TodoWidgetProvider : AppWidgetProvider() {
             )
         }
         manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list)
-        if (hasMini && context.gokeApp.repo.ready.value) {
-            NextWidgetProvider.scheduleTick(context, context.gokeApp.repo.snapshot.value, context.gokeApp.settings.value)
-        }
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -51,7 +45,6 @@ class TodoWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val size = WidgetKit.sizeClass(context, newOptions)
         appWidgetManager.updateAppWidget(
             appWidgetId,
             WidgetKit.buildResponsive(context, newOptions) { s ->
@@ -59,9 +52,6 @@ class TodoWidgetProvider : AppWidgetProvider() {
             },
         )
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
-        if (size.isMini && context.gokeApp.repo.ready.value) {
-            NextWidgetProvider.scheduleTick(context, context.gokeApp.repo.snapshot.value, context.gokeApp.settings.value)
-        }
     }
 
     override fun onDeleted(
@@ -139,22 +129,6 @@ class TodoWidgetProvider : AppWidgetProvider() {
             mgr.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
         }
 
-        fun refreshMini(ctx: Context) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, TodoWidgetProvider::class.java))
-            for (id in ids) {
-                val size = WidgetKit.sizeClass(ctx, mgr, id)
-                if (size.isMini) {
-                    mgr.updateAppWidget(
-                        id,
-                        WidgetKit.buildResponsive(ctx, mgr, id) { s ->
-                            build(ctx, id, size = s)
-                        },
-                    )
-                }
-            }
-        }
-
         /** 当前该显示的行：逾期 + 指定范围内的未完成顶层待办；超出 [MAX_ROWS] 时末尾追加「还有 N 项」。 */
         fun rows(
             ctx: Context,
@@ -223,20 +197,130 @@ class TodoWidgetProvider : AppWidgetProvider() {
             return finalRows to totalCount
         }
 
+        private fun buildMini(
+            ctx: Context,
+            widgetId: Int,
+            todoRows: List<Row>,
+            totalCount: Int,
+            range: TodoWidgetRange,
+            size: WidgetKit.SizeClass,
+        ): RemoteViews {
+            val views = RemoteViews(ctx.packageName, R.layout.widget_todo_mini)
+            val openTodo = WidgetKit.mainActivityIntent(ctx, 10, DeepLinks.todoUri())
+            val first = todoRows.firstOrNull { it.moreCount == 0 }
+            views.setViewVisibility(R.id.todo_mini_add, if (size.compactWidth) View.GONE else View.VISIBLE)
+            views.setOnClickPendingIntent(R.id.todo_mini_add, WidgetKit.overlayIntent(ctx, 11, WidgetOverlayActivity.addIntent(ctx)))
+            views.setOnClickPendingIntent(R.id.widget_root, openTodo)
+
+            if (first == null) {
+                val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
+                val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
+                val padV = WidgetKit.dp(ctx, 8)
+                views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+                views.setViewVisibility(R.id.todo_mini_check, View.GONE)
+                views.setViewVisibility(R.id.todo_mini_body, View.GONE)
+                views.setViewVisibility(R.id.todo_mini_empty, View.VISIBLE)
+                views.setTextViewText(
+                    R.id.todo_mini_empty,
+                    ctx.getString(if (size.ultraCompactWidth) R.string.tab_todo else emptyTextRes(range)),
+                )
+                views.setTextViewTextSize(
+                    R.id.todo_mini_empty,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (size.ultraCompactWidth) 12f else 13f,
+                )
+                views.setOnClickPendingIntent(R.id.todo_mini_empty, openTodo)
+                return views
+            }
+
+            val padStart =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.compactWidth -> 8
+                        else -> 10
+                    },
+                )
+            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
+            val padV = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 6 else 8)
+            views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+            views.setViewVisibility(R.id.todo_mini_empty, View.GONE)
+            views.setViewVisibility(R.id.todo_mini_body, View.VISIBLE)
+            views.setViewVisibility(R.id.todo_mini_check, if (size.ultraCompactWidth) View.GONE else View.VISIBLE)
+
+            views.setTextViewText(R.id.todo_mini_title, first.title)
+            views.setTextViewTextSize(
+                R.id.todo_mini_title,
+                TypedValue.COMPLEX_UNIT_SP,
+                when {
+                    size.ultraCompactWidth -> 12.5f
+                    size.compactWidth -> 14f
+                    else -> 14.5f
+                },
+            )
+            views.setInt(R.id.todo_mini_title, "setMaxLines", if (size.ultraCompactWidth) 2 else 1)
+
+            val subText =
+                when {
+                    size.ultraCompactWidth -> first.due ?: first.code ?: first.listName
+                    size.compactWidth -> first.due ?: first.code ?: first.listName
+                    else -> listOfNotNull(first.code, first.due, first.listName?.takeIf { it.isNotBlank() }).joinToString(" · ")
+                }?.takeIf { it.isNotBlank() }
+            if (subText != null) {
+                views.setViewVisibility(R.id.todo_mini_sub, View.VISIBLE)
+                views.setTextViewText(R.id.todo_mini_sub, subText)
+                views.setTextViewTextSize(
+                    R.id.todo_mini_sub,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (size.ultraCompactWidth) 10f else 11.5f,
+                )
+                views.setTextColor(
+                    R.id.todo_mini_sub,
+                    ctx.getColor(if (first.overdue) R.color.widget_overdue else R.color.widget_muted),
+                )
+            } else {
+                views.setViewVisibility(R.id.todo_mini_sub, View.GONE)
+            }
+
+            if (!size.ultraCompactWidth && totalCount > 1) {
+                views.setViewVisibility(R.id.todo_mini_more, View.VISIBLE)
+                views.setTextViewText(R.id.todo_mini_more, "+${totalCount - 1}")
+            } else {
+                views.setViewVisibility(R.id.todo_mini_more, View.GONE)
+            }
+
+            views.setInt(R.id.todo_mini_check, "setColorFilter", WidgetKit.priorityColor(ctx, first.priority, first.overdue))
+            views.setOnClickPendingIntent(
+                R.id.todo_mini_check,
+                PendingIntent.getActivity(
+                    ctx,
+                    150 + widgetId,
+                    Intent(ctx, WidgetActionActivity::class.java)
+                        .putExtra(EXTRA_OP, OP_DONE)
+                        .putExtra(EXTRA_TASK_ID, first.id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+            views.setOnClickPendingIntent(
+                R.id.todo_mini_body,
+                WidgetKit.overlayIntent(ctx, 180 + widgetId, WidgetOverlayActivity.taskIntent(ctx, first.id)),
+            )
+            return views
+        }
+
         internal fun build(
             ctx: Context,
             widgetId: Int,
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
         ): RemoteViews {
-            if (size.isMini) {
-                val app = ctx.gokeApp
-                val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-                return NextWidgetProvider.build(ctx, snap, app.settings.value, now, size)
-            }
             val range = TodoWidgetPrefs.getRange(ctx, widgetId)
+            val (todoRows, count) = loadRows(ctx, now, range)
+            if (size.isMini) {
+                return buildMini(ctx, widgetId, todoRows, count, range, size)
+            }
             val views = RemoteViews(ctx.packageName, R.layout.widget_todo)
-            val (_, count) = loadRows(ctx, now, range)
             views.setTextViewText(R.id.widget_title, ctx.getString(R.string.tab_todo))
             views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 14f else 15f)
             views.setTextViewText(R.id.widget_range, ctx.getString(rangeLabelRes(range)))

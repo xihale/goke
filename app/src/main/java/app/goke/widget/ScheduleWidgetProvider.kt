@@ -208,6 +208,109 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 }
         }
 
+        private fun buildMini(
+            ctx: Context,
+            widgetId: Int,
+            snap: Snapshot?,
+            st: Settings,
+            now: LocalDateTime,
+            size: WidgetKit.SizeClass,
+        ): RemoteViews {
+            val views = RemoteViews(ctx.packageName, R.layout.widget_schedule_mini)
+            val openTimetable = WidgetKit.mainActivityIntent(ctx, 40, DeepLinks.timetableUri())
+            views.setOnClickPendingIntent(R.id.widget_root, openTimetable)
+            val rows =
+                if (snap != null) {
+                    buildRows(snap, st, now, seatSuffix = ctx.getString(R.string.widget_exam_seat_suffix))
+                } else {
+                    emptyList()
+                }
+            val first = rows.firstOrNull()
+            val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
+            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
+            val padV = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 6 else 8)
+            views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+
+            if (first == null) {
+                views.setViewVisibility(R.id.sched_mini_bar, View.GONE)
+                views.setViewVisibility(R.id.sched_mini_time_col, View.GONE)
+                views.setViewVisibility(R.id.sched_mini_body, View.GONE)
+                views.setViewVisibility(R.id.sched_mini_empty, View.VISIBLE)
+                views.setTextViewText(
+                    R.id.sched_mini_empty,
+                    if (snap == null) "" else ctx.getString(R.string.widget_schedule_empty),
+                )
+                views.setTextViewTextSize(
+                    R.id.sched_mini_empty,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (size.ultraCompactWidth) 11.5f else 13f,
+                )
+                views.setOnClickPendingIntent(R.id.sched_mini_empty, openTimetable)
+                return views
+            }
+
+            views.setViewVisibility(R.id.sched_mini_empty, View.GONE)
+            views.setViewVisibility(R.id.sched_mini_body, View.VISIBLE)
+            views.setViewVisibility(R.id.sched_mini_bar, if (size.compactWidth) View.GONE else View.VISIBLE)
+            views.setViewVisibility(R.id.sched_mini_time_col, if (size.compactWidth) View.GONE else View.VISIBLE)
+            views.setInt(R.id.sched_mini_bar, "setColorFilter", WidgetKit.courseFg(ctx, first.colorIndex))
+            if (!size.compactWidth) {
+                views.setTextViewText(R.id.sched_mini_start, first.startTime)
+                views.setTextViewText(R.id.sched_mini_end, first.endTime)
+            }
+
+            views.setTextViewText(R.id.sched_mini_title, first.name)
+            views.setTextViewTextSize(
+                R.id.sched_mini_title,
+                TypedValue.COMPLEX_UNIT_SP,
+                if (size.ultraCompactWidth) 12.5f else 14.5f,
+            )
+            views.setInt(R.id.sched_mini_title, "setMaxLines", if (size.ultraCompactWidth) 2 else 1)
+
+            val timeRange = "${first.startTime}–${first.endTime}"
+            val subText =
+                when {
+                    size.ultraCompactWidth -> timeRange
+                    size.compactWidth -> listOfNotNull(first.room.ifBlank { null }, timeRange).joinToString(" · ")
+                    else -> first.room.ifBlank { null }
+                }
+            if (subText != null) {
+                views.setViewVisibility(R.id.sched_mini_sub, View.VISIBLE)
+                views.setTextViewText(R.id.sched_mini_sub, subText)
+                views.setTextViewTextSize(
+                    R.id.sched_mini_sub,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (size.ultraCompactWidth) 10f else 11.5f,
+                )
+            } else {
+                views.setViewVisibility(R.id.sched_mini_sub, View.GONE)
+            }
+
+            if (!size.ultraCompactWidth && rows.size > 1) {
+                views.setViewVisibility(R.id.sched_mini_more, View.VISIBLE)
+                views.setTextViewText(R.id.sched_mini_more, "+${rows.size - 1}")
+            } else {
+                views.setViewVisibility(R.id.sched_mini_more, View.GONE)
+            }
+
+            if (first.phase == WidgetKit.TimePhase.ONGOING) {
+                views.setViewVisibility(R.id.sched_mini_progress, View.VISIBLE)
+                views.setProgressBar(R.id.sched_mini_progress, WidgetKit.PROGRESS_MAX, WidgetKit.progressPermille(first.progress), false)
+            } else {
+                views.setViewVisibility(R.id.sched_mini_progress, View.GONE)
+            }
+
+            val openCourse =
+                WidgetKit.overlayIntent(
+                    ctx,
+                    450 + widgetId,
+                    WidgetOverlayActivity.courseIntent(ctx, first.courseId, first.courseDate, first.startPeriod, first.endPeriod),
+                )
+            views.setOnClickPendingIntent(R.id.sched_mini_body, openCourse)
+            views.setOnClickPendingIntent(R.id.sched_mini_time_col, openCourse)
+            return views
+        }
+
         internal fun build(
             ctx: Context,
             widgetId: Int,
@@ -216,7 +319,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
         ): RemoteViews {
-            if (size.isMini) return NextWidgetProvider.build(ctx, snap, st, now, size)
+            if (size.isMini) return buildMini(ctx, widgetId, snap, st, now, size)
             val views = RemoteViews(ctx.packageName, R.layout.widget_schedule)
             val today = now.toLocalDate()
             val live = snap?.live()

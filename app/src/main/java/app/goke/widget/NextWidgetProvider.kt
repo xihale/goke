@@ -79,8 +79,6 @@ class NextWidgetProvider : AppWidgetProvider() {
                 val snap = app.repo.snapshot.value
                 val st = app.settings.value
                 refreshAll(context, snap, st)
-                TodoWidgetProvider.refreshMini(context)
-                ParcelWidgetProvider.refreshMini(context)
             }
         }
     }

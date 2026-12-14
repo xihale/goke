@@ -3,19 +3,8 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg">
-
-    <ProgressBar
-        android:id="@+id/next_progress"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:importantForAccessibility="no"
-        android:indeterminate="false"
-        android:max="1000"
-        android:progress="0"
-        android:progressDrawable="@drawable/widget_next_progress_drawable"
-        android:visibility="gone" />
+    android:background="@drawable/widget_bg"
+    android:clipToOutline="true">
 
     <LinearLayout
         android:id="@+id/next_content"
@@ -126,6 +115,19 @@
                 android:maxLines="1"
                 android:textColor="@color/widget_muted"
                 android:textSize="11.5sp" />
+
+            <ProgressBar
+                android:id="@+id/next_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="3.5dp"
+                android:layout_marginTop="5dp"
+                android:importantForAccessibility="no"
+                android:indeterminate="false"
+                android:max="1000"
+                android:progress="0"
+                android:progressDrawable="@drawable/widget_next_progress_drawable"
+                android:visibility="gone" />
         </LinearLayout>
 
         <ImageView

@@ -355,10 +355,10 @@ class WidgetsAndCalendarSyncTest {
                     320,
                     68,
                 )
-            assertEquals("操作系统", schedOneRow.findViewById<TextView>(R.id.next_title).text.toString())
-            assertEquals("13:50", schedOneRow.findViewById<TextView>(R.id.next_time).text.toString())
-            assertEquals("15:25", schedOneRow.findViewById<TextView>(R.id.next_end).text.toString())
-            assertEquals(View.GONE, schedOneRow.findViewById<View>(R.id.next_badge).visibility)
+            assertEquals("操作系统", schedOneRow.findViewById<TextView>(R.id.sched_mini_title).text.toString())
+            assertEquals("13:50", schedOneRow.findViewById<TextView>(R.id.sched_mini_start).text.toString())
+            assertEquals("15:25", schedOneRow.findViewById<TextView>(R.id.sched_mini_end).text.toString())
+            assertEquals(View.VISIBLE, schedOneRow.findViewById<ProgressBar>(R.id.sched_mini_progress).visibility)
 
             val schedOneByOne =
                 renderRemoteViews(
@@ -367,9 +367,9 @@ class WidgetsAndCalendarSyncTest {
                     72,
                     72,
                 )
-            assertEquals("操作系统", schedOneByOne.findViewById<TextView>(R.id.next_title).text.toString())
-            assertEquals("13:50–15:25", schedOneByOne.findViewById<TextView>(R.id.next_time_inline).text.toString())
-            assertEquals(View.GONE, schedOneByOne.findViewById<View>(R.id.next_badge).visibility)
+            assertEquals("操作系统", schedOneByOne.findViewById<TextView>(R.id.sched_mini_title).text.toString())
+            assertEquals("13:50–15:25", schedOneByOne.findViewById<TextView>(R.id.sched_mini_sub).text.toString())
+            assertEquals(View.GONE, schedOneByOne.findViewById<View>(R.id.sched_mini_more).visibility)
 
             val oneByTwoSize = WidgetKit.SizeClass(compactWidth = true, ultraCompactWidth = true, compactHeight = false)
             val nextOneByTwo =
@@ -416,8 +416,18 @@ class WidgetsAndCalendarSyncTest {
                     72,
                     72,
                 )
-            assertEquals("操作系统", todayOneByOne.findViewById<TextView>(R.id.next_title).text.toString())
-            assertEquals(View.GONE, todayOneByOne.findViewById<View>(R.id.next_badge).visibility)
+            assertEquals("操作系统", todayOneByOne.findViewById<TextView>(R.id.today_mini_title).text.toString())
+            assertEquals(View.VISIBLE, todayOneByOne.findViewById<ProgressBar>(R.id.today_mini_progress).visibility)
+
+            val todayOneRow =
+                renderRemoteViews(
+                    "widget_today_4x1",
+                    TodayWidgetProvider.build(app, 3, snap, st, midDay, size = oneRowSize),
+                    320,
+                    68,
+                )
+            assertEquals("操作系统", todayOneRow.findViewById<TextView>(R.id.today_mini_title).text.toString())
+            assertEquals(View.VISIBLE, todayOneRow.findViewById<View>(R.id.today_mini_add).visibility)
 
             val nextCompact =
                 renderRemoteViews(
@@ -431,6 +441,7 @@ class WidgetsAndCalendarSyncTest {
             assertEquals(View.GONE, nextCompact.findViewById<View>(R.id.next_time_col).visibility)
             assertEquals("实验楼B301 · 13:50–15:25", nextCompact.findViewById<TextView>(R.id.next_sub).text.toString())
             assertEquals(View.VISIBLE, nextCompact.findViewById<ProgressBar>(R.id.next_progress).visibility)
+            assertTrue(nextCompact.clipToOutline)
 
             val nextOneByOne =
                 renderRemoteViews(
@@ -460,8 +471,32 @@ class WidgetsAndCalendarSyncTest {
                     72,
                     72,
                 )
-            assertEquals("高等数学", parcelOneByOne.findViewById<TextView>(R.id.next_title).text.toString())
+            assertEquals(parcelRows.first().code, parcelOneByOne.findViewById<TextView>(R.id.parcel_mini_code).text.toString())
+            assertEquals(View.GONE, parcelOneByOne.findViewById<View>(R.id.parcel_mini_check).visibility)
 
+            val parcelOneRow =
+                renderRemoteViews(
+                    "widget_parcel_2x1",
+                    ParcelWidgetProvider.build(app, 1, now, size = WidgetKit.sizeClassFor(140, 68)),
+                    140,
+                    68,
+                )
+            assertEquals(parcelRows.first().code, parcelOneRow.findViewById<TextView>(R.id.parcel_mini_code).text.toString())
+            assertEquals("+1", parcelOneRow.findViewById<TextView>(R.id.parcel_mini_more).text.toString())
+            assertEquals(View.VISIBLE, parcelOneRow.findViewById<View>(R.id.parcel_mini_check).visibility)
+            assertEquals(View.GONE, parcelOneRow.findViewById<View>(R.id.parcel_mini_add).visibility)
+
+            val parcelWideOneRow =
+                renderRemoteViews(
+                    "widget_parcel_4x1",
+                    ParcelWidgetProvider.build(app, 1, now, size = WidgetKit.sizeClassFor(320, 68)),
+                    320,
+                    68,
+                )
+            assertEquals(parcelRows.first().code, parcelWideOneRow.findViewById<TextView>(R.id.parcel_mini_code).text.toString())
+            assertEquals(View.VISIBLE, parcelWideOneRow.findViewById<View>(R.id.parcel_mini_add).visibility)
+
+            val firstTodoTitle = TodoWidgetProvider.rows(app, now).first().title
             val todoOneByOne =
                 renderRemoteViews(
                     "widget_todo_1x1",
@@ -469,7 +504,19 @@ class WidgetsAndCalendarSyncTest {
                     72,
                     72,
                 )
-            assertEquals("高等数学", todoOneByOne.findViewById<TextView>(R.id.next_title).text.toString())
+            assertEquals(firstTodoTitle, todoOneByOne.findViewById<TextView>(R.id.todo_mini_title).text.toString())
+            assertEquals(View.GONE, todoOneByOne.findViewById<View>(R.id.todo_mini_check).visibility)
+
+            val todoOneRow =
+                renderRemoteViews(
+                    "widget_todo_4x1",
+                    TodoWidgetProvider.build(app, 2, now, size = oneRowSize),
+                    320,
+                    68,
+                )
+            assertEquals(firstTodoTitle, todoOneRow.findViewById<TextView>(R.id.todo_mini_title).text.toString())
+            assertEquals(View.VISIBLE, todoOneRow.findViewById<View>(R.id.todo_mini_check).visibility)
+            assertEquals(View.VISIBLE, todoOneRow.findViewById<View>(R.id.todo_mini_add).visibility)
 
             val nextTwoByTwo =
                 renderRemoteViews(

@@ -49,7 +49,7 @@ internal object WidgetKit {
         val widthDp: Int = 0,
         val heightDp: Int = 0,
     ) {
-        /** 1 列或 1 行等迷你尺寸：列表类小组件统一收敛为「下一件事」卡片。 */
+        /** 1 列或 1 行等迷你尺寸：各列表小组件按自身类型收敛为单行紧凑卡片。 */
         val isMini: Boolean get() = ultraCompactWidth || compactHeight
 
         /** 1×2 / 1×3 等竖向单列窄条。 */

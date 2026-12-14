@@ -12,6 +12,7 @@
     <color name="widget_now_fg">@android:color/system_accent1_900</color>
     <color name="widget_course_done_bg">@android:color/system_neutral2_100</color>
     <color name="widget_course_done_fg">@android:color/system_neutral2_500</color>
+    <color name="widget_next_progress_overlay">@android:color/system_accent1_100</color>
 
     <!-- 智慧热水小组件（浅色莫奈） -->
     <color name="widget_hw_idle_bg">@android:color/system_accent1_100</color>

@@ -27,10 +27,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        var hasMini = false
         for (id in appWidgetIds) {
-            val size = WidgetKit.sizeClass(context, manager, id)
-            if (size.isMini) hasMini = true
             manager.updateAppWidget(
                 id,
                 WidgetKit.buildResponsive(context, manager, id) { s ->
@@ -39,9 +36,6 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             )
         }
         manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.parcel_list)
-        if (hasMini && context.gokeApp.repo.ready.value) {
-            NextWidgetProvider.scheduleTick(context, context.gokeApp.repo.snapshot.value, context.gokeApp.settings.value)
-        }
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -50,7 +44,6 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val size = WidgetKit.sizeClass(context, newOptions)
         appWidgetManager.updateAppWidget(
             appWidgetId,
             WidgetKit.buildResponsive(context, newOptions) { s ->
@@ -58,9 +51,6 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             },
         )
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.parcel_list)
-        if (size.isMini && context.gokeApp.repo.ready.value) {
-            NextWidgetProvider.scheduleTick(context, context.gokeApp.repo.snapshot.value, context.gokeApp.settings.value)
-        }
     }
 
     data class Row(
@@ -87,22 +77,6 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 )
             }
             mgr.notifyAppWidgetViewDataChanged(ids, R.id.parcel_list)
-        }
-
-        fun refreshMini(ctx: Context) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, ParcelWidgetProvider::class.java))
-            for (id in ids) {
-                val size = WidgetKit.sizeClass(ctx, mgr, id)
-                if (size.isMini) {
-                    mgr.updateAppWidget(
-                        id,
-                        WidgetKit.buildResponsive(ctx, mgr, id) { s ->
-                            build(ctx, id, size = s)
-                        },
-                    )
-                }
-            }
         }
 
         fun rows(
@@ -138,16 +112,119 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 }
         }
 
+        private fun buildMini(
+            ctx: Context,
+            widgetId: Int,
+            parcelRows: List<Row>,
+            size: WidgetKit.SizeClass,
+        ): RemoteViews {
+            val views = RemoteViews(ctx.packageName, R.layout.widget_parcel_mini)
+            val openParcel = WidgetKit.mainActivityIntent(ctx, 30, DeepLinks.parcelUri())
+            val first = parcelRows.firstOrNull()
+            views.setViewVisibility(R.id.parcel_mini_add, if (size.compactWidth) View.GONE else View.VISIBLE)
+            views.setOnClickPendingIntent(R.id.parcel_mini_add, WidgetKit.overlayIntent(ctx, 31, WidgetOverlayActivity.addIntent(ctx)))
+            views.setOnClickPendingIntent(R.id.widget_root, openParcel)
+
+            if (first == null) {
+                val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
+                val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
+                val padV = WidgetKit.dp(ctx, 8)
+                views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+                views.setViewVisibility(R.id.parcel_mini_check, View.GONE)
+                views.setViewVisibility(R.id.parcel_mini_body, View.GONE)
+                views.setViewVisibility(R.id.parcel_mini_icon, if (size.ultraCompactWidth) View.GONE else View.VISIBLE)
+                views.setViewVisibility(R.id.parcel_mini_empty, View.VISIBLE)
+                views.setTextViewText(
+                    R.id.parcel_mini_empty,
+                    ctx.getString(if (size.ultraCompactWidth) R.string.widget_parcel_title else R.string.widget_parcel_empty),
+                )
+                views.setTextViewTextSize(
+                    R.id.parcel_mini_empty,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (size.ultraCompactWidth) 12f else 13f,
+                )
+                views.setOnClickPendingIntent(R.id.parcel_mini_empty, openParcel)
+                return views
+            }
+
+            val padStart =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.compactWidth -> 8
+                        else -> 10
+                    },
+                )
+            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
+            val padV = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 6 else 8)
+            views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+            views.setViewVisibility(R.id.parcel_mini_icon, View.GONE)
+            views.setViewVisibility(R.id.parcel_mini_empty, View.GONE)
+            views.setViewVisibility(R.id.parcel_mini_body, View.VISIBLE)
+            views.setViewVisibility(R.id.parcel_mini_check, if (size.ultraCompactWidth) View.GONE else View.VISIBLE)
+
+            views.setTextViewText(R.id.parcel_mini_code, first.code)
+            views.setTextViewTextSize(
+                R.id.parcel_mini_code,
+                TypedValue.COMPLEX_UNIT_SP,
+                when {
+                    size.ultraCompactWidth -> 13.5f
+                    size.compactWidth -> 14.5f
+                    else -> 15f
+                },
+            )
+            if (!size.ultraCompactWidth && parcelRows.size > 1) {
+                views.setViewVisibility(R.id.parcel_mini_more, View.VISIBLE)
+                views.setTextViewText(R.id.parcel_mini_more, "+${parcelRows.size - 1}")
+            } else {
+                views.setViewVisibility(R.id.parcel_mini_more, View.GONE)
+            }
+            val place = WidgetKit.shortParcelPlace(first.place)
+            val subText =
+                if (!size.compactWidth && !first.due.isNullOrBlank()) {
+                    listOf(place, first.due).filter { it.isNotBlank() }.joinToString(" · ")
+                } else {
+                    place
+                }
+            views.setTextViewText(R.id.parcel_mini_place, subText)
+            views.setTextViewTextSize(
+                R.id.parcel_mini_place,
+                TypedValue.COMPLEX_UNIT_SP,
+                when {
+                    size.ultraCompactWidth -> 10.5f
+                    size.compactWidth -> 12f
+                    else -> 12.5f
+                },
+            )
+            views.setInt(R.id.parcel_mini_check, "setColorFilter", WidgetKit.priorityColor(ctx, 0, first.overdue))
+            views.setOnClickPendingIntent(
+                R.id.parcel_mini_check,
+                PendingIntent.getActivity(
+                    ctx,
+                    350 + widgetId,
+                    Intent(ctx, WidgetActionActivity::class.java)
+                        .putExtra(TodoWidgetProvider.EXTRA_OP, TodoWidgetProvider.OP_DONE)
+                        .putExtra(TodoWidgetProvider.EXTRA_TASK_ID, first.id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+            views.setOnClickPendingIntent(
+                R.id.parcel_mini_body,
+                WidgetKit.overlayIntent(ctx, 380 + widgetId, WidgetOverlayActivity.taskIntent(ctx, first.id)),
+            )
+            return views
+        }
+
         internal fun build(
             ctx: Context,
             widgetId: Int,
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
         ): RemoteViews {
+            val parcelRows = rows(ctx, now)
             if (size.isMini) {
-                val app = ctx.gokeApp
-                val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-                return NextWidgetProvider.build(ctx, snap, app.settings.value, now, size)
+                return buildMini(ctx, widgetId, parcelRows, size)
             }
             val views = RemoteViews(ctx.packageName, R.layout.widget_parcel)
             views.setTextViewText(
@@ -167,7 +244,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 views.setViewLayoutWidth(R.id.parcel_add, addDp, TypedValue.COMPLEX_UNIT_DIP)
                 views.setViewLayoutHeight(R.id.parcel_add, addDp, TypedValue.COMPLEX_UNIT_DIP)
             }
-            val count = rows(ctx, now).size
+            val count = parcelRows.size
             if (count > 0) {
                 views.setViewVisibility(R.id.parcel_count, View.VISIBLE)
                 views.setTextViewText(R.id.parcel_count, count.toString())

@@ -4,6 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
+    android:clipToOutline="true"
     android:orientation="vertical">
 
     <FrameLayout
@@ -11,18 +12,6 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
-
-        <ProgressBar
-            android:id="@+id/next_progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:importantForAccessibility="no"
-            android:indeterminate="false"
-            android:max="1000"
-            android:progress="0"
-            android:progressDrawable="@drawable/widget_next_progress_drawable"
-            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/next_hero_content"
@@ -94,6 +83,19 @@
                 android:maxLines="1"
                 android:textColor="@color/widget_muted"
                 android:textSize="12sp"
+                android:visibility="gone" />
+
+            <ProgressBar
+                android:id="@+id/next_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="4dp"
+                android:layout_marginTop="8dp"
+                android:importantForAccessibility="no"
+                android:indeterminate="false"
+                android:max="1000"
+                android:progress="0"
+                android:progressDrawable="@drawable/widget_next_progress_drawable"
                 android:visibility="gone" />
         </LinearLayout>
     </FrameLayout>

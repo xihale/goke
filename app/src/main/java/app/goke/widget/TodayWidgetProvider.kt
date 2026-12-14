@@ -348,6 +348,182 @@ class TodayWidgetProvider : AppWidgetProvider() {
             return result.take(MAX_ROWS)
         }
 
+        private fun buildMini(
+            ctx: Context,
+            widgetId: Int,
+            snap: Snapshot?,
+            st: Settings,
+            now: LocalDateTime,
+            size: WidgetKit.SizeClass,
+        ): RemoteViews {
+            val views = RemoteViews(ctx.packageName, R.layout.widget_today_mini)
+            val openToday = WidgetKit.mainActivityIntent(ctx, 20, DeepLinks.todayUri())
+            views.setViewVisibility(R.id.today_mini_add, if (size.compactWidth) View.GONE else View.VISIBLE)
+            views.setOnClickPendingIntent(R.id.today_mini_add, WidgetKit.overlayIntent(ctx, 21, WidgetOverlayActivity.addIntent(ctx)))
+            views.setOnClickPendingIntent(R.id.widget_root, openToday)
+
+            val activeRows =
+                if (snap != null) {
+                    buildRows(ctx, snap, st, now).filter { !it.finished }
+                } else {
+                    emptyList()
+                }
+            val first = activeRows.firstOrNull()
+            if (first == null) {
+                val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
+                val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
+                val padV = WidgetKit.dp(ctx, 8)
+                views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+                views.setViewVisibility(R.id.today_mini_check, View.GONE)
+                views.setViewVisibility(R.id.today_mini_bar, View.GONE)
+                views.setViewVisibility(R.id.today_mini_time_col, View.GONE)
+                views.setViewVisibility(R.id.today_mini_body, View.GONE)
+                views.setViewVisibility(R.id.today_mini_empty, View.VISIBLE)
+                views.setTextViewText(
+                    R.id.today_mini_empty,
+                    if (snap == null) "" else ctx.getString(R.string.widget_empty),
+                )
+                views.setTextViewTextSize(
+                    R.id.today_mini_empty,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (size.ultraCompactWidth) 11.5f else 13f,
+                )
+                views.setOnClickPendingIntent(R.id.today_mini_empty, openToday)
+                return views
+            }
+
+            val isCheckableTask = first.taskId != null && first.colorIndex < 0
+            val padStart =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        isCheckableTask -> if (size.compactWidth) 8 else 10
+                        else -> 14
+                    },
+                )
+            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
+            val padV = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 6 else 8)
+            views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+            views.setViewVisibility(R.id.today_mini_empty, View.GONE)
+            views.setViewVisibility(R.id.today_mini_body, View.VISIBLE)
+
+            if (isCheckableTask) {
+                views.setViewVisibility(R.id.today_mini_check, if (size.ultraCompactWidth) View.GONE else View.VISIBLE)
+                views.setViewVisibility(R.id.today_mini_bar, View.GONE)
+                views.setViewVisibility(R.id.today_mini_time_col, View.GONE)
+                views.setInt(R.id.today_mini_check, "setColorFilter", WidgetKit.priorityColor(ctx, first.priority, first.overdue))
+                views.setOnClickPendingIntent(
+                    R.id.today_mini_check,
+                    PendingIntent.getActivity(
+                        ctx,
+                        250 + widgetId,
+                        Intent(ctx, WidgetActionActivity::class.java)
+                            .putExtra(TodoWidgetProvider.EXTRA_OP, TodoWidgetProvider.OP_DONE)
+                            .putExtra(TodoWidgetProvider.EXTRA_TASK_ID, first.taskId),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                )
+            } else {
+                views.setViewVisibility(R.id.today_mini_check, View.GONE)
+                views.setViewVisibility(R.id.today_mini_bar, if (size.compactWidth) View.GONE else View.VISIBLE)
+                views.setViewVisibility(R.id.today_mini_time_col, if (size.compactWidth) View.GONE else View.VISIBLE)
+                val barColor =
+                    if (first.colorIndex >= 0) {
+                        WidgetKit.courseFg(ctx, first.colorIndex)
+                    } else {
+                        ctx.getColor(R.color.widget_accent)
+                    }
+                views.setInt(R.id.today_mini_bar, "setColorFilter", barColor)
+                if (!size.compactWidth) {
+                    views.setTextViewText(R.id.today_mini_start, first.time)
+                    if (!first.endTime.isNullOrBlank()) {
+                        views.setViewVisibility(R.id.today_mini_end, View.VISIBLE)
+                        views.setTextViewText(R.id.today_mini_end, first.endTime)
+                    } else {
+                        views.setViewVisibility(R.id.today_mini_end, View.GONE)
+                    }
+                }
+            }
+
+            views.setTextViewText(R.id.today_mini_title, first.title)
+            views.setTextViewTextSize(
+                R.id.today_mini_title,
+                TypedValue.COMPLEX_UNIT_SP,
+                if (size.ultraCompactWidth) 12.5f else 14.5f,
+            )
+            views.setInt(R.id.today_mini_title, "setMaxLines", if (size.ultraCompactWidth) 2 else 1)
+
+            val timeRange =
+                if (!first.endTime.isNullOrBlank()) {
+                    "${first.time}–${first.endTime}"
+                } else {
+                    first.time.takeIf { it.isNotBlank() }
+                }
+            val subText =
+                when {
+                    size.ultraCompactWidth -> first.code ?: timeRange ?: first.sub
+                    size.compactWidth -> listOfNotNull(first.code, first.sub?.takeIf { it.isNotBlank() }, timeRange).joinToString(" · ").ifEmpty { null }
+                    isCheckableTask -> listOfNotNull(first.code, first.sub?.takeIf { it.isNotBlank() }, first.listName?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { null }
+                    else -> first.sub?.takeIf { it.isNotBlank() }
+                }
+            if (subText != null) {
+                views.setViewVisibility(R.id.today_mini_sub, View.VISIBLE)
+                views.setTextViewText(R.id.today_mini_sub, subText)
+                views.setTextViewTextSize(
+                    R.id.today_mini_sub,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (size.ultraCompactWidth) 10f else 11.5f,
+                )
+                views.setTextColor(
+                    R.id.today_mini_sub,
+                    ctx.getColor(if (first.overdue) R.color.widget_overdue else R.color.widget_muted),
+                )
+            } else {
+                views.setViewVisibility(R.id.today_mini_sub, View.GONE)
+            }
+
+            if (!size.ultraCompactWidth && activeRows.size > 1) {
+                views.setViewVisibility(R.id.today_mini_more, View.VISIBLE)
+                views.setTextViewText(R.id.today_mini_more, "+${activeRows.size - 1}")
+            } else {
+                views.setViewVisibility(R.id.today_mini_more, View.GONE)
+            }
+
+            if (first.ongoing) {
+                views.setViewVisibility(R.id.today_mini_progress, View.VISIBLE)
+                views.setProgressBar(R.id.today_mini_progress, WidgetKit.PROGRESS_MAX, WidgetKit.progressPermille(first.progress), false)
+            } else {
+                views.setViewVisibility(R.id.today_mini_progress, View.GONE)
+            }
+
+            val openItem =
+                when {
+                    first.taskId != null -> {
+                        WidgetKit.overlayIntent(ctx, 280 + widgetId, WidgetOverlayActivity.taskIntent(ctx, first.taskId))
+                    }
+
+                    first.courseId != null -> {
+                        WidgetKit.overlayIntent(
+                            ctx,
+                            280 + widgetId,
+                            WidgetOverlayActivity.courseIntent(ctx, first.courseId, first.courseDate, first.startPeriod, first.endPeriod),
+                        )
+                    }
+
+                    first.eventId != null -> {
+                        WidgetKit.overlayIntent(ctx, 280 + widgetId, WidgetOverlayActivity.eventIntent(ctx, first.eventId))
+                    }
+
+                    else -> {
+                        openToday
+                    }
+                }
+            views.setOnClickPendingIntent(R.id.today_mini_body, openItem)
+            views.setOnClickPendingIntent(R.id.today_mini_time_col, openItem)
+            return views
+        }
+
         internal fun build(
             ctx: Context,
             widgetId: Int,
@@ -356,7 +532,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
         ): RemoteViews {
-            if (size.isMini) return NextWidgetProvider.build(ctx, snap, st, now, size)
+            if (size.isMini) return buildMini(ctx, widgetId, snap, st, now, size)
             val views = RemoteViews(ctx.packageName, R.layout.widget_today)
             val today: LocalDate = now.toLocalDate()
             views.setTextViewText(R.id.widget_title, if (size.compactWidth) ctx.monthDay(today) else ctx.monthDayWeekday(today))
