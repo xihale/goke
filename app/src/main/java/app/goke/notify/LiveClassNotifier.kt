@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import app.goke.DeepLinks
 import app.goke.MainActivity
 import app.goke.R
@@ -167,15 +168,16 @@ object LiveClassNotifier {
             return null
         }
         ensureChannel(ctx)
+        val nowEpochMillis = now.atZone(zoneId).toInstant().toEpochMilli()
         val notification =
             if (Build.VERSION.SDK_INT >= 36) {
                 try {
-                    buildPromotedNotification(ctx, state, zoneId)
+                    buildPromotedNotification(ctx, state, zoneId, nowEpochMillis)
                 } catch (_: LinkageError) {
-                    buildCompatNotification(ctx, state, zoneId)
+                    buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
                 }
             } else {
-                buildCompatNotification(ctx, state, zoneId)
+                buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
             }
         runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_LIVE_CLASS_ID, notification) }
         return state
@@ -189,25 +191,29 @@ object LiveClassNotifier {
         ctx: Context,
         state: LiveClassState,
         zoneId: ZoneId = ZoneId.systemDefault(),
+        nowEpochMillis: Long = System.currentTimeMillis(),
     ): Notification {
-        val title = formatTitle(ctx, state)
         val body = formatBody(ctx, state)
-        val subText = formatSubText(ctx, state)
         val shortText = formatShortCriticalText(ctx, state)
         val targetEpochMillis = targetMillis(state, zoneId)
+        val accentColor = ContextCompat.getColor(ctx, R.color.widget_accent)
+        val progressSegment =
+            NotificationCompat.ProgressStyle
+                .Segment(state.totalMinutes)
+                .setColor(accentColor)
         val progressStyle =
             NotificationCompat
                 .ProgressStyle()
                 .setStyledByProgress(true)
-                .setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(state.totalMinutes)))
+                .setProgressSegments(listOf(progressSegment))
                 .setProgress(if (state.phase == LiveClassPhase.IN_PROGRESS) state.elapsedMinutes else 0)
 
         return NotificationCompat
             .Builder(ctx, CHANNEL_LIVE_CLASS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
+            .setColor(accentColor)
+            .setContentTitle(state.courseName)
             .setContentText(body)
-            .setSubText(subText)
             .setContentIntent(openCourseIntent(ctx, state.courseId))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -220,25 +226,35 @@ object LiveClassNotifier {
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
             .setStyle(progressStyle)
-            .build()
+            .apply {
+                OemIslandAdapter.applyHyperOsExtras(
+                    ctx = ctx,
+                    builder = this,
+                    state = state,
+                    accentColor = accentColor,
+                    targetEpochMillis = targetEpochMillis,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }.build()
     }
 
     internal fun buildCompatNotification(
         ctx: Context,
         state: LiveClassState,
         zoneId: ZoneId = ZoneId.systemDefault(),
+        nowEpochMillis: Long = System.currentTimeMillis(),
     ): Notification {
-        val title = formatTitle(ctx, state)
         val body = formatBody(ctx, state)
-        val subText = formatSubText(ctx, state)
+        val expandedDetail = formatExpandedDetail(ctx, state)
         val targetEpochMillis = targetMillis(state, zoneId)
+        val accentColor = ContextCompat.getColor(ctx, R.color.widget_accent)
 
         return NotificationCompat
             .Builder(ctx, CHANNEL_LIVE_CLASS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
+            .setColor(accentColor)
+            .setContentTitle(state.courseName)
             .setContentText(body)
-            .setSubText(subText)
             .setContentIntent(openCourseIntent(ctx, state.courseId))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -251,9 +267,24 @@ object LiveClassNotifier {
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
             .apply {
+                if (expandedDetail != null) {
+                    setStyle(
+                        NotificationCompat
+                            .BigTextStyle()
+                            .bigText("$body\n$expandedDetail"),
+                    )
+                }
                 if (state.phase == LiveClassPhase.IN_PROGRESS) {
                     setProgress(state.totalMinutes, state.elapsedMinutes, false)
                 }
+                OemIslandAdapter.applyHyperOsExtras(
+                    ctx = ctx,
+                    builder = this,
+                    state = state,
+                    accentColor = accentColor,
+                    targetEpochMillis = targetEpochMillis,
+                    nowEpochMillis = nowEpochMillis,
+                )
             }.build()
     }
 
@@ -277,37 +308,41 @@ object LiveClassNotifier {
         return target.atZone(zoneId).toInstant().toEpochMilli()
     }
 
-    private fun formatTitle(
+    internal fun formatPhaseLabel(
         ctx: Context,
         state: LiveClassState,
-    ): String {
-        val phaseLabel =
-            when (state.phase) {
-                LiveClassPhase.UPCOMING -> {
-                    ctx.getString(if (state.isExam) R.string.live_class_exam_upcoming else R.string.live_class_phase_upcoming)
-                }
-
-                LiveClassPhase.IN_PROGRESS -> {
-                    ctx.getString(if (state.isExam) R.string.live_class_exam_in_progress else R.string.live_class_phase_in_progress)
-                }
+    ): String =
+        when (state.phase) {
+            LiveClassPhase.UPCOMING -> {
+                ctx.getString(if (state.isExam) R.string.live_class_exam_upcoming else R.string.live_class_phase_upcoming)
             }
-        return ctx.getString(R.string.live_class_title_format, phaseLabel, state.courseName)
-    }
 
-    private fun formatBody(
+            LiveClassPhase.IN_PROGRESS -> {
+                ctx.getString(if (state.isExam) R.string.live_class_exam_in_progress else R.string.live_class_phase_in_progress)
+            }
+        }
+
+    internal fun formatBody(
         ctx: Context,
         state: LiveClassState,
     ): String {
+        val phaseLabel = formatPhaseLabel(ctx, state)
         val startStr = state.start.format(TIME_FMT)
-        val endStr = state.end.format(TIME_FMT)
+        val timeText =
+            if (state.phase == LiveClassPhase.IN_PROGRESS) {
+                val endStr = state.end.format(TIME_FMT)
+                ctx.getString(R.string.live_class_time_range, startStr, endStr)
+            } else {
+                startStr
+            }
         return if (state.room.isNotEmpty()) {
-            ctx.getString(R.string.live_class_body_room_time, state.room, startStr, endStr)
+            ctx.getString(R.string.live_class_body_room_time, phaseLabel, state.room, timeText)
         } else {
-            ctx.getString(R.string.live_class_body_time_only, startStr, endStr)
+            ctx.getString(R.string.live_class_body_time_only, phaseLabel, timeText)
         }
     }
 
-    private fun formatSubText(
+    internal fun formatExpandedDetail(
         ctx: Context,
         state: LiveClassState,
     ): String? {
@@ -333,7 +368,7 @@ object LiveClassNotifier {
         }
     }
 
-    private fun formatShortCriticalText(
+    internal fun formatShortCriticalText(
         ctx: Context,
         state: LiveClassState,
     ): String =
