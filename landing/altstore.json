@@ -38,6 +38,15 @@
       "versions": [
         {
           "version": "0.0.1",
+          "buildVersion": "12060",
+          "date": "2026-12-14T12:14:11Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke/compare/ios-v0.0.1-beta.5...ios-v0.0.1-beta.6",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.6/goke-v0.0.1-beta.6-ios-unsigned.ipa",
+          "size": 6766371,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "0.0.1",
           "buildVersion": "12050",
           "date": "2026-12-14T09:57:38Z",
           "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke/compare/v0.0.1-beta.39...ios-v0.0.1-beta.5",
