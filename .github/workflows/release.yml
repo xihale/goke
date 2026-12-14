@@ -93,7 +93,7 @@ jobs:
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
-          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest --stacktrace
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest --stacktrace
 
       - name: Build release APK
         env:
@@ -111,6 +111,7 @@ jobs:
           path: |
             core/build/reports/tests/
             adapters/build/reports/tests/
+            app/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 7
 

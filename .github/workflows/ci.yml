@@ -37,27 +37,48 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check if release tag already triggers Release workflow
+        id: release_gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAGS=$(git tag --points-at HEAD 'v*' | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+            if [ -n "$TAGS" ]; then
+              echo "Release tag(s) pointing at HEAD ($TAGS); skipping duplicate CI run (covered by Release workflow)."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 21
+        if: steps.release_gate.outputs.skip != 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
       - name: Setup Gradle
+        if: steps.release_gate.outputs.skip != 'true'
         uses: gradle/actions/setup-gradle@v6
 
       - name: Check string resources and UI rules
+        if: steps.release_gate.outputs.skip != 'true'
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
 
       - name: Format, unit tests and debug build
+        if: steps.release_gate.outputs.skip != 'true'
         run: |
           ./gradlew spotlessCheck :core:test --stacktrace
           ./gradlew :app:testDirectDebugUnitTest :app:assembleDirectDebug --stacktrace
 
       - name: Check if store compliance build is needed
         id: store_check
+        if: steps.release_gate.outputs.skip != 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           PUSH_BEFORE: ${{ github.event.before }}
