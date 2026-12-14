@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import app.goke.DeepLinks
@@ -170,7 +169,11 @@ object LiveClassNotifier {
         ensureChannel(ctx)
         val notification =
             if (Build.VERSION.SDK_INT >= 36) {
-                buildPromotedNotification(ctx, state, zoneId)
+                try {
+                    buildPromotedNotification(ctx, state, zoneId)
+                } catch (_: LinkageError) {
+                    buildCompatNotification(ctx, state, zoneId)
+                }
             } else {
                 buildCompatNotification(ctx, state, zoneId)
             }
@@ -182,7 +185,6 @@ object LiveClassNotifier {
         runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_LIVE_CLASS_ID) }
     }
 
-    @RequiresApi(36)
     internal fun buildPromotedNotification(
         ctx: Context,
         state: LiveClassState,
@@ -194,13 +196,13 @@ object LiveClassNotifier {
         val shortText = formatShortCriticalText(ctx, state)
         val targetEpochMillis = targetMillis(state, zoneId)
         val progressStyle =
-            Notification
+            NotificationCompat
                 .ProgressStyle()
                 .setStyledByProgress(true)
-                .setProgressSegments(listOf(Notification.ProgressStyle.Segment(state.totalMinutes)))
+                .setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(state.totalMinutes)))
                 .setProgress(if (state.phase == LiveClassPhase.IN_PROGRESS) state.elapsedMinutes else 0)
 
-        return Notification
+        return NotificationCompat
             .Builder(ctx, CHANNEL_LIVE_CLASS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -209,8 +211,8 @@ object LiveClassNotifier {
             .setContentIntent(openCourseIntent(ctx, state.courseId))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setRequestPromotedOngoing(true)
             .setShortCriticalText(shortText)
             .setShowWhen(true)
