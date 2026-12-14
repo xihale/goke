@@ -33,6 +33,7 @@ import app.goke.data.Settings
 import app.goke.data.SettingsStore
 import app.goke.notify.ParcelTasks
 import app.goke.notify.ReminderScheduler
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.screens.WidgetPinOutcome
 import app.goke.ui.screens.WidgetSpec
 import app.goke.ui.screens.requestPinWidget
@@ -775,10 +776,13 @@ class WidgetsAndCalendarSyncTest {
                 NextWidgetProvider.build(app, null, Settings(), size = sc)
             }
         val multiRoot = multiRv.apply(app, FrameLayout(app))
-        assertEquals(
-            app.getString(R.string.widget_next_empty),
-            multiRoot.findViewById<TextView>(R.id.next_title).text.toString(),
-        )
+        val actualTitle = multiRoot.findViewById<TextView>(R.id.next_title).text.toString()
+        val expectedTitles =
+            setOf(
+                EmptyPoetry.pick(app, EmptyPoetry.Kind.NEXT, EmptyPoetry.WidthTier.MICRO, multiline = false),
+                EmptyPoetry.pick(app, EmptyPoetry.Kind.NEXT, EmptyPoetry.WidthTier.WIDE, multiline = false),
+            )
+        assertTrue("Unexpected next empty title: $actualTitle", actualTitle in expectedTitles)
     }
 
     @Test

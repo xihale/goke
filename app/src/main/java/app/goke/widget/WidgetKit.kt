@@ -24,6 +24,7 @@ import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
+import app.goke.ui.EmptyPoetry
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -69,6 +70,9 @@ internal object WidgetKit {
                 val ratio = maxOf(widthDp, heightDp).toFloat() / minSide.toFloat()
                 return if (heightDp >= widthDp) ratio <= 1.45f else ratio <= 1.35f
             }
+
+        /** 按当前小组件宽度映射到空状态诗句档位（1 列极简 → 4 列完整小诗）。 */
+        fun poetryTier(): EmptyPoetry.WidthTier = EmptyPoetry.tierForWidthDp(widthDp, ultraCompact = ultraCompactWidth, compact = compactWidth)
     }
 
     enum class TimePhase {

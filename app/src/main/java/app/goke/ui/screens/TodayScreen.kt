@@ -88,6 +88,7 @@ import app.goke.core.time.SemesterCalendar
 import app.goke.core.todo.Bucket
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
@@ -807,7 +808,7 @@ private fun TodayDayPage(
                 // 空状态放视口中间，而不是顶着标题留一大片空白
                 Box(Modifier.fillParentMaxHeight(0.6f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     EmptyState(
-                        title = stringResource(if (isToday) R.string.today_empty_title else R.string.day_empty),
+                        title = EmptyPoetry.rememberPoem(if (isToday) EmptyPoetry.Kind.TODAY else EmptyPoetry.Kind.DAY, date = date),
                         hint = null,
                         modifier = Modifier.padding(top = 16.dp),
                         icon = Icons.Rounded.WbSunny,

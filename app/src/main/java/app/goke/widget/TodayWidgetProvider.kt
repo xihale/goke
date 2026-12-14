@@ -24,6 +24,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
 import app.goke.gokeApp
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.hm
 import app.goke.ui.monthDay
 import app.goke.ui.monthDayWeekday
@@ -381,7 +382,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.today_mini_empty, View.VISIBLE)
                 views.setTextViewText(
                     R.id.today_mini_empty,
-                    if (snap == null) "" else ctx.getString(R.string.widget_empty),
+                    if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.TODAY, size.poetryTier(), now.toLocalDate(), multiline = false),
                 )
                 views.setTextViewTextSize(
                     R.id.today_mini_empty,
@@ -562,6 +563,10 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 R.id.today_list,
                 Intent(ctx, TodayWidgetService::class.java)
                     .setData(Uri.parse("goke://widget/today/$widgetId?compact=${size.compactWidth}")),
+            )
+            views.setTextViewText(
+                R.id.today_empty,
+                if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.TODAY, size.poetryTier(), today, multiline = true),
             )
             views.setEmptyView(R.id.today_list, R.id.today_empty)
             views.setPendingIntentTemplate(

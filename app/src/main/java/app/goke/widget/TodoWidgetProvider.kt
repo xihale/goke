@@ -17,6 +17,7 @@ import app.goke.R
 import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoWidgetRange
 import app.goke.gokeApp
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.dueLabel
 import java.time.LocalDateTime
 
@@ -93,11 +94,11 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 TodoWidgetRange.THIS_MONTH -> R.string.widget_todo_range_month
             }
 
-        internal fun emptyTextRes(range: TodoWidgetRange): Int =
+        internal fun emptyKind(range: TodoWidgetRange): EmptyPoetry.Kind =
             when (range) {
-                TodoWidgetRange.TODAY -> R.string.widget_todo_empty
-                TodoWidgetRange.THIS_WEEK -> R.string.widget_todo_empty_week
-                TodoWidgetRange.THIS_MONTH -> R.string.widget_todo_empty_month
+                TodoWidgetRange.TODAY -> EmptyPoetry.Kind.TODO_TODAY
+                TodoWidgetRange.THIS_WEEK -> EmptyPoetry.Kind.TODO_WEEK
+                TodoWidgetRange.THIS_MONTH -> EmptyPoetry.Kind.TODO_MONTH
             }
 
         fun refreshWidget(
@@ -203,6 +204,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             todoRows: List<Row>,
             totalCount: Int,
             range: TodoWidgetRange,
+            now: LocalDateTime,
             size: WidgetKit.SizeClass,
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_todo_mini)
@@ -222,7 +224,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.todo_mini_empty, View.VISIBLE)
                 views.setTextViewText(
                     R.id.todo_mini_empty,
-                    ctx.getString(if (size.ultraCompactWidth) R.string.tab_todo else emptyTextRes(range)),
+                    EmptyPoetry.pick(ctx, emptyKind(range), size.poetryTier(), now.toLocalDate(), multiline = false),
                 )
                 views.setTextViewTextSize(
                     R.id.todo_mini_empty,
@@ -318,13 +320,16 @@ class TodoWidgetProvider : AppWidgetProvider() {
             val range = TodoWidgetPrefs.getRange(ctx, widgetId)
             val (todoRows, count) = loadRows(ctx, now, range)
             if (size.isMini) {
-                return buildMini(ctx, widgetId, todoRows, count, range, size)
+                return buildMini(ctx, widgetId, todoRows, count, range, now, size)
             }
             val views = RemoteViews(ctx.packageName, R.layout.widget_todo)
             views.setTextViewText(R.id.widget_title, ctx.getString(R.string.tab_todo))
             views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 14f else 15f)
             views.setTextViewText(R.id.widget_range, ctx.getString(rangeLabelRes(range)))
-            views.setTextViewText(R.id.widget_empty, ctx.getString(emptyTextRes(range)))
+            views.setTextViewText(
+                R.id.widget_empty,
+                EmptyPoetry.pick(ctx, emptyKind(range), size.poetryTier(), now.toLocalDate(), multiline = true),
+            )
             views.setViewPadding(
                 R.id.widget_header,
                 WidgetKit.dp(ctx, if (size.compactWidth) 12 else 16),

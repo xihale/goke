@@ -20,6 +20,7 @@ import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
 import app.goke.gokeApp
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.hm
 import app.goke.ui.monthDay
 import app.goke.ui.monthDayWeekday
@@ -238,7 +239,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.sched_mini_empty, View.VISIBLE)
                 views.setTextViewText(
                     R.id.sched_mini_empty,
-                    if (snap == null) "" else ctx.getString(R.string.widget_schedule_empty),
+                    if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.SCHEDULE, size.poetryTier(), now.toLocalDate(), multiline = false),
                 )
                 views.setTextViewTextSize(
                     R.id.sched_mini_empty,
@@ -340,7 +341,10 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.sched_week, View.GONE)
             }
 
-            views.setTextViewText(R.id.sched_empty, if (snap == null) "" else ctx.getString(R.string.widget_schedule_empty))
+            views.setTextViewText(
+                R.id.sched_empty,
+                if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.SCHEDULE, size.poetryTier(), today, multiline = true),
+            )
             views.setRemoteAdapter(
                 R.id.sched_list,
                 Intent(ctx, ScheduleWidgetService::class.java)

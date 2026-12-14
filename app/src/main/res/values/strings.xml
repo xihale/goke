@@ -5,9 +5,7 @@
     <string name="widget_today_desc">在桌面查看今天的课程、日程与待办</string>
     <string name="widget_todo_name">待办清单</string>
     <string name="widget_todo_desc">查看今日、本周或本月的待办，勾选直接完成，点＋新建</string>
-    <string name="widget_todo_empty">(〃\'▽\'〃) 今天没有待办啦</string>
-    <string name="widget_todo_empty_week">(〃\'▽\'〃) 本周没有待办啦</string>
-    <string name="widget_todo_empty_month">(〃\'▽\'〃) 本月没有待办啦</string>
+    <string name="widget_todo_empty">纸页留白，暂无待办</string>
     <string name="widget_todo_title">待办 · %1$d</string>
     <string name="widget_todo_more">还有 %1$d 项</string>
     <string name="widget_todo_range_today">今日</string>
@@ -24,7 +22,7 @@
     <string name="shortcut_add_task">新建待办</string>
     <string name="shortcut_today">今天</string>
     <string name="process_text_label">加到 Goke 待办</string>
-    <string name="widget_empty">(〃\'▽\'〃) 今天没有安排啦</string>
+    <string name="widget_empty">日光柔软，今日无安排</string>
     <string name="channel_reminder">课程与待办提醒</string>
     <string name="channel_reminder_desc">普通课程、待办与日程提醒</string>
     <string name="channel_digest">每日安排摘要</string>
@@ -111,7 +109,6 @@
     <string name="today_summary">%1$d 节课 · %2$d 项待办</string>
     <string name="today_task_progress">待办 %1$d/%2$d</string>
     <string name="today_next_class">下一节 %1$s %2$s %3$s</string>
-    <string name="today_empty_title">今天没有安排</string>
     <string name="overdue_count">已逾期 · %1$d</string>
     <string name="overdue_since">%1$s 起逾期</string>
     <string name="timeline">今日时间线</string>
@@ -133,9 +130,7 @@
     <string name="only_date">设为待办</string>
     <string name="pick_time_first">选择时间</string>
     <string name="dur_h">%1$d小时</string>
-    <string name="day_empty">这一天没有安排</string>
     <string name="filter_done">已完成</string>
-    <string name="todo_all_empty">这里还没有待办</string>
     <string name="quick_add_prompt">准备做什么？</string>
     <string name="date_weekend">本周末</string>
     <string name="date_next_monday">下周一</string>
@@ -653,7 +648,7 @@
 
     <string name="widget_schedule_name">今日课表</string>
     <string name="widget_schedule_desc">今天的课程，当前这节课高亮显示</string>
-    <string name="widget_schedule_empty">(〃\'▽\'〃) 今天没有课啦</string>
+    <string name="widget_schedule_empty">课铃歇了，今日无课</string>
 
     <!-- 提醒可靠性自检 -->
     <string name="reliability_title">提醒可靠性自检</string>
@@ -803,11 +798,10 @@
     <string name="widget_parcel_name">待取快递</string>
     <string name="widget_parcel_desc">待取件码与驿站地点，勾选标记已取</string>
     <string name="widget_parcel_title">待取件</string>
-    <string name="widget_parcel_empty">(〃\'▽\'〃) 暂无待取快递</string>
+    <string name="widget_parcel_empty">风过驿站，暂无待取</string>
     <string name="widget_parcel_station">快递驿站</string>
     <string name="widget_next_name">下一件事</string>
     <string name="widget_next_desc">下一节课、日程或待办，点＋新建</string>
-    <string name="widget_next_empty">当前空闲</string>
     <string name="widget_next_label">接下来</string>
     <string name="widget_exam_seat_suffix">座</string>
     <!-- 系统日历双向同步 -->
@@ -2076,4 +2070,182 @@
     <string name="slot_picker_selected_badge">已选</string>
     <string name="slot_picker_conflict_badge">冲突</string>
     <string name="slot_picker_empty_bar">在上方课表轻点或按住拖动框选时段</string>
+
+    <!-- 空状态诗意小短诗（按场景 × 宽度档位 MICRO/SHORT/MEDIUM/WIDE 渐进展开） -->
+    <string-array name="poetry_parcel_micro">
+        <item>驿站无件</item>
+        <item>静候远信</item>
+        <item>件空心轻</item>
+        <item>今日无件</item>
+    </string-array>
+    <string-array name="poetry_parcel_short">
+        <item>风过驿站，暂无件</item>
+        <item>远信未至，且听风</item>
+        <item>货架空空，风儿轻</item>
+        <item>门扉静好，无新件</item>
+    </string-array>
+    <string-array name="poetry_parcel_medium">
+        <item>小驿清风过，今天没有待取件</item>
+        <item>远方来信尚在路，暂无快递</item>
+        <item>货架空空日光暖，暂无待取</item>
+        <item>铃声未响件已空，步履轻盈</item>
+    </string-array>
+    <string-array name="poetry_parcel_wide">
+        <item>小驿清风拂过门，\n今天没有快递，安心吹吹风吧</item>
+        <item>远方的包裹还在慢慢赶路，\n此刻没有待取，先喝口热茶吧</item>
+        <item>驿站货架晒着暖暖的太阳，\n今日暂无快递，不必绕路啦</item>
+        <item>取件码今天也放了假，\n空手回寝的路上，顺便看看晚霞</item>
+    </string-array>
+
+    <string-array name="poetry_schedule_micro">
+        <item>今日无课</item>
+        <item>偷得清闲</item>
+        <item>云闲无课</item>
+        <item>清风放假</item>
+    </string-array>
+    <string-array name="poetry_schedule_short">
+        <item>课铃歇了，风穿堂</item>
+        <item>日光满窗，今日闲</item>
+        <item>云朵慢走，无课忙</item>
+        <item>树影轻摇，今日无课</item>
+    </string-array>
+    <string-array name="poetry_schedule_medium">
+        <item>今日无课，清风轻轻翻书页</item>
+        <item>日光漫过旧课桌，今日无课</item>
+        <item>黑板擦净云慢走，今日无课</item>
+        <item>树影轻摇薄荷风，今日无课</item>
+    </string-array>
+    <string-array name="poetry_schedule_wide">
+        <item>教学楼的铃声今天不催人，\n今日无课，把时间留给喜欢的事</item>
+        <item>日光静静漫过空教室的窗台，\n今日无课，去散个步或睡个午觉吧</item>
+        <item>今天没有早八，也没有点名，\n云朵慢慢飘过，这一天全属于你</item>
+        <item>薄荷色的风穿过安静的林荫道，\n今日无课，慢下来也没关系</item>
+    </string-array>
+
+    <string-array name="poetry_todo_today_micro">
+        <item>纸页留白</item>
+        <item>事了心轻</item>
+        <item>笔歇茶暖</item>
+        <item>今日无事</item>
+    </string-array>
+    <string-array name="poetry_todo_today_short">
+        <item>纸页留白，无待办</item>
+        <item>事了心轻，微风暖</item>
+        <item>笔尖微歇，无烦事</item>
+        <item>清单清零，好心情</item>
+    </string-array>
+    <string-array name="poetry_todo_today_medium">
+        <item>清单留白笔尖歇，今日无待办</item>
+        <item>琐事随风轻轻散，今日无待办</item>
+        <item>茶暖笔歇心事空，今日无待办</item>
+        <item>待办清零风正好，步履轻快</item>
+    </string-array>
+    <string-array name="poetry_todo_today_wide">
+        <item>纸页干干净净地留着一片白，\n今日暂无待办，此刻只需好好生活</item>
+        <item>所有小事都已妥帖安放，\n清风拂面，今天可以轻装前行</item>
+        <item>搁下笔，让思绪像茶烟一样慢下来，\n今日暂无待办，给自己一点松弛感</item>
+        <item>清单上没有还没画完的勾，\n难得的轻松时光，去吃点好吃的吧</item>
+    </string-array>
+
+    <string-array name="poetry_todo_week_micro">
+        <item>本周清闲</item>
+        <item>周轻风暖</item>
+        <item>纸页留白</item>
+    </string-array>
+    <string-array name="poetry_todo_week_short">
+        <item>本周留白，无待办</item>
+        <item>这一周，风儿很轻</item>
+        <item>七日晴好，无琐事</item>
+    </string-array>
+    <string-array name="poetry_todo_week_medium">
+        <item>这一周的风很轻，暂无待办</item>
+        <item>七日纸页皆留白，自在慢行</item>
+        <item>本周琐事已清零，轻装向前</item>
+    </string-array>
+    <string-array name="poetry_todo_week_wide">
+        <item>这一周的清单干干净净，\n留一点空白，接住突如其来的好心情</item>
+        <item>七日清风轻轻拂过纸页，\n本周暂无待办，按自己的节奏走吧</item>
+        <item>本周的小事都已安放妥当，\n慢一点、轻一点，也很好</item>
+    </string-array>
+
+    <string-array name="poetry_todo_month_micro">
+        <item>本月清闲</item>
+        <item>月明事空</item>
+        <item>纸页留白</item>
+    </string-array>
+    <string-array name="poetry_todo_month_short">
+        <item>本月留白，无待办</item>
+        <item>月色温柔，无琐事</item>
+        <item>新月晴好，心儿轻</item>
+    </string-array>
+    <string-array name="poetry_todo_month_medium">
+        <item>这个月纸页留白，暂无待办</item>
+        <item>月色温柔无琐事，从容度日</item>
+        <item>本月清单静悄悄，自在随心</item>
+    </string-array>
+    <string-array name="poetry_todo_month_wide">
+        <item>这个月的纸页还是一片温柔的留白，\n暂无待办，慢慢迎接接下来的好日子</item>
+        <item>月光落在干净的记事本上，\n本月暂无待办，安心把日子过成诗</item>
+        <item>这一整个月都没有催人的清单，\n风来听风，雨来听雨</item>
+    </string-array>
+
+    <string-array name="poetry_todo_all_wide">
+        <item>纸页干干净净地留着一片白，\n这里还没有待办，有灵感时再来记一笔</item>
+        <item>笔尖暂歇，心事轻如云朵，\n还没有待办，此刻只需安心生活</item>
+        <item>清单像刚翻开的笔记本，\n还没有待办，去写下第一个小念头吧</item>
+        <item>风吹过空空的待办页，\n没有琐事催促，享受这片刻轻松吧</item>
+    </string-array>
+
+    <string-array name="poetry_today_micro">
+        <item>今日留白</item>
+        <item>浮生偷闲</item>
+        <item>云淡风轻</item>
+        <item>慢煮光阴</item>
+    </string-array>
+    <string-array name="poetry_today_short">
+        <item>日光柔软，无安排</item>
+        <item>浮生偷闲，风儿甜</item>
+        <item>云卷云舒，今日闲</item>
+        <item>慢煮光阴，无牵挂</item>
+    </string-array>
+    <string-array name="poetry_today_medium">
+        <item>今日留白日光暖，自在慢行</item>
+        <item>偷得浮生一整日，清风拂面</item>
+        <item>云卷云舒无琐事，今日自在</item>
+        <item>时光慢煮茶香暖，今日无事</item>
+    </string-array>
+    <string-array name="poetry_today_wide">
+        <item>今天的日程像一张崭新的信纸，\n没有既定安排，去写自己的故事吧</item>
+        <item>难得偷得浮生一整日清闲，\n晒晒太阳听听歌，怎么开心怎么过</item>
+        <item>抬头看看窗外慢慢移动的云，\n今天没有安排，允许自己发一会儿呆</item>
+        <item>没有赶路的钟声，也没有催促，\n慢煮一壶光阴，把今天过得柔软一点</item>
+    </string-array>
+
+    <string-array name="poetry_day_wide">
+        <item>这一天还没有既定安排，\n像一张崭新的信纸，等风也等好心情</item>
+        <item>这一天的日光安静又柔软，\n没有课也没有琐事，留给自己吧</item>
+        <item>云朵慢慢飘过这一天，\n暂无安排，怎么自在怎么来</item>
+        <item>这一天悄悄留了一大片白，\n不慌不忙，好日子慢慢写</item>
+    </string-array>
+
+    <string-array name="poetry_next_micro">
+        <item>此刻空闲</item>
+        <item>清风伴你</item>
+        <item>安心小憩</item>
+    </string-array>
+    <string-array name="poetry_next_short">
+        <item>此刻清闲，风正好</item>
+        <item>暂且歇脚，听风声</item>
+        <item>时光安静，无紧事</item>
+    </string-array>
+    <string-array name="poetry_next_medium">
+        <item>此刻无事风正好，小憩片刻</item>
+        <item>课事暂歇微风暖，安心小憩</item>
+        <item>时光安静无紧事，自在呼吸</item>
+    </string-array>
+    <string-array name="poetry_next_wide">
+        <item>眼下没有急着要赴的约，\n伸个懒腰，享受这片刻的宁静吧</item>
+        <item>下一站还没到点，\n先喝口水看看远处，让眼睛休息一下</item>
+        <item>此刻的日历安静得像午后的湖面，\n不慌不忙，慢慢走就好</item>
+    </string-array>
 </resources>

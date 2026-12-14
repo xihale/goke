@@ -86,6 +86,7 @@ import app.goke.core.agenda.TaskItem
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.ui.Actions
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.Nav
@@ -362,7 +363,16 @@ fun CalendarScreen() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (entries.isEmpty()) item { EmptyState(stringResource(R.string.day_empty)) }
+                        if (entries.isEmpty()) {
+                            item {
+                                EmptyState(
+                                    EmptyPoetry.rememberPoem(
+                                        if (date == today) EmptyPoetry.Kind.TODAY else EmptyPoetry.Kind.DAY,
+                                        date = date,
+                                    ),
+                                )
+                            }
+                        }
                         items(entries.size, key = { agendaKey(entries[it]) }, contentType = { agendaType(entries[it]) }) { index ->
                             val entry = entries[index]
                             AgendaRow(
@@ -520,7 +530,11 @@ private fun DayAgendaSection(
         }
         if (dayItems.isEmpty()) {
             EmptyState(
-                title = stringResource(R.string.day_empty),
+                title =
+                    EmptyPoetry.rememberPoem(
+                        if (selected == today) EmptyPoetry.Kind.TODAY else EmptyPoetry.Kind.DAY,
+                        date = selected,
+                    ),
             )
         } else {
             Column(

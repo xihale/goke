@@ -842,8 +842,7 @@ private fun NextWidgetPreview(
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val summary = remember(ctx, snap, st, now) { NextWidgetProvider.pickSummary(ctx, snap, st, now) }
-    val emptyTitle = stringResource(R.string.widget_next_empty)
-    val useSample = summary.title == emptyTitle
+    val useSample = summary.isEmpty
     val startTime = if (useSample) "08:30" else summary.startTime
     val endTime = if (useSample) "10:05" else summary.endTime
     val badge = if (useSample) "" else summary.badge

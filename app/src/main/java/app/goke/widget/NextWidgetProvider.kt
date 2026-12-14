@@ -25,6 +25,7 @@ import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
 import app.goke.gokeApp
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.hm
 import app.goke.ui.monthDay
 import java.time.LocalDateTime
@@ -102,6 +103,7 @@ class NextWidgetProvider : AppWidgetProvider() {
         val courseDate: String? = null,
         val startPeriod: Int? = null,
         val endPeriod: Int? = null,
+        val isEmpty: Boolean = false,
     ) {
         fun timeRangeText(): String? =
             when {
@@ -256,7 +258,8 @@ class NextWidgetProvider : AppWidgetProvider() {
             snap: Snapshot?,
             st: Settings,
             now: LocalDateTime,
-        ): Summary = pickSummaries(ctx, snap, st, now, limit = 1).first()
+            tier: EmptyPoetry.WidthTier = EmptyPoetry.WidthTier.MEDIUM,
+        ): Summary = pickSummaries(ctx, snap, st, now, limit = 1, tier = tier).first()
 
         internal fun pickSummaries(
             ctx: Context,
@@ -264,15 +267,17 @@ class NextWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime,
             limit: Int = 2,
+            tier: EmptyPoetry.WidthTier = EmptyPoetry.WidthTier.MEDIUM,
         ): List<Summary> {
             val accent = ctx.getColor(R.color.widget_accent)
             if (snap == null) {
                 return listOf(
                     Summary(
                         badge = ctx.getString(R.string.widget_next_label),
-                        title = ctx.getString(R.string.widget_next_empty),
+                        title = EmptyPoetry.pick(ctx, EmptyPoetry.Kind.NEXT, tier, now.toLocalDate(), multiline = false),
                         barColor = accent,
                         uri = DeepLinks.todayUri(),
+                        isEmpty = true,
                     ),
                 )
             }
@@ -390,9 +395,10 @@ class NextWidgetProvider : AppWidgetProvider() {
                 result +=
                     Summary(
                         badge = ctx.getString(R.string.widget_next_label),
-                        title = ctx.getString(R.string.widget_next_empty),
+                        title = EmptyPoetry.pick(ctx, EmptyPoetry.Kind.NEXT, tier, now.toLocalDate(), multiline = false),
                         barColor = accent,
                         uri = DeepLinks.todayUri(),
+                        isEmpty = true,
                     )
             }
             return result
@@ -619,22 +625,23 @@ class NextWidgetProvider : AppWidgetProvider() {
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
         ): RemoteViews {
+            val tier = size.poetryTier()
             if (size.isVerticalStrip) {
                 return buildMiniStack(
                     ctx,
-                    pickSummaries(ctx, snap, st, now, limit = if (size.isTall) 3 else 2),
+                    pickSummaries(ctx, snap, st, now, limit = if (size.isTall) 3 else 2, tier = EmptyPoetry.WidthTier.MICRO),
                     showThird = size.isTall,
                 )
             }
             if (size.isMultiRowCard) {
                 return buildMultiRowCard(
                     ctx,
-                    pickSummaries(ctx, snap, st, now, limit = if (size.isTall) 3 else 2),
+                    pickSummaries(ctx, snap, st, now, limit = if (size.isTall) 3 else 2, tier = tier),
                     size,
                 )
             }
             val views = RemoteViews(ctx.packageName, R.layout.widget_next)
-            val s = pickSummary(ctx, snap, st, now)
+            val s = pickSummary(ctx, snap, st, now, tier = tier)
             if (s.ongoing) {
                 views.setViewVisibility(R.id.next_progress, View.VISIBLE)
                 views.setProgressBar(R.id.next_progress, WidgetKit.PROGRESS_MAX, WidgetKit.progressPermille(s.progress), false)

@@ -16,6 +16,7 @@ import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.todo.TaskLogic
 import app.goke.gokeApp
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.dueLabel
 import java.time.LocalDateTime
 
@@ -116,6 +117,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             ctx: Context,
             widgetId: Int,
             parcelRows: List<Row>,
+            now: LocalDateTime,
             size: WidgetKit.SizeClass,
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_parcel_mini)
@@ -136,7 +138,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.parcel_mini_empty, View.VISIBLE)
                 views.setTextViewText(
                     R.id.parcel_mini_empty,
-                    ctx.getString(if (size.ultraCompactWidth) R.string.widget_parcel_title else R.string.widget_parcel_empty),
+                    EmptyPoetry.pick(ctx, EmptyPoetry.Kind.PARCEL, size.poetryTier(), now.toLocalDate(), multiline = false),
                 )
                 views.setTextViewTextSize(
                     R.id.parcel_mini_empty,
@@ -224,7 +226,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         ): RemoteViews {
             val parcelRows = rows(ctx, now)
             if (size.isMini) {
-                return buildMini(ctx, widgetId, parcelRows, size)
+                return buildMini(ctx, widgetId, parcelRows, now, size)
             }
             val views = RemoteViews(ctx.packageName, R.layout.widget_parcel)
             views.setTextViewText(
@@ -255,6 +257,10 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 R.id.parcel_list,
                 Intent(ctx, ParcelWidgetService::class.java)
                     .setData(Uri.parse("goke://widget/parcel/$widgetId?compact=${size.compactWidth}")),
+            )
+            views.setTextViewText(
+                R.id.parcel_empty,
+                EmptyPoetry.pick(ctx, EmptyPoetry.Kind.PARCEL, size.poetryTier(), now.toLocalDate(), multiline = true),
             )
             views.setEmptyView(R.id.parcel_list, R.id.parcel_empty)
             views.setPendingIntentTemplate(

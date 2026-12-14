@@ -78,6 +78,7 @@ import app.goke.core.model.TaskList
 import app.goke.core.todo.Bucket
 import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoSearch
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
@@ -479,7 +480,11 @@ fun TodoScreen() {
                 val hasActiveFilter = !q.isEmpty || listFilter != null || priorityFilter != 0
                 item(key = "empty", contentType = "empty") {
                     EmptyState(
-                        stringResource(if (hasActiveFilter) R.string.todo_search_empty else R.string.todo_all_empty),
+                        if (hasActiveFilter) {
+                            stringResource(R.string.todo_search_empty)
+                        } else {
+                            EmptyPoetry.rememberPoem(EmptyPoetry.Kind.TODO_ALL)
+                        },
                         hint = null,
                         actionLabel = stringResource(if (hasActiveFilter) R.string.todo_clear_filter else R.string.shortcut_add_task),
                         onAction = if (hasActiveFilter) onClearFilters else onOpenQuickAddDefault,
