@@ -3,6 +3,7 @@ package app.goke.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +68,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +90,8 @@ import app.goke.ui.LocalTabVisible
 import app.goke.ui.Tab
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.HoldDragMenu
+import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintFab
 import app.goke.ui.components.NavClearance
@@ -101,16 +107,10 @@ import app.goke.ui.reduceMotion
 import app.goke.ui.rememberNowGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
+import app.goke.ui.theme.priorityColor
 
 private val DROPPABLE = listOf(Bucket.TODAY, Bucket.TOMORROW, Bucket.THIS_WEEK, Bucket.LATER, Bucket.INBOX)
 private val FilterTrayShape = RoundedCornerShape(18.dp)
-private val PriorityOptions =
-    listOf(
-        0 to R.string.todo_priority_all,
-        3 to R.string.priority_3,
-        2 to R.string.priority_2,
-        1 to R.string.priority_1,
-    )
 
 /**
  * 待办页：一条时间线（逾期 / 今天 / 明天 / 本周 / 之后 / 收集箱 / 已完成），分区可折叠，
@@ -143,7 +143,6 @@ fun TodoScreen() {
     var rescheduleFor by remember { mutableStateOf<List<String>?>(null) }
     var tidy by remember { mutableStateOf(false) }
     var listMenu by remember { mutableStateOf(false) }
-    var priorityMenu by remember { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
     var bulkBarHeight by remember { mutableIntStateOf(0) }
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -317,7 +316,6 @@ fun TodoScreen() {
                 queryText = ""
                 searching = false
                 listMenu = false
-                priorityMenu = false
                 focusManager.clearFocus()
             }
         }
@@ -326,18 +324,13 @@ fun TodoScreen() {
     val onToggleListMenu: () -> Unit =
         remember {
             {
-                val next = !currentListMenu
-                listMenu = next
-                if (next) priorityMenu = false
+                listMenu = !currentListMenu
             }
         }
-    val currentPriorityMenu by rememberUpdatedState(priorityMenu)
-    val onTogglePriorityMenu: () -> Unit =
+    val onPriorityMenuOpenChange: (Boolean) -> Unit =
         remember {
-            {
-                val next = !currentPriorityMenu
-                priorityMenu = next
-                if (next) listMenu = false
+            { open ->
+                if (open) listMenu = false
             }
         }
     val onPickListFilter: (String?) -> Unit =
@@ -351,7 +344,6 @@ fun TodoScreen() {
         remember {
             { v ->
                 priorityFilter = v
-                priorityMenu = false
             }
         }
     val onOpenQuickAddDefault: () -> Unit =
@@ -372,7 +364,7 @@ fun TodoScreen() {
         }
 
     val quickAddVisible = quickAddOpen && !selecting && !searching
-    BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && (quickAddOpen || selecting || searching || listMenu || priorityMenu)) {
+    BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && (quickAddOpen || selecting || searching || listMenu)) {
         when {
             quickAddOpen -> {
                 quickAddOpen = false
@@ -380,10 +372,6 @@ fun TodoScreen() {
 
             listMenu -> {
                 listMenu = false
-            }
-
-            priorityMenu -> {
-                priorityMenu = false
             }
 
             selecting -> {
@@ -416,7 +404,6 @@ fun TodoScreen() {
             listFilter = null
             priorityFilter = 0
             listMenu = false
-            priorityMenu = false
             quickAddOpen = false
             focusManager.clearFocus()
             collapsedCsv = (csvToSet(collapsedCsv) - Bucket.OVERDUE.name).toCsv()
@@ -447,9 +434,12 @@ fun TodoScreen() {
                     selecting = selecting,
                     selectedCount = if (selecting) selected.size else 0,
                     searching = searching,
+                    priorityFilter = priorityFilter,
                     onSelectAll = onSelectAll,
                     onExitSelect = onExitSelect,
                     onToggleSearch = onToggleSearch,
+                    onPickPriorityFilter = onPickPriorityFilter,
+                    onPriorityMenuOpenChange = onPriorityMenuOpenChange,
                     onEnterSelect = onEnterSelect,
                 )
             }
@@ -462,16 +452,13 @@ fun TodoScreen() {
                     listFilter = listFilter,
                     priorityFilter = priorityFilter,
                     listMenu = listMenu,
-                    priorityMenu = priorityMenu,
                     lists = if (listMenu) snap.lists else emptyList(),
                     searchFocus = searchFocus,
                     onQueryChange = onQueryChange,
                     onClearQuery = onClearQuery,
                     onSearchSubmit = onSearchSubmit,
                     onToggleListMenu = onToggleListMenu,
-                    onTogglePriorityMenu = onTogglePriorityMenu,
                     onPickListFilter = onPickListFilter,
-                    onPickPriorityFilter = onPickPriorityFilter,
                     onClearFilters = onClearFilters,
                 )
             }
@@ -694,11 +681,17 @@ private fun TodoTopBar(
     selecting: Boolean,
     selectedCount: Int,
     searching: Boolean,
+    priorityFilter: Int,
     onSelectAll: () -> Unit,
     onExitSelect: () -> Unit,
     onToggleSearch: () -> Unit,
+    onPickPriorityFilter: (Int) -> Unit,
+    onPriorityMenuOpenChange: (Boolean) -> Unit,
     onEnterSelect: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = MintTheme.colors
+    val reduce = reduceMotion()
     Row(
         Modifier
             .fillMaxWidth()
@@ -713,6 +706,60 @@ private fun TodoTopBar(
             TextButton(onClick = onExitSelect) { Text(stringResource(R.string.cancel)) }
         } else {
             Text(stringResource(R.string.tab_todo), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            val priorityOptions =
+                listOf(
+                    HoldDragOption(3, stringResource(R.string.priority_3), dotColor = colors.priorityColor(3)),
+                    HoldDragOption(2, stringResource(R.string.priority_2), dotColor = colors.priorityColor(2)),
+                    HoldDragOption(1, stringResource(R.string.priority_1), dotColor = colors.priorityColor(1)),
+                    HoldDragOption(0, stringResource(R.string.todo_priority_all), dotColor = scheme.outline),
+                )
+            val priorityDesc = stringResource(R.string.label_priority)
+            val flagScale = remember { Animatable(1f) }
+            var priorityPopReady by remember { mutableStateOf(false) }
+            val flagPopSpec = MintTheme.expressivePop<Float>()
+            LaunchedEffect(priorityFilter) {
+                if (!priorityPopReady) {
+                    priorityPopReady = true
+                    return@LaunchedEffect
+                }
+                if (reduce) {
+                    flagScale.snapTo(1f)
+                } else {
+                    flagScale.snapTo(0.86f)
+                    flagScale.animateTo(1f, flagPopSpec, initialVelocity = 3.0f)
+                }
+            }
+            HoldDragMenu(
+                options = priorityOptions,
+                selected = priorityFilter,
+                onSelect = onPickPriorityFilter,
+                onOpenChange = onPriorityMenuOpenChange,
+            ) { expanded ->
+                val flagTint by animateColorAsState(
+                    if (expanded) scheme.primary else (colors.priorityColor(priorityFilter) ?: LocalContentColor.current),
+                    MintTheme.fastEffects(),
+                    label = "todo-flag-tint",
+                )
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .semantics { contentDescription = priorityDesc },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Flag,
+                        null,
+                        tint = flagTint,
+                        modifier =
+                            Modifier
+                                .graphicsLayer {
+                                    val s = flagScale.value
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                    )
+                }
+            }
             IconButton(onClick = onToggleSearch) {
                 Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, stringResource(if (searching) R.string.cancel else R.string.todo_search))
             }
@@ -730,16 +777,13 @@ private fun TodoFilterBar(
     listFilter: String?,
     priorityFilter: Int,
     listMenu: Boolean,
-    priorityMenu: Boolean,
     lists: List<TaskList>,
     searchFocus: FocusRequester,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
     onSearchSubmit: () -> Unit,
     onToggleListMenu: () -> Unit,
-    onTogglePriorityMenu: () -> Unit,
     onPickListFilter: (String?) -> Unit,
-    onPickPriorityFilter: (Int) -> Unit,
     onClearFilters: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -795,41 +839,30 @@ private fun TodoFilterBar(
                 }
             }
         }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (hasLists) {
-                FilterPill(
-                    icon = Icons.Rounded.FolderOpen,
-                    label = selectedListName ?: stringResource(R.string.todo_all_lists),
-                    active = selectedListName != null || listMenu,
-                    expanded = listMenu,
-                    onClick = onToggleListMenu,
-                )
-            }
-            FilterPill(
-                icon = Icons.Rounded.Flag,
-                label =
-                    when (priorityFilter) {
-                        3 -> stringResource(R.string.priority_3)
-                        2 -> stringResource(R.string.priority_2)
-                        1 -> stringResource(R.string.priority_1)
-                        else -> stringResource(R.string.label_priority)
-                    },
-                active = priorityFilter != 0 || priorityMenu,
-                expanded = priorityMenu,
-                onClick = onTogglePriorityMenu,
-            )
-            if (hasActiveChipFilter) {
-                FilterPill(
-                    icon = Icons.Rounded.Close,
-                    label = stringResource(R.string.todo_clear_filter),
-                    active = false,
-                    showChevron = false,
-                    onClick = onClearFilters,
-                )
+        if (hasLists || hasActiveChipFilter) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasLists) {
+                    FilterPill(
+                        icon = Icons.Rounded.FolderOpen,
+                        label = selectedListName ?: stringResource(R.string.todo_all_lists),
+                        active = selectedListName != null || listMenu,
+                        expanded = listMenu,
+                        onClick = onToggleListMenu,
+                    )
+                }
+                if (hasActiveChipFilter) {
+                    FilterPill(
+                        icon = Icons.Rounded.Close,
+                        label = stringResource(R.string.todo_clear_filter),
+                        active = false,
+                        showChevron = false,
+                        onClick = onClearFilters,
+                    )
+                }
             }
         }
         // 同窗口内轻量展开筛选条，彻底消除弹窗 Window 的 Binder 阻塞
@@ -850,24 +883,6 @@ private fun TodoFilterBar(
                 options = listOptions,
                 selected = listFilter,
                 onSelect = onPickListFilter,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(FilterTrayShape)
-                        .background(trayColor),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-            )
-        }
-        val priorityOptions = PriorityOptions.map { (v, labelRes) -> v to stringResource(labelRes) }
-        AnimatedVisibility(
-            visible = priorityMenu,
-            enter = panelEnter,
-            exit = panelExit,
-        ) {
-            InlineTabStrip(
-                options = priorityOptions,
-                selected = priorityFilter,
-                onSelect = onPickPriorityFilter,
                 modifier =
                     Modifier
                         .fillMaxWidth()
