@@ -267,6 +267,8 @@ android {
     }
     lint {
         abortOnError = false
+        // CI/Release 已设置 abortOnError = false，关闭 release 构建期 lintVital（每次节省 ~1.5-2 分钟）
+        checkReleaseBuilds = false
     }
     installation {
         installOptions.addAll(listOf("-r", "-d"))
@@ -352,11 +354,14 @@ dependencies {
 // ── 大陆商店渠道（store flavor）合规守卫 ──────────────────────────────────────────────
 // store 包必须满足：① 运行时 classpath 零 :adapters 私有适配器；② 合并 Manifest 零商店禁用
 // 权限（短信 / 自安装 / 蓝牙 / 定位），口径见 goke-compliance/03《权限与数据收集清单》。
-// AGP 9 下变体配置是懒创建的，不能在配置期 getByName：配置期仅建立关联（兼容 Configuration
-// Cache，doLast 闭包只捕获局部变量），实际解析与校验均在执行期完成。
-tasks
-    .matching { it.name == "assembleStoreRelease" || it.name == "bundleStoreRelease" }
-    .configureEach {
+// 拆为轻量独立任务 verifyStoreCompliance（仅依赖 processStoreReleaseMainManifest，不触发 R8 /
+// 签名 / lintVital），供 CI 秒级守卫，同时挂载到 assembleStoreRelease / bundleStoreRelease。
+val verifyStoreCompliance =
+    tasks.register("verifyStoreCompliance") {
+        group = "verification"
+        description = "校验 storeRelease 运行时依赖零 :adapters 且合并 Manifest 零商店禁用权限"
+        dependsOn("processStoreReleaseMainManifest")
+
         val forbiddenPermissions =
             listOf(
                 "android.permission.RECEIVE_SMS",
@@ -402,4 +407,10 @@ tasks
                 )
             }
         }
+    }
+
+tasks
+    .matching { it.name == "assembleStoreRelease" || it.name == "bundleStoreRelease" }
+    .configureEach {
+        dependsOn(verifyStoreCompliance)
     }

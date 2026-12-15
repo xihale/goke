@@ -70,59 +70,10 @@ jobs:
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
 
-      - name: Format, unit tests and debug build
+      - name: Format, unit tests, store compliance and debug build
         if: steps.release_gate.outputs.skip != 'true'
         run: |
-          ./gradlew spotlessCheck :core:test --stacktrace
-          ./gradlew :app:testDirectDebugUnitTest :app:assembleDirectDebug --stacktrace
-
-      - name: Check if store compliance build is needed
-        id: store_check
-        if: steps.release_gate.outputs.skip != 'true'
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          PUSH_AFTER: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER" || true)
-          run_store=false
-          while IFS= read -r file; do
-            case "$file" in
-              settings.gradle.kts|build.gradle.kts|gradle/*|app/build.gradle.kts|app/src/main/AndroidManifest.xml|app/src/store/*|.github/workflows/ci.yml)
-                run_store=true
-                ;;
-            esac
-          done <<< "$CHANGED"
-          echo "run=${run_store}" >> "$GITHUB_OUTPUT"
-          echo "store-compliance needed: ${run_store}"
-
-      # 大陆商店渠道合规守卫：storeRelease 必须零 :adapters 适配器、零商店禁用权限才能出包；
-      # CI 故意不挂载私有 adapters 仓库，用临时 keytool 签名验证“无适配器”状态也能通过守卫并完成打包。
-      - name: Build storeRelease with compliance guard
-        if: steps.store_check.outputs.run == 'true'
-        env:
-          SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/ci-compliance.keystore
-          SIGNING_KEYSTORE_PASSWORD: ci-store-compliance
-          SIGNING_KEY_ALIAS: ci-compliance
-          SIGNING_KEY_PASSWORD: ci-store-compliance
-        run: |
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/ci-compliance.keystore" \
-            -storepass ci-store-compliance \
-            -keypass ci-store-compliance \
-            -alias ci-compliance \
-            -keyalg RSA -keysize 2048 -validity 1 \
-            -dname "CN=Goke CI Store Compliance, O=ci"
-          ./gradlew :app:assembleStoreRelease --stacktrace
+          ./gradlew spotlessCheck :core:test :app:testDirectDebugUnitTest :app:verifyStoreCompliance :app:assembleDirectDebug --stacktrace
           MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
           echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
           grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u

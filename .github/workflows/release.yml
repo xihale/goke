@@ -1,6 +1,7 @@
 name: Release
 
 # 正式发版时通过 ADAPTERS_SSH_KEY（Deploy Key）从私有仓库拉取 adapters/ 后由 CI 签名打包并发布。
+# verify（规范+单测）与 build（签名打包）并行执行，publish 在两者均通过后发布 GitHub Release。
 on:
   push:
     tags: ['v*']
@@ -19,10 +20,75 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || '' }}
+          fetch-depth: 0
+
+      - name: Check private adapters secret
+        env:
+          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+        run: |
+          if [ -z "$ADAPTERS_SSH_KEY" ]; then
+            echo "::error::缺少 ADAPTERS_SSH_KEY Secret，拒绝在缺失私有适配器的情况下构建发布包"
+            exit 1
+          fi
+
+      - name: Checkout private adapters
+        uses: actions/checkout@v7
+        with:
+          repository: xihale/goke-adapters
+          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
+          path: adapters
+
+      - name: Verify private adapters mounted
+        run: |
+          if [ ! -f adapters/build.gradle.kts ]; then
+            echo "::error::adapters/build.gradle.kts 缺失，私有适配器仓库检出异常"
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Verify strings, UI rules and tests
+        run: |
+          python3 scripts/check_strings.py
+          python3 scripts/check_ui_rules.py
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest --stacktrace
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-verify-test-reports
+          path: |
+            core/build/reports/tests/
+            adapters/build/reports/tests/
+            app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号
       - uses: actions/checkout@v7
@@ -89,12 +155,6 @@ jobs:
         with:
           cache-read-only: true
 
-      - name: Verify strings, UI rules and tests
-        run: |
-          python3 scripts/check_strings.py
-          python3 scripts/check_ui_rules.py
-          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest --stacktrace
-
       - name: Build release APK
         env:
           SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
@@ -102,18 +162,6 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew :app:assembleDirectRelease --stacktrace
-
-      - name: Upload test reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-verify-test-reports
-          path: |
-            core/build/reports/tests/
-            adapters/build/reports/tests/
-            app/build/reports/tests/
-          if-no-files-found: ignore
-          retention-days: 7
 
       - name: Prepare release asset
         id: meta
@@ -135,6 +183,13 @@ jobs:
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Upload release payload
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-payload
+          path: release-payload/
+          retention-days: 1
+
       - name: Archive ProGuard mapping
         uses: actions/upload-artifact@v7
         with:
@@ -143,12 +198,24 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+  publish:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - name: Download release payload
+        uses: actions/download-artifact@v8
+        with:
+          name: release-payload
+          path: release-payload
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
-          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          IS_PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           FLAGS=(--title "$TAG_NAME" --notes-file release-payload/release_notes.md)
           if [ "$IS_PRERELEASE" = "true" ]; then
