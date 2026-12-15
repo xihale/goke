@@ -359,8 +359,6 @@ class TodayWidgetProvider : AppWidgetProvider() {
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_today_mini)
             val openToday = WidgetKit.mainActivityIntent(ctx, 20, DeepLinks.todayUri())
-            views.setViewVisibility(R.id.today_mini_add, if (size.compactWidth) View.GONE else View.VISIBLE)
-            views.setOnClickPendingIntent(R.id.today_mini_add, WidgetKit.overlayIntent(ctx, 21, WidgetOverlayActivity.addIntent(ctx)))
             views.setOnClickPendingIntent(R.id.widget_root, openToday)
 
             val activeRows =

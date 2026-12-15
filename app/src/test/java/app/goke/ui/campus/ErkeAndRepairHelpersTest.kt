@@ -220,4 +220,21 @@ class ErkeAndRepairHelpersTest {
         assertEquals(ErkeApplyButtonState.NOT_STARTED, resolveErkeApplyState(notStarted, isApplied = false))
         assertEquals(ErkeApplyButtonState.CLOSED, resolveErkeApplyState(ended, isApplied = false))
     }
+
+    @Test
+    fun erkeActivityVisualStateDistinguishesOngoingUpcomingAndEnded() {
+        val ongoingActivity = ErkeActivity(id = 1L, name = "A", activityStatus = "ongoing", applyStatus = "ended")
+        val ongoingApply = ErkeActivity(id = 2L, name = "B", activityStatus = "not_started", applyStatus = "ongoing")
+        val upcoming = ErkeActivity(id = 3L, name = "C", activityStatus = "not_started", applyStatus = "ended")
+        val endedActivity = ErkeActivity(id = 4L, name = "D", activityStatus = "ended", applyStatus = "ended")
+        val endedApplyFallback = ErkeActivity(id = 5L, name = "E", activityStatus = "", applyStatus = "ended")
+        val blankStatus = ErkeActivity(id = 6L, name = "F")
+
+        assertEquals(ErkeActivityVisualState.ONGOING, resolveErkeActivityVisualState(ongoingActivity))
+        assertEquals(ErkeActivityVisualState.ONGOING, resolveErkeActivityVisualState(ongoingApply))
+        assertEquals(ErkeActivityVisualState.UPCOMING, resolveErkeActivityVisualState(upcoming))
+        assertEquals(ErkeActivityVisualState.ENDED, resolveErkeActivityVisualState(endedActivity))
+        assertEquals(ErkeActivityVisualState.ENDED, resolveErkeActivityVisualState(endedApplyFallback))
+        assertEquals(ErkeActivityVisualState.UPCOMING, resolveErkeActivityVisualState(blankStatus))
+    }
 }

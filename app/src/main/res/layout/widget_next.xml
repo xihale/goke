@@ -129,16 +129,5 @@
                 android:progressDrawable="@drawable/widget_next_progress_drawable"
                 android:visibility="gone" />
         </LinearLayout>
-
-        <ImageView
-            android:id="@+id/next_add"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/widget_pill_bg"
-            android:contentDescription="@string/add"
-            android:padding="7dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_widget_add" />
     </LinearLayout>
 </FrameLayout>

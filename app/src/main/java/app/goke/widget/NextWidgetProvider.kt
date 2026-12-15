@@ -649,7 +649,6 @@ class NextWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.next_progress, View.GONE)
             }
             views.setViewVisibility(R.id.next_bar, if (size.compactWidth) View.GONE else View.VISIBLE)
-            views.setViewVisibility(R.id.next_add, if (size.compactWidth) View.GONE else View.VISIBLE)
             val showLeftTime = !size.compactWidth && s.startTime != null
             views.setViewVisibility(R.id.next_time_col, if (showLeftTime) View.VISIBLE else View.GONE)
             if (showLeftTime) {
@@ -732,7 +731,6 @@ class NextWidgetProvider : AppWidgetProvider() {
                 R.id.widget_root,
                 WidgetKit.mainActivityIntent(ctx, 53, DeepLinks.timetableUri()),
             )
-            views.setOnClickPendingIntent(R.id.next_add, WidgetKit.overlayIntent(ctx, 52, WidgetOverlayActivity.addIntent(ctx)))
             return views
         }
     }

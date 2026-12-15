@@ -1022,10 +1022,7 @@
     <string name="grades_gpa_value">绩点 %1$s</string>
     <string name="grades_relogin_jxfw">前往教务账号</string>
     <string name="grades_earned_credits">已修学分 %1$s</string>
-    <string name="grades_filter_section">按类别筛选</string>
     <string name="grades_filter_all">全部</string>
-    <string name="grades_filter_reset">重置筛选</string>
-    <string name="grades_filter_excluded_count">已排除 %1$d 门</string>
     <string name="grades_filter_toggle_hint">点击成绩条目可临时排除/恢复均绩计算</string>
     <string name="grades_filtered_gpa">筛选均绩 (GPA)</string>
     <string name="grades_deferred">缓考</string>

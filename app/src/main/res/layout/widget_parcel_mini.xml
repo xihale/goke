@@ -96,15 +96,4 @@
         android:textColor="@color/widget_muted"
         android:textSize="13sp"
         android:visibility="gone" />
-
-    <ImageView
-        android:id="@+id/parcel_mini_add"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:layout_marginStart="8dp"
-        android:background="@drawable/widget_pill_bg"
-        android:contentDescription="@string/add"
-        android:padding="7dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_widget_add" />
 </LinearLayout>

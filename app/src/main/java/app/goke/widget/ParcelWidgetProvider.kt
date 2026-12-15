@@ -123,8 +123,6 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(ctx.packageName, R.layout.widget_parcel_mini)
             val openParcel = WidgetKit.mainActivityIntent(ctx, 30, DeepLinks.parcelUri())
             val first = parcelRows.firstOrNull()
-            views.setViewVisibility(R.id.parcel_mini_add, if (size.compactWidth) View.GONE else View.VISIBLE)
-            views.setOnClickPendingIntent(R.id.parcel_mini_add, WidgetKit.overlayIntent(ctx, 31, WidgetOverlayActivity.addIntent(ctx)))
             views.setOnClickPendingIntent(R.id.widget_root, openParcel)
 
             if (first == null) {

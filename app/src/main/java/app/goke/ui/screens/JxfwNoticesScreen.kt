@@ -14,19 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,10 +50,10 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
-import app.goke.ui.components.mintClickable
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
 import kotlinx.coroutines.launch
@@ -216,11 +213,12 @@ internal fun JxfwNoticesContent(
             LazyColumn(
                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (state.fetchedAt != null || state.lastError != null) {
                     item(key = "meta") {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             state.fetchedAt?.let { ts ->
@@ -235,16 +233,14 @@ internal fun JxfwNoticesContent(
                     }
                 }
 
-                items(visibleNotices.size, key = { visibleNotices[it].id }) { idx ->
-                    val notice = visibleNotices[idx]
+                itemsIndexed(visibleNotices, key = { _, notice -> notice.id }) { idx, notice ->
                     val unread = notice.id in activeUnreadIds
-                    ExpressiveGroupItem(index = idx, count = visibleNotices.size) {
-                        NoticeRow(
-                            notice = notice,
-                            unread = unread,
-                            onClick = { onNoticeClick(notice) },
-                        )
-                    }
+                    NoticeRow(
+                        notice = notice,
+                        unread = unread,
+                        shape = expressiveItemShape(idx, visibleNotices.size),
+                        onClick = { onNoticeClick(notice) },
+                    )
                 }
             }
         }
@@ -255,73 +251,81 @@ internal fun JxfwNoticesContent(
 private fun NoticeRow(
     notice: JxfwNotice,
     unread: Boolean,
+    shape: Shape,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .mintClickable(pressedScale = 0.99f, onClick = onClick)
-                .padding(horizontal = 4.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.Top,
+    MintCard(
+        shape = shape,
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        if (unread) {
-            Box(
-                modifier =
-                    Modifier
-                        .padding(top = 7.dp, end = 10.dp)
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(scheme.primary),
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
         ) {
-            Text(
-                text = notice.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal,
-                color = scheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            if (unread) {
+                Box(
+                    modifier =
+                        Modifier
+                            .padding(top = 8.dp, end = 10.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val isInternal = notice.source == JxfwNoticeSource.INTERNAL
-                Surface(
-                    color = if (isInternal) scheme.secondaryContainer.copy(alpha = 0.7f) else scheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(6.dp),
+                Text(
+                    text = notice.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val isInternal = notice.source == JxfwNoticeSource.INTERNAL
                     Text(
                         text =
                             stringResource(
                                 if (isInternal) R.string.jxfw_notices_internal_tag else R.string.jxfw_notices_public_tag,
                             ),
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
                         color = if (isInternal) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier =
+                            Modifier
+                                .clip(CircleShape)
+                                .background(if (isInternal) scheme.secondaryContainer else scheme.surfaceContainerHigh)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
-                }
-                if (notice.date.isNotBlank()) {
-                    Text(
-                        text = notice.date,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-                if (notice.url.isNotBlank()) {
-                    Spacer(Modifier.weight(1f))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(14.dp),
-                    )
+                    if (notice.date.isNotBlank()) {
+                        Text(
+                            text = notice.date,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (notice.url.isNotBlank()) {
+                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                 }
             }
         }

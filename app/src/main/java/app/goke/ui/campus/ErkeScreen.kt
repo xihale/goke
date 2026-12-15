@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -92,6 +93,7 @@ import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Schedule
 import app.goke.ui.theme.LocalThemeScope
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
@@ -130,6 +132,42 @@ internal enum class ErkeApplyButtonState {
     FULL,
     NOT_STARTED,
     CLOSED,
+}
+
+internal enum class ErkeActivityVisualState {
+    ONGOING,
+    UPCOMING,
+    ENDED,
+}
+
+internal fun resolveErkeActivityVisualState(activity: ErkeActivity): ErkeActivityVisualState {
+    val actStatus = activity.activityStatus.trim().lowercase()
+    val appStatus = activity.applyStatus.trim().lowercase()
+    return when {
+        actStatus == "ongoing" || actStatus == "in_progress" || actStatus == "active" -> {
+            ErkeActivityVisualState.ONGOING
+        }
+
+        actStatus == "ended" || actStatus == "finished" || actStatus == "closed" -> {
+            ErkeActivityVisualState.ENDED
+        }
+
+        appStatus == "ongoing" || appStatus == "in_progress" || appStatus == "active" -> {
+            ErkeActivityVisualState.ONGOING
+        }
+
+        actStatus == "not_started" || actStatus == "waiting" -> {
+            ErkeActivityVisualState.UPCOMING
+        }
+
+        appStatus == "ended" || appStatus == "finished" || appStatus == "closed" -> {
+            ErkeActivityVisualState.ENDED
+        }
+
+        else -> {
+            ErkeActivityVisualState.UPCOMING
+        }
+    }
 }
 
 internal fun resolveErkeApplyState(
@@ -820,7 +858,19 @@ private fun ErkeActivityCard(
     shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val visualState = resolveErkeActivityVisualState(activity)
+    val isOngoing = visualState == ErkeActivityVisualState.ONGOING
+    val isEnded = visualState == ErkeActivityVisualState.ENDED
+    val cardColor =
+        if (isOngoing) {
+            scheme.primary.copy(alpha = 0.12f).compositeOver(MintTheme.card)
+        } else {
+            MintTheme.card
+        }
+    val titleColor = if (isEnded) scheme.onSurfaceVariant else scheme.onSurface
     MintCard(
+        color = cardColor,
         shape = shape,
         onClick = onClick,
     ) {
@@ -834,6 +884,7 @@ private fun ErkeActivityCard(
                     text = activity.name,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = titleColor,
                     modifier = Modifier.weight(1f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -841,7 +892,7 @@ private fun ErkeActivityCard(
                 if (activity.periods > 0.0) {
                     ErkeBadge(
                         text = stringResource(R.string.erke_period_plus, formatErkePeriods(activity.periods)),
-                        highlighted = true,
+                        highlighted = !isEnded,
                     )
                 }
             }
@@ -910,8 +961,6 @@ private fun ErkeActivityCard(
                 )
                 if (inSchedule) {
                     ErkeBadge(text = stringResource(R.string.erke_already_in_schedule), highlighted = true)
-                } else if (activity.activityStatus.isNotBlank()) {
-                    ErkeBadge(text = activity.activityStatus, highlighted = false)
                 }
             }
         }
@@ -1036,18 +1085,17 @@ private fun ErkeActivityDetailSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (shown.periods > 0.0) {
-                    ErkeBadge(
-                        text = stringResource(R.string.erke_period_plus, formatErkePeriods(shown.periods)),
-                        highlighted = true,
-                    )
-                }
-                if (shown.groupName.isNotBlank()) {
-                    ErkeBadge(text = shown.groupName, highlighted = false)
-                }
-                if (shown.activityStatus.isNotBlank()) {
-                    ErkeBadge(text = shown.activityStatus, highlighted = false)
+            if (shown.periods > 0.0 || shown.groupName.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (shown.periods > 0.0) {
+                        ErkeBadge(
+                            text = stringResource(R.string.erke_period_plus, formatErkePeriods(shown.periods)),
+                            highlighted = true,
+                        )
+                    }
+                    if (shown.groupName.isNotBlank()) {
+                        ErkeBadge(text = shown.groupName, highlighted = false)
+                    }
                 }
             }
 

@@ -3,8 +3,11 @@ package app.goke.ui.screens
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
 import app.goke.SmokeTestApp
@@ -13,6 +16,7 @@ import app.goke.core.jxfw.JxfwStudyPlan
 import app.goke.data.Settings
 import app.goke.jxfw.JxfwGradesState
 import app.goke.ui.theme.GokeTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -160,5 +164,30 @@ class GradesPlanCountedTest {
         rule
             .onAllNodesWithText(ctx.getString(R.string.grades_course_count, 5), substring = true)
             .assertCountEquals(1)
+    }
+
+    @Test
+    fun `切换类别筛选无顶部标题与清除按钮且不发生布局偏移`() {
+        render(JxfwGradesState(grades = allGrades, plan = null))
+
+        rule.onAllNodesWithText("按类别筛选").assertCountEquals(0)
+        rule.onAllNodesWithText("重置筛选").assertCountEquals(0)
+
+        val allTabTopBefore = rule.onNodeWithText(ctx.getString(R.string.grades_filter_all)).getUnclippedBoundsInRoot().top
+
+        // 切换类别筛选：不出现重置筛选按钮，筛选栏顶部位置不偏移
+        rule.onNodeWithText("公共选修课").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText("重置筛选").assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_filtered_gpa)).assertCountEquals(1)
+        val allTabTopAfterCategory = rule.onNodeWithText(ctx.getString(R.string.grades_filter_all)).getUnclippedBoundsInRoot().top
+        assertEquals(allTabTopBefore, allTabTopAfterCategory)
+
+        // 点击「全部」清除筛选并恢复全部课程
+        rule.onNodeWithText(ctx.getString(R.string.grades_filter_all)).performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_weighted_gpa)).assertCountEquals(1)
+        val allTabTopAfterReset = rule.onNodeWithText(ctx.getString(R.string.grades_filter_all)).getUnclippedBoundsInRoot().top
+        assertEquals(allTabTopBefore, allTabTopAfterReset)
     }
 }

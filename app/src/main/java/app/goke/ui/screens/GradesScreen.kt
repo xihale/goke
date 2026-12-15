@@ -211,7 +211,6 @@ internal fun GradesContent(
                 supersededKeys = supersededKeys,
             )
         }
-    val excludedCount = termGrades.size - summary.count
     val hasFilter = activeExcludedKeys.isNotEmpty() || activeExcludedCategories.isNotEmpty()
 
     MintScreen(title = stringResource(R.string.grades_title), onBack = onBack) {
@@ -238,11 +237,6 @@ internal fun GradesContent(
                     gradesState = gradesState,
                     filteredByTerm = activeTerm != null,
                     hasFilter = hasFilter,
-                    excludedCount = excludedCount,
-                    onResetFilter = {
-                        excludedKeys = emptySet()
-                        excludedCategories = emptySet()
-                    },
                     onRefresh = onRefresh,
                 )
             }
@@ -281,12 +275,6 @@ internal fun GradesContent(
             }
 
             if (categories.isNotEmpty()) {
-                item(key = "categories-header") {
-                    SectionLabel(
-                        stringResource(R.string.grades_filter_section),
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
                 item(key = "categories") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -295,9 +283,12 @@ internal fun GradesContent(
                         item(key = "category-all") {
                             InlineTabItem(
                                 label = stringResource(R.string.grades_filter_all),
-                                selected = activeExcludedCategories.isEmpty(),
+                                selected = !hasFilter,
                                 role = Role.Checkbox,
-                                onClick = { excludedCategories = emptySet() },
+                                onClick = {
+                                    excludedCategories = emptySet()
+                                    excludedKeys = emptySet()
+                                },
                             )
                         }
                         items(categories, key = { it }) { category ->
@@ -441,8 +432,6 @@ private fun GradesSummaryCard(
     gradesState: JxfwGradesState,
     filteredByTerm: Boolean,
     hasFilter: Boolean,
-    excludedCount: Int,
-    onResetFilter: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val dash = stringResource(R.string.grades_dash)
@@ -480,6 +469,8 @@ private fun GradesSummaryCard(
                     stringResource(gpaTitleRes),
                     style = MaterialTheme.typography.labelLarge,
                     color = heroSubFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     gpaDisplay,
@@ -518,25 +509,6 @@ private fun GradesSummaryCard(
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = heroSubFg,
         )
-        if (hasFilter) {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    stringResource(R.string.grades_filter_excluded_count, excludedCount),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = heroFg,
-                )
-                InlineTabItem(
-                    label = stringResource(R.string.grades_filter_reset),
-                    selected = null,
-                    onClick = onResetFilter,
-                )
-            }
-        }
     }
 }
 
