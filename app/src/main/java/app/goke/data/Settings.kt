@@ -185,6 +185,12 @@ data class Settings(
     val dismissedAutoDeferredExamKeys: Set<String> = emptySet(),
     /** 用户是否已同意《隐私政策》（国内商店渠道包在同意前禁止网络请求与敏感权限触发）。 */
     val privacyAccepted: Boolean = false,
+    /** 是否开启每日匿名活跃统计（无设备 ID，仅聚合平台/渠道/版本/系统版本），默认开启且首次进入会明确告知。 */
+    val telemetryEnabled: Boolean = true,
+    /** 用户是否已看过首次进入时的匿名统计告知弹窗（确认前绝不发送心跳）。 */
+    val telemetryNoticeSeen: Boolean = false,
+    /** 最近一次成功发送每日匿名心跳的东八区日期（YYYY-MM-DD）。 */
+    val lastTelemetryPingDay: String = "",
     /** 上次排班导入选择的人员姓名，下次自动选中。 */
     val shiftPersonName: String = "",
     /** 勤工俭学默认时薪（元/小时），用于本地排班预估薪酬。 */
@@ -371,6 +377,9 @@ class SettingsStore(
             deferredExamKeys = sp.getStringSet("deferredExamKeys", emptySet()).orEmpty().toSet(),
             dismissedAutoDeferredExamKeys = sp.getStringSet("dismissedAutoDeferredExamKeys", emptySet()).orEmpty().toSet(),
             privacyAccepted = sp.getBoolean("privacyAccepted", d.privacyAccepted),
+            telemetryEnabled = sp.getBoolean("telemetryEnabled", d.telemetryEnabled),
+            telemetryNoticeSeen = sp.getBoolean("telemetryNoticeSeen", d.telemetryNoticeSeen),
+            lastTelemetryPingDay = sp.getString("lastTelemetryPingDay", d.lastTelemetryPingDay).orEmpty(),
             shiftPersonName = sp.getString("shiftPersonName", d.shiftPersonName) ?: d.shiftPersonName,
             workStudyHourlyWage = sp.getFloat("workStudyHourlyWage", d.workStudyHourlyWage).coerceIn(0f, 500f),
             workStudyJobId = runCatching { sp.getString("workStudyJobId", d.workStudyJobId) }.getOrNull()?.trim().orEmpty(),
@@ -476,6 +485,9 @@ class SettingsStore(
             .putStringSet("deferredExamKeys", n.deferredExamKeys.toSet())
             .putStringSet("dismissedAutoDeferredExamKeys", n.dismissedAutoDeferredExamKeys.toSet())
             .putBoolean("privacyAccepted", n.privacyAccepted)
+            .putBoolean("telemetryEnabled", n.telemetryEnabled)
+            .putBoolean("telemetryNoticeSeen", n.telemetryNoticeSeen)
+            .putString("lastTelemetryPingDay", n.lastTelemetryPingDay)
             .putString("shiftPersonName", n.shiftPersonName.trim())
             .putFloat("workStudyHourlyWage", n.workStudyHourlyWage.coerceIn(0f, 500f))
             .putString("workStudyJobId", n.workStudyJobId.trim())

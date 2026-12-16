@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,26 +40,36 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.data.ErrorReport
 import app.goke.data.ErrorReporter
+import app.goke.data.ErrorUploadResult
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 异常堆栈诊断弹窗：展示异常摘要与完整堆栈，支持一键复制到剪贴板并发给开发者。
+ * 异常堆栈诊断弹窗：展示异常摘要与完整堆栈，支持一键匿名上报生成识别码或复制到剪贴板。
  */
 @Composable
 fun ErrorReportDialog(
     report: ErrorReport,
     onDismiss: () -> Unit,
+    onUpload: (suspend (ErrorReport) -> ErrorUploadResult)? = null,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var copied by remember(report.id) { mutableStateOf(false) }
+    var codeCopied by remember(report.id) { mutableStateOf(false) }
+    var uploading by remember(report.id) { mutableStateOf(false) }
+    var uploadFailed by remember(report.id) { mutableStateOf(false) }
+    var uploadedCode by remember(report.id, report.uploadedCode) { mutableStateOf(report.uploadedCode) }
     val copiedToast = stringResource(R.string.error_modal_copied)
+    val codeCopiedToast = stringResource(R.string.error_modal_code_copied)
 
     MintAlertDialog(
         onDismissRequest = onDismiss,
@@ -72,10 +86,66 @@ fun ErrorReportDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (uploadedCode.isNotEmpty()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.error_modal_upload_code_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = uploadedCode,
+                                    style =
+                                        MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    copyErrorText(ctx, uploadedCode, codeCopiedToast)
+                                    codeCopied = true
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (codeCopied) R.string.error_modal_copy_done else R.string.error_modal_copy_code,
+                                    ),
+                                )
+                            }
+                        }
+                        Text(
+                            stringResource(R.string.error_modal_upload_code_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                } else if (uploadFailed) {
+                    Text(
+                        stringResource(R.string.error_modal_upload_failed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 300.dp)
+                        .heightIn(min = 120.dp, max = 260.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                         .padding(12.dp),
@@ -92,13 +162,47 @@ fun ErrorReportDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    copyErrorText(ctx, report.detail, copiedToast)
-                    copied = true
-                },
-            ) {
-                Text(stringResource(if (copied) R.string.error_modal_copy_done else R.string.error_modal_copy))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = {
+                        copyErrorText(ctx, report.detail, copiedToast)
+                        copied = true
+                    },
+                ) {
+                    Text(stringResource(if (copied) R.string.error_modal_copy_done else R.string.error_modal_copy))
+                }
+                if (onUpload != null && uploadedCode.isEmpty()) {
+                    Button(
+                        enabled = !uploading,
+                        onClick = {
+                            uploading = true
+                            uploadFailed = false
+                            scope.launch {
+                                when (val res = onUpload(report)) {
+                                    is ErrorUploadResult.Success -> {
+                                        uploadedCode = res.code
+                                        uploadFailed = false
+                                    }
+
+                                    ErrorUploadResult.Failed -> {
+                                        uploadFailed = true
+                                    }
+                                }
+                                uploading = false
+                            }
+                        },
+                    ) {
+                        if (uploading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Text(stringResource(R.string.error_modal_upload))
+                        }
+                    }
+                }
             }
         },
         dismissButton = {
@@ -110,18 +214,23 @@ fun ErrorReportDialog(
 }
 
 /**
- * 历史异常记录列表弹窗（入口在「关于」页）：方便用户在错失实时弹窗后随时查看、复制或清理堆栈记录。
+ * 历史异常记录列表弹窗（入口在「关于」页）：方便用户在错失实时弹窗后随时查看、一键匿名上报、复制或清理堆栈记录。
  */
 @Composable
 fun ErrorLogListDialog(
     reports: List<ErrorReport>,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
+    onUpload: (suspend (ErrorReport) -> ErrorUploadResult)? = null,
 ) {
-    var selected by remember { mutableStateOf<ErrorReport?>(null) }
-    val active = selected
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    val active = selectedId?.let { id -> reports.firstOrNull { it.id == id } }
     if (active != null) {
-        ErrorReportDialog(report = active, onDismiss = { selected = null })
+        ErrorReportDialog(
+            report = active,
+            onDismiss = { selectedId = null },
+            onUpload = onUpload,
+        )
         return
     }
 
@@ -151,13 +260,18 @@ fun ErrorLogListDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                    selected = item
+                                    selectedId = item.id
                                 }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
-                                    text = "${item.source} · ${formatter.format(Date(item.timestampMs))}",
+                                    text =
+                                        if (item.uploadedCode.isNotEmpty()) {
+                                            "${item.source} · ${formatter.format(Date(item.timestampMs))} · ${item.uploadedCode}"
+                                        } else {
+                                            "${item.source} · ${formatter.format(Date(item.timestampMs))}"
+                                        },
                                     style = MaterialTheme.typography.labelMedium,
                                     color =
                                         if (item.fatal) {

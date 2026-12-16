@@ -537,6 +537,14 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             route = Route.About,
         ),
         SettingsSearchSpec(
+            id = "telemetry",
+            titleRes = R.string.telemetry_switch_title,
+            sectionRes = R.string.about_title,
+            keywordsRes = R.string.settings_search_kw_telemetry,
+            icon = Icons.Rounded.Info,
+            route = Route.About,
+        ),
+        SettingsSearchSpec(
             id = "error_log",
             titleRes = R.string.error_log_title,
             sectionRes = R.string.about_title,

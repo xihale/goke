@@ -111,6 +111,7 @@ import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.CourseColorMode
 import app.goke.data.DarkMode
 import app.goke.data.DownloadError
+import app.goke.data.ErrorUploadResult
 import app.goke.data.InstallLaunchResult
 import app.goke.data.ReleaseInfo
 import app.goke.data.ThemeContrast
@@ -2070,6 +2071,22 @@ fun AboutScreen(onBack: () -> Unit) {
             }
             ExpressiveGroup(title = stringResource(R.string.error_log_section)) {
                 item {
+                    SwitchRow(
+                        title = stringResource(R.string.telemetry_switch_title),
+                        subtitle = stringResource(R.string.telemetry_switch_desc),
+                        checked = st.telemetryEnabled,
+                    ) { enabled ->
+                        app.settings.update {
+                            it.copy(telemetryEnabled = enabled, telemetryNoticeSeen = true)
+                        }
+                        if (enabled) {
+                            app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                app.telemetry.maybePingDaily()
+                            }
+                        }
+                    }
+                }
+                item {
                     NavRow(
                         title = stringResource(R.string.error_log_title),
                         subtitle = stringResource(R.string.error_log_desc),
@@ -2137,6 +2154,13 @@ fun AboutScreen(onBack: () -> Unit) {
             reports = errorReports,
             onClear = { app.errors.clearHistory() },
             onDismiss = { showErrorLogsDialog = false },
+            onUpload = { report ->
+                val result = app.telemetry.uploadErrorReport(report)
+                if (result is ErrorUploadResult.Success) {
+                    app.errors.markUploaded(report.id, result.code)
+                }
+                result
+            },
         )
     }
 

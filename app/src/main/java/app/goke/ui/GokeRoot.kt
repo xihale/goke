@@ -78,6 +78,7 @@ import app.goke.BuildConfig
 import app.goke.DeepLink
 import app.goke.GokeApp
 import app.goke.R
+import app.goke.data.ErrorUploadResult
 import app.goke.data.ReleaseInfo
 import app.goke.data.UpdateChecker
 import app.goke.ui.campus.ErkeScreen
@@ -306,6 +307,7 @@ fun GokeRoot(
                 }
 
                 val needsPrivacyConsent = BuildConfig.STORE_BUILD && ready && !settings.privacyAccepted
+                val needsTelemetryNotice = ready && !needsPrivacyConsent && !settings.telemetryNoticeSeen
                 val pendingError by app.errors.pendingModal.collectAsState()
                 val activeError = pendingError
                 if (needsPrivacyConsent) {
@@ -345,10 +347,55 @@ fun GokeRoot(
                             }
                         },
                     )
+                } else if (needsTelemetryNotice) {
+                    MintAlertDialog(
+                        onDismissRequest = {},
+                        dismissOnBackPress = false,
+                        dismissOnClickOutside = false,
+                        title = { Text(stringResource(R.string.telemetry_notice_title)) },
+                        text = {
+                            Text(
+                                stringResource(R.string.telemetry_notice_body),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.Button(
+                                onClick = {
+                                    app.settings.update {
+                                        it.copy(telemetryEnabled = true, telemetryNoticeSeen = true)
+                                    }
+                                    app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                        app.telemetry.maybePingDaily()
+                                    }
+                                },
+                            ) {
+                                Text(stringResource(R.string.telemetry_notice_keep))
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    app.settings.update {
+                                        it.copy(telemetryEnabled = false, telemetryNoticeSeen = true)
+                                    }
+                                },
+                            ) {
+                                Text(stringResource(R.string.telemetry_notice_disable))
+                            }
+                        },
+                    )
                 } else if (activeError != null) {
                     ErrorReportDialog(
                         report = activeError,
                         onDismiss = { app.errors.dismissPending() },
+                        onUpload = { report ->
+                            val result = app.telemetry.uploadErrorReport(report)
+                            if (result is ErrorUploadResult.Success) {
+                                app.errors.markUploaded(report.id, result.code)
+                            }
+                            result
+                        },
                     )
                 } else if (pendingUpdate != null) {
                     val context = LocalContext.current

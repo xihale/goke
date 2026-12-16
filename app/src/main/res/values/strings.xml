@@ -1288,17 +1288,29 @@
     <!-- 异常记录与诊断 -->
     <string name="error_modal_title">发生异常</string>
     <string name="error_modal_title_crash">上次运行时发生异常</string>
-    <string name="error_modal_desc">已记录本次报错堆栈。请复制下方信息发给开发者，以便排查修复。</string>
-    <string name="error_modal_copy">复制报错信息</string>
+    <string name="error_modal_desc">已记录本次报错堆栈。你可以一键匿名上报生成识别码，或直接复制下方信息发给开发者排查。</string>
+    <string name="error_modal_copy">复制堆栈</string>
     <string name="error_modal_copy_done">已复制</string>
     <string name="error_modal_copied">已复制报错信息，可粘贴发给开发者</string>
-    <string name="error_log_section">诊断记录</string>
+    <string name="error_modal_upload">一键匿名上报</string>
+    <string name="error_modal_upload_failed">上报失败，请检查网络后重试，或直接复制堆栈发给开发者</string>
+    <string name="error_modal_upload_code_label">排查识别码（已匿名上报）</string>
+    <string name="error_modal_upload_code_hint">把这串识别码发给开发者即可定位本次报错，无需手动粘贴长堆栈。</string>
+    <string name="error_modal_copy_code">复制识别码</string>
+    <string name="error_modal_code_copied">已复制排查识别码</string>
+    <string name="error_log_section">诊断与统计</string>
     <string name="error_log_title">异常记录</string>
-    <string name="error_log_desc">查看并复制最近捕获到的错误堆栈</string>
+    <string name="error_log_desc">查看、复制或一键匿名上报最近捕获的错误堆栈</string>
     <string name="error_log_none">暂无</string>
     <string name="error_log_count">%1$d 条</string>
     <string name="error_log_empty">暂无异常记录</string>
     <string name="error_log_clear">清空记录</string>
+    <string name="telemetry_switch_title">每日匿名活跃统计</string>
+    <string name="telemetry_switch_desc">每天前台最多发送一次版本、渠道与系统计数，不含设备 ID 与个人数据</string>
+    <string name="telemetry_notice_title">匿名活跃统计说明</string>
+    <string name="telemetry_notice_body">为了解各版本与系统的使用分布，工课默认开启「每日匿名活跃统计」：\n\n• 每天前台最多发送 1 次极简计数（仅含平台、渠道、版本号与系统版本）。\n• 不采集设备 ID、IP 不落盘，不包含课表、待办等任何个人数据，无第三方统计 SDK。\n• 异常报错堆栈仅在你主动点击「一键匿名上报」时才会上传并生成排查识别码。\n\n你现在就可以选择关闭，后续也可随时在「设置 → 关于」中调整。</string>
+    <string name="telemetry_notice_keep">知道了，保持开启</string>
+    <string name="telemetry_notice_disable">关闭统计</string>
     <!-- 教务选课 -->
     <string name="xk_title">选课</string>
     <string name="xk_exp_badge">EXP</string>
@@ -1588,7 +1600,8 @@
     <string name="settings_search_kw_hotwater_bills">账单 水费 消费 明细 热水 bills</string>
     <string name="settings_search_kw_parcel_rules">规则 正则 短信 通知监听 过滤 噪音 驿站 rules sms</string>
     <string name="settings_search_kw_update_check">更新 升级 新版本 自动检查 版本 update version</string>
-    <string name="settings_search_kw_error_log">异常 日志 崩溃 报错 诊断 log crash debug</string>
+    <string name="settings_search_kw_error_log">异常 日志 崩溃 报错 诊断 上报 识别码 log crash debug</string>
+    <string name="settings_search_kw_telemetry">统计 日活 遥测 匿名 数据 隐私 telemetry analytics dau</string>
     <string name="settings_search_kw_edit_timetable">学期 开学 第一周 总周数 切换学期 复制课表 课表设置 semester timetable</string>
     <string name="settings_search_kw_periods">作息 节次 上课时间 下课时间 时间表 课时 period schedule</string>
     <string name="notif_quick_snooze_title">稍后提醒</string>
@@ -1687,7 +1700,7 @@
     <string name="jxfw_notices_public_tag">公网公告</string>
     <string name="about_privacy_policy">隐私政策</string>
     <string name="privacy_dialog_title">隐私政策与使用说明</string>
-    <string name="privacy_dialog_body">欢迎使用工课！我们重视您的个人信息与隐私安全。\n\n• 本地优先存储：您的课表、待办与本地日程默认仅保存在本机。\n• 权限按需申请：系统日历、通知提醒、勿扰模式、蓝牙与电池优化等权限仅在您主动开启对应功能时申请，拒绝非必要权限不会影响基础课表与待办使用。\n• 联网说明：仅在您主动使用自建同步或导入功能时发起网络请求；在您点击「同意并继续」前，应用不会发起任何联网请求或读取设备标识。</string>
+    <string name="privacy_dialog_body">欢迎使用工课！我们重视您的个人信息与隐私安全。\n\n• 本地优先存储：您的课表、待办与本地日程默认仅保存在本机。\n• 权限按需申请：系统日历、通知提醒、勿扰模式、蓝牙与电池优化等权限仅在您主动开启对应功能时申请，拒绝非必要权限不会影响基础课表与待办使用。\n• 联网说明：在您点击「同意并继续」前，应用不会发起任何联网请求或读取设备标识；进入后我们会在首次弹窗向您说明无设备 ID 的每日匿名活跃统计（可一键关闭）。</string>
     <string name="privacy_dialog_read_full">查看完整《隐私政策》</string>
     <string name="privacy_dialog_agree">同意并继续</string>
     <string name="privacy_dialog_decline">不同意并退出</string>

@@ -30,6 +30,7 @@ data class ErrorReport(
     val detail: String,
     val fatal: Boolean,
     val acknowledged: Boolean = false,
+    val uploadedCode: String = "",
 )
 
 /**
@@ -170,6 +171,26 @@ class ErrorReporter(
             reportFile?.let { file ->
                 runCatching { if (file.exists()) file.delete() }
             }
+        }
+    }
+
+    /** 记录某条异常报告已成功匿名上报后返回的短识别码，便于后续随时查看与复制。 */
+    fun markUploaded(
+        reportId: String,
+        code: String,
+    ) {
+        val cleanCode = code.trim()
+        if (cleanCode.isEmpty()) return
+        synchronized(lock) {
+            val current = _reports.value
+            if (current.none { it.id == reportId }) return
+            val updated = current.map { if (it.id == reportId) it.copy(uploadedCode = cleanCode) else it }
+            _reports.value = updated
+            val pending = _pendingModal.value
+            if (pending != null && pending.id == reportId) {
+                _pendingModal.value = pending.copy(uploadedCode = cleanCode)
+            }
+            writeLocked(reportFile, updated)
         }
     }
 

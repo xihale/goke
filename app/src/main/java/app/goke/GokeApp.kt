@@ -37,6 +37,7 @@ import app.goke.data.ParcelRuleStore
 import app.goke.data.Repository
 import app.goke.data.SecretStore
 import app.goke.data.SettingsStore
+import app.goke.data.TelemetryClient
 import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
 import app.goke.hotwater.HotWaterArrearsWorker
@@ -119,6 +120,7 @@ open class GokeApp : Application() {
     lateinit var timetableShare: TimetableShareManager
         private set
     lateinit var updateChecker: UpdateChecker
+    lateinit var telemetry: TelemetryClient
         private set
     lateinit var feedback: app.goke.ui.FeedbackEngine
         private set
@@ -214,6 +216,11 @@ open class GokeApp : Application() {
             )
 
         updateChecker = UpdateChecker(settings)
+        telemetry =
+            TelemetryClient(
+                settings = settings,
+                networkAllowed = { !BuildConfig.STORE_BUILD || settings.value.privacyAccepted },
+            )
         scope.launch {
             loadJob.join()
             workStudySync.seedBaseline(repo.snapshot.value)
@@ -249,6 +256,7 @@ open class GokeApp : Application() {
                         calendarSync.requestSync(1200)
                         if (networkAllowed) {
                             launch { jxfw.catchUp() }
+                            launch(Dispatchers.IO) { telemetry.maybePingDaily() }
                         }
                         if (settings.value.parcelEnabled) {
                             launch(Dispatchers.IO) {
