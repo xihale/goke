@@ -94,6 +94,7 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Schedule
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
@@ -109,7 +110,54 @@ import app.goke.ui.icons.Event as EventIcon
 private const val ERKE_FRESH_MS: Long = 120_000L
 private const val ERKE_EVENT_PREFIX = "erke-activity/"
 private const val ERKE_EVENT_COLOR_INDEX = 5
+private const val ERKE_SQUARE_PAGE_SIZE = 45
+private const val ERKE_SQUARE_MIN_VISIBLE_ITEMS = 10
+private const val ERKE_SQUARE_MAX_AUTO_PAGES = 4
 private val ERKE_LOCAL_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+internal val ERKE_KNOWN_CAMPUS_IDS: List<Int> = listOf(1, 2, 3, 4, 5)
+
+internal fun buildErkeCampusFilterIds(
+    userCampusId: Int?,
+    activities: List<ErkeActivity> = emptyList(),
+): List<Int?> {
+    val result = mutableListOf<Int?>()
+    if (userCampusId != null) {
+        result += userCampusId
+    }
+    result += null
+    for (id in ERKE_KNOWN_CAMPUS_IDS) {
+        if (id !in result) result += id
+    }
+    for (activity in activities) {
+        val id = activity.campusId ?: continue
+        if (id !in result) result += id
+    }
+    return result
+}
+
+internal fun filterErkeActivitiesByCampus(
+    activities: List<ErkeActivity>,
+    campusId: Int?,
+): List<ErkeActivity> =
+    if (campusId == null) {
+        activities
+    } else {
+        activities.filter { it.campusId == campusId }
+    }
+
+private fun erkeCampusLabel(
+    ctx: android.content.Context,
+    campusId: Int?,
+): String =
+    when (campusId) {
+        null -> ctx.getString(R.string.erke_filter_all)
+        1 -> ctx.getString(R.string.erke_campus_hemc)
+        2 -> ctx.getString(R.string.erke_campus_dfl)
+        3 -> ctx.getString(R.string.erke_campus_py)
+        4 -> ctx.getString(R.string.erke_campus_ld)
+        5 -> ctx.getString(R.string.erke_campus_jy)
+        else -> ctx.getString(R.string.erke_campus_other, campusId)
+    }
 
 private enum class ErkeTab {
     MY_ACTIVITIES,
@@ -325,11 +373,27 @@ fun ErkeScreen(onBack: () -> Unit) {
     // 活动广场状态
     var squareQuery by rememberSaveable { mutableStateOf("") }
     var squareSort by rememberSaveable { mutableStateOf(ErkeSquareSort.DEFAULT) }
+    var selectedCampusId by rememberSaveable { mutableStateOf(erkeState.overview?.campusId) }
+    var campusFilterTouched by rememberSaveable { mutableStateOf(false) }
     var squareItems by remember { mutableStateOf<List<ErkeActivity>>(emptyList()) }
     var squarePage by remember { mutableIntStateOf(0) }
     var squareLastPage by remember { mutableIntStateOf(1) }
     var squareLoading by remember { mutableStateOf(false) }
     var squareError by remember { mutableStateOf<String?>(null) }
+    var squareJob by remember { mutableStateOf<Job?>(null) }
+    var squareRequestToken by remember { mutableIntStateOf(0) }
+
+    val userCampusId = erkeState.overview?.campusId
+    val campusFilterOptions =
+        remember(userCampusId, squareItems) {
+            buildErkeCampusFilterIds(userCampusId, squareItems).map { id ->
+                id to erkeCampusLabel(ctx, id)
+            }
+        }
+    val filteredSquareItems =
+        remember(squareItems, selectedCampusId) {
+            filterErkeActivitiesByCampus(squareItems, selectedCampusId)
+        }
 
     val isBusy = erkeState.phase == ErkePhase.LOADING
     val scheduledEventIds =
@@ -357,25 +421,68 @@ fun ErkeScreen(onBack: () -> Unit) {
         }
     }
 
-    fun loadSquare(reset: Boolean) {
-        if (!app.erke.isSupported || squareLoading) return
-        val nextPage = if (reset) 1 else squarePage + 1
-        scope.launch {
-            squareLoading = true
-            squareError = null
-            app.erke
-                .loadSquareActivities(
-                    page = nextPage,
-                    query = squareQuery.trim(),
-                    sortType = squareSort.apiValue,
-                ).onSuccess { page ->
-                    squareItems = if (reset) page.items else (squareItems + page.items).distinctBy { it.id }
-                    squarePage = page.currentPage
-                    squareLastPage = page.lastPage
-                }.onFailure { err ->
-                    squareError = err.message ?: ctx.getString(R.string.erke_load_failed)
+    fun loadSquare(
+        reset: Boolean,
+        targetCampusId: Int? = selectedCampusId,
+    ) {
+        if (!app.erke.isSupported) return
+        if (!reset && squareLoading) return
+        if (reset) {
+            squareJob?.cancel()
+        }
+        val token = squareRequestToken + 1
+        squareRequestToken = token
+        squareJob =
+            scope.launch {
+                squareLoading = true
+                squareError = null
+                try {
+                    var nextPage = if (reset) 1 else squarePage + 1
+                    var accumulated = if (reset) emptyList() else squareItems
+                    val initialMatched = filterErkeActivitiesByCampus(accumulated, targetCampusId).size
+                    var fetchedPages = 0
+                    while (true) {
+                        val result =
+                            app.erke.loadSquareActivities(
+                                page = nextPage,
+                                query = squareQuery.trim(),
+                                sortType = squareSort.apiValue,
+                                pageSize = ERKE_SQUARE_PAGE_SIZE,
+                            )
+                        val page =
+                            result.getOrElse { err ->
+                                squareError = err.message ?: ctx.getString(R.string.erke_load_failed)
+                                break
+                            }
+                        accumulated = (accumulated + page.items).distinctBy { it.id }
+                        squareItems = accumulated
+                        squarePage = page.currentPage
+                        squareLastPage = page.lastPage
+                        fetchedPages += 1
+
+                        val matchedCount = filterErkeActivitiesByCampus(accumulated, targetCampusId).size
+                        val needMore =
+                            targetCampusId != null &&
+                                page.currentPage < page.lastPage &&
+                                fetchedPages < ERKE_SQUARE_MAX_AUTO_PAGES &&
+                                (if (reset) matchedCount < ERKE_SQUARE_MIN_VISIBLE_ITEMS else matchedCount <= initialMatched)
+                        if (needMore) {
+                            nextPage = page.currentPage + 1
+                        } else {
+                            break
+                        }
+                    }
+                } finally {
+                    if (squareRequestToken == token) {
+                        squareLoading = false
+                    }
                 }
-            squareLoading = false
+            }
+    }
+
+    LaunchedEffect(userCampusId, campusFilterTouched) {
+        if (!campusFilterTouched && userCampusId != null && selectedCampusId != userCampusId) {
+            selectedCampusId = userCampusId
         }
     }
 
@@ -387,16 +494,25 @@ fun ErkeScreen(onBack: () -> Unit) {
         myLastPage = cur.myActivitiesLastPage
         val isFresh =
             cur.lastSyncAt != null &&
-                cur.overview != null &&
+                cur.overview?.campusId != null &&
                 (System.currentTimeMillis() - cur.lastSyncAt!!) < ERKE_FRESH_MS
         if (jxfwState.loggedIn && !isFresh && cur.phase != ErkePhase.LOADING) {
             doRefresh(force = false)
         }
     }
 
-    LaunchedEffect(activeTab, squareSort, jxfwState.loggedIn) {
-        if (activeTab == ErkeTab.SQUARE && jxfwState.loggedIn && app.erke.isSupported && squarePage == 0 && !squareLoading) {
-            loadSquare(reset = true)
+    LaunchedEffect(activeTab, selectedCampusId, jxfwState.loggedIn) {
+        if (activeTab == ErkeTab.SQUARE && jxfwState.loggedIn && app.erke.isSupported) {
+            if (squarePage == 0 && !squareLoading) {
+                loadSquare(reset = true, targetCampusId = selectedCampusId)
+            } else if (
+                selectedCampusId != null &&
+                filteredSquareItems.size < ERKE_SQUARE_MIN_VISIBLE_ITEMS &&
+                squarePage in 1 until squareLastPage &&
+                !squareLoading
+            ) {
+                loadSquare(reset = false, targetCampusId = selectedCampusId)
+            }
         }
     }
 
@@ -635,6 +751,17 @@ fun ErkeScreen(onBack: () -> Unit) {
                                     }
                                 }
                                 InlineTabStrip(
+                                    options = campusFilterOptions,
+                                    selected = selectedCampusId,
+                                    onSelect = { next ->
+                                        if (next != selectedCampusId) {
+                                            campusFilterTouched = true
+                                            selectedCampusId = next
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(0.dp),
+                                )
+                                InlineTabStrip(
                                     options =
                                         listOf(
                                             ErkeSquareSort.DEFAULT to stringResource(R.string.erke_sort_default),
@@ -653,7 +780,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                                 )
                             }
                         }
-                        if (squareLoading && squareItems.isEmpty()) {
+                        if (squareLoading && filteredSquareItems.isEmpty()) {
                             item(key = "square_loading") {
                                 Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
@@ -670,7 +797,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                                 }
                             }
                         }
-                        if (squareItems.isEmpty() && !squareLoading && squareError == null) {
+                        if (filteredSquareItems.isEmpty() && !squareLoading && squareError == null) {
                             item(key = "square_empty") {
                                 EmptyState(
                                     title = stringResource(R.string.erke_square_empty_title),
@@ -678,27 +805,27 @@ fun ErkeScreen(onBack: () -> Unit) {
                                 )
                             }
                         } else {
-                            itemsIndexed(squareItems, key = { _, it -> "sq-${it.id}" }) { idx, activity ->
+                            itemsIndexed(filteredSquareItems, key = { _, it -> "sq-${it.id}" }) { idx, activity ->
                                 ErkeActivityCard(
                                     activity = activity,
                                     inSchedule = erkeEventId(activity.id) in scheduledEventIds,
-                                    shape = expressiveItemShape(idx, squareItems.size),
+                                    shape = expressiveItemShape(idx, filteredSquareItems.size),
                                     onClick = { detailActivity = activity },
                                 )
                             }
-                            if (squarePage in 1 until squareLastPage) {
-                                item(key = "square_more") {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        TextButton(
-                                            enabled = !squareLoading,
-                                            onClick = { loadSquare(reset = false) },
-                                        ) {
-                                            Text(
-                                                stringResource(
-                                                    if (squareLoading) R.string.erke_loading_more else R.string.erke_load_more,
-                                                ),
-                                            )
-                                        }
+                        }
+                        if (squarePage in 1 until squareLastPage && !(squareLoading && filteredSquareItems.isEmpty())) {
+                            item(key = "square_more") {
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    TextButton(
+                                        enabled = !squareLoading,
+                                        onClick = { loadSquare(reset = false) },
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                if (squareLoading) R.string.erke_loading_more else R.string.erke_load_more,
+                                            ),
+                                        )
                                     }
                                 }
                             }

@@ -237,4 +237,27 @@ class ErkeAndRepairHelpersTest {
         assertEquals(ErkeActivityVisualState.ENDED, resolveErkeActivityVisualState(endedApplyFallback))
         assertEquals(ErkeActivityVisualState.UPCOMING, resolveErkeActivityVisualState(blankStatus))
     }
+
+    @Test
+    fun erkeCampusFilterPrioritizesUserCampusAndFiltersActivities() {
+        val activities =
+            listOf(
+                ErkeActivity(id = 1L, name = "A", campusId = 5),
+                ErkeActivity(id = 2L, name = "B", campusId = 1),
+                ErkeActivity(id = 3L, name = "C", campusId = 6),
+                ErkeActivity(id = 4L, name = "D", campusId = null),
+            )
+
+        assertEquals(
+            listOf(4, null, 1, 2, 3, 5, 6),
+            buildErkeCampusFilterIds(userCampusId = 4, activities = activities),
+        )
+        assertEquals(
+            listOf(null, 1, 2, 3, 4, 5, 6),
+            buildErkeCampusFilterIds(userCampusId = null, activities = activities),
+        )
+        assertEquals(activities, filterErkeActivitiesByCampus(activities, campusId = null))
+        assertEquals(listOf(2L), filterErkeActivitiesByCampus(activities, campusId = 1).map { it.id })
+        assertTrue(filterErkeActivitiesByCampus(activities, campusId = 2).isEmpty())
+    }
 }

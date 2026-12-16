@@ -1905,6 +1905,12 @@
     <string name="erke_sort_soonest">最快开始</string>
     <string name="erke_sort_periods">最高学时</string>
     <string name="erke_filter_all">全部</string>
+    <string name="erke_campus_hemc">大学城校区</string>
+    <string name="erke_campus_dfl">东风路校区</string>
+    <string name="erke_campus_py">番禺校区</string>
+    <string name="erke_campus_ld">龙洞校区</string>
+    <string name="erke_campus_jy">揭阳校区</string>
+    <string name="erke_campus_other">校区 %1$d</string>
     <string name="erke_load_more">加载更多</string>
     <string name="erke_loading_more">加载中…</string>
     <string name="erke_period_plus">+%1$s 学时</string>

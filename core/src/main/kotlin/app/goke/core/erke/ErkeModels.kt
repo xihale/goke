@@ -13,6 +13,7 @@ enum class ErkePhase {
 @Serializable
 data class ErkeOverview(
     val studentName: String = "",
+    val campusId: Int? = null,
     val entryYear: Int? = null,
     val status: String = "",
     val collegeName: String = "",
@@ -59,6 +60,7 @@ data class ErkeActivity(
     val id: Long,
     val name: String,
     val host: String = "",
+    val campusId: Int? = null,
     val topGroupId: Int = 0,
     val groupId: Int = 0,
     val groupName: String = "",

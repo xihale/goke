@@ -478,6 +478,7 @@ interface ErkeAdapter {
         query: String = "",
         status: String = "",
         sortType: Int? = null,
+        pageSize: Int? = null,
     ): Result<ErkeActivityPage>
 
     /** 加载单场活动详情及其签到/参与记录。 */

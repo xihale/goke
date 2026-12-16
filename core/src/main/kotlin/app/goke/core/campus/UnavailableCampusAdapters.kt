@@ -511,6 +511,7 @@ private class UnavailableErkeAdapter : ErkeAdapter {
         query: String,
         status: String,
         sortType: Int?,
+        pageSize: Int?,
     ): Result<ErkeActivityPage> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
 
     override suspend fun loadActivityDetail(activityId: Long): Result<ErkeActivityDetail> = Result.failure(UnsupportedOperationException(UNSUPPORTED_MESSAGE))
