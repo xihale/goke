@@ -3,10 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>工课 — 隐私政策</title>
-  <meta name="description" content="工课（app.goke）隐私政策与个人信息保护说明">
+  <title>工课 Goke — 隐私政策</title>
+  <meta name="description" content="工课（Android: app.goke / iOS: app.goke.ios）隐私政策与个人信息保护说明">
   <meta name="theme-color" content="#F2F7F5" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141A19" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://goke.xeed.ink/privacy.html">
+  <meta property="og:title" content="工课 Goke — 隐私政策">
+  <meta property="og:description" content="本地优先、无广告、无第三方商业 SDK。工课个人信息保护与权限说明。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://goke.xeed.ink/privacy.html">
   <link rel="icon" href="./assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
@@ -21,7 +26,7 @@
         <span>工课 Goke</span>
       </a>
       <nav class="topnav" aria-label="页面导航">
-        <a href="./index.html">返回首页</a>
+        <a href="./index.html">首页</a>
         <a href="./index.html#download">下载安装</a>
         <a href="https://github.com/xihale/goke">GitHub</a>
       </nav>
@@ -30,59 +35,122 @@
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
         </button>
-        <a class="btn btn-primary btn-sm" href="./index.html">返回首页</a>
+        <a class="btn btn-primary btn-sm" href="./index.html#download">下载安装</a>
       </div>
     </div>
   </header>
 
-  <main id="main" class="wrap section">
-    <article class="card">
-      <h1>工课隐私政策</h1>
-      <p class="lead">生效日期：2026 年 11 月 30 日 · 最近更新：2026 年 12 月 16 日</p>
-      <p><strong>工课</strong>（包名：<code>app.goke</code>，以下简称“本应用”）由个人开发者开发并维护，是一款面向高校学生的本地优先课表与日程管理工具。本应用无商业广告、无第三方商业统计或推送 SDK，不会出售或向第三方提供您的个人信息。</p>
+  <main id="main" class="wrap section doc-page">
+    <section class="doc-hero" aria-labelledby="policyTitle">
+      <span class="sec-eyebrow">隐私与权限说明</span>
+      <h1 id="policyTitle">工课隐私政策</h1>
+      <p class="doc-intro"><strong>工课</strong>（Android 包名：<code>app.goke</code> / iOS Bundle ID：<code>app.goke.ios</code>，以下简称“本应用”）由个人开发者开发并维护，是一款面向高校学生的本地优先课表与日程管理工具。本应用无商业广告、无第三方商业统计或推送 SDK，不会出售或向第三方提供您的个人信息。</p>
+      <div class="doc-meta">
+        <span class="doc-chip">生效日期：2026 年 11 月 30 日</span>
+        <span class="doc-chip">最近更新：2026 年 12 月 16 日</span>
+        <span class="doc-chip">联系邮箱：<a href="mailto:goke@xihale.top">goke@xihale.top</a></span>
+      </div>
+      <div class="doc-pillars">
+        <div class="doc-pillar">
+          <strong>本地优先存储</strong>
+          <span>课表、待办与凭据默认仅保存在您的设备本地，不强制登录云端。</span>
+        </div>
+        <div class="doc-pillar">
+          <strong>零商业 SDK</strong>
+          <span>不含广告、第三方商业埋点或推送 SDK，绝不出售或共享个人数据。</span>
+        </div>
+        <div class="doc-pillar">
+          <strong>权限按需申请</strong>
+          <span>仅在主动触发对应功能时申请权限，拒绝非必要权限不影响核心使用。</span>
+        </div>
+      </div>
+    </section>
 
-      <h2>一、我们收集与处理的个人信息范围</h2>
-      <p>在您点击《隐私政策》弹窗中的「同意并继续」之前，本应用不会发起任何网络请求，也不会读取任何设备标识或系统权限信息。</p>
-      <ul>
-        <li><strong>本地课表、待办与日程数据</strong>：您手动录入或通过 ICS / Excel（.xlsx）文件导入的课程、考试、倒计时、待办与提醒配置默认仅保存在您的设备本地数据库中，不会自动上传至任何服务器。</li>
-        <li><strong>自建云端同步（可选功能）</strong>：仅当您在设置中主动填写自托管同步服务器地址并登录账号时，本应用才会将您的数据通过网络与您指定的服务器同步。</li>
-        <li><strong>教务信息导入（可选功能）</strong>：仅当您主动输入教务系统账号密码并触发同步时，本应用才会直接与校园教务服务通信以拉取您的个人课表、成绩或空教室信息；凭据仅使用系统安全存储保存在本地设备中。</li>
-        <li><strong>系统日历双向同步（可选功能）</strong>：仅当您在设置中开启系统日历同步后，本应用才会读取和写入您指定日历账户中的课程与日程事件。</li>
-        <li><strong>取件码识别（可选功能）</strong>：当您在商店版本中开启取件识别并授权通知监听权限时，本应用仅在本地设备离线匹配快递取件通知中的取件码与驿站名称并生成待办，不会上传通知原文；您也可仅通过系统分享或手动粘贴文本使用该功能。</li>
-        <li><strong>每日匿名活跃统计（默认开启，首次进入明示并可随时关闭）</strong>：为统计各版本与系统的基础分布，在您确认首次提示后，本应用每天前台最多向开发者自建服务发送 1 次极简聚合计数（仅包含平台、渠道、应用版本号与系统大版本）。该统计<strong>不采集任何设备标识（无 Android ID / OAID / IDFA / UUID）、不落盘 IP 地址、不包含任何课表或个人数据</strong>，且不使用任何第三方统计 SDK；您可在首次弹窗或「设置 → 关于」中随时关闭。</li>
-        <li><strong>主动一键匿名错误上报（可选功能）</strong>：当应用捕获到异常时，仅在您主动点击「一键匿名上报」后，才会将已脱敏的报错堆栈、应用版本与设备型号发送至开发者自建服务，并返回一个短识别码（如 <code>GK-XXXX-XXXX</code>）供您发给开发者排查；服务端默认保留 30 天后自动清理。</li>
-      </ul>
+    <div class="doc-layout">
+      <aside class="doc-toc" aria-label="目录导航">
+        <p class="doc-toc-title">目录</p>
+        <nav class="doc-toc-nav">
+          <a href="#scope">一、信息收集与处理范围</a>
+          <a href="#permissions">二、系统权限使用说明</a>
+          <a href="#storage">三、存储、保护与删除</a>
+          <a href="#minors">四、未成年人保护</a>
+          <a href="#contact">五、更新与联系方式</a>
+        </nav>
+        <div class="doc-toc-contact">
+          <span>有疑问或删除请求？</span>
+          <a href="mailto:goke@xihale.top">goke@xihale.top</a>
+        </div>
+      </aside>
 
-      <h2>二、系统权限使用说明（按需动态申请）</h2>
-      <p>本应用绝不在首次启动时一次性索取权限，所有敏感权限均仅在您主动触发对应功能时申请；拒绝非必要权限不影响课表浏览与待办管理等核心功能。</p>
-      <ul>
-        <li><strong>网络权限（INTERNET）</strong>：用于自建云端同步、局域网 Web 管理与本地 MCP 服务、您主动触发的课表/教务同步与一键匿名错误上报，以及您在确认首次提示且保持开启时的每日匿名活跃统计。</li>
-        <li><strong>通知权限（POST_NOTIFICATIONS）</strong>：用于课程上课前提醒、待办截止提醒与每日日程摘要通知。</li>
-        <li><strong>精确闹钟权限（SCHEDULE_EXACT_ALARM）</strong>：用于确保上课前和待办准点提醒按时触发。</li>
-        <li><strong>日历读写权限（READ_CALENDAR / WRITE_CALENDAR）</strong>：仅在您主动开启“系统日历同步”时用于同步课程与日程事件。</li>
-        <li><strong>勿扰模式权限（ACCESS_NOTIFICATION_POLICY）</strong>：仅在您主动开启“上课时段自动静音”时用于切换系统勿扰状态。</li>
-        <li><strong>蓝牙权限（BLUETOOTH_SCAN / BLUETOOTH_CONNECT，含 Android 11 及以下兼容定位权限）</strong>：仅在您主动使用近场蓝牙硬件控制功能时用于扫描与连接指定外设，Android 12 及以上版本已声明 <code>neverForLocation</code>，不用于定位追踪。</li>
-        <li><strong>忽略电池优化（REQUEST_IGNORE_BATTERY_OPTIMIZATIONS）</strong>：仅在您于可靠性设置中主动引导开启后台保活时使用，以减少提醒被系统冻结的概率。</li>
-        <li><strong>开机自启与唤醒（RECEIVE_BOOT_COMPLETED / WAKE_LOCK / VIBRATE）</strong>：用于在设备重启后自动恢复您已设定的课程与待办提醒闹钟，以及长按/拖拽交互触觉反馈。</li>
-      </ul>
+      <article class="card doc-article">
+        <section class="doc-sec" id="scope">
+          <h2>一、我们收集与处理的个人信息范围</h2>
+          <p>在您点击《隐私政策》弹窗中的「同意并继续」之前，本应用不会发起任何网络请求，也不会读取任何设备标识或系统权限信息。</p>
+          <ul>
+            <li><strong>本地课表、待办与日程数据</strong>：您手动录入或通过 ICS / CSV / Excel（<code>.xlsx</code>）文件导入的课程、考试、倒计时、待办与提醒配置默认仅保存在您的设备本地数据库中，不会自动上传至任何服务器。</li>
+            <li><strong>自建云端同步（可选功能）</strong>：仅当您在设置中主动填写自托管同步服务器地址并登录账号时，本应用才会将您的数据通过网络与您指定的服务器同步。</li>
+            <li><strong>教务信息导入（可选功能）</strong>：仅当您主动输入教务系统账号密码并触发同步时，本应用才会直接与校园教务服务通信以拉取您的个人课表、成绩或空教室信息；凭据仅使用系统安全存储保存在本地设备中。</li>
+            <li><strong>系统日历双向同步（可选功能）</strong>：仅当您在设置中开启系统日历同步后，本应用才会读取和写入您指定日历账户中的课程与日程事件。</li>
+            <li><strong>取件码识别（可选功能）</strong>：当您开启取件识别并授权通知监听或短信权限（短信仅直装版可选）时，本应用仅在本地设备离线匹配快递取件信息中的取件码与驿站名称并生成待办，不会上传短信或通知原文；您也可仅通过系统分享或手动粘贴文本使用该功能。</li>
+            <li><strong>每日匿名活跃统计（默认开启，首次进入明示并可随时关闭）</strong>：为统计各版本与系统的基础分布，在您确认首次提示后，本应用每天前台最多向开发者自建服务发送 1 次极简聚合计数（仅包含平台、渠道、应用版本号与系统大版本）。该统计<strong>不采集任何设备标识（无 Android ID / OAID / IDFA / UUID）、不落盘 IP 地址、不包含任何课表或个人数据</strong>，且不使用任何第三方统计 SDK；您可在首次弹窗或「设置 → 关于」中随时关闭。</li>
+            <li><strong>主动一键匿名错误上报（可选功能）</strong>：当应用捕获到异常时，仅在您主动点击「一键匿名上报」后，才会将已脱敏的报错堆栈、应用版本与设备型号发送至开发者自建服务，并返回一个短识别码（如 <code>GK-XXXX-XXXX</code>）供您发给开发者排查；服务端默认保留 30 天后自动清理。</li>
+          </ul>
+        </section>
 
-      <h2>三、信息存储、保护与删除</h2>
-      <ul>
-        <li><strong>存储位置</strong>：本地数据全部存储于应用私有沙箱目录；敏感凭据使用 Android Keystore 加密保存。</li>
-        <li><strong>数据删除</strong>：您可随时在应用内删除单条课程/待办、使用“数据管理”清空本地数据，或直接卸载本应用以彻底清除所有本地数据；若您使用了自建同步服务，可在同步设置中清除或注销远端数据。</li>
-      </ul>
+        <section class="doc-sec" id="permissions">
+          <h2>二、系统权限使用说明（按需动态申请）</h2>
+          <p>本应用绝不在首次启动时一次性索取权限，所有敏感权限均仅在您主动触发对应功能时申请；拒绝非必要权限不影响课表浏览与待办管理等核心功能。</p>
+          <ul>
+            <li><strong>网络权限（<code>INTERNET</code> / 本地网络）</strong>：用于自建云端同步、局域网 Web 管理与课表快传、您主动触发的课表/教务同步与一键匿名错误上报，以及您在确认首次提示且保持开启时的每日匿名活跃统计。</li>
+            <li><strong>通知权限（<code>POST_NOTIFICATIONS</code>）</strong>：用于课程上课前提醒、待办截止提醒与每日日程摘要通知。</li>
+            <li><strong>精确闹钟权限（<code>SCHEDULE_EXACT_ALARM</code>）</strong>：用于确保上课前和待办准点提醒按时触发。</li>
+            <li><strong>日历读写权限（<code>READ_CALENDAR</code> / <code>WRITE_CALENDAR</code> / iOS 日历）</strong>：仅在您主动开启“系统日历同步”时用于同步课程与日程事件。</li>
+            <li><strong>勿扰模式权限（<code>ACCESS_NOTIFICATION_POLICY</code>）</strong>：仅在您主动开启“上课时段自动静音”时用于切换系统勿扰状态。</li>
+            <li><strong>蓝牙权限（<code>BLUETOOTH_SCAN</code> / <code>BLUETOOTH_CONNECT</code>，含 Android 11 及以下兼容定位权限 / iOS 蓝牙）</strong>：仅在您主动使用近场蓝牙硬件控制功能时用于扫描与连接指定外设，Android 12 及以上版本已声明 <code>neverForLocation</code>，不用于定位追踪。</li>
+            <li><strong>短信与通知监听权限（<code>RECEIVE_SMS</code> / <code>READ_SMS</code>，仅 Android 直装版可选；通知监听可选）</strong>：仅在您主动开启“取件码识别”时于本地离线解析快递取件码，绝不上传原文。</li>
+            <li><strong>忽略电池优化（<code>REQUEST_IGNORE_BATTERY_OPTIMIZATIONS</code>）</strong>：仅在您于可靠性设置中主动引导开启后台保活时使用，以减少提醒被系统冻结的概率。</li>
+            <li><strong>开机自启与唤醒（<code>RECEIVE_BOOT_COMPLETED</code> / <code>WAKE_LOCK</code> / <code>VIBRATE</code>）</strong>：用于在设备重启后自动恢复您已设定的课程与待办提醒闹钟，以及长按/拖拽交互触觉反馈。</li>
+            <li><strong>安装应用包权限（<code>REQUEST_INSTALL_PACKAGES</code>，仅 Android 直装版）</strong>：仅在您于应用内主动下载新版本安装包时用于唤起系统安装器。</li>
+          </ul>
+        </section>
 
-      <h2>四、未成年人保护</h2>
-      <p>本应用主要面向高校学生及成年用户，不主动面向未满 14 周岁的未成年人收集个人信息。</p>
+        <section class="doc-sec" id="storage">
+          <h2>三、信息存储、保护与删除</h2>
+          <ul>
+            <li><strong>存储位置</strong>：本地数据全部存储于应用私有沙箱目录；敏感凭据使用 Android Keystore（AES-256-GCM）或 iOS Keychain 加密保存。</li>
+            <li><strong>数据删除</strong>：您可随时在应用内删除单条课程/待办、使用“数据管理”清空本地数据，或直接卸载本应用以彻底清除所有本地数据；若您使用了自建同步服务，可在同步设置中清除或注销远端数据。</li>
+          </ul>
+        </section>
 
-      <h2>五、隐私政策更新与联系方式</h2>
-      <p>如本应用功能或权限发生重大变更，我们将同步更新本页面并在应用内提示。如您对本隐私政策有任何疑问、建议或数据删除请求，请通过开发者联系方式或项目主页与我们联系：</p>
-      <ul>
-        <li>应用名称：工课（<code>app.goke</code>）</li>
-        <li>开发者联系方式：<a href="mailto:xihale@xeed.ink">xihale@xeed.ink</a></li>
-        <li>隐私政策在线地址：<a href="https://goke.xeed.ink/privacy.html">https://goke.xeed.ink/privacy.html</a></li>
-      </ul>
-    </article>
+        <section class="doc-sec" id="minors">
+          <h2>四、未成年人保护</h2>
+          <p>本应用主要面向高校学生及成年用户，不主动面向未满 14 周岁的未成年人收集个人信息。</p>
+        </section>
+
+        <section class="doc-sec" id="contact">
+          <h2>五、隐私政策更新与联系方式</h2>
+          <p>如本应用功能或权限发生重大变更，我们将同步更新本页面并在应用内提示。如您对本隐私政策有任何疑问、建议或数据删除请求，请通过以下方式与我们联系：</p>
+          <dl class="doc-contact-list">
+            <div class="doc-contact-row">
+              <dt>应用名称</dt>
+              <dd>工课 Goke（Android：<code>app.goke</code> / iOS：<code>app.goke.ios</code>）</dd>
+            </div>
+            <div class="doc-contact-row">
+              <dt>开发者邮箱</dt>
+              <dd><a href="mailto:goke@xihale.top">goke@xihale.top</a></dd>
+            </div>
+            <div class="doc-contact-row">
+              <dt>项目主页</dt>
+              <dd><a href="https://github.com/xihale/goke">https://github.com/xihale/goke</a></dd>
+            </div>
+            <div class="doc-contact-row">
+              <dt>在线地址</dt>
+              <dd><a href="https://goke.xeed.ink/privacy.html">https://goke.xeed.ink/privacy.html</a></dd>
+            </div>
+          </dl>
+        </section>
+      </article>
+    </div>
   </main>
 
   <footer class="footer">
@@ -95,6 +163,7 @@
       </div>
       <div class="footer-links">
         <a href="./index.html">首页</a>
+        <a href="mailto:goke@xihale.top">联系邮箱</a>
         <a href="https://github.com/xihale/goke">GitHub</a>
         <a href="https://github.com/xihale/goke/issues">反馈</a>
       </div>
