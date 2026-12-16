@@ -1149,7 +1149,7 @@
     <string name="about_qq_saved">已保存二维码到相册</string>
     <string name="about_qq_save_failed">保存二维码失败</string>
     <string name="about_license_section">许可协议</string>
-    <string name="about_license_desc">极端非商业 · 永不接受捐款与赞助 · 衍生须同协议公开源码</string>
+    <string name="about_license_desc">非商业半开源 · 衍生须同协议公开源码</string>
     <string name="about_ack_section">致谢</string>
     <string name="about_ack_jetpack_desc">Google · Material 3 界面与系统集成（Apache-2.0）</string>
     <string name="about_ack_kotlin_desc">JetBrains · Kotlin 语言、协程与序列化（Apache-2.0）</string>
@@ -1472,10 +1472,10 @@
     <string name="hotwater_err_network">网络请求失败，请稍后重试</string>
     <string name="hotwater_err_ble">蓝牙通信失败，请重试</string>
     <string name="hotwater_err_busy">正在操作中，请稍候</string>
-    <string name="hotwater_err_unsupported">当前开源构建未包含智慧热水协议适配器，仅支持界面预览；请使用官方安装包</string>
-    <string name="jxfw_err_unsupported">当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包</string>
-    <string name="tzcs_err_unsupported">当前开源构建未包含体测协议适配器，仅支持界面预览；请使用官方安装包</string>
-    <string name="adapter_unavailable_banner">当前为开源编译版本，未内置逆向协议适配器；仅保留 UI 预览与本地功能，联机适配请使用官方安装包。</string>
+    <string name="hotwater_err_unsupported">当前半开源构建未包含智慧热水协议适配器，仅支持界面预览；请使用官方安装包</string>
+    <string name="jxfw_err_unsupported">当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包</string>
+    <string name="tzcs_err_unsupported">当前半开源构建未包含体测协议适配器，仅支持界面预览；请使用官方安装包</string>
+    <string name="adapter_unavailable_banner">当前为半开源编译版本，未内置逆向协议适配器；仅保留 UI 预览与本地功能，联机适配请使用官方安装包。</string>
     <string name="hw_arrears_task_title">热水余额提醒（剩余 ¥%1$.2f）</string>
     <string name="hw_arrears_task_note">宿舍热水当前余额 ¥%1$.2f，请及时充值以免影响使用。</string>
     <string name="hw_arrears_task_op_desc">自动创建热水余额提醒待办</string>
@@ -1562,7 +1562,7 @@
     <string name="settings_search_kw_history">操作历史 撤销 重做 记录 undo redo history</string>
     <string name="settings_search_kw_lan_web">局域网 网页 电脑端 web lan</string>
     <string name="settings_search_kw_mcp">本地接口 ai 助手 模型 mcp</string>
-    <string name="settings_search_kw_about">关于 版本 更新 开源 协议 反馈 qq群 about</string>
+    <string name="settings_search_kw_about">关于 版本 更新 开源 半开源 协议 反馈 qq群 about</string>
     <string name="settings_search_kw_theme_color">动态取色 壁纸 莫奈 预设 自定义 十六进制 monet hex color</string>
     <string name="settings_search_kw_dark_mode">暗黑 夜间 深色 浅色 护眼 跟随系统 dark light night</string>
     <string name="settings_search_kw_timetable_card_style">课表 样式 卡片 圆角 间距 留白 宽度 背景 半透明 透明度 边框 字号 背景图 壁纸 行高 网格线 教室 非本周 缩放 timetable card style</string>

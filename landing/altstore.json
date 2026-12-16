@@ -15,7 +15,7 @@
       "bundleIdentifier": "app.goke.ios",
       "developerName": "xihale",
       "subtitle": "为广工而写的离线课表与日程",
-      "localizedDescription": "Goke（工课）是专为广东工业大学设计的离线课表与日程应用，支持教务课表同步、空教室查询、考试成绩、待办事项、桌面小组件与多端同步。无广告、不接受捐款，极端非商业许可（Goke-NC-SA-2.0）。",
+      "localizedDescription": "Goke（工课）是专为广东工业大学设计的离线课表与日程应用，支持教务课表同步、空教室查询、考试成绩、待办事项、桌面小组件与多端同步。轻量原生、无广告、数据存本机，采用非商业半开源协议（Goke-NC-SA-2.0）。",
       "iconURL": "https://raw.githubusercontent.com/xihale/goke/main/ios/GokeApp/Resources/AppIcon.png",
       "tintColor": "#2E776C",
       "category": "utilities",
