@@ -579,6 +579,10 @@
     <string name="jxfw_sync_full">重新全量同步</string>
     <string name="jxfw_sync_week">同步下周</string>
     <string name="jxfw_auto">每周日晚自动同步</string>
+    <string name="jxfw_grade_auto">考后自动查成绩</string>
+    <string name="jxfw_grade_auto_desc">考试结束 7 天后每日检测未出分科目并提醒</string>
+    <string name="jxfw_grade_notif_title">新成绩已发布</string>
+    <string name="jxfw_grade_notif_multi">%1$s · 另有 %2$d 门新成绩</string>
     <string name="jxfw_logout">退出教务登录</string>
     <string name="jxfw_logout_message">将删除保存的教务密码并停止自动同步。已导入的课程和考试会保留。</string>
     <string name="jxfw_progress_login">正在登录教务系统…</string>
@@ -1686,6 +1690,8 @@
 
     <string name="channel_jxfw_notice">教务通知</string>
     <string name="channel_jxfw_notice_desc">教务处新公告与站内提醒</string>
+    <string name="channel_jxfw_grade">成绩发布提醒</string>
+    <string name="channel_jxfw_grade_desc">考后自动查询发现新成绩时的高优先级提醒</string>
     <string name="jxfw_notices_title">教务通知</string>
     <string name="jxfw_notices_entry_desc">查看近期教务公告，点击跳转原文</string>
     <string name="jxfw_notices_unread_count">%1$d 条未读</string>

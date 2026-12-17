@@ -43,6 +43,7 @@ import app.goke.debug.DebugHooks
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
+import app.goke.jxfw.JxfwGradeCheckWorker
 import app.goke.jxfw.JxfwReceiver
 import app.goke.lanweb.LanWebManager
 import app.goke.mcp.LocalMcpManager
@@ -461,6 +462,10 @@ open class GokeApp : Application() {
                 var at = LocalDateTime.of(LocalDate.now(zone).with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)), LocalTime.of(21, 0))
                 if (at.isBefore(LocalDateTime.now(zone))) at = at.plusWeeks(1)
                 am.setInexactRepeating(AlarmManager.RTC_WAKEUP, at.atZone(zone).toInstant().toEpochMilli(), AlarmManager.INTERVAL_DAY * 7, pi)
+            }
+
+            override fun followJxfwGradeCheckWorker(enabled: Boolean) {
+                JxfwGradeCheckWorker.follow(this@GokeApp, enabled)
             }
 
             override fun followHotWaterArrearsWorker(enabled: Boolean) {

@@ -259,6 +259,10 @@ fun GokeRoot(
                 nav.push(Route.JxfwNotices)
             }
 
+            DeepLink.Grades -> {
+                nav.push(Route.Grades)
+            }
+
             is DeepLink.Add -> {
                 val lines = l.text.lines().count { it.isNotBlank() }
                 if (lines > 1) {

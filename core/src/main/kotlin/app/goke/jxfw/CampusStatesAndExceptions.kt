@@ -50,6 +50,7 @@ data class JxfwState(
     val busy: Boolean = false,
     val progress: String? = null,
     val autoSync: Boolean = true,
+    val autoGradeCheck: Boolean = true,
     val term: String? = null,
     val lastFullAt: Long? = null,
     val lastWeeklyAt: Long? = null,

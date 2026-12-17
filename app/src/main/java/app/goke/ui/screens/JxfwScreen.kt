@@ -684,6 +684,14 @@ private fun AccountPanel(
         }
         item {
             SwitchRow(
+                title = stringResource(R.string.jxfw_grade_auto),
+                subtitle = stringResource(R.string.jxfw_grade_auto_desc),
+                checked = state.autoGradeCheck,
+                onChange = { app.jxfw.setAutoGradeCheck(it) },
+            )
+        }
+        item {
+            SwitchRow(
                 title = stringResource(R.string.jxfw_notice_auto),
                 subtitle = stringResource(R.string.jxfw_notice_auto_desc),
                 checked = noticesState.enabled,

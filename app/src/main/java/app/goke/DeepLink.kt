@@ -36,6 +36,8 @@ sealed interface DeepLink {
     data object HotWater : DeepLink
 
     data object JxfwNotices : DeepLink
+
+    data object Grades : DeepLink
 }
 
 object DeepLinks {
@@ -113,6 +115,13 @@ object DeepLinks {
             .authority("jxfw-notices")
             .build()
 
+    fun gradesUri(): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("grades")
+            .build()
+
     fun parseUri(uri: Uri): DeepLink? {
         if (uri.scheme != SCHEME) return null
         return when (uri.host) {
@@ -125,6 +134,7 @@ object DeepLinks {
             "parcel" -> DeepLink.Parcel
             "hotwater" -> DeepLink.HotWater
             "jxfw-notices" -> DeepLink.JxfwNotices
+            "grades" -> DeepLink.Grades
             else -> null
         }
     }

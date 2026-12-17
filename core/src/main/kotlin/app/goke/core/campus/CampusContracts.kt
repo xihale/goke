@@ -152,6 +152,8 @@ interface CampusHost {
 
     fun updateWeeklyJxfwAlarm(enabled: Boolean)
 
+    fun followJxfwGradeCheckWorker(enabled: Boolean) = Unit
+
     fun followHotWaterArrearsWorker(enabled: Boolean)
 
     fun hotWaterTaskCopy(arrearsYuan: Double): HotWaterTaskCopy
@@ -194,6 +196,8 @@ interface JxfwAdapter {
     suspend fun logout()
 
     fun setAutoSync(on: Boolean)
+
+    fun setAutoGradeCheck(on: Boolean)
 
     fun setNoticeEnabled(on: Boolean)
 

@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import app.goke.DeepLinks
 import app.goke.MainActivity
 import app.goke.R
+import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.widget.WidgetOverlayActivity
@@ -33,9 +34,11 @@ object Notifications {
     const val CHANNEL_PARCEL = "parcel"
     const val CHANNEL_HOT_WATER = "hot_water"
     const val CHANNEL_JXFW_NOTICE = "jxfw_notice"
+    const val CHANNEL_JXFW_GRADE = "jxfw_grade_v1"
     const val CHANNEL_QUICK = "quickadd"
     const val CHANNEL_LAN_WEB = "lan_web"
     const val NOTIFY_JXFW_NOTICE_ID = 7423
+    const val NOTIFY_JXFW_GRADE_ID = 7424
     const val NOTIFY_QUICK_ID = 9002
     const val NOTIFY_LAN_WEB_ID = 9003
     private const val BURST_COOLDOWN_MS = 3_000L
@@ -91,6 +94,16 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_JXFW_NOTICE, ctx.getString(R.string.channel_jxfw_notice), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = ctx.getString(R.string.channel_jxfw_notice_desc)
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_JXFW_GRADE, ctx.getString(R.string.channel_jxfw_grade), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = ctx.getString(R.string.channel_jxfw_grade_desc)
+                setSound(urgentChimeUri(ctx), notifAudioAttributes())
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 500L, 250L, 500L)
+                enableLights(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             },
         )
         nm.createNotificationChannel(
@@ -355,6 +368,56 @@ object Notifications {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
         }
         runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_JXFW_NOTICE_ID, builder.build()) }
+    }
+
+    /** 考后自动查成绩发现新出分科目时的最高级别聚合提醒，点击直达成绩与绩点页。 */
+    fun postNewGrades(
+        ctx: Context,
+        newGrades: List<JxfwGrade>,
+    ) {
+        if (newGrades.isEmpty() || !canPost(ctx)) return
+        ensureChannels(ctx)
+        val open =
+            PendingIntent.getActivity(
+                ctx,
+                NOTIFY_JXFW_GRADE_ID,
+                Intent(Intent.ACTION_VIEW, DeepLinks.gradesUri(), ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        val title = ctx.getString(R.string.jxfw_grade_notif_title)
+        val lines =
+            newGrades.map { g ->
+                val scorePart = g.score.trim()
+                if (scorePart.isNotEmpty()) "${g.name} $scorePart" else g.name
+            }
+        val text =
+            if (lines.size == 1) {
+                lines.first()
+            } else {
+                ctx.getString(R.string.jxfw_grade_notif_multi, lines.first(), lines.size - 1)
+            }
+        val builder =
+            NotificationCompat
+                .Builder(ctx, CHANNEL_JXFW_GRADE)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+        if (lines.size > 1) {
+            val inbox = NotificationCompat.InboxStyle().setBigContentTitle(title)
+            for (line in lines.take(5)) {
+                inbox.addLine(line)
+            }
+            builder.setStyle(inbox)
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        }
+        runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_JXFW_GRADE_ID, builder.build()) }
     }
 
     fun canPost(ctx: Context): Boolean =

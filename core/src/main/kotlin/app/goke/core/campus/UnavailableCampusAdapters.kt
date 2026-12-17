@@ -163,6 +163,10 @@ private class UnavailableJxfwAdapter(
         _state.update { it.copy(autoSync = on) }
     }
 
+    override fun setAutoGradeCheck(on: Boolean) {
+        _state.update { it.copy(autoGradeCheck = on) }
+    }
+
     override fun setNoticeEnabled(on: Boolean) {
         _noticesState.update { it.copy(enabled = on) }
     }
