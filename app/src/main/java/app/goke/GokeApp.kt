@@ -304,13 +304,20 @@ open class GokeApp : Application() {
                     isInitial = false
                 }
             }
+            launch {
+                settings.flow
+                    .map { it.quickAddNotif }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        if (enabled) Notifications.postQuickAdd(this@GokeApp) else Notifications.cancelQuickAdd(this@GokeApp)
+                    }
+            }
             // 数据或设置变化后重新排提醒并刷新全部 5 款桌面小组件（防抖，避免连续编辑时反复调度）
             combine(repo.snapshot, settings.flow) { s, st -> s to st }
                 .debounce(800)
                 .collect { (snap, st) ->
                     reminders.reschedule(snap, st)
                     LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
-                    if (st.quickAddNotif) Notifications.postQuickAdd(this@GokeApp) else Notifications.cancelQuickAdd(this@GokeApp)
                     launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
                     launch(Dispatchers.Default) {
                         TodayWidgetProvider.refreshAll(this@GokeApp, snap, st)

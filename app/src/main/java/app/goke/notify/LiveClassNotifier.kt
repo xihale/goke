@@ -59,7 +59,54 @@ object LiveClassNotifier {
     private const val REFRESH_BUFFER_MILLIS = 1_000L
     private const val REFRESH_HORIZON_DAYS = 7L
 
+    private val postLock = Any()
+
+    @Volatile
+    private var lastPostedKey: LiveClassPostedKey? = null
+
     private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+    /**
+     * 已发出的实时课程通知内容指纹：仅包含课程身份、阶段与排课信息。
+     * 刻意忽略逐分钟变化的 `remainingMinutes` / `elapsedMinutes`（系统倒计时器会自动推进）与待办数量，
+     * 避免应用内任何数据变动或回前台时重复 `notify()`，导致 HyperBridge / 超级岛反复弹窗。
+     */
+    internal data class LiveClassPostedKey(
+        val phase: LiveClassPhase,
+        val courseId: String,
+        val courseName: String,
+        val room: String,
+        val startPeriod: Int,
+        val endPeriod: Int,
+        val start: LocalDateTime,
+        val end: LocalDateTime,
+        val isExam: Boolean,
+        val nextCourseName: String?,
+        val nextCourseRoom: String?,
+        val zoneId: ZoneId,
+    )
+
+    private fun LiveClassState.toPostedKey(zoneId: ZoneId): LiveClassPostedKey =
+        LiveClassPostedKey(
+            phase = phase,
+            courseId = courseId,
+            courseName = courseName,
+            room = room,
+            startPeriod = startPeriod,
+            endPeriod = endPeriod,
+            start = start,
+            end = end,
+            isExam = isExam,
+            nextCourseName = nextCourseName,
+            nextCourseRoom = nextCourseRoom,
+            zoneId = zoneId,
+        )
+
+    internal fun resetPostedStateForTest() {
+        synchronized(postLock) {
+            lastPostedKey = null
+        }
+    }
 
     /**
      * 纯状态解析：从当前课表快照中提取正在进行或 [leadWindowMinutes] 分钟内即将开始的课程。
@@ -188,6 +235,7 @@ object LiveClassNotifier {
             return null
         }
         if (!Notifications.canPost(ctx)) {
+            synchronized(postLock) { lastPostedKey = null }
             cancelScheduledRefresh(ctx)
             return null
         }
@@ -197,24 +245,43 @@ object LiveClassNotifier {
             scheduleNextRefresh(ctx, snap, now, zoneId)
             return null
         }
-        ensureChannel(ctx)
-        val nowEpochMillis = now.atZone(zoneId).toInstant().toEpochMilli()
-        val notification =
-            if (Build.VERSION.SDK_INT >= 36) {
-                try {
-                    buildPromotedNotification(ctx, state, zoneId, nowEpochMillis)
-                } catch (_: LinkageError) {
+        val postedKey = state.toPostedKey(zoneId)
+        val shouldPost =
+            synchronized(postLock) {
+                if (lastPostedKey == postedKey) {
+                    false
+                } else {
+                    lastPostedKey = postedKey
+                    true
+                }
+            }
+        if (shouldPost) {
+            ensureChannel(ctx)
+            val nowEpochMillis = now.atZone(zoneId).toInstant().toEpochMilli()
+            val notification =
+                if (Build.VERSION.SDK_INT >= 36) {
+                    try {
+                        buildPromotedNotification(ctx, state, zoneId, nowEpochMillis)
+                    } catch (_: LinkageError) {
+                        buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
+                    }
+                } else {
                     buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
                 }
-            } else {
-                buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
+            val posted =
+                runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_LIVE_CLASS_ID, notification) }.isSuccess
+            if (!posted) {
+                synchronized(postLock) {
+                    if (lastPostedKey == postedKey) lastPostedKey = null
+                }
             }
-        runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_LIVE_CLASS_ID, notification) }
+        }
         scheduleNextRefresh(ctx, snap, now, zoneId)
         return state
     }
 
     fun dismiss(ctx: Context) {
+        synchronized(postLock) { lastPostedKey = null }
         runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_LIVE_CLASS_ID) }
     }
 

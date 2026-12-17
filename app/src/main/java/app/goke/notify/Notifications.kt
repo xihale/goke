@@ -105,9 +105,10 @@ object Notifications {
         )
     }
 
-    /** 常驻通知栏的「快速添加待办」入口：点按进新建页。 */
+    /** 常驻通知栏的「快速添加待办」入口：点按进新建页。若通知已在状态栏展示则不重复 notify，避免触发 HyperBridge 岛闪烁。 */
     fun postQuickAdd(ctx: Context) {
         if (!canPost(ctx)) return
+        if (isNotificationActive(ctx, NOTIFY_QUICK_ID)) return
         val open =
             PendingIntent.getActivity(
                 ctx,
@@ -128,6 +129,14 @@ object Notifications {
                 .setShowWhen(false)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
         runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_QUICK_ID, n.build()) }
+    }
+
+    private fun isNotificationActive(
+        ctx: Context,
+        id: Int,
+    ): Boolean {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
+        return runCatching { nm.activeNotifications.any { it.id == id } }.getOrDefault(false)
     }
 
     fun cancelQuickAdd(ctx: Context) {
