@@ -117,6 +117,7 @@ import app.goke.ui.screens.PreferencesScreen
 import app.goke.ui.screens.ReliabilityScreen
 import app.goke.ui.screens.RemindersScreen
 import app.goke.ui.screens.SettingsScreen
+import app.goke.ui.screens.SingleCourseEditScreen
 import app.goke.ui.screens.TimetableScreen
 import app.goke.ui.screens.TimetableShareScreen
 import app.goke.ui.screens.TimetableStyleScreen
@@ -1004,18 +1005,26 @@ private fun RouteContent(
         }
 
         is Route.CourseEdit -> {
-            CourseEditScreen(
-                id = route.id,
-                initialDow = route.initialDow,
-                initialPeriod = route.initialPeriod,
-                initialEndPeriod = route.initialEndPeriod,
-                initialWeek = route.initialWeek,
-                initialKind = route.initialKind,
-                initialName = route.initialName,
-                initialRoom = route.initialRoom,
-                openSlotPicker = route.openSlotPicker,
-                onBack = onBack,
-            )
+            if (route.id != null && route.focusWeek != null) {
+                SingleCourseEditScreen(
+                    courseId = route.id,
+                    focusWeek = route.focusWeek,
+                    onBack = onBack,
+                )
+            } else {
+                CourseEditScreen(
+                    id = route.id,
+                    initialDow = route.initialDow,
+                    initialPeriod = route.initialPeriod,
+                    initialEndPeriod = route.initialEndPeriod,
+                    initialWeek = route.initialWeek,
+                    initialKind = route.initialKind,
+                    initialName = route.initialName,
+                    initialRoom = route.initialRoom,
+                    openSlotPicker = route.openSlotPicker,
+                    onBack = onBack,
+                )
+            }
         }
 
         is Route.TodoEdit -> {

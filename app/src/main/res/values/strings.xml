@@ -2283,4 +2283,18 @@
         <item>下一站还没到点，\n先喝口水看看远处，让眼睛休息一下</item>
         <item>此刻的日历安静得像午后的湖面，\n不慌不忙，慢慢走就好</item>
     </string-array>
+    <string name="course_edit_scope_section">编辑范围</string>
+    <string name="course_edit_scope_this_week">仅第 %1$d 周</string>
+    <string name="course_edit_scope_following">第 %1$d 周及之后</string>
+    <string name="course_edit_scope_all_similar">全部同类周次</string>
+    <string name="course_edit_scope_hint_this_week">仅修改第 %1$d 周这一节，将自动从原课程中切分，属性相同时自动合并</string>
+    <string name="course_edit_scope_hint_multi">将同步更新第 %1$s 周，属性相同时自动合并</string>
+    <string name="course_edit_sync_other_slots">同时更新本课其他 %1$d 个时段的名称与颜色</string>
+    <string name="course_edit_manage_all_slots">管理本课全部时段</string>
+    <string name="course_edit_time_location_section">时间与地点</string>
+    <string name="course_edit_week_note_label">第 %1$d 周备注</string>
+    <string name="course_edit_delete_this_week_title">删除第 %1$d 周的「%2$s」？</string>
+    <string name="course_edit_delete_following_title">删除第 %1$d 周及之后的「%2$s」？</string>
+    <string name="course_edit_delete_all_similar_title">删除全部同类周次的「%1$s」？</string>
+    <string name="course_edit_delete_scope_desc">本次仅移除当前所选范围的周次，可通过撤销恢复。</string>
 </resources>

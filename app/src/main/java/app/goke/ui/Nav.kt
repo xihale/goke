@@ -110,6 +110,8 @@ sealed interface Route {
         val initialName: String? = null,
         val initialRoom: String? = null,
         val openSlotPicker: Boolean = false,
+        /** 聚焦到某一节具体课时的原教学周（`CourseOccurrence.originalWeek`）；非空且 [id] 非空时进入单课直接编辑。 */
+        val focusWeek: Int? = null,
     ) : Route
 
     /** 唯一的编辑页：新建 / 修改共用；[id] 为空时 [text] 是带过来的草稿标题。 */

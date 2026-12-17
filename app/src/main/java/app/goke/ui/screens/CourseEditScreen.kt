@@ -142,7 +142,7 @@ internal data class SlotDraft(
 }
 
 /** 时段在课表上的真实钟点，如 `08:30–10:05`；若课程自带精确时刻（如考试）则优先使用。 */
-private fun clockRange(
+internal fun clockRange(
     periods: List<PeriodTime>,
     sp: Int,
     ep: Int,
@@ -200,19 +200,8 @@ fun CourseEditScreen(
     var color by remember { mutableIntStateOf(existing?.colorIndex ?: (snap.courses.size % 8)) }
     var note by remember { mutableStateOf(existing?.note.orEmpty()) }
     var kind by remember(id) { mutableStateOf(existing?.kind ?: parsedInitialKind ?: EventKind.NORMAL) }
-    var manualKindOverride by remember(id) { mutableStateOf(parsedInitialKind != null) }
     var remindPersistent by remember(id) {
         mutableStateOf(existing?.remindPersistent ?: (parsedInitialKind == EventKind.EXAM))
-    }
-
-    fun applySmartExamCheck(
-        nextName: String,
-        nextNote: String,
-    ) {
-        if (!manualKindOverride && kind == EventKind.NORMAL && JxfwSync.shouldClassifyCourseAsExam(nextName, nextNote)) {
-            kind = EventKind.EXAM
-            remindPersistent = true
-        }
     }
 
     // ── 时段：同名记录即同一门课（与「另一天」的历史约定一致） ──
@@ -568,10 +557,7 @@ fun CourseEditScreen(
                         val nameHint = stringResource(R.string.course_name_placeholder)
                         BasicTextField(
                             value = name,
-                            onValueChange = {
-                                name = it
-                                applySmartExamCheck(it, note)
-                            },
+                            onValueChange = { name = it },
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -608,7 +594,6 @@ fun CourseEditScreen(
                                 ),
                             selected = kind,
                             onSelect = { next ->
-                                manualKindOverride = true
                                 kind = next
                                 if (next == EventKind.EXAM) {
                                     remindPersistent = true
@@ -743,10 +728,7 @@ fun CourseEditScreen(
                         TonalField(
                             label = stringResource(R.string.label_note),
                             value = note,
-                            onChange = {
-                                note = it
-                                applySmartExamCheck(name, it)
-                            },
+                            onChange = { note = it },
                             singleLine = false,
                             minLines = 2,
                             placeholder = stringResource(R.string.course_note_placeholder),

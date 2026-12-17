@@ -92,4 +92,81 @@ object CourseNotes {
         if (clean in existingLines) return existingNote
         return "$cur\n$clean"
     }
+
+    /**
+     * 将课程备注按周次集合拆分为两部分（`keptWeeks` 保留部分与 `splitWeeks` 切出部分）。
+     * 通用备注（无 `第X周：` 前缀）两边都保留；按周备注按周次归属拆分。
+     */
+    fun splitForWeeks(
+        note: String,
+        keptWeeks: Set<Int>,
+        splitWeeks: Set<Int>,
+        maxWeeks: Int = MAX_WEEKS,
+    ): Pair<String, String> {
+        if (note.isBlank()) return "" to ""
+        val keptLines = mutableListOf<String>()
+        val splitLines = mutableListOf<String>()
+        for (raw in note.lines()) {
+            val line = HtmlEntities.decode(raw).trim()
+            if (line.isEmpty()) continue
+            val m = WEEK_LINE_RE.matchEntire(line)
+            if (m == null) {
+                if (line !in keptLines) keptLines += line
+                if (line !in splitLines) splitLines += line
+                continue
+            }
+            val ws = WeekSets.parse(m.groupValues[1], maxWeeks)
+            val text = m.groupValues[2].trim()
+            if (text.isEmpty()) continue
+            val inKept = ws.intersect(keptWeeks)
+            val inSplit = ws.intersect(splitWeeks)
+            if (inKept.isNotEmpty()) {
+                val formatted = if (keptWeeks.size == 1 && inKept == keptWeeks) text else "第${WeekSets.format(inKept)}周：$text"
+                if (formatted !in keptLines) keptLines += formatted
+            }
+            if (inSplit.isNotEmpty()) {
+                val formatted = if (splitWeeks.size == 1 && inSplit == splitWeeks) text else "第${WeekSets.format(inSplit)}周：$text"
+                if (formatted !in splitLines) splitLines += formatted
+            }
+        }
+        return keptLines.joinToString("\n") to splitLines.joinToString("\n")
+    }
+
+    /**
+     * 将多条待合并课程的备注无损合并为一条备注。
+     * 若全部备注相同直接去重；否则合并按周备注与通用备注，覆盖全部合并周次的条目自动省略周次前缀。
+     */
+    fun mergeNotes(
+        segments: List<Pair<Set<Int>, String>>,
+        maxWeeks: Int = MAX_WEEKS,
+    ): String {
+        val nonEmpty = segments.map { it.first to it.second.trim() }.filter { it.first.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return ""
+        val distinctNotes = nonEmpty.map { it.second }.distinct()
+        if (distinctNotes.size == 1) return distinctNotes.single()
+
+        val allWeeks = nonEmpty.flatMap { it.first }.toSet()
+        val byText = LinkedHashMap<String, LinkedHashSet<Int>>()
+        for ((weeks, note) in nonEmpty) {
+            if (note.isEmpty()) continue
+            for (raw in note.lines()) {
+                val line = HtmlEntities.decode(raw).trim()
+                if (line.isEmpty()) continue
+                val m = WEEK_LINE_RE.matchEntire(line)
+                if (m == null) {
+                    byText.getOrPut(line) { linkedSetOf() } += weeks
+                } else {
+                    val ws = WeekSets.parse(m.groupValues[1], maxWeeks).intersect(weeks)
+                    val text = m.groupValues[2].trim()
+                    if (text.isNotEmpty() && ws.isNotEmpty()) {
+                        byText.getOrPut(text) { linkedSetOf() } += ws
+                    }
+                }
+            }
+        }
+        if (byText.isEmpty()) return ""
+        return byText.entries.joinToString("\n") { (text, ws) ->
+            if (ws == allWeeks) text else "第${WeekSets.format(ws)}周：$text"
+        }
+    }
 }

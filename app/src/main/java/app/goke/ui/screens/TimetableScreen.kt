@@ -3775,7 +3775,7 @@ private fun CourseSheet(
             if (!visible || submitted) return
             submitted = true
             onDismiss()
-            nav.push(Route.CourseEdit(liveCourse.id))
+            nav.push(Route.CourseEdit(id = liveCourse.id, focusWeek = o.originalWeek))
         }
 
         fun openNewTodo() {

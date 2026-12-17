@@ -4,7 +4,6 @@ import app.goke.core.agenda.Agenda
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.model.Course
-import app.goke.core.model.CourseNotes
 import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
@@ -34,35 +33,6 @@ object JxfwSync {
     const val EXAM_COURSE_PREFIX = "jxfw-exam-course/"
     const val COURSE_EXAM_COURSE_PREFIX = "jxfw-remark-exam/"
     const val EXAM_COLOR_INDEX = 2
-
-    private val EXAM_REMARK_INCLUDE_RE =
-        Regex(
-            """考试|测验|小测|机考|机试|笔试|口试|补考|重考|缓考|随堂考|结课考|实验考|(?:期中|期末|随堂|结课)(?:测试|考核)|实验考核|\b(?:midterm|final\s+exam|quiz)\b""",
-            RegexOption.IGNORE_CASE,
-        )
-    private val EXAM_REMARK_EXCLUDE_RE =
-        Regex("""复习|答疑|辅导|讲评|讲解|动员|不考|免考|无考|取消""")
-
-    /** 判断课程备注是否代表考试安排（如期中考试、随堂测验等），同时排除考前复习/答疑/讲评及软件测试等课程主题。 */
-    fun isExamRemark(remark: String): Boolean {
-        val text = remark.trim()
-        if (text.isEmpty()) return false
-        if (!EXAM_REMARK_INCLUDE_RE.containsMatchIn(text)) return false
-        return !EXAM_REMARK_EXCLUDE_RE.containsMatchIn(text)
-    }
-
-    /** 根据课程名称或备注/详情判断是否应自动归为考试类型。 */
-    fun shouldClassifyCourseAsExam(
-        name: String,
-        note: String,
-    ): Boolean {
-        if (isExamRemark(name)) return true
-        if (note.isBlank()) return false
-        return note.lines().any { line ->
-            val content = CourseNotes.stripWeekPrefix(line)
-            content.isNotEmpty() && isExamRemark(content)
-        }
-    }
 
     private val EXAM_PREFIX_CAPTURE_RE =
         Regex("""^((?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)\s*[:：·\-—]\s*(.*)$""")

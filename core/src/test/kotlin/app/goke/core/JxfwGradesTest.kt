@@ -173,14 +173,6 @@ class JxfwGradesTest {
     }
 
     @Test
-    fun shouldClassifyCourseAsExamDetectsExamRemarksAndExcludesCourseTopics() {
-        assertTrue(JxfwSync.shouldClassifyCourseAsExam("高等数学", "第8周：期中考试"))
-        assertTrue(JxfwSync.shouldClassifyCourseAsExam("随堂测验", ""))
-        assertFalse(JxfwSync.shouldClassifyCourseAsExam("软件测试", "第4周：黑盒测试"))
-        assertFalse(JxfwSync.shouldClassifyCourseAsExam("操作系统", "第16周：考前复习与答疑"))
-    }
-
-    @Test
     fun deriveGpaFromScoreMatchesGdutFormulaAndFiveLevelFallback() {
         assertEquals(0.0, JxfwParse.deriveGpaFromScore("0")!!, 1e-9)
         assertEquals(0.0, JxfwParse.deriveGpaFromScore("59.9")!!, 1e-9)
