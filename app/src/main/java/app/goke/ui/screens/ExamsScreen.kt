@@ -57,6 +57,7 @@ import app.goke.core.agenda.ExamScheduleState
 import app.goke.core.agenda.ExamSourceKind
 import app.goke.core.agenda.ExamStatus
 import app.goke.core.jxfw.JxfwGrade
+import app.goke.core.jxfw.JxfwGradeCheck
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.jxfw.JxfwException
@@ -79,6 +80,7 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.ExpandMore
+import app.goke.ui.icons.NotificationsActive
 import app.goke.ui.monthDay
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
@@ -122,6 +124,7 @@ fun ExamsScreen(onBack: () -> Unit) {
         snap = snap,
         now = remember(snap) { LocalDateTime.now() },
         loggedIn = jxfwState.loggedIn,
+        autoGradeCheck = jxfwState.autoGradeCheck,
         busy = jxfwState.busy,
         grades = gradesState.grades,
         manualDeferredKeys = settings.deferredExamKeys,
@@ -173,6 +176,7 @@ internal fun ExamsContent(
     onOpenJxfw: () -> Unit,
     onToggleDeferred: (ExamEntry) -> Unit,
     onEditExam: (ExamEntry) -> Unit,
+    autoGradeCheck: Boolean = true,
 ) {
     val fallbackBadge = stringResource(R.string.kind_exam)
     val examSemesters = remember(snap) { ExamSchedule.semestersWithExams(snap) }
@@ -201,6 +205,21 @@ internal fun ExamsContent(
                 semesterId = activeSemId,
                 fallbackBadge = fallbackBadge,
             )
+        }
+    val pendingGradeExamKeys =
+        remember(snap, now, grades, manualDeferredKeys, dismissedAutoDeferredKeys, loggedIn, autoGradeCheck) {
+            if (!loggedIn || !autoGradeCheck) {
+                emptySet()
+            } else {
+                JxfwGradeCheck
+                    .pendingExamsForGradeCheck(
+                        snap = snap,
+                        now = now,
+                        grades = grades,
+                        manualDeferredKeys = manualDeferredKeys,
+                        dismissedAutoDeferredKeys = dismissedAutoDeferredKeys,
+                    ).mapTo(HashSet()) { it.key }
+            }
         }
 
     var finishedExpanded by rememberSaveable { mutableStateOf(false) }
@@ -318,6 +337,7 @@ internal fun ExamsContent(
                                 entry = entry,
                                 now = now,
                                 shape = expressiveItemShape(idx, schedule.finished.size),
+                                checkingGrade = entry.key in pendingGradeExamKeys,
                                 onClick = { inspecting = entry },
                             )
                         }
@@ -522,6 +542,7 @@ private fun ExamRow(
     now: LocalDateTime,
     shape: Shape = MaterialTheme.shapes.large,
     onClick: () -> Unit,
+    checkingGrade: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val defaultBadge = stringResource(R.string.kind_exam)
@@ -630,13 +651,26 @@ private fun ExamRow(
                 }
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    rightPrimary,
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = rightColor,
-                    maxLines = 1,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (checkingGrade) {
+                        Icon(
+                            Icons.Rounded.NotificationsActive,
+                            contentDescription = stringResource(R.string.exams_grade_checking_cd),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        rightPrimary,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = rightColor,
+                        maxLines = 1,
+                    )
+                }
                 if (rightSecondary != null) {
                     Text(
                         rightSecondary,

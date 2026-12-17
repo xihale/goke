@@ -1065,6 +1065,7 @@
     <string name="exams_countdown_today">今天</string>
     <string name="exams_countdown_tomorrow">明天</string>
     <string name="exams_status_in_progress">进行中</string>
+    <string name="exams_grade_checking_cd">自动查分中</string>
     <string name="exams_status_finished">已考完</string>
     <string name="exams_status_deferred">缓考</string>
     <string name="exams_stat_upcoming">待考 %1$d</string>
