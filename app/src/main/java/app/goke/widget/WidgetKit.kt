@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import app.goke.GokeApp
 import app.goke.MainActivity
@@ -24,7 +25,11 @@ import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
+import app.goke.data.CourseColorMode
+import app.goke.data.Settings
 import app.goke.ui.EmptyPoetry
+import app.goke.ui.theme.mintColors
+import app.goke.ui.theme.resolveColorScheme
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -214,38 +219,35 @@ internal object WidgetKit {
     /** 进行中进度条千分比（保留 4%–98% 可见区间，避免刚开课看不见或未下课就看似满格）。 */
     fun progressPermille(fraction: Float): Int = (fraction.coerceIn(0.04f, 0.98f) * PROGRESS_MAX).toInt()
 
-    /** 8 组植物课表色，取值与 Theme.kt MintColors / web theme.js 一致（深浅模式由资源解析）。 */
-    private val COURSE_BG =
-        intArrayOf(
-            R.drawable.widget_course_bg0,
-            R.drawable.widget_course_bg1,
-            R.drawable.widget_course_bg2,
-            R.drawable.widget_course_bg3,
-            R.drawable.widget_course_bg4,
-            R.drawable.widget_course_bg5,
-            R.drawable.widget_course_bg6,
-            R.drawable.widget_course_bg7,
-        )
-    private val COURSE_FG =
-        intArrayOf(
-            R.color.widget_course0_fg,
-            R.color.widget_course1_fg,
-            R.color.widget_course2_fg,
-            R.color.widget_course3_fg,
-            R.color.widget_course4_fg,
-            R.color.widget_course5_fg,
-            R.color.widget_course6_fg,
-            R.color.widget_course7_fg,
-        )
+    /** 当前桌面/系统是否处于深色模式（与小组件 XML values-night 解析保持一致）。 */
+    fun isSystemDark(ctx: Context): Boolean = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-    fun courseBgRes(colorIndex: Int): Int = COURSE_BG[Math.floorMod(colorIndex, COURSE_BG.size)]
-
-    fun courseFgRes(colorIndex: Int): Int = COURSE_FG[Math.floorMod(colorIndex, COURSE_FG.size)]
+    /**
+     * 解析课程/日程色块 (bg, fg)（ARGB Int）：
+     * - 跟随 App 外观设置的 `courseColorMode`（植物原色 / 莫奈调和 / 莫奈同色系）与当前主题源；
+     * - 当用户关闭「桌面小组件跟随主题」（`themeScopeWidgets == false`）时，回退 8 组植物原色。
+     */
+    fun courseColors(
+        ctx: Context,
+        colorIndex: Int,
+        settings: Settings = (ctx.applicationContext as? GokeApp)?.settings?.value ?: Settings(),
+    ): Pair<Int, Int> {
+        val dark = isSystemDark(ctx)
+        val effectiveMode = if (settings.themeScopeWidgets) settings.courseColorMode else CourseColorMode.PLANT_CLASSIC
+        val scheme =
+            if (effectiveMode == CourseColorMode.PLANT_CLASSIC) {
+                null
+            } else {
+                resolveColorScheme(ctx, settings, dark)
+            }
+        val palette = mintColors(dark, scheme, effectiveMode)
+        return palette.bg(colorIndex).toArgb() to palette.fg(colorIndex).toArgb()
+    }
 
     fun courseFg(
         ctx: Context,
         colorIndex: Int,
-    ): Int = ctx.getColor(courseFgRes(colorIndex))
+    ): Int = courseColors(ctx, colorIndex).second
 
     /** 彩底上的副文：与 web `.item-meta`（opacity .8）/ App `fg.copy(alpha = .8f)` 同一档。 */
     fun softFg(color: Int): Int = ColorUtils.setAlphaComponent(color, 204)

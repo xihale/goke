@@ -64,24 +64,26 @@ class TodayWidgetService : RemoteViewsService() {
             v.setTextViewTextSize(R.id.today_item_title, TypedValue.COMPLEX_UNIT_SP, if (compact) 13f else 13.5f)
             if (r.colorIndex < 0) {
                 // 宣纸行规则：待办行无框直落宣纸底（与 App TaskRow / web .task 一致）
-                v.setInt(R.id.today_item_root, "setBackgroundResource", 0)
+                v.setViewVisibility(R.id.today_item_bg, View.GONE)
                 v.setViewVisibility(R.id.today_item_progress, View.GONE)
                 v.setTextColor(R.id.today_item_time, ctx.getColor(R.color.widget_muted))
                 v.setTextColor(R.id.today_item_end, ctx.getColor(R.color.widget_muted))
                 v.setTextColor(R.id.today_item_title, ctx.getColor(if (r.code != null) R.color.widget_accent else R.color.widget_text))
                 v.setTextColor(R.id.today_item_sub, ctx.getColor(R.color.widget_muted))
             } else {
-                // 课程/日程：已结束置灰；进行中按已过时长渐进置灰；未开始穿植物色软彩底
+                // 课程/日程：已结束置灰；进行中按已过时长渐进置灰；未开始跟随 App 课表配色模式
+                v.setViewVisibility(R.id.today_item_bg, View.VISIBLE)
                 val fg =
                     when {
                         r.finished -> {
-                            v.setInt(R.id.today_item_root, "setBackgroundResource", R.drawable.widget_course_done_bg)
+                            v.setInt(R.id.today_item_bg, "setColorFilter", ctx.getColor(R.color.widget_course_done_bg))
                             v.setViewVisibility(R.id.today_item_progress, View.GONE)
                             ctx.getColor(R.color.widget_course_done_fg)
                         }
 
                         r.ongoing -> {
-                            v.setInt(R.id.today_item_root, "setBackgroundResource", WidgetKit.courseBgRes(r.colorIndex))
+                            val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex)
+                            v.setInt(R.id.today_item_bg, "setColorFilter", bg)
                             v.setViewVisibility(R.id.today_item_progress, View.VISIBLE)
                             v.setProgressBar(
                                 R.id.today_item_progress,
@@ -89,13 +91,14 @@ class TodayWidgetService : RemoteViewsService() {
                                 WidgetKit.progressPermille(r.progress),
                                 false,
                             )
-                            WidgetKit.courseFg(ctx, r.colorIndex)
+                            textFg
                         }
 
                         else -> {
-                            v.setInt(R.id.today_item_root, "setBackgroundResource", WidgetKit.courseBgRes(r.colorIndex))
+                            val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex)
+                            v.setInt(R.id.today_item_bg, "setColorFilter", bg)
                             v.setViewVisibility(R.id.today_item_progress, View.GONE)
-                            WidgetKit.courseFg(ctx, r.colorIndex)
+                            textFg
                         }
                     }
                 v.setTextColor(R.id.today_item_time, fg)

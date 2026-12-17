@@ -1,6 +1,7 @@
 package app.goke
 
 import android.appwidget.AppWidgetManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Bundle
@@ -13,6 +14,7 @@ import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.RemoteViews
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ApplicationProvider
 import app.goke.calendar.CalendarSyncPrefs
 import app.goke.calendar.CalendarSyncStore
@@ -29,8 +31,10 @@ import app.goke.core.sync.CalendarTaskLink
 import app.goke.core.sync.CourseExportLink
 import app.goke.core.todo.TodoWidgetRange
 import app.goke.core.util.Ids
+import app.goke.data.CourseColorMode
 import app.goke.data.Settings
 import app.goke.data.SettingsStore
+import app.goke.data.ThemeSource
 import app.goke.notify.ParcelTasks
 import app.goke.notify.ReminderScheduler
 import app.goke.ui.EmptyPoetry
@@ -1078,6 +1082,52 @@ class WidgetsAndCalendarSyncTest {
             assertEquals("43", countView.findViewById<TextView>(R.id.widget_count).text.toString())
             assertEquals("今日", countView.findViewById<TextView>(R.id.widget_range).text.toString())
         }
+
+    @Test
+    fun widgetCourseColorsFollowSettingsAndAvoidDarkInversion() {
+        val darkConfig =
+            Configuration(app.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+            }
+        val darkCtx = app.createConfigurationContext(darkConfig)
+        val plantSettings =
+            Settings(
+                themeSource = ThemeSource.PRESET,
+                preset = "sky",
+                courseColorMode = CourseColorMode.PLANT_CLASSIC,
+                themeScopeWidgets = true,
+            )
+        val harmonizedSettings = plantSettings.copy(courseColorMode = CourseColorMode.THEME_HARMONIZED)
+        val monetSettings = plantSettings.copy(courseColorMode = CourseColorMode.MONET_TONAL)
+        val widgetScopeOff = monetSettings.copy(themeScopeWidgets = false)
+
+        val plant0 = WidgetKit.courseColors(darkCtx, 0, plantSettings)
+        val harmonized0 = WidgetKit.courseColors(darkCtx, 0, harmonizedSettings)
+        val monet0 = WidgetKit.courseColors(darkCtx, 0, monetSettings)
+        val scopeOff0 = WidgetKit.courseColors(darkCtx, 0, widgetScopeOff)
+
+        // themeScopeWidgets = false 固定回退植物原色
+        assertEquals(plant0, scopeOff0)
+        // 三种课表配色模式产出明显区分的色值
+        assertTrue(plant0 != harmonized0)
+        assertTrue(plant0 != monet0)
+        assertTrue(harmonized0 != monet0)
+
+        // 深色模式下所有 8 组色块均应高于 widget_bg 明度（避免黑洞下陷）
+        val widgetBgLum = ColorUtils.calculateLuminance(darkCtx.getColor(R.color.widget_bg))
+        for (mode in CourseColorMode.entries) {
+            val st = plantSettings.copy(courseColorMode = mode)
+            for (i in 0 until 8) {
+                val (bg, fg) = WidgetKit.courseColors(darkCtx, i, st)
+                val bgLum = ColorUtils.calculateLuminance(bg)
+                assertTrue("mode=$mode idx=$i bgLum=$bgLum should exceed widgetBgLum=$widgetBgLum", bgLum > widgetBgLum)
+                assertTrue(
+                    "mode=$mode idx=$i contrast should be readable",
+                    ColorUtils.calculateContrast(fg, bg) >= 4.5,
+                )
+            }
+        }
+    }
 }
 
 private object TestUtilCompat {

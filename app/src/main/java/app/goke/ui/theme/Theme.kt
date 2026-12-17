@@ -1,5 +1,6 @@
 package app.goke.ui.theme
 
+import android.content.Context
 import android.os.Build
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
@@ -443,6 +444,67 @@ private fun ColorScheme.applyAmoled(): ColorScheme =
         surfaceContainerHighest = lerp(Color(0xFF292929), surfaceContainerHighest, 0.20f),
     )
 
+/** 非 Composable 入口：供桌面小组件与后台通知复用与 App 一致的色彩解析。 */
+fun resolveColorScheme(
+    ctx: Context,
+    settings: Settings,
+    dark: Boolean,
+): ColorScheme {
+    val style = settings.paletteStyle.toKolor()
+    val contrast = settings.contrastLevel.toKolor()
+    val spec = ColorSpec.SpecVersion.SPEC_2021
+    val raw =
+        when {
+            settings.themeSource == ThemeSource.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (settings.paletteStyle == ThemePaletteStyle.TONAL_SPOT &&
+                    settings.contrastLevel == ThemeContrast.DEFAULT
+                ) {
+                    if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+                } else {
+                    val seedInt =
+                        runCatching {
+                            ContextCompat.getColor(ctx, android.R.color.system_accent1_500)
+                        }.getOrDefault(Preset.MINT.seed.toArgb())
+                    dynamicColorScheme(
+                        seedColor = Color(seedInt),
+                        isDark = dark,
+                        isAmoled = settings.amoledBlack,
+                        style = style,
+                        contrastLevel = contrast.value,
+                        specVersion = spec,
+                    )
+                }
+            }
+
+            settings.themeSource == ThemeSource.CUSTOM -> {
+                dynamicColorScheme(
+                    seedColor = Color(settings.seedColor),
+                    isDark = dark,
+                    isAmoled = settings.amoledBlack,
+                    style = style,
+                    contrastLevel = contrast.value,
+                    specVersion = spec,
+                )
+            }
+
+            settings.themeSource == ThemeSource.PRESET && Preset.of(settings.preset) != Preset.MINT -> {
+                dynamicColorScheme(
+                    seedColor = Preset.of(settings.preset).seed,
+                    isDark = dark,
+                    isAmoled = settings.amoledBlack,
+                    style = style,
+                    contrastLevel = contrast.value,
+                    specVersion = spec,
+                )
+            }
+
+            else -> {
+                if (dark) brandDark() else brandLight()
+            }
+        }
+    return if (dark && settings.amoledBlack) raw.applyAmoled() else raw
+}
+
 /** 解析最终配色：动态取色（Android 12+）→ 预设 → 自定义种子色；动态取色不可用时回退薄荷。 */
 @Composable
 fun resolveColorScheme(
@@ -460,59 +522,7 @@ fun resolveColorScheme(
         settings.expressiveColorSpec,
         dark,
     ) {
-        val style = settings.paletteStyle.toKolor()
-        val contrast = settings.contrastLevel.toKolor()
-        val spec = ColorSpec.SpecVersion.SPEC_2021
-        val raw =
-            when {
-                settings.themeSource == ThemeSource.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                    if (settings.paletteStyle == ThemePaletteStyle.TONAL_SPOT &&
-                        settings.contrastLevel == ThemeContrast.DEFAULT
-                    ) {
-                        if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-                    } else {
-                        val seedInt =
-                            runCatching {
-                                ContextCompat.getColor(ctx, android.R.color.system_accent1_500)
-                            }.getOrDefault(Preset.MINT.seed.toArgb())
-                        dynamicColorScheme(
-                            seedColor = Color(seedInt),
-                            isDark = dark,
-                            isAmoled = settings.amoledBlack,
-                            style = style,
-                            contrastLevel = contrast.value,
-                            specVersion = spec,
-                        )
-                    }
-                }
-
-                settings.themeSource == ThemeSource.CUSTOM -> {
-                    dynamicColorScheme(
-                        seedColor = Color(settings.seedColor),
-                        isDark = dark,
-                        isAmoled = settings.amoledBlack,
-                        style = style,
-                        contrastLevel = contrast.value,
-                        specVersion = spec,
-                    )
-                }
-
-                settings.themeSource == ThemeSource.PRESET && Preset.of(settings.preset) != Preset.MINT -> {
-                    dynamicColorScheme(
-                        seedColor = Preset.of(settings.preset).seed,
-                        isDark = dark,
-                        isAmoled = settings.amoledBlack,
-                        style = style,
-                        contrastLevel = contrast.value,
-                        specVersion = spec,
-                    )
-                }
-
-                else -> {
-                    if (dark) brandDark() else brandLight()
-                }
-            }
-        if (dark && settings.amoledBlack) raw.applyAmoled() else raw
+        resolveColorScheme(ctx, settings, dark)
     }
 }
 

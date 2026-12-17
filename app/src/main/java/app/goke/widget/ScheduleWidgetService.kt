@@ -57,13 +57,14 @@ class ScheduleWidgetService : RemoteViewsService() {
             val fg =
                 when (r.phase) {
                     WidgetKit.TimePhase.FINISHED -> {
-                        v.setInt(R.id.sched_item_root, "setBackgroundResource", R.drawable.widget_course_done_bg)
+                        v.setInt(R.id.sched_item_bg, "setColorFilter", ctx.getColor(R.color.widget_course_done_bg))
                         v.setViewVisibility(R.id.sched_item_progress, View.GONE)
                         ctx.getColor(R.color.widget_course_done_fg)
                     }
 
                     WidgetKit.TimePhase.ONGOING -> {
-                        v.setInt(R.id.sched_item_root, "setBackgroundResource", WidgetKit.courseBgRes(r.colorIndex))
+                        val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex)
+                        v.setInt(R.id.sched_item_bg, "setColorFilter", bg)
                         v.setViewVisibility(R.id.sched_item_progress, View.VISIBLE)
                         v.setProgressBar(
                             R.id.sched_item_progress,
@@ -71,13 +72,14 @@ class ScheduleWidgetService : RemoteViewsService() {
                             WidgetKit.progressPermille(r.progress),
                             false,
                         )
-                        WidgetKit.courseFg(ctx, r.colorIndex)
+                        textFg
                     }
 
                     WidgetKit.TimePhase.UPCOMING -> {
-                        v.setInt(R.id.sched_item_root, "setBackgroundResource", WidgetKit.courseBgRes(r.colorIndex))
+                        val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex)
+                        v.setInt(R.id.sched_item_bg, "setColorFilter", bg)
                         v.setViewVisibility(R.id.sched_item_progress, View.GONE)
-                        WidgetKit.courseFg(ctx, r.colorIndex)
+                        textFg
                     }
                 }
             v.setViewVisibility(R.id.sched_item_time_col, if (compact) View.GONE else View.VISIBLE)

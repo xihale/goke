@@ -6,6 +6,15 @@
     android:clipToOutline="true"
     android:minHeight="36dp">
 
+    <ImageView
+        android:id="@+id/today_item_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_course_bg_shape"
+        android:visibility="gone" />
+
     <ProgressBar
         android:id="@+id/today_item_progress"
         style="?android:attr/progressBarStyleHorizontal"
