@@ -270,6 +270,12 @@ data class Task(
     val isExam: Boolean
         get() = extra["kind"] == EventKind.EXAM.name || id.startsWith("jxfw-exam/") || id.startsWith("jxfw-course-exam/")
 
+    val isShow: Boolean
+        get() = extra["kind"] == "SHOW"
+
+    val isImportant: Boolean
+        get() = isExam || extra["important"] == "true"
+
     fun withCourseLink(
         courseId: String?,
         courseWeek: Int? = null,

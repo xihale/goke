@@ -18,7 +18,7 @@ class ParcelSmsReceiver : BroadcastReceiver() {
     ) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
         val app = context.gokeApp
-        if (!app.settings.value.parcelEnabled) return
+        if (!app.settings.value.smsCaptureEnabled) return
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (messages.isNullOrEmpty()) return
         val grouped =

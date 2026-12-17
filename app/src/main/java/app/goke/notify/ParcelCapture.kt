@@ -11,6 +11,8 @@ import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.model.Source
 import app.goke.core.parcel.ParcelInfo
+import app.goke.core.show.ShowInfo
+import app.goke.core.show.ShowParser
 import app.goke.gokeApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -105,46 +107,84 @@ object ParcelCapture {
         withWakeLock(ctx) {
             withContext(Dispatchers.Default) {
                 val app = ctx.gokeApp
-                if (!app.settings.value.parcelEnabled) return@withContext false
+                val st = app.settings.value
+                if (!st.smsCaptureEnabled) return@withContext false
                 var info: ParcelInfo? = null
+                var showInfo: ShowInfo? = null
                 val now = LocalDateTime.now()
                 for (raw in candidates) {
                     val t = raw.trim()
                     if (t.isEmpty()) continue
                     if (noteIfRedacted(t)) continue
-                    if (info == null) info = app.parcelRules.value.parse(t, now)
+                    if (st.parcelEnabled && info == null) info = app.parcelRules.value.parse(t, now)
+                    if (st.showSmsEnabled && showInfo == null) showInfo = ShowParser.parse(t, now)
                 }
-                val parsed = info ?: return@withContext false
+                if (info == null && showInfo == null) return@withContext false
                 mutex.withLock {
                     app.repo.ready.first { it }
-                    val rawSnap = app.repo.snapshot.value
-                    val snap = rawSnap.live()
-                    val dupLive =
-                        snap.tasks.any {
-                            it.source == Source.PARCEL &&
-                                it.extra["code"] == parsed.code &&
-                                it.extra["place"] == parsed.place &&
-                                !it.done
-                        }
-                    val dupHandledForSms =
-                        smsDateMs != null &&
-                            rawSnap.tasks.any {
+                    var captured = false
+                    if (info != null) {
+                        val rawSnap = app.repo.snapshot.value
+                        val snap = rawSnap.live()
+                        val dupLive =
+                            snap.tasks.any {
                                 it.source == Source.PARCEL &&
-                                    it.extra["code"] == parsed.code &&
-                                    it.extra["place"] == parsed.place &&
-                                    (!it.done || it.updatedAt >= smsDateMs - OVERLAP_MS)
+                                    it.extra["code"] == info.code &&
+                                    it.extra["place"] == info.place &&
+                                    !it.done
                             }
-                    if (dupLive || dupHandledForSms) return@withLock false
-                    val task = ParcelTasks.build(ctx, parsed)
-                    val cs = Edits.save(snap, task, ctx.getString(R.string.parcel_op_desc), System.currentTimeMillis())
-                    app.repo.commit(cs)
-                    Notifications.postParcelCaptured(
-                        ctx,
-                        task.id,
-                        parsed.code,
-                        parsed.place.ifBlank { parsed.company },
-                    )
-                    true
+                        val dupHandledForSms =
+                            smsDateMs != null &&
+                                rawSnap.tasks.any {
+                                    it.source == Source.PARCEL &&
+                                        it.extra["code"] == info.code &&
+                                        it.extra["place"] == info.place &&
+                                        (!it.done || it.updatedAt >= smsDateMs - OVERLAP_MS)
+                                }
+                        if (!dupLive && !dupHandledForSms) {
+                            val task = ParcelTasks.build(ctx, info)
+                            val cs = Edits.save(snap, task, ctx.getString(R.string.parcel_op_desc), System.currentTimeMillis())
+                            app.repo.commit(cs)
+                            Notifications.postParcelCaptured(
+                                ctx,
+                                task.id,
+                                info.code,
+                                info.place.ifBlank { info.company },
+                            )
+                            captured = true
+                        }
+                    }
+                    if (showInfo != null) {
+                        val rawSnap = app.repo.snapshot.value
+                        val snap = rawSnap.live()
+                        val key = showInfo.dedupKey
+                        val dupLive =
+                            snap.tasks.any {
+                                it.isShow &&
+                                    (it.extra["showKey"] == key || (it.blockStart == showInfo.start && it.title == showInfo.title)) &&
+                                    !it.done
+                            }
+                        val dupHandledForSms =
+                            smsDateMs != null &&
+                                rawSnap.tasks.any {
+                                    it.isShow &&
+                                        (it.extra["showKey"] == key || (it.blockStart == showInfo.start && it.title == showInfo.title)) &&
+                                        (!it.done || it.updatedAt >= smsDateMs - OVERLAP_MS)
+                                }
+                        if (!dupLive && !dupHandledForSms) {
+                            val task = ShowTasks.build(ctx, showInfo)
+                            val cs = Edits.save(snap, task, ctx.getString(R.string.show_op_desc), System.currentTimeMillis())
+                            app.repo.commit(cs)
+                            Notifications.postShowCaptured(
+                                ctx,
+                                task.id,
+                                showInfo.title,
+                                ShowTasks.formatStart(showInfo),
+                            )
+                            captured = true
+                        }
+                    }
+                    captured
                 }
             }
         }
@@ -157,7 +197,7 @@ object ParcelCapture {
         scanMutex.withLock {
             val appCtx = ctx.applicationContext
             val app = appCtx.gokeApp
-            if (!app.settings.value.parcelEnabled || !hasReadSmsPermission(appCtx)) return@withLock 0
+            if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return@withLock 0
             withWakeLock(appCtx) {
                 withContext(Dispatchers.IO) {
                     val sp = appCtx.getSharedPreferences(SCAN_PREFS, Context.MODE_PRIVATE)
@@ -237,7 +277,7 @@ object ParcelCapture {
     ) {
         val appCtx = ctx.applicationContext
         val app = appCtx.gokeApp
-        if (!app.settings.value.parcelEnabled || !hasReadSmsPermission(appCtx)) return
+        if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return
         val wl = acquireWakeLock(appCtx)
         app.scope.launch {
             try {

@@ -258,7 +258,7 @@ open class GokeApp : Application() {
                             launch { jxfw.catchUp() }
                             launch(Dispatchers.IO) { telemetry.maybePingDaily() }
                         }
-                        if (settings.value.parcelEnabled) {
+                        if (settings.value.smsCaptureEnabled) {
                             launch(Dispatchers.IO) {
                                 if (!BuildConfig.STORE_BUILD) {
                                     ParcelCapture.scanRecentSmsInbox(this@GokeApp)

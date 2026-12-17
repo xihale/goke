@@ -535,14 +535,19 @@ class ReminderScheduler(
                         is TaskItem -> {
                             val t = item.task
                             val isExam = t.isExam
+                            val isImportant = t.isImportant
                             val minutesList = if (isExam) t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else t.effectiveRemindMinutes
-                            val enabled = (isExam && st.remindExam) || st.remindTask || (t.source == Source.PARCEL && st.parcelEnabled)
+                            val enabled =
+                                (isExam && st.remindExam) ||
+                                    (t.isShow && (st.showSmsEnabled || st.remindEvent || st.remindExam)) ||
+                                    st.remindTask ||
+                                    (t.source == Source.PARCEL && st.parcelEnabled)
                             if (minutesList.isNotEmpty() && enabled && !t.done && !t.dropped) {
                                 val base = if (item.hasTime) item.due else date.atTime(ALL_DAY_REMIND_AT)
                                 val text = if (isExam) examTaskText(ctx, t, if (item.hasTime) item.due else null) else ctx.getString(R.string.remind_task_text)
                                 for (minutes in minutesList) {
                                     val persistent = t.remindPersistent || (isExam && st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES)
-                                    out += Reminder(base.minusMinutes(minutes.toLong()), t.title, text, "t${t.id}${item.due}:$minutes", t.id, persistent, important = isExam, targetAt = base)
+                                    out += Reminder(base.minusMinutes(minutes.toLong()), t.title, text, "t${t.id}${item.due}:$minutes", t.id, persistent, important = isImportant, targetAt = base)
                                 }
                             }
                         }
@@ -550,13 +555,18 @@ class ReminderScheduler(
                         is BlockItem -> {
                             val t = item.task
                             val isExam = t.isExam
+                            val isImportant = t.isImportant
                             val minutesList = if (isExam) t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else t.effectiveRemindMinutes
-                            val enabled = (isExam && st.remindExam) || st.remindTask || (t.source == Source.PARCEL && st.parcelEnabled)
+                            val enabled =
+                                (isExam && st.remindExam) ||
+                                    (t.isShow && (st.showSmsEnabled || st.remindEvent || st.remindExam)) ||
+                                    st.remindTask ||
+                                    (t.source == Source.PARCEL && st.parcelEnabled)
                             if (minutesList.isNotEmpty() && enabled && !t.done && !t.dropped) {
                                 val text = if (isExam) examTaskText(ctx, t, item.start) else ctx.getString(R.string.remind_task_text)
                                 for (minutes in minutesList) {
                                     val persistent = t.remindPersistent || (isExam && st.examRemindPersistent && minutes <= EXAM_PERSISTENT_MAX_MINUTES)
-                                    out += Reminder(item.start.minusMinutes(minutes.toLong()), t.title, text, "b${t.id}${item.start}:$minutes", t.id, persistent, important = isExam, targetAt = item.start)
+                                    out += Reminder(item.start.minusMinutes(minutes.toLong()), t.title, text, "b${t.id}${item.start}:$minutes", t.id, persistent, important = isImportant, targetAt = item.start)
                                 }
                             }
                         }

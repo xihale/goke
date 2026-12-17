@@ -117,6 +117,7 @@ import app.goke.ui.screens.PreferencesScreen
 import app.goke.ui.screens.ReliabilityScreen
 import app.goke.ui.screens.RemindersScreen
 import app.goke.ui.screens.SettingsScreen
+import app.goke.ui.screens.ShowSmsScreen
 import app.goke.ui.screens.SingleCourseEditScreen
 import app.goke.ui.screens.TimetableScreen
 import app.goke.ui.screens.TimetableShareScreen
@@ -909,6 +910,10 @@ private fun RouteContent(
 
         Route.Parcel -> {
             ParcelScreen(onBack)
+        }
+
+        Route.ShowSms -> {
+            ShowSmsScreen(onBack)
         }
 
         Route.HotWater -> {

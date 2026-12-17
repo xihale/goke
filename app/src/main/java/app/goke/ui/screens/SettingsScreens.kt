@@ -434,6 +434,14 @@ fun SettingsScreen() {
                                     trailing = stringResource(if (st.parcelEnabled) R.string.parcel_status_on else R.string.parcel_status_off),
                                 ) { nav.push(Route.Parcel) }
                             }
+                            item {
+                                NavRow(
+                                    stringResource(R.string.show_title),
+                                    null,
+                                    Icons.Rounded.Event,
+                                    trailing = stringResource(if (st.showSmsEnabled) R.string.parcel_status_on else R.string.parcel_status_off),
+                                ) { nav.push(Route.ShowSms) }
+                            }
                             item { WorkStudyNavRow { nav.push(Route.WorkStudy) } }
                             item { RepairNavRow { nav.push(Route.Repair) } }
                         }

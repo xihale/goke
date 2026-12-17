@@ -226,6 +226,37 @@ object Notifications {
         runCatching { NotificationManagerCompat.from(ctx).notify(notifId, n.build()) }
     }
 
+    /** 识别到演出短信/通知时发一条静默可划掉的确认通知，点击直达新建的演出日程。 */
+    fun postShowCaptured(
+        ctx: Context,
+        taskId: String,
+        title: String,
+        startText: String,
+    ) {
+        if (!canPost(ctx)) return
+        ensureChannels(ctx)
+        val notifId = ("show:$taskId").hashCode()
+        val open =
+            PendingIntent.getActivity(
+                ctx,
+                notifId,
+                Intent(Intent.ACTION_VIEW, DeepLinks.taskUri(taskId), ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        val n =
+            NotificationCompat
+                .Builder(ctx, CHANNEL_PARCEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(ctx.getString(R.string.show_notif_captured_title))
+                .setContentText(ctx.getString(R.string.show_notif_captured_text, title, startText))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+        runCatching { NotificationManagerCompat.from(ctx).notify(notifId, n.build()) }
+    }
+
     fun formatHotWaterDuration(
         ctx: Context,
         durationSec: Long,

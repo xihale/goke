@@ -2297,4 +2297,16 @@
     <string name="course_edit_delete_following_title">删除第 %1$d 周及之后的「%2$s」？</string>
     <string name="course_edit_delete_all_similar_title">删除全部同类周次的「%1$s」？</string>
     <string name="course_edit_delete_scope_desc">本次仅移除当前所选范围的周次，可通过撤销恢复。</string>
+    <string name="show_title">演出短信</string>
+    <string name="show_tag">演出</string>
+    <string name="show_enable">识别演出通知</string>
+    <string name="show_remind_default_value">提前 1 天、3 小时、1.5 小时 · 重要提醒</string>
+    <string name="show_sample_label">粘贴一条演出短信</string>
+    <string name="show_test_placeholder">【秀动】演出将于12-25 20:30开演，进入票夹查看门票：https://t.showstart.com/L/1HgzVO</string>
+    <string name="show_not_found">没有识别出演出开演信息。</string>
+    <string name="show_add_schedule">新建日程</string>
+    <string name="show_schedule_added">已新建日程</string>
+    <string name="show_op_desc">演出日程</string>
+    <string name="show_notif_captured_title">已新建演出日程</string>
+    <string name="show_notif_captured_text">%1$s · %2$s 开演</string>
 </resources>

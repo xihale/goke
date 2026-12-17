@@ -157,6 +157,8 @@ data class Settings(
     val autoBackup: Boolean = false,
     val backupKeep: Int = 7,
     val parcelEnabled: Boolean = false,
+    /** 演出短信/通知自动识别（新建日程 + 提前 1 天/3 小时/1.5 小时重要提醒），默认关。 */
+    val showSmsEnabled: Boolean = false,
     /** 快递取件时段开始（当日分钟数，默认 14:00）：识别出的待办排进每天的这段时间。 */
     val parcelWindowStart: Int = 14 * 60,
     /** 取件时段结束（当日分钟数，默认 22:00）。 */
@@ -206,6 +208,9 @@ data class Settings(
     /** 总务报修本地常用地点预设与最近故障偏好（仅存本机，不进跨设备同步包）。 */
     val repairDraftPrefs: RepairQuickDraftPrefs = RepairQuickDraftPrefs(),
 ) {
+    val smsCaptureEnabled: Boolean
+        get() = parcelEnabled || showSmsEnabled
+
     val quickAddConfig: QuickAddConfig
         get() =
             QuickAddConfig(
@@ -357,6 +362,7 @@ class SettingsStore(
             autoBackup = sp.getBoolean("autoBackup", d.autoBackup),
             backupKeep = sp.getInt("backupKeep", d.backupKeep),
             parcelEnabled = sp.getBoolean("parcelEnabled", d.parcelEnabled),
+            showSmsEnabled = sp.getBoolean("showSmsEnabled", d.showSmsEnabled),
             parcelWindowStart = sp.getInt("parcelWindowStart", d.parcelWindowStart).coerceIn(0, 24 * 60 - 1),
             parcelWindowEnd = sp.getInt("parcelWindowEnd", d.parcelWindowEnd).coerceIn(0, 24 * 60),
             weekStartsMonday = sp.getBoolean("weekStartsMonday", d.weekStartsMonday),
@@ -465,6 +471,7 @@ class SettingsStore(
             .putBoolean("autoBackup", n.autoBackup)
             .putInt("backupKeep", n.backupKeep)
             .putBoolean("parcelEnabled", n.parcelEnabled)
+            .putBoolean("showSmsEnabled", n.showSmsEnabled)
             .putInt("parcelWindowStart", n.parcelWindowStart)
             .putInt("parcelWindowEnd", n.parcelWindowEnd)
             .putBoolean("weekStartsMonday", n.weekStartsMonday)

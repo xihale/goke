@@ -27,8 +27,10 @@ import app.goke.core.model.CourseException
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.ExceptionType
+import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.show.ShowParser
 import app.goke.data.Settings
 import app.goke.widget.WidgetOverlayActivity
 import kotlinx.coroutines.runBlocking
@@ -1125,5 +1127,60 @@ class NotifyFixesTest {
                 .putExtra(ReminderReceiver.EXTRA_IMPORTANT, true),
         )
         assertNotNull("active shift must post notification", shadowOf(nm).getNotification(9204))
+    }
+
+    @Test
+    fun showSmsCaptureCreatesImportantScheduleAndDeduplicates() {
+        app.settings.update { it.copy(showSmsEnabled = true) }
+
+        val sample = "【秀动】演出将于12-25 20:30开演，进入票夹查看门票：https://t.showstart.com/L/1HgzVO"
+        val added1 = runBlocking { ParcelCapture.ingest(app, sample) }
+        val added2 = runBlocking { ParcelCapture.ingest(app, sample) }
+        assertTrue(added1)
+        assertFalse(added2)
+
+        val showTasks =
+            app.repo.snapshot.value
+                .live()
+                .tasks
+                .filter { it.isShow }
+        assertEquals(1, showTasks.size)
+        val task = showTasks.single()
+        assertEquals("秀动演出", task.title)
+        assertNotNull(task.blockStart)
+        assertEquals(20, task.blockStart!!.hour)
+        assertEquals(30, task.blockStart!!.minute)
+        assertEquals(ShowTasks.DEFAULT_DURATION_MINUTES, task.blockMinutes)
+        assertEquals(listOf(90, 180, 1440), task.effectiveRemindMinutes)
+        assertTrue(task.remindPersistent)
+        assertTrue(task.isImportant)
+        assertEquals(3, task.priority)
+        assertEquals("https://t.showstart.com/L/1HgzVO", task.extra["ticketUrl"])
+    }
+
+    @Test
+    fun showScheduleGeneratesImportantPersistentRemindersAtOneDayThreeHoursAndNinetyMinutes() {
+        val now = LocalDateTime.of(2026, 12, 23, 10, 0)
+        val info =
+            ShowParser.parse(
+                "【秀动】演出将于12-25 20:30开演，进入票夹查看门票：https://t.showstart.com/L/1HgzVO",
+                now,
+            )!!
+        val task = ShowTasks.build(app, info)
+        val snap = Snapshot(tasks = listOf(task))
+        val st = Settings(showSmsEnabled = true, remindTask = false, remindEvent = false)
+        val days = Agenda.range(snap, now.toLocalDate(), now.toLocalDate().plusDays(4), st.defaultBlockMinutes, includeDoneTasks = false)
+
+        val reminders = ReminderScheduler.compute(app, days, snap, st, now).filter { it.taskId == task.id }
+        assertEquals(3, reminders.size)
+        assertEquals(
+            listOf(
+                info.start.minusMinutes(1440),
+                info.start.minusMinutes(180),
+                info.start.minusMinutes(90),
+            ),
+            reminders.map { it.triggerAt },
+        )
+        assertTrue(reminders.all { it.important && it.persistent })
     }
 }

@@ -50,6 +50,8 @@ sealed interface Route {
 
     @Serializable data object Parcel : Route
 
+    @Serializable data object ShowSms : Route
+
     @Serializable data object HotWater : Route
 
     @Serializable data object HotWaterBills : Route

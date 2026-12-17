@@ -26,7 +26,7 @@ class ParcelListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         isConnected = true
         registerUnlockCatchUp()
-        if (gokeApp.settings.value.parcelEnabled) {
+        if (gokeApp.settings.value.smsCaptureEnabled) {
             ParcelCapture.scheduleInboxCatchUp(this)
         }
     }
@@ -34,7 +34,7 @@ class ParcelListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         isConnected = false
         unregisterUnlockCatchUp()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && gokeApp.settings.value.parcelEnabled) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && gokeApp.settings.value.smsCaptureEnabled) {
             runCatching { requestRebind(ComponentName(this, ParcelListenerService::class.java)) }
         }
     }
@@ -47,7 +47,7 @@ class ParcelListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val app = gokeApp
-        if (!app.settings.value.parcelEnabled) return
+        if (!app.settings.value.smsCaptureEnabled) return
         if (sbn.packageName == packageName) return
         val candidates = extractCandidates(sbn.notification)
         if (candidates.isEmpty()) return
@@ -74,7 +74,7 @@ class ParcelListenerService : NotificationListenerService() {
                     intent: Intent,
                 ) {
                     val action = intent.action ?: return
-                    if (!gokeApp.settings.value.parcelEnabled) return
+                    if (!gokeApp.settings.value.smsCaptureEnabled) return
                     val nowElapsed = SystemClock.elapsedRealtime()
                     if (action == Intent.ACTION_SCREEN_ON && nowElapsed - lastScreenScanElapsedMs < SCREEN_SCAN_THROTTLE_MS) {
                         return
