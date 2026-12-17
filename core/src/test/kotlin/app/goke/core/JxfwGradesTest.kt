@@ -1,6 +1,8 @@
 package app.goke.core
 
 import app.goke.core.jxfw.JxfwGrade
+import app.goke.core.jxfw.JxfwGradeBreakdown
+import app.goke.core.jxfw.JxfwGradeBreakdownRow
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.JxfwSync
 import kotlinx.serialization.builtins.ListSerializer
@@ -176,5 +178,184 @@ class JxfwGradesTest {
         assertTrue(JxfwSync.shouldClassifyCourseAsExam("随堂测验", ""))
         assertFalse(JxfwSync.shouldClassifyCourseAsExam("软件测试", "第4周：黑盒测试"))
         assertFalse(JxfwSync.shouldClassifyCourseAsExam("操作系统", "第16周：考前复习与答疑"))
+    }
+
+    @Test
+    fun deriveGpaFromScoreMatchesGdutFormulaAndFiveLevelFallback() {
+        assertEquals(0.0, JxfwParse.deriveGpaFromScore("0")!!, 1e-9)
+        assertEquals(0.0, JxfwParse.deriveGpaFromScore("59.9")!!, 1e-9)
+        assertEquals(1.0, JxfwParse.deriveGpaFromScore("60")!!, 1e-9)
+        assertEquals(1.5, JxfwParse.deriveGpaFromScore("65")!!, 1e-9)
+        assertEquals(1.9, JxfwParse.deriveGpaFromScore("69")!!, 1e-9)
+        assertEquals(2.2, JxfwParse.deriveGpaFromScore("72")!!, 1e-9)
+        assertEquals(2.6, JxfwParse.deriveGpaFromScore("76")!!, 1e-9)
+        assertEquals(3.0, JxfwParse.deriveGpaFromScore("80")!!, 1e-9)
+        assertEquals(4.1, JxfwParse.deriveGpaFromScore(" 91 ")!!, 1e-9)
+        assertEquals(4.5, JxfwParse.deriveGpaFromScore("95")!!, 1e-9)
+        assertEquals(4.6, JxfwParse.deriveGpaFromScore("96")!!, 1e-9)
+        assertEquals(5.0, JxfwParse.deriveGpaFromScore("100")!!, 1e-9)
+        assertEquals(5.0, JxfwParse.deriveGpaFromScore("105")!!, 1e-9)
+        assertEquals(3.23, JxfwParse.deriveGpaFromScore("82.34")!!, 1e-9)
+
+        assertEquals(4.5, JxfwParse.deriveGpaFromScore("优秀")!!, 1e-9)
+        assertEquals(3.5, JxfwParse.deriveGpaFromScore("良好")!!, 1e-9)
+        assertEquals(2.5, JxfwParse.deriveGpaFromScore("中等")!!, 1e-9)
+        assertEquals(1.5, JxfwParse.deriveGpaFromScore("及格")!!, 1e-9)
+        assertEquals(0.0, JxfwParse.deriveGpaFromScore("不及格")!!, 1e-9)
+
+        assertNull(JxfwParse.deriveGpaFromScore(""))
+        assertNull(JxfwParse.deriveGpaFromScore("缓考"))
+        assertNull(JxfwParse.deriveGpaFromScore("合格"))
+    }
+
+    @Test
+    fun breakdownActiveComponentsPreservesRealZeroAndSkipsInactiveWeights() {
+        val bd =
+            JxfwGradeBreakdown(
+                usualScore = "0",
+                usualWeight = "10",
+                labScore = "67.96",
+                labWeight = "20",
+                midtermScore = null,
+                midtermWeight = "0",
+                finalScore = "",
+                finalWeight = "70",
+                recordedAt = "2026-11-30 19:46:32",
+                recordedBy = "某教师",
+            )
+        val active = bd.activeComponents()
+        assertEquals(3, active.size)
+        assertEquals(JxfwGradeBreakdown.Component(JxfwGradeBreakdown.Kind.USUAL, "0", "10"), active[0])
+        assertEquals(JxfwGradeBreakdown.Component(JxfwGradeBreakdown.Kind.LAB, "67.96", "20"), active[1])
+        assertEquals(JxfwGradeBreakdown.Component(JxfwGradeBreakdown.Kind.FINAL, null, "70"), active[2])
+        assertTrue(bd.hasAnyDetail())
+
+        val emptyBd = JxfwGradeBreakdown(midtermWeight = "0", finalWeight = "0.0")
+        assertTrue(emptyBd.activeComponents().isEmpty())
+        assertFalse(emptyBd.hasAnyDetail())
+    }
+
+    @Test
+    fun mergeGradeBreakdownsUnlocksWpjProtectsFiveLevelAndMatchesFallbacks() {
+        val wpjGrade =
+            JxfwGrade(
+                term = "202601",
+                code = "TMP5799",
+                name = "西方哲学导论",
+                credit = 1.5,
+                score = "",
+                gpa = null,
+                examType = "正常考试",
+                unevaluated = true,
+            )
+        val fiveLevelGrade =
+            JxfwGrade(
+                term = "202501",
+                code = "TMP7484",
+                name = "程序设计课程设计",
+                credit = 1.0,
+                score = "优秀",
+                gpa = 4.5,
+                examType = "五级制",
+                unevaluated = false,
+            )
+        val noCodeGrade =
+            JxfwGrade(
+                term = "202502",
+                code = "",
+                name = "军事理论",
+                credit = 2.0,
+                score = "80",
+                gpa = 3.0,
+                examType = "正常考试",
+            )
+
+        val wpjBreakdown =
+            JxfwGradeBreakdown(
+                usualScore = "90",
+                usualWeight = "10",
+                labScore = "93",
+                labWeight = "20",
+                finalScore = "90",
+                finalWeight = "70",
+                recordedAt = "2026-11-30 19:46:32",
+                recordedBy = "某教师",
+            )
+        val fiveLevelBreakdown =
+            JxfwGradeBreakdown(
+                usualScore = "95",
+                usualWeight = "100",
+                recordedAt = "2026-01-10 12:00:00",
+            )
+        val noCodeBreakdown =
+            JxfwGradeBreakdown(
+                finalScore = "80",
+                finalWeight = "100",
+            )
+
+        val rows =
+            listOf(
+                JxfwGradeBreakdownRow(
+                    term = "202601",
+                    code = "TMP5799",
+                    name = "西方哲学导论",
+                    examType = "正常考试",
+                    score = "91",
+                    breakdown = wpjBreakdown,
+                ),
+                JxfwGradeBreakdownRow(
+                    term = "202501",
+                    code = "TMP7484",
+                    name = "程序设计课程设计",
+                    examType = "正常考试",
+                    score = "95",
+                    breakdown = fiveLevelBreakdown,
+                ),
+                JxfwGradeBreakdownRow(
+                    term = "202502",
+                    code = "",
+                    name = "军事理论",
+                    examType = "正常考试",
+                    score = "80",
+                    breakdown = noCodeBreakdown,
+                ),
+            )
+
+        val merged = JxfwParse.mergeGradeBreakdowns(listOf(wpjGrade, fiveLevelGrade, noCodeGrade), rows)
+        assertEquals(3, merged.size)
+
+        // 1. wpj=1 行成功解锁并附加分项
+        assertFalse(merged[0].unevaluated)
+        assertEquals("91", merged[0].score)
+        assertEquals(4.1, merged[0].gpa!!, 1e-9)
+        assertEquals(wpjBreakdown, merged[0].breakdown)
+
+        // 2. 五级制课程（通过唯一 (term, code) 回退命中）绝不被 "95" 覆盖，且附加分项
+        assertEquals("优秀", merged[1].score)
+        assertEquals(4.5, merged[1].gpa!!, 1e-9)
+        assertEquals(fiveLevelBreakdown, merged[1].breakdown)
+
+        // 3. 无 code 课程按 (term, name) 回退命中并附加分项
+        assertEquals(noCodeBreakdown, merged[2].breakdown)
+    }
+
+    @Test
+    fun legacyGradeCacheWithoutBreakdownDeserializesCleanly() {
+        val legacyJson =
+            """[{"term":"202501","code":"CS101","name":"程序设计","credit":3.5,"score":"89","gpa":3.9}]"""
+        val serializer = ListSerializer(JxfwGrade.serializer())
+        val decoded = JxfwParse.json.decodeFromString(serializer, legacyJson)
+        assertEquals(1, decoded.size)
+        assertNull(decoded[0].breakdown)
+        assertEquals("89", decoded[0].score)
+
+        val withBreakdown =
+            listOf(
+                decoded[0].copy(
+                    breakdown = JxfwGradeBreakdown(usualScore = "90", usualWeight = "30", finalScore = "88.5", finalWeight = "70"),
+                ),
+            )
+        val roundTripped = JxfwParse.json.decodeFromString(serializer, JxfwParse.json.encodeToString(serializer, withBreakdown))
+        assertEquals(withBreakdown, roundTripped)
     }
 }

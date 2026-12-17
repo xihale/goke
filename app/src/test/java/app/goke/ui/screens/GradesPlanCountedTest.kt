@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.jxfw.JxfwGrade
+import app.goke.core.jxfw.JxfwGradeBreakdown
 import app.goke.core.jxfw.JxfwStudyPlan
 import app.goke.data.Settings
 import app.goke.jxfw.JxfwGradesState
@@ -189,5 +190,47 @@ class GradesPlanCountedTest {
         rule.onAllNodesWithText(ctx.getString(R.string.grades_weighted_gpa)).assertCountEquals(1)
         val allTabTopAfterReset = rule.onNodeWithText(ctx.getString(R.string.grades_filter_all)).getUnclippedBoundsInRoot().top
         assertEquals(allTabTopBefore, allTabTopAfterReset)
+    }
+
+    @Test
+    fun `点击成绩条目弹出详情抽屉并按是否有分项决定是否展示成绩构成`() {
+        val withBreakdown =
+            planGrade.copy(
+                breakdown =
+                    JxfwGradeBreakdown(
+                        usualScore = "0",
+                        usualWeight = "10",
+                        midtermScore = "85",
+                        midtermWeight = "0",
+                        finalScore = "95.5",
+                        finalWeight = "90",
+                        recordedAt = "2026-11-30 19:46:32",
+                        recordedBy = "王老师",
+                    ),
+            )
+        render(JxfwGradesState(grades = listOf(withBreakdown, publicElectiveGrade), plan = null))
+
+        // 有分项的课程：点击弹出抽屉，展示「成绩构成」、真实 0 分、小数分项与录入信息，且权重为 0 时不显示 "0%"
+        rule.onNodeWithText("程序设计").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_detail_breakdown_section)).assertCountEquals(1)
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_detail_usual)).assertCountEquals(1)
+        rule.onAllNodesWithText("10%").assertCountEquals(1)
+        rule.onAllNodesWithText("0").assertCountEquals(1)
+        rule.onAllNodesWithText("85").assertCountEquals(1)
+        rule.onAllNodesWithText("0%").assertCountEquals(0)
+        rule.onAllNodesWithText("95.5").assertCountEquals(1)
+        rule.onAllNodesWithText("王老师").assertCountEquals(1)
+        rule.onAllNodesWithText("2026-11-30 19:46:32").assertCountEquals(1)
+    }
+
+    @Test
+    fun `无分项成绩点击弹出详情抽屉时隐藏成绩构成区块`() {
+        render(JxfwGradesState(grades = listOf(publicElectiveGrade), plan = null))
+
+        rule.onNodeWithText("音乐鉴赏").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_detail_breakdown_section)).assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_detail_course_section)).assertCountEquals(1)
     }
 }

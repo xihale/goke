@@ -3,6 +3,87 @@ package app.goke.core.jxfw
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
+import kotlin.math.round
+
+/** 课程分项成绩构成（源自查卷申请明细 `xscjsq!getCjDataList.action`，无分项时为 null）。 */
+@Serializable
+data class JxfwGradeBreakdown(
+    val usualScore: String? = null,
+    val usualWeight: String? = null,
+    val labScore: String? = null,
+    val labWeight: String? = null,
+    val midtermScore: String? = null,
+    val midtermWeight: String? = null,
+    val finalScore: String? = null,
+    val finalWeight: String? = null,
+    val recordedAt: String? = null,
+    val recordedBy: String? = null,
+) {
+    /** 单个有效分项（平时/实验/期中/期末）。 */
+    data class Component(
+        val kind: Kind,
+        val score: String?,
+        val weight: String?,
+    )
+
+    enum class Kind { USUAL, LAB, MIDTERM, FINAL }
+
+    /**
+     * 返回所有活跃分项：某分项仅当 `score` 非空 或 (`weight` 非空且不为 0) 时视为有效。
+     * 注意：`score="0", weight="10"` 是真实 0 分，必须保留展示。
+     */
+    fun activeComponents(): List<Component> =
+        listOfNotNull(
+            componentIfActive(Kind.USUAL, usualScore, usualWeight),
+            componentIfActive(Kind.LAB, labScore, labWeight),
+            componentIfActive(Kind.MIDTERM, midtermScore, midtermWeight),
+            componentIfActive(Kind.FINAL, finalScore, finalWeight),
+        )
+
+    /** 是否有任一活跃分项或录入信息（录入时间 / 录入教师）。 */
+    fun hasAnyDetail(): Boolean =
+        activeComponents().isNotEmpty() ||
+            !recordedAt.isNullOrBlank() ||
+            !recordedBy.isNullOrBlank()
+
+    companion object {
+        /** 某分项仅当 `score` 非空 或 (`weight` 非空且不为 0) 时视为有效。 */
+        fun isActiveComponent(
+            score: String?,
+            weight: String?,
+        ): Boolean {
+            val s = score?.trim().orEmpty()
+            if (s.isNotEmpty()) return true
+            val w = weight?.trim().orEmpty()
+            if (w.isEmpty()) return false
+            val num = w.toDoubleOrNull()
+            return if (num != null) num != 0.0 else w != "0"
+        }
+
+        private fun componentIfActive(
+            kind: Kind,
+            score: String?,
+            weight: String?,
+        ): Component? {
+            if (!isActiveComponent(score, weight)) return null
+            return Component(
+                kind = kind,
+                score = score?.trim()?.takeIf { it.isNotEmpty() },
+                weight = weight?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }
+    }
+}
+
+/** 查卷申请明细单行（协议无关 DTO，用于与直查成绩合并解锁与附加分项）。 */
+data class JxfwGradeBreakdownRow(
+    val term: String,
+    val code: String = "",
+    val name: String = "",
+    val examType: String = "",
+    val score: String = "",
+    val breakdown: JxfwGradeBreakdown? = null,
+)
 
 /** 课程成绩条目（供成绩查询与加权均绩统计展示）。 */
 @Serializable
@@ -19,6 +100,8 @@ data class JxfwGrade(
     val status: String = "",
     /** 教务标记为「未评教」（`wpj=1`）：成绩被服务端隐藏，评教后才会返回。 */
     val unevaluated: Boolean = false,
+    /** 课程分项成绩与录入详情（查卷申请明细补充；无明细或旧缓存时为 null）。 */
+    val breakdown: JxfwGradeBreakdown? = null,
 ) {
     val filterKey: String get() = "$term|$code|$name"
 }
@@ -152,6 +235,140 @@ object JxfwParse {
 
     /** 成绩条目是否尚无分数（既无成绩文本也无绩点，如待出分或缓考占位）。 */
     fun isUngradedGrade(grade: JxfwGrade): Boolean = grade.score.isBlank() && grade.gpa == null
+
+    /**
+     * 按广工 5.0 绩点口径由总评成绩推导绩点（供查卷接口解锁未评教行时补全 `gpa`）。
+     *
+     * - 数值分：`< 60.0 -> 0.0`；`>= 60.0 -> round(((v - 50.0) / 10.0).coerceIn(0.0, 5.0) * 100.0) / 100.0`。
+     * - 文本五级制兜底：`优秀 -> 4.5`、`良好 -> 3.5`、`中等 -> 2.5`、`及格 -> 1.5`、`不及格 -> 0.0`。
+     * - 其余无法识别文本返回 `null`。
+     */
+    fun deriveGpaFromScore(raw: String): Double? {
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        s.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { v ->
+            if (v < 60.0) return 0.0
+            val rawGpa = ((v - 50.0) / 10.0).coerceIn(0.0, 5.0)
+            return round(rawGpa * 100.0) / 100.0
+        }
+        return when (s) {
+            "优秀" -> 4.5
+            "良好" -> 3.5
+            "中等" -> 2.5
+            "及格" -> 1.5
+            "不及格" -> 0.0
+            else -> null
+        }
+    }
+
+    /**
+     * 将查卷申请成绩明细合并至直查成绩列表（纯只读互补：免教评解锁 + 附加平时/实验/期中/期末分项）。
+     *
+     * - 关联键：优先 `(term, code, examType)`；未命中且 `(term, code)` 唯一时回退 `(term, code)`；
+     *   若 `code` 为空回退 `(term, name)`。
+     * - 免教评解锁：仅当主行 `unevaluated == true && score.isBlank()` 且查卷行 `score` 非空时，
+     *   用查卷 `score` 填充 `score`、`deriveGpaFromScore` 填充 `gpa`，并将 `unevaluated` 置为 false。
+     * - 五级制防覆盖：若主行 `score` 已有值（如 `"优秀"`），绝不用查卷行数字分（如 `"95"`）覆盖 `score` 或 `gpa`。
+     * - 分项附加：匹配到的行只要有任一活跃分项或录入信息，即附加 `breakdown`。
+     */
+    fun mergeGradeBreakdowns(
+        grades: List<JxfwGrade>,
+        breakdowns: List<JxfwGradeBreakdownRow>,
+    ): List<JxfwGrade> {
+        if (grades.isEmpty() || breakdowns.isEmpty()) return grades
+
+        val mainTermCodeCounts =
+            grades
+                .filter { it.code.trim().isNotEmpty() }
+                .groupingBy { it.term.trim() to it.code.trim() }
+                .eachCount()
+
+        val byTermCodeExam = HashMap<Triple<String, String, String>, MutableList<JxfwGradeBreakdownRow>>()
+        val byTermCode = HashMap<Pair<String, String>, MutableList<JxfwGradeBreakdownRow>>()
+        val byTermName = HashMap<Pair<String, String>, MutableList<JxfwGradeBreakdownRow>>()
+
+        for (row in breakdowns) {
+            val t = row.term.trim()
+            val c = row.code.trim()
+            val n = row.name.trim()
+            val e = row.examType.trim()
+            if (c.isNotEmpty()) {
+                if (e.isNotEmpty()) {
+                    byTermCodeExam.getOrPut(Triple(t, c, e)) { ArrayList() }.add(row)
+                }
+                byTermCode.getOrPut(t to c) { ArrayList() }.add(row)
+            }
+            if (n.isNotEmpty()) {
+                byTermName.getOrPut(t to n) { ArrayList() }.add(row)
+            }
+        }
+
+        return grades.map { grade ->
+            val t = grade.term.trim()
+            val c = grade.code.trim()
+            val n = grade.name.trim()
+            val e = grade.examType.trim()
+
+            val matched: JxfwGradeBreakdownRow? =
+                if (c.isNotEmpty()) {
+                    val exact =
+                        if (e.isNotEmpty()) {
+                            byTermCodeExam[Triple(t, c, e)]?.firstOrNull()
+                        } else {
+                            null
+                        }
+                    exact ?: run {
+                        val candidates = byTermCode[t to c]
+                        if (candidates != null && candidates.size == 1 && (mainTermCodeCounts[t to c] ?: 0) == 1) {
+                            candidates[0]
+                        } else {
+                            null
+                        }
+                    }
+                } else {
+                    val candidates = byTermName[t to n]
+                    when {
+                        candidates.isNullOrEmpty() -> {
+                            null
+                        }
+
+                        e.isNotEmpty() -> {
+                            candidates.firstOrNull { it.examType.trim() == e }
+                                ?: candidates.singleOrNull()
+                        }
+
+                        else -> {
+                            candidates.singleOrNull()
+                        }
+                    }
+                }
+
+            if (matched == null) return@map grade
+
+            val matchedScore = matched.score.trim()
+            val shouldUnlock = grade.unevaluated && grade.score.isBlank() && matchedScore.isNotEmpty()
+            val nextScore = if (shouldUnlock) matchedScore else grade.score
+            val nextGpa = if (shouldUnlock) (grade.gpa ?: deriveGpaFromScore(matchedScore)) else grade.gpa
+            val nextUnevaluated = if (shouldUnlock) false else grade.unevaluated
+            val nextBreakdown = matched.breakdown?.takeIf { it.hasAnyDetail() } ?: grade.breakdown
+
+            if (
+                nextScore == grade.score &&
+                nextGpa == grade.gpa &&
+                nextUnevaluated == grade.unevaluated &&
+                nextBreakdown == grade.breakdown
+            ) {
+                grade
+            } else {
+                grade.copy(
+                    score = nextScore,
+                    gpa = nextGpa,
+                    unevaluated = nextUnevaluated,
+                    breakdown = nextBreakdown,
+                )
+            }
+        }
+    }
 
     /** 找出被后续通过成绩替代的缓考/零分占位记录 `filterKey`。 */
     fun supersededGradeKeys(grades: List<JxfwGrade>): Set<String> {

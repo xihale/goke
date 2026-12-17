@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ButtonDefaults
@@ -42,15 +44,13 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.jxfw.JxfwGrade
+import app.goke.core.jxfw.JxfwGradeBreakdown
 import app.goke.core.jxfw.JxfwGradeSummary
 import app.goke.core.jxfw.JxfwParse
 import app.goke.jxfw.JxfwException
@@ -61,8 +61,10 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
@@ -124,6 +126,7 @@ internal fun GradesContent(
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
     var excludedCategories by remember { mutableStateOf(emptySet<String>()) }
+    var inspectedGrade by remember { mutableStateOf<JxfwGrade?>(null) }
 
     // 口径对齐教务官方成绩单：只汇总当前专业培养方案命中的课程；抓不到方案时保持全课程口径、不分组。
     val planCodes = gradesState.plan?.courseCodes.orEmpty()
@@ -349,15 +352,7 @@ internal fun GradesContent(
                         superseded = superseded,
                         shape = expressiveItemShape(idx, visibleGrades.size),
                         onOpenEval = { onOpenEval(grade) },
-                        onToggleExclude = {
-                            val key = grade.filterKey
-                            excludedKeys =
-                                if (key in excludedKeys) {
-                                    excludedKeys - key
-                                } else {
-                                    excludedKeys + key
-                                }
-                        },
+                        onClick = { inspectedGrade = grade },
                     )
                 }
 
@@ -381,15 +376,7 @@ internal fun GradesContent(
                                 superseded = grade.filterKey in supersededKeys,
                                 shape = expressiveItemShape(idx, preTransferVisible.size),
                                 onOpenEval = { onOpenEval(grade) },
-                                onToggleExclude = {
-                                    val key = grade.filterKey
-                                    excludedKeys =
-                                        if (key in excludedKeys) {
-                                            excludedKeys - key
-                                        } else {
-                                            excludedKeys + key
-                                        }
-                                },
+                                onClick = { inspectedGrade = grade },
                             )
                         }
                     }
@@ -409,20 +396,34 @@ internal fun GradesContent(
                             superseded = grade.filterKey in supersededKeys,
                             shape = expressiveItemShape(idx, otherExcludedVisible.size),
                             onOpenEval = { onOpenEval(grade) },
-                            onToggleExclude = {
-                                val key = grade.filterKey
-                                excludedKeys =
-                                    if (key in excludedKeys) {
-                                        excludedKeys - key
-                                    } else {
-                                        excludedKeys + key
-                                    }
-                            },
+                            onClick = { inspectedGrade = grade },
                         )
                     }
                 }
             }
         }
+    }
+
+    inspectedGrade?.let { detail ->
+        val key = detail.filterKey
+        GradeDetailSheet(
+            grade = detail,
+            excluded = key in excludedKeys,
+            superseded = key in supersededKeys,
+            onToggleExclude = {
+                excludedKeys =
+                    if (key in excludedKeys) {
+                        excludedKeys - key
+                    } else {
+                        excludedKeys + key
+                    }
+            },
+            onOpenEval = {
+                inspectedGrade = null
+                onOpenEval(detail)
+            },
+            onDismiss = { inspectedGrade = null },
+        )
     }
 }
 
@@ -538,7 +539,7 @@ private fun GradeRow(
     superseded: Boolean = false,
     shape: Shape = MaterialTheme.shapes.large,
     onOpenEval: () -> Unit,
-    onToggleExclude: () -> Unit,
+    onClick: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val dash = stringResource(R.string.grades_dash)
@@ -582,9 +583,7 @@ private fun GradeRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .semantics {
-                    toggleableState = if (excluded) ToggleableState.Off else ToggleableState.On
-                }.mintClickable(pressedScale = 0.98f, role = Role.Checkbox, onClick = onToggleExclude),
+                .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick),
     ) {
         Row(
             Modifier
@@ -665,3 +664,274 @@ private fun GradeRow(
 }
 
 private fun formatCompactDecimal(value: Double): String = DecimalFormat("0.##", DecimalFormatSymbols(Locale.US)).format(value)
+
+@Composable
+private fun GradeDetailSheet(
+    grade: JxfwGrade,
+    excluded: Boolean,
+    superseded: Boolean,
+    onToggleExclude: () -> Unit,
+    onOpenEval: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val dash = stringResource(R.string.grades_dash)
+    val isDeferred = JxfwParse.isDeferredGrade(grade)
+    val isUngraded = JxfwParse.isUngradedGrade(grade)
+    val scoreText =
+        when {
+            grade.unevaluated -> stringResource(R.string.grades_unevaluated_tag)
+            isDeferred -> stringResource(R.string.grades_deferred)
+            isUngraded -> dash
+            else -> grade.score.ifBlank { dash }
+        }
+    val failed =
+        !isDeferred &&
+            !isUngraded &&
+            !superseded &&
+            (grade.gpa == 0.0 || grade.score.toDoubleOrNull()?.let { it < 60.0 } == true)
+    val scoreColor =
+        when {
+            excluded || isDeferred || isUngraded || superseded || grade.unevaluated -> MaterialTheme.colorScheme.onSurfaceVariant
+            failed -> MintTheme.colors.removed
+            else -> MaterialTheme.colorScheme.primary
+        }
+    val breakdown = grade.breakdown?.takeIf { it.hasAnyDetail() }
+    val components = breakdown?.activeComponents().orEmpty()
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    grade.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        scoreText,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = scoreColor,
+                        maxLines = 1,
+                    )
+                    if (!grade.unevaluated && !isDeferred && !isUngraded) {
+                        grade.gpa?.let { gpa ->
+                            Text(
+                                stringResource(R.string.grades_gpa_value, formatCompactDecimal(gpa)),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (breakdown != null) {
+                SectionLabel(
+                    stringResource(R.string.grades_detail_breakdown_section),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                ExpressiveGroup {
+                    components.forEach { comp ->
+                        item {
+                            val labelRes =
+                                when (comp.kind) {
+                                    JxfwGradeBreakdown.Kind.USUAL -> R.string.grades_detail_usual
+                                    JxfwGradeBreakdown.Kind.LAB -> R.string.grades_detail_lab
+                                    JxfwGradeBreakdown.Kind.MIDTERM -> R.string.grades_detail_midterm
+                                    JxfwGradeBreakdown.Kind.FINAL -> R.string.grades_detail_final
+                                }
+                            val weightText =
+                                comp.weight
+                                    ?.takeIf { w -> w.toDoubleOrNull()?.let { it != 0.0 } ?: (w != "0") }
+                                    ?.let { stringResource(R.string.grades_detail_weight_percent, it) }
+                            GradeDetailRow(
+                                label = stringResource(labelRes),
+                                secondaryLabel = weightText,
+                                value = comp.score ?: dash,
+                                emphasizeValue = true,
+                            )
+                        }
+                    }
+                    breakdown.recordedBy?.takeIf { it.isNotBlank() }?.let { teacher ->
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_recorded_by),
+                                value = teacher,
+                            )
+                        }
+                    }
+                    breakdown.recordedAt?.takeIf { it.isNotBlank() }?.let { time ->
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_recorded_at),
+                                value = time,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val hasCourseInfo =
+                grade.code.isNotBlank() ||
+                    grade.term.isNotBlank() ||
+                    grade.credit != null ||
+                    grade.category.isNotBlank() ||
+                    grade.studyMode.isNotBlank() ||
+                    grade.examType.isNotBlank() ||
+                    grade.status.isNotBlank()
+            if (hasCourseInfo) {
+                SectionLabel(
+                    stringResource(R.string.grades_detail_course_section),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                ExpressiveGroup {
+                    if (grade.code.isNotBlank()) {
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_code),
+                                value = grade.code,
+                            )
+                        }
+                    }
+                    if (grade.term.isNotBlank()) {
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_term),
+                                value = JxfwParse.termLabel(grade.term),
+                            )
+                        }
+                    }
+                    grade.credit?.let { credit ->
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_credit),
+                                value = formatCompactDecimal(credit),
+                            )
+                        }
+                    }
+                    if (grade.category.isNotBlank()) {
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_category),
+                                value = grade.category,
+                            )
+                        }
+                    }
+                    if (grade.studyMode.isNotBlank()) {
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_study_mode),
+                                value = grade.studyMode,
+                            )
+                        }
+                    }
+                    if (grade.examType.isNotBlank()) {
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_exam_type),
+                                value = grade.examType,
+                            )
+                        }
+                    }
+                    if (grade.status.isNotBlank() && grade.status != grade.examType) {
+                        item {
+                            GradeDetailRow(
+                                label = stringResource(R.string.grades_detail_status),
+                                value = grade.status,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (grade.unevaluated) {
+                    FilledTonalButton(
+                        onClick = onOpenEval,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.grades_go_eval), maxLines = 1)
+                    }
+                }
+                FilledTonalButton(
+                    onClick = onToggleExclude,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            if (excluded) R.string.grades_detail_include_action else R.string.grades_detail_exclude_action,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradeDetailRow(
+    label: String,
+    value: String,
+    secondaryLabel: String? = null,
+    emphasizeValue: Boolean = false,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!secondaryLabel.isNullOrBlank()) {
+                Text(
+                    secondaryLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            value,
+            style =
+                (if (emphasizeValue) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
+                    .copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (emphasizeValue) FontWeight.SemiBold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
