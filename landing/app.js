@@ -675,6 +675,38 @@
       })
       .catch(function () {});
 
+    var iosHydratedFromNewRepo = false;
+
+    function applyIosReleaseList(releases, fromNewRepo) {
+      if (!Array.isArray(releases)) return false;
+      for (var i = 0; i < releases.length; i++) {
+        var rel = releases[i];
+        if (!rel || rel.draft || typeof rel.tag_name !== 'string') continue;
+        if (!/^ios-v/.test(rel.tag_name) && !/^v/.test(rel.tag_name)) continue;
+        if (!fromNewRepo && !/^ios-v/.test(rel.tag_name)) continue;
+        var ipa = pickIpaAsset(rel.assets);
+        if (ipa) {
+          iosHydratedFromGitHub = true;
+          if (fromNewRepo) iosHydratedFromNewRepo = true;
+          applyIosRelease({
+            tag: rel.tag_name,
+            ipaName: ipa.name,
+            size: ipa.size,
+            ipaUrl: ipa.browser_download_url
+          });
+          return true;
+        }
+      }
+      return false;
+    }
+
+    fetch('https://api.github.com/repos/xihale/goke-ios/releases?per_page=20', {
+      headers: { Accept: 'application/vnd.github+json' }
+    })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (releases) { applyIosReleaseList(releases, true); })
+      .catch(function () {});
+
     fetch('https://api.github.com/repos/xihale/goke/releases?per_page=20', {
       headers: { Accept: 'application/vnd.github+json' }
     })
@@ -682,7 +714,6 @@
       .then(function (releases) {
         if (!Array.isArray(releases)) return;
         var androidFound = false;
-        var iosFound = false;
 
         for (var i = 0; i < releases.length; i++) {
           var rel = releases[i];
@@ -704,10 +735,9 @@
             }
           }
 
-          if (!iosFound && /^ios-v/.test(rel.tag_name)) {
+          if (!iosHydratedFromNewRepo && !iosHydratedFromGitHub && /^ios-v/.test(rel.tag_name)) {
             var ipa = pickIpaAsset(rel.assets);
             if (ipa) {
-              iosFound = true;
               iosHydratedFromGitHub = true;
               applyIosRelease({
                 tag: rel.tag_name,
@@ -718,7 +748,7 @@
             }
           }
 
-          if (androidFound && iosFound) break;
+          if (androidFound && (iosHydratedFromNewRepo || iosHydratedFromGitHub)) break;
         }
       })
       .catch(function () {});

@@ -3,7 +3,7 @@
   "identifier": "app.goke.source",
   "subtitle": "广工离线课表与日程",
   "description": "Goke（工课）官方 SideStore / AltStore 源。添加此源后，可在 SideStore / AltStore 内一键安装并持续接收 iOS 版本更新。",
-  "iconURL": "https://raw.githubusercontent.com/xihale/goke/main/ios/GokeApp/Resources/AppIcon.png",
+  "iconURL": "https://raw.githubusercontent.com/xihale/goke-ios/main/ios/GokeApp/Resources/AppIcon.png",
   "website": "https://goke.xeed.ink/",
   "tintColor": "#2E776C",
   "featuredApps": [
@@ -16,7 +16,7 @@
       "developerName": "xihale",
       "subtitle": "为广工而写的离线课表与日程",
       "localizedDescription": "Goke（工课）是专为广东工业大学设计的离线课表与日程应用，支持教务课表同步、空教室查询、考试成绩、待办事项、桌面小组件与多端同步。轻量原生、无广告、数据存本机，采用非商业半开源协议（Goke-NC-SA-2.0）。",
-      "iconURL": "https://raw.githubusercontent.com/xihale/goke/main/ios/GokeApp/Resources/AppIcon.png",
+      "iconURL": "https://raw.githubusercontent.com/xihale/goke-ios/main/ios/GokeApp/Resources/AppIcon.png",
       "tintColor": "#2E776C",
       "category": "utilities",
       "screenshotURLs": [

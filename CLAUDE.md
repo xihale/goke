@@ -18,10 +18,10 @@
 | 层 | 选型与约束 | 位置 |
 |---|---|---|
 | Android UI | Jetpack Compose + Material 3 Expressive + `material-kolor`；`compileSdk=37`/`minSdk=26`/`targetSdk=36`；`direct` / `store` 双 flavor；6 个 `RemoteViews` 小组件 | `app/src/main/java/app/goke/ui/`、`widget/` |
-| iOS UI | Swift 6（严格并发）+ 纯原生 SwiftUI（iOS 17+，按 `#available(iOS 18/26)` 门控）；`GokeTheme.native` / `NativeKit`；5 小组件 + ControlWidget + 灵动岛 | `ios/GokeApp/`、`ios/GokeShared/`、`ios/GokeWidgetExtension/` |
-| 共享核心与私仓适配 | Android `:core`（纯 Kotlin JVM）& iOS `GokeCore`（纯 Swift 6 + SQLite WAL）；可选私仓 `:adapters` & `adapters/ios/GokeAdapters/` 通过 `CampusContracts` / `GOKE_HAS_PRIVATE_ADAPTERS` 隔离 | `core/`、`ios/GokeCore/`、`ios/GokeAdapterLoader/`、`adapters/` |
-| Web / LAN Web | Android 内嵌 `LanWebServer.kt`（`:17531`）+ 零构建静态官网 `landing/`（含 `altstore.json`） | `app/src/main/java/app/goke/lanweb/`、`landing/` |
-| 构建、测试与 CI | Gradle KTS + Spotless/ktlint + JUnit 5/Robolectric/Macrobenchmark；XcodeGen（`ios/project.yml`）+ SwiftPM/xtool（`ios/Package.swift`）；Python 校验脚本；GitHub Actions（`ci.yml`/`release.yml`/`ios.yml`/`ios-release.yml`） | `build.gradle.kts`、`ios/`、`scripts/`、`.github/workflows/` |
+| iOS 客户端 | 已独立迁移至独立仓库 [xihale/goke-ios](https://github.com/xihale/goke-ios)（保留完整历史；官网 `landing/altstore.json` 与下载入口仍保持兼容） | `../goke-ios` |
+| 共享核心与私仓适配 | Android `:core`（纯 Kotlin JVM）；可选私仓 `:adapters` 通过 `CampusContracts` 隔离 | `core/`、`adapters/` |
+| Web / LAN Web | Android 内嵌 `LanWebServer.kt`（`:17531`）+ 零构建静态官网 `landing/`（含 `altstore.json` 兼容） | `app/src/main/java/app/goke/lanweb/`、`landing/` |
+| 构建、测试与 CI | Gradle KTS + Spotless/ktlint + JUnit 5/Robolectric/Macrobenchmark；Python 校验脚本；GitHub Actions（`ci.yml`/`release.yml`） | `build.gradle.kts`、`scripts/`、`.github/workflows/` |
 
 ## 3. 核心工程红线（以简约为主）
 
@@ -55,10 +55,4 @@
 ./gradlew spotlessCheck                    # ktlint 检查（spotlessApply 自动修复）
 python3 scripts/check_strings.py --unused  # Android 字符串资源检查
 python3 scripts/check_ui_rules.py          # Compose / 小组件 UI 规范检查
-
-# iOS 测试、构建与版本同步
-(cd ios/GokeCore && swift test)            # GokeCore 纯 Swift 6 单测（Linux/macOS）
-(cd ios/GokeAdapterLoader && swift test)   # 适配器边界单测
-python3 scripts/sync_ios_version.py --check # 校验 iOS 版本与 git tag 一致（--write 写入）
-(cd ios && xtool dev)                      # Linux 下构建/侧载 iOS 包（macOS CI 用 xcodegen generate）
 ```
