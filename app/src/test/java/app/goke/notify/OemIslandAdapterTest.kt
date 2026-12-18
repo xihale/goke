@@ -483,7 +483,11 @@ class OemIslandAdapterTest {
         assertFalse(noTimerV2.getJSONObject("param_island").getJSONObject("bigIslandArea").has("sameWidthDigitInfo"))
         assertEquals(
             ctx.getString(R.string.reminder_alert_island_short),
-            noTimerV2.getJSONObject("param_island").getJSONObject("bigIslandArea").getJSONObject("textInfo").getString("title"),
+            noTimerV2
+                .getJSONObject("param_island")
+                .getJSONObject("bigIslandArea")
+                .getJSONObject("textInfo")
+                .getString("title"),
         )
     }
 }
