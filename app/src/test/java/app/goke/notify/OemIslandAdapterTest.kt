@@ -368,4 +368,122 @@ class OemIslandAdapterTest {
             ),
         )
     }
+
+    @Test
+    fun applyHyperOsAlertExtrasSkipsInjectionWhenNotPermitted() {
+        val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val builder =
+            NotificationCompat
+                .Builder(ctx, "test_channel")
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("高数考试")
+        val injected =
+            OemIslandAdapter.applyHyperOsAlertExtras(
+                ctx = ctx,
+                builder = builder,
+                notifId = 888,
+                title = "高数考试",
+                text = "教1-201",
+                important = true,
+                accentColor = 0xFFB23E50.toInt(),
+                autoStopAtMs = 1_700_000_045_000L,
+                nowEpochMillis = 1_700_000_000_000L,
+                brand = "Xiaomi",
+                manufacturer = "Xiaomi",
+                probe = { false },
+            )
+        assertFalse(injected)
+        val notification = builder.build()
+        assertNull(notification.extras.getString(OemIslandAdapter.EXTRA_MIUI_FOCUS_PARAM))
+        assertNull(notification.extras.getBundle(OemIslandAdapter.EXTRA_MIUI_FOCUS_PICS))
+    }
+
+    @Test
+    fun applyHyperOsAlertExtrasInjectsFloatingIslandWithCountdownAndClampsTimeout() {
+        val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val nowMillis = 1_700_000_000_000L
+        val autoStopAtMs = nowMillis + 45_000L
+        val builder =
+            NotificationCompat
+                .Builder(ctx, "test_channel")
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("高数考试")
+        val injected =
+            OemIslandAdapter.applyHyperOsAlertExtras(
+                ctx = ctx,
+                builder = builder,
+                notifId = 888,
+                title = "高数考试",
+                text = "教1-201",
+                important = true,
+                accentColor = 0xFFB23E50.toInt(),
+                autoStopAtMs = autoStopAtMs,
+                nowEpochMillis = nowMillis,
+                brand = "Redmi",
+                manufacturer = "Xiaomi",
+                probe = { true },
+            )
+        assertTrue(injected)
+        val notification = builder.build()
+        val rawParam = notification.extras.getString(OemIslandAdapter.EXTRA_MIUI_FOCUS_PARAM)
+        assertNotNull(rawParam)
+        val pics = notification.extras.getBundle(OemIslandAdapter.EXTRA_MIUI_FOCUS_PICS)
+        assertNotNull(pics)
+
+        val paramV2 = JSONObject(rawParam!!).getJSONObject("param_v2")
+        assertEquals(3, paramV2.getInt("protocol"))
+        assertEquals(OemIslandAdapter.BUSINESS_REMINDER_ALERT, paramV2.getString("business"))
+        assertEquals("reminder_alert_888", paramV2.getString("orderId"))
+        assertTrue(paramV2.getBoolean("enableFloat"))
+        assertTrue(paramV2.getBoolean("islandFirstFloat"))
+        assertEquals("高数考试", paramV2.getJSONObject("baseInfo").getString("title"))
+        assertEquals("教1-201", paramV2.getJSONObject("baseInfo").getString("content"))
+        assertEquals(
+            ctx.getString(R.string.reminder_alert_island_important),
+            paramV2.getJSONObject("baseInfo").getString("subTitle"),
+        )
+
+        val paramIsland = paramV2.getJSONObject("param_island")
+        assertEquals(45, paramIsland.getInt("islandTimeout"))
+        assertEquals("#B23E50", paramIsland.getString("highlightColor"))
+        val bigIsland = paramIsland.getJSONObject("bigIslandArea")
+        val timerInfo = bigIsland.getJSONObject("sameWidthDigitInfo").getJSONObject("timerInfo")
+        assertEquals(-1, timerInfo.getInt("timerType"))
+        assertEquals(autoStopAtMs, timerInfo.getLong("timerWhen"))
+        assertEquals(45_000L, timerInfo.getLong("timerTotal"))
+
+        val shortJson =
+            OemIslandAdapter.buildHyperOsAlertParamJson(
+                ctx = ctx,
+                notifId = 889,
+                title = "喝水",
+                text = "",
+                important = false,
+                accentColor = 0xFF2E776C.toInt(),
+                autoStopAtMs = nowMillis + 5_000L,
+                nowEpochMillis = nowMillis,
+            )
+        assertEquals(
+            30,
+            JSONObject(shortJson).getJSONObject("param_v2").getJSONObject("param_island").getInt("islandTimeout"),
+        )
+        val noTimerJson =
+            OemIslandAdapter.buildHyperOsAlertParamJson(
+                ctx = ctx,
+                notifId = 890,
+                title = "喝水",
+                text = "",
+                important = false,
+                accentColor = 0xFF2E776C.toInt(),
+                autoStopAtMs = null,
+                nowEpochMillis = nowMillis,
+            )
+        val noTimerV2 = JSONObject(noTimerJson).getJSONObject("param_v2")
+        assertEquals(60, noTimerV2.getJSONObject("param_island").getInt("islandTimeout"))
+        assertFalse(noTimerV2.getJSONObject("param_island").getJSONObject("bigIslandArea").has("sameWidthDigitInfo"))
+        assertEquals(
+            ctx.getString(R.string.reminder_alert_island_short),
+            noTimerV2.getJSONObject("param_island").getJSONObject("bigIslandArea").getJSONObject("textInfo").getString("title"),
+        )
+    }
 }

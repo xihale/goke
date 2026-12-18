@@ -38,10 +38,14 @@ object OemIslandAdapter {
     const val EXTRA_MIUI_FOCUS_PICS = "miui.focus.pics"
     const val PIC_KEY_APP = "miui.focus.pic_app"
     const val BUSINESS_LIVE_CLASS = "goke_live_class"
+    const val BUSINESS_REMINDER_ALERT = "goke_reminder_alert"
 
     private const val HYPER_OS_PROTOCOL_V3 = 3
     private const val ISLAND_MIN_TIMEOUT_SECONDS = 60L
     private const val ISLAND_MAX_TIMEOUT_SECONDS = 14_400L
+    private const val ALERT_ISLAND_MIN_TIMEOUT_SECONDS = 30L
+    private const val ALERT_ISLAND_MAX_TIMEOUT_SECONDS = 300L
+    private const val ALERT_ISLAND_DEFAULT_TIMEOUT_SECONDS = 60L
 
     private const val MIUI_FOCUS_PROVIDER_URI = "content://miui.statusbar.notification.public"
     private const val MIUI_FOCUS_METHOD_CAN_SHOW = "canShowFocus"
@@ -153,10 +157,179 @@ object OemIslandAdapter {
         return true
     }
 
+    /**
+     * 仅在小米 HyperOS 且 [canShowHyperOsFocus] 为 true 时，向持续提醒通知附加 `miui.focus.param` 与 `miui.focus.pics`。
+     * 提醒响铃时默认开启 `enableFloat` 与 `islandFirstFloat`，让用户第一时间从超级岛直接关闭。
+     */
+    fun applyHyperOsAlertExtras(
+        ctx: Context,
+        builder: NotificationCompat.Builder,
+        notifId: Int,
+        title: String,
+        text: String,
+        important: Boolean,
+        @ColorInt accentColor: Int,
+        autoStopAtMs: Long? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+        brand: String = Build.BRAND,
+        manufacturer: String = Build.MANUFACTURER,
+        probe: HyperOsFocusProbe = defaultHyperOsFocusProbe,
+    ): Boolean {
+        if (!canShowHyperOsFocus(ctx, brand, manufacturer, probe)) return false
+        val extras =
+            Bundle().apply {
+                putString(
+                    EXTRA_MIUI_FOCUS_PARAM,
+                    buildHyperOsAlertParamJson(
+                        ctx = ctx,
+                        notifId = notifId,
+                        title = title,
+                        text = text,
+                        important = important,
+                        accentColor = accentColor,
+                        autoStopAtMs = autoStopAtMs,
+                        nowEpochMillis = nowEpochMillis,
+                    ),
+                )
+                putBundle(EXTRA_MIUI_FOCUS_PICS, buildHyperOsFocusPics(ctx))
+            }
+        builder.addExtras(extras)
+        return true
+    }
+
     internal fun buildHyperOsFocusPics(ctx: Context): Bundle =
         Bundle().apply {
             putParcelable(PIC_KEY_APP, Icon.createWithResource(ctx, R.drawable.ic_notification))
         }
+
+    internal fun buildHyperOsAlertParamJson(
+        ctx: Context,
+        notifId: Int,
+        title: String,
+        text: String,
+        important: Boolean,
+        @ColorInt accentColor: Int,
+        autoStopAtMs: Long? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): String {
+        val phaseLabel =
+            ctx.getString(
+                if (important) R.string.reminder_alert_island_important else R.string.reminder_alert_island_normal,
+            )
+        val shortLabel = ctx.getString(R.string.reminder_alert_island_short)
+        val baseContent = text.ifBlank { phaseLabel }
+        val colorHex = String.format(Locale.ROOT, "#%06X", 0xFFFFFF and accentColor)
+        val remainingMillis = autoStopAtMs?.let { (it - nowEpochMillis).coerceAtLeast(0L) }
+        val islandTimeoutSeconds =
+            if (remainingMillis != null) {
+                ((remainingMillis + 999L) / 1000L)
+                    .coerceIn(ALERT_ISLAND_MIN_TIMEOUT_SECONDS, ALERT_ISLAND_MAX_TIMEOUT_SECONDS)
+                    .toInt()
+            } else {
+                ALERT_ISLAND_DEFAULT_TIMEOUT_SECONDS.toInt()
+            }
+
+        val appPicInfo =
+            JSONObject()
+                .put("type", 1)
+                .put("pic", PIC_KEY_APP)
+
+        val baseInfo =
+            JSONObject()
+                .put("type", 2)
+                .put("title", title)
+                .put("content", baseContent)
+                .put("subTitle", phaseLabel)
+
+        val hasCountdown = autoStopAtMs != null && remainingMillis != null && remainingMillis > 0L
+        val timerInfo =
+            if (hasCountdown) {
+                JSONObject()
+                    .put("timerType", -1)
+                    .put("timerWhen", autoStopAtMs)
+                    .put("timerTotal", remainingMillis)
+                    .put("timerSystemCurrent", nowEpochMillis)
+            } else {
+                null
+            }
+
+        val hintInfo =
+            JSONObject()
+                .put("type", 1)
+                .put("title", shortLabel)
+                .apply {
+                    if (timerInfo != null) {
+                        put("timerInfo", JSONObject(timerInfo.toString()))
+                    }
+                }
+
+        val smallIslandArea =
+            JSONObject().put("picInfo", JSONObject(appPicInfo.toString()))
+
+        val bigIslandLeft =
+            JSONObject()
+                .put("type", 1)
+                .put("picInfo", JSONObject(appPicInfo.toString()))
+                .put(
+                    "textInfo",
+                    JSONObject()
+                        .put("title", title)
+                        .put("content", phaseLabel),
+                )
+
+        val bigIslandArea =
+            JSONObject()
+                .put("imageTextInfoLeft", bigIslandLeft)
+                .apply {
+                    if (timerInfo != null) {
+                        put(
+                            "sameWidthDigitInfo",
+                            JSONObject()
+                                .put("timerInfo", timerInfo)
+                                .put("showHighlightColor", true),
+                        )
+                    } else {
+                        put(
+                            "textInfo",
+                            JSONObject()
+                                .put("title", shortLabel)
+                                .put("showHighlightColor", true),
+                        )
+                    }
+                }
+
+        val paramIsland =
+            JSONObject()
+                .put("islandProperty", 1)
+                .put("islandPriority", 2)
+                .put("islandTimeout", islandTimeoutSeconds)
+                .put("dismissIsland", false)
+                .put("needCloseAnimation", true)
+                .put("highlightColor", colorHex)
+                .put("smallIslandArea", smallIslandArea)
+                .put("bigIslandArea", bigIslandArea)
+
+        val paramV2 =
+            JSONObject()
+                .put("protocol", HYPER_OS_PROTOCOL_V3)
+                .put("business", BUSINESS_REMINDER_ALERT)
+                .put("enableFloat", true)
+                .put("islandFirstFloat", true)
+                .put("isShowNotification", true)
+                .put("reopen", true)
+                .put("updatable", true)
+                .put("orderId", "reminder_alert_$notifId")
+                .put("ticker", title)
+                .put("tickerPic", PIC_KEY_APP)
+                .put("aodTitle", title)
+                .put("aodPic", PIC_KEY_APP)
+                .put("baseInfo", baseInfo)
+                .put("hintInfo", hintInfo)
+                .put("picInfo", appPicInfo)
+                .put("param_island", paramIsland)
+
+        return JSONObject().put("param_v2", paramV2).toString()
+    }
 
     internal fun buildHyperOsFocusParamJson(
         ctx: Context,

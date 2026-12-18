@@ -439,6 +439,7 @@ object Notifications {
         courseEndPeriod: Int? = null,
         silentForService: Boolean = false,
         targetAtMs: Long? = null,
+        autoStopAtMs: Long? = null,
     ): Notification {
         ensureChannels(ctx)
         val openIntent =
@@ -502,6 +503,7 @@ object Notifications {
         fun actionPi(op: String): PendingIntent = PendingIntent.getBroadcast(ctx, id, actionIntent(op), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         val dismissPi = actionPi(TaskActionReceiver.ACTION_DISMISS)
+        val nowMs = System.currentTimeMillis()
         val n =
             NotificationCompat
                 .Builder(ctx, channel)
@@ -511,11 +513,41 @@ object Notifications {
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(open)
                 .setDeleteIntent(dismissPi)
-                .setAutoCancel(true)
+                .setAutoCancel(!insistent)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(if (important || insistent) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
                 .setCategory(if (important || insistent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
                 .apply {
+                    if (insistent) {
+                        val accentColor =
+                            ContextCompat.getColor(
+                                ctx,
+                                if (important) R.color.widget_overdue else R.color.widget_accent,
+                            )
+                        setColor(accentColor)
+                        setOngoing(true)
+                        setOnlyAlertOnce(true)
+                        setRequestPromotedOngoing(true)
+                        setShortCriticalText(ctx.getString(R.string.reminder_alert_island_short))
+                        if (autoStopAtMs != null && autoStopAtMs > nowMs) {
+                            setShowWhen(true)
+                            setWhen(autoStopAtMs)
+                            setUsesChronometer(true)
+                            setChronometerCountDown(true)
+                            setTimeoutAfter((autoStopAtMs - nowMs).coerceAtLeast(1_000L))
+                        }
+                        OemIslandAdapter.applyHyperOsAlertExtras(
+                            ctx = ctx,
+                            builder = this,
+                            notifId = id,
+                            title = title,
+                            text = text,
+                            important = important,
+                            accentColor = accentColor,
+                            autoStopAtMs = autoStopAtMs,
+                            nowEpochMillis = nowMs,
+                        )
+                    }
                     if (silentForService) {
                         // 持续提醒服务或并发退避静默时避免重叠提示音
                         setSilent(true)
@@ -524,12 +556,12 @@ object Notifications {
                         setSound(soundForChannel(ctx, channel, important))
                     }
                 }
+        if (insistent) {
+            n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_stop), dismissPi).build())
+        }
         if (taskId != null) {
             n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_done), actionPi(TaskActionReceiver.ACTION_DONE)).build())
             n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_snooze), actionPi(TaskActionReceiver.ACTION_SNOOZE)).build())
-        }
-        if (insistent) {
-            n.addAction(NotificationCompat.Action.Builder(0, ctx.getString(R.string.notif_action_stop), dismissPi).build())
         }
         val built = n.build()
         if (insistent && !silentForService) built.flags = built.flags or Notification.FLAG_INSISTENT

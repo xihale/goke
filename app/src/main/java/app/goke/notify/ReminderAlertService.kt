@@ -83,6 +83,7 @@ class ReminderAlertService : Service() {
         val targetAtMs = intent?.getLongExtra(ReminderReceiver.EXTRA_TARGET_AT_MS, 0L)?.takeIf { it > 0L }
         val channel = if (important) Notifications.CHANNEL_EXAM else Notifications.CHANNEL_REMINDER
 
+        val autoStopAtMs = System.currentTimeMillis() + AUTO_STOP_MS
         val notification =
             Notifications.buildReminderNotification(
                 ctx = this,
@@ -99,6 +100,7 @@ class ReminderAlertService : Service() {
                 courseEndPeriod = courseEndPeriod,
                 silentForService = true,
                 targetAtMs = targetAtMs,
+                autoStopAtMs = autoStopAtMs,
             )
 
         val fgsType =

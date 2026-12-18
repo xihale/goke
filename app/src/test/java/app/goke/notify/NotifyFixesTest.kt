@@ -387,7 +387,11 @@ class NotifyFixesTest {
         assertNotNull(posted)
         assertEquals(Notifications.CHANNEL_EXAM, posted!!.channelId)
         assertEquals(NotificationCompat.CATEGORY_ALARM, posted.category)
+        assertTrue((posted.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertTrue((posted.flags and Notification.FLAG_AUTO_CANCEL) == 0)
+        assertTrue(posted.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false))
         assertNotNull(posted.deleteIntent)
+        assertEquals(app.getString(R.string.notif_action_stop), posted.actions[0].title)
         assertTrue(posted.actions.any { it.title == app.getString(R.string.notif_action_stop) })
         val postedOpenIntent = shadowOf(posted.contentIntent).savedIntent
         assertEquals(WidgetOverlayActivity::class.java.name, postedOpenIntent.component?.className)
