@@ -204,7 +204,6 @@ internal object ClassroomGridHelper {
     enum class RoomStatus {
         ALL_FREE,
         PARTIAL_FREE,
-        FILTER_FREE,
         BUSY,
     }
 
@@ -224,17 +223,9 @@ internal object ClassroomGridHelper {
     fun roomStatus(
         occupancies: List<ClassroomOccupancy>,
         roomCode: String,
-        targetPeriods: Set<Int>,
     ): RoomStatus {
         val roomOccs = occupancies.filter { it.roomCode == roomCode }
         val occupiedSet = roomOccs.flatMapTo(HashSet()) { it.periods }
-        if (targetPeriods.isNotEmpty()) {
-            return if (targetPeriods.none { it in occupiedSet }) {
-                RoomStatus.FILTER_FREE
-            } else {
-                RoomStatus.BUSY
-            }
-        }
         val occupiedCount = (1..12).count { it in occupiedSet }
         return when (occupiedCount) {
             0 -> RoomStatus.ALL_FREE
@@ -1887,11 +1878,11 @@ private fun ClassroomRoomRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val status =
-        remember(dayOccupancies, room.code, targetPeriods, hasOccupancyData) {
+        remember(dayOccupancies, room.code, hasOccupancyData) {
             if (!hasOccupancyData) {
                 null
             } else {
-                ClassroomGridHelper.roomStatus(dayOccupancies, room.code, targetPeriods)
+                ClassroomGridHelper.roomStatus(dayOccupancies, room.code)
             }
         }
     val availability =
@@ -1906,23 +1897,7 @@ private fun ClassroomRoomRow(
         remember(availability, hasOccupancyData) {
             if (!hasOccupancyData) 0 else (1..12).count { availability[it] == null }
         }
-    val freeRatio =
-        remember(availability, targetPeriods, freeCount, hasOccupancyData) {
-            when {
-                !hasOccupancyData -> {
-                    0f
-                }
-
-                targetPeriods.isNotEmpty() -> {
-                    val freeInTarget = targetPeriods.count { availability[it] == null }
-                    freeInTarget.toFloat() / targetPeriods.size.toFloat()
-                }
-
-                else -> {
-                    freeCount / 12f
-                }
-            }
-        }
+    val freeRatio = if (!hasOccupancyData) 0f else freeCount / 12f
     val (statusText, statusBg, statusFg) =
         when (status) {
             null -> {
@@ -1936,14 +1911,6 @@ private fun ClassroomRoomRow(
             ClassroomGridHelper.RoomStatus.ALL_FREE -> {
                 Triple(
                     stringResource(R.string.classroom_status_all_free),
-                    scheme.primaryContainer,
-                    scheme.onPrimaryContainer,
-                )
-            }
-
-            ClassroomGridHelper.RoomStatus.FILTER_FREE -> {
-                Triple(
-                    stringResource(R.string.classroom_status_free),
                     scheme.primaryContainer,
                     scheme.onPrimaryContainer,
                 )

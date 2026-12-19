@@ -130,23 +130,15 @@ class ClassroomGridHelperTest {
             )
         assertEquals(
             ClassroomGridHelper.RoomStatus.ALL_FREE,
-            ClassroomGridHelper.roomStatus(occupancies, "R_EMPTY", emptySet()),
+            ClassroomGridHelper.roomStatus(occupancies, "R_EMPTY"),
         )
         assertEquals(
             ClassroomGridHelper.RoomStatus.PARTIAL_FREE,
-            ClassroomGridHelper.roomStatus(occupancies, "R_PARTIAL", emptySet()),
+            ClassroomGridHelper.roomStatus(occupancies, "R_PARTIAL"),
         )
         assertEquals(
             ClassroomGridHelper.RoomStatus.BUSY,
-            ClassroomGridHelper.roomStatus(occupancies, "R_FULL", emptySet()),
-        )
-        assertEquals(
-            ClassroomGridHelper.RoomStatus.BUSY,
-            ClassroomGridHelper.roomStatus(occupancies, "R_PARTIAL", setOf(1, 2)),
-        )
-        assertEquals(
-            ClassroomGridHelper.RoomStatus.FILTER_FREE,
-            ClassroomGridHelper.roomStatus(occupancies, "R_PARTIAL", setOf(5, 6)),
+            ClassroomGridHelper.roomStatus(occupancies, "R_FULL"),
         )
     }
 
