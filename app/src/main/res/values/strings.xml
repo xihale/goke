@@ -1274,7 +1274,11 @@
     <string name="classroom_capacity_seats">%1$d座</string>
     <string name="classroom_room_title_with_cap">%1$s · %2$d座</string>
     <string name="classroom_status_free">空闲</string>
+    <string name="classroom_status_all_free">全天空闲</string>
+    <string name="classroom_status_partial_free">部分空闲</string>
     <string name="classroom_status_busy">有占用</string>
+    <string name="classroom_status_loading">加载中</string>
+    <string name="classroom_status_unknown">暂无数据</string>
     <string name="classroom_empty_rooms">该条件下暂无教室</string>
     <string name="classroom_empty_buildings">暂无教学楼数据</string>
     <string name="classroom_overlay_personal">叠加我的课表</string>
@@ -1304,7 +1308,9 @@
     <string name="classroom_building_search_empty">没有匹配的教学楼</string>
     <string name="classroom_campus_building">%1$s · %2$s</string>
     <string name="classroom_summary_count">共 %1$d 间 · %2$d 间空闲</string>
-    <string name="classroom_summary_week_range">第 %1$d 周 %2$d/%3$d–%4$d/%5$d</string>
+    <string name="classroom_summary_loading">共 %1$d 间 · 查询占用中…</string>
+    <string name="classroom_summary_unknown">共 %1$d 间 · 暂未获取占用数据</string>
+    <string name="classroom_summary_date">第%1$d周 %2$s %3$d/%4$d</string>
     <string name="classroom_week_capsule_range">第%1$d周 %2$d/%3$d–%4$d/%5$d</string>
     <string name="classroom_timeline_morning">1–4</string>
     <string name="classroom_timeline_afternoon">5–9</string>

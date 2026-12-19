@@ -122,6 +122,35 @@ class ClassroomGridHelperTest {
     }
 
     @Test
+    fun roomStatusDistinguishesAllFreePartialAndBusy() {
+        val occupancies =
+            listOf(
+                ClassroomOccupancy(id = "1", roomCode = "R_PARTIAL", periods = listOf(1, 2, 3, 4), type = OccupancyType.COURSE),
+                ClassroomOccupancy(id = "2", roomCode = "R_FULL", periods = (1..12).toList(), type = OccupancyType.COURSE),
+            )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.ALL_FREE,
+            ClassroomGridHelper.roomStatus(occupancies, "R_EMPTY", emptySet()),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.PARTIAL_FREE,
+            ClassroomGridHelper.roomStatus(occupancies, "R_PARTIAL", emptySet()),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.BUSY,
+            ClassroomGridHelper.roomStatus(occupancies, "R_FULL", emptySet()),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.BUSY,
+            ClassroomGridHelper.roomStatus(occupancies, "R_PARTIAL", setOf(1, 2)),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.FILTER_FREE,
+            ClassroomGridHelper.roomStatus(occupancies, "R_PARTIAL", setOf(5, 6)),
+        )
+    }
+
+    @Test
     fun todoEditPrefillsLocationWhenCreatingNewEvent() {
         val app = ApplicationProvider.getApplicationContext<GokeApp>()
         val route = Route.TodoEdit(id = null, location = "教3-101")

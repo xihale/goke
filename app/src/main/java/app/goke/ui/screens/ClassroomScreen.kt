@@ -210,6 +210,13 @@ internal object ClassroomGridHelper {
         return hemc?.campusName ?: buildings.firstOrNull { it.campusName.isNotBlank() }?.campusName
     }
 
+    enum class RoomStatus {
+        ALL_FREE,
+        PARTIAL_FREE,
+        FILTER_FREE,
+        BUSY,
+    }
+
     fun isRoomFree(
         occupancies: List<ClassroomOccupancy>,
         roomCode: String,
@@ -221,6 +228,28 @@ internal object ClassroomGridHelper {
             return (1..12).any { it !in occupiedSet }
         }
         return roomOccs.none { occ -> occ.periods.any { it in targetPeriods } }
+    }
+
+    fun roomStatus(
+        occupancies: List<ClassroomOccupancy>,
+        roomCode: String,
+        targetPeriods: Set<Int>,
+    ): RoomStatus {
+        val roomOccs = occupancies.filter { it.roomCode == roomCode }
+        val occupiedSet = roomOccs.flatMapTo(HashSet()) { it.periods }
+        if (targetPeriods.isNotEmpty()) {
+            return if (targetPeriods.none { it in occupiedSet }) {
+                RoomStatus.FILTER_FREE
+            } else {
+                RoomStatus.BUSY
+            }
+        }
+        val occupiedCount = (1..12).count { it in occupiedSet }
+        return when (occupiedCount) {
+            0 -> RoomStatus.ALL_FREE
+            12 -> RoomStatus.BUSY
+            else -> RoomStatus.PARTIAL_FREE
+        }
     }
 
     fun roomDayAvailability(
@@ -651,20 +680,26 @@ fun ClassroomScreen(
                     )
                 } else {
                     val targetDate = weekStart.plusDays((selectedDayOfWeek - 1).toLong())
+                    val hasOccupancyData =
+                        activeBuilding != null && occupancyByKey.containsKey(activeBuilding.code to weekStart)
                     val dayOccupancies = currentWeekOccupancy[targetDate].orEmpty()
                     val targetPeriods =
                         remember(selectedPeriodGroups) {
                             selectedPeriodGroups.flatMapTo(HashSet()) { it.periods }
                         }
                     val freeRoomsCount =
-                        remember(currentRooms, dayOccupancies, targetPeriods) {
-                            currentRooms.count { r ->
-                                ClassroomGridHelper.isRoomFree(dayOccupancies, r.code, targetPeriods)
+                        remember(currentRooms, dayOccupancies, targetPeriods, hasOccupancyData) {
+                            if (!hasOccupancyData) {
+                                0
+                            } else {
+                                currentRooms.count { r ->
+                                    ClassroomGridHelper.isRoomFree(dayOccupancies, r.code, targetPeriods)
+                                }
                             }
                         }
                     val displayedRooms =
-                        remember(currentRooms, dayOccupancies, targetPeriods, onlyFree) {
-                            if (!onlyFree) {
+                        remember(currentRooms, dayOccupancies, targetPeriods, onlyFree, hasOccupancyData) {
+                            if (!onlyFree || !hasOccupancyData) {
                                 currentRooms
                             } else {
                                 currentRooms.filter { r ->
@@ -707,6 +742,7 @@ fun ClassroomScreen(
                         totalRoomsCount = currentRooms.size,
                         freeRoomsCount = freeRoomsCount,
                         dayOccupancies = dayOccupancies,
+                        hasOccupancyData = hasOccupancyData,
                         targetPeriods = targetPeriods,
                         loading = isLoading,
                         error = buildingsError ?: roomError,
@@ -766,6 +802,7 @@ private fun ClassroomFinderView(
     totalRoomsCount: Int,
     freeRoomsCount: Int,
     dayOccupancies: List<ClassroomOccupancy>,
+    hasOccupancyData: Boolean,
     targetPeriods: Set<Int>,
     loading: Boolean,
     error: String?,
@@ -783,7 +820,6 @@ private fun ClassroomFinderView(
                 .TextStyle(fontSize = 10.sp, fontFeatureSettings = "tnum")
         }
     var showBuildingSheet by remember { mutableStateOf(false) }
-    val weekEnd = weekStart.plusDays(6)
 
     val selectorLabel =
         when {
@@ -995,39 +1031,52 @@ private fun ClassroomFinderView(
             }
         }
 
-        // Compact count summary row
+        // Pinned summary & date context row so scrolling never hides which day is displayed
         if (activeBuilding != null && totalRoomsCount > 0) {
-            item(key = "summary-row") {
+            val selectedDate = weekStart.plusDays((selectedDayOfWeek - 1).toLong())
+            stickyHeader(key = "summary-row") {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
+                        .background(scheme.background)
+                        .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val summaryFadeSpec = MintTheme.spec<Float>()
                     AnimatedContent(
-                        targetState = totalRoomsCount to freeRoomsCount,
+                        targetState = Triple(totalRoomsCount, freeRoomsCount, hasOccupancyData to loading),
                         transitionSpec = { fadeIn(summaryFadeSpec) togetherWith fadeOut(summaryFadeSpec) },
                         modifier = Modifier.weight(1f),
                         label = "classroom-summary-count",
-                    ) { (total, free) ->
+                    ) { (total, free, dataState) ->
+                        val (loaded, isBusyLoading) = dataState
+                        val summaryText =
+                            when {
+                                loaded -> stringResource(R.string.classroom_summary_count, total, free)
+                                isBusyLoading -> stringResource(R.string.classroom_summary_loading, total)
+                                else -> stringResource(R.string.classroom_summary_unknown, total)
+                            }
                         Text(
-                            stringResource(R.string.classroom_summary_count, total, free),
+                            summaryText,
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         stringResource(
-                            R.string.classroom_summary_week_range,
+                            R.string.classroom_summary_date,
                             week,
-                            weekStart.monthValue,
-                            weekStart.dayOfMonth,
-                            weekEnd.monthValue,
-                            weekEnd.dayOfMonth,
+                            weekdayLabels[selectedDayOfWeek - 1],
+                            selectedDate.monthValue,
+                            selectedDate.dayOfMonth,
                         ),
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = scheme.onSurfaceVariant,
+                        color = scheme.primary,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                     )
                 }
             }
@@ -1057,6 +1106,8 @@ private fun ClassroomFinderView(
                 ClassroomRoomRow(
                     room = room,
                     dayOccupancies = dayOccupancies,
+                    hasOccupancyData = hasOccupancyData,
+                    loading = loading,
                     targetPeriods = targetPeriods,
                     shape = expressiveItemShape(idx, rooms.size),
                     modifier =
@@ -1307,19 +1358,71 @@ private fun ClassroomBuildingPickerSheet(
 private fun ClassroomRoomRow(
     room: ClassroomRoom,
     dayOccupancies: List<ClassroomOccupancy>,
+    hasOccupancyData: Boolean,
+    loading: Boolean,
     targetPeriods: Set<Int>,
     shape: Shape = MaterialTheme.shapes.large,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isFree =
-        remember(dayOccupancies, room.code, targetPeriods) {
-            ClassroomGridHelper.isRoomFree(dayOccupancies, room.code, targetPeriods)
+    val status =
+        remember(dayOccupancies, room.code, targetPeriods, hasOccupancyData) {
+            if (!hasOccupancyData) {
+                null
+            } else {
+                ClassroomGridHelper.roomStatus(dayOccupancies, room.code, targetPeriods)
+            }
         }
     val availability =
-        remember(dayOccupancies, room.code) {
-            ClassroomGridHelper.roomDayAvailability(dayOccupancies, room.code)
+        remember(dayOccupancies, room.code, hasOccupancyData) {
+            if (!hasOccupancyData) {
+                emptyMap()
+            } else {
+                ClassroomGridHelper.roomDayAvailability(dayOccupancies, room.code)
+            }
+        }
+    val (statusText, statusBg, statusFg) =
+        when (status) {
+            null -> {
+                Triple(
+                    stringResource(if (loading) R.string.classroom_status_loading else R.string.classroom_status_unknown),
+                    scheme.surfaceContainerHigh,
+                    scheme.onSurfaceVariant,
+                )
+            }
+
+            ClassroomGridHelper.RoomStatus.ALL_FREE -> {
+                Triple(
+                    stringResource(R.string.classroom_status_all_free),
+                    scheme.primaryContainer,
+                    scheme.onPrimaryContainer,
+                )
+            }
+
+            ClassroomGridHelper.RoomStatus.FILTER_FREE -> {
+                Triple(
+                    stringResource(R.string.classroom_status_free),
+                    scheme.primaryContainer,
+                    scheme.onPrimaryContainer,
+                )
+            }
+
+            ClassroomGridHelper.RoomStatus.PARTIAL_FREE -> {
+                Triple(
+                    stringResource(R.string.classroom_status_partial_free),
+                    scheme.secondaryContainer,
+                    scheme.onSecondaryContainer,
+                )
+            }
+
+            ClassroomGridHelper.RoomStatus.BUSY -> {
+                Triple(
+                    stringResource(R.string.classroom_status_busy),
+                    scheme.surfaceContainerHighest,
+                    scheme.onSurfaceVariant,
+                )
+            }
         }
     val captionStyle =
         remember {
@@ -1355,9 +1458,9 @@ private fun ClassroomRoomRow(
                 )
             }
             Tag(
-                text = stringResource(if (isFree) R.string.classroom_status_free else R.string.classroom_status_busy),
-                bg = if (isFree) scheme.primaryContainer else scheme.surfaceContainerHighest,
-                fg = if (isFree) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                text = statusText,
+                bg = statusBg,
+                fg = statusFg,
             )
         }
 
@@ -1370,15 +1473,18 @@ private fun ClassroomRoomRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (p in 1..12) {
-                val type = availability[p]
                 val barColor =
-                    when (type) {
-                        null -> scheme.primaryContainer.copy(alpha = 0.65f)
-                        OccupancyType.COURSE -> scheme.surfaceContainerHighest
-                        OccupancyType.BORROWED -> scheme.secondary.copy(alpha = 0.45f)
-                        OccupancyType.EXAM -> scheme.tertiary.copy(alpha = 0.45f)
-                        OccupancyType.LOCKED -> scheme.error.copy(alpha = 0.40f)
-                        OccupancyType.OTHER -> scheme.outline.copy(alpha = 0.30f)
+                    if (!hasOccupancyData) {
+                        scheme.surfaceContainerHighest.copy(alpha = 0.7f)
+                    } else {
+                        when (availability[p]) {
+                            null -> scheme.primaryContainer.copy(alpha = 0.75f)
+                            OccupancyType.COURSE -> scheme.onSurfaceVariant.copy(alpha = 0.28f)
+                            OccupancyType.BORROWED -> scheme.secondary.copy(alpha = 0.50f)
+                            OccupancyType.EXAM -> scheme.tertiary.copy(alpha = 0.50f)
+                            OccupancyType.LOCKED -> scheme.error.copy(alpha = 0.45f)
+                            OccupancyType.OTHER -> scheme.outline.copy(alpha = 0.35f)
+                        }
                     }
                 val highlighted = p in targetPeriods
                 Box(
