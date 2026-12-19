@@ -1288,7 +1288,6 @@ private fun ClassroomBuildingPickerSheet(
     }
 
     val buildingByCode = remember(allBuildings) { allBuildings.associateBy { it.code } }
-    val hotspotCounts = remember(hotspots) { hotspots.associate { it.buildingCode to it.count } }
     val topHotspots =
         remember(hotspots, buildingByCode) {
             ClassroomPickerLogic
@@ -1377,10 +1376,9 @@ private fun ClassroomBuildingPickerSheet(
                                                 onSelect(building)
                                             },
                                 ) {
-                                    Row(
+                                    Box(
                                         Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             building.name,
@@ -1389,19 +1387,6 @@ private fun ClassroomBuildingPickerSheet(
                                             color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
                                             maxLines = 1,
                                         )
-                                        if (h.count >= 2) {
-                                            Text(
-                                                stringResource(R.string.classroom_picker_hotspot_used, h.count),
-                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                color =
-                                                    if (isSelected) {
-                                                        scheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                                    } else {
-                                                        scheme.onSurfaceVariant
-                                                    },
-                                                maxLines = 1,
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -1659,7 +1644,6 @@ private fun ClassroomBuildingPickerSheet(
                                     ) {
                                         pair.forEach { b ->
                                             val isSelected = b.code == activeBuildingCode
-                                            val usedCount = hotspotCounts[b.code] ?: 0
                                             Surface(
                                                 shape = RoundedCornerShape(14.dp),
                                                 color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHighest,
@@ -1673,9 +1657,9 @@ private fun ClassroomBuildingPickerSheet(
                                                             selected = isSelected
                                                         }.mintClickable(pressedScale = 0.96f) { onSelect(b) },
                                             ) {
-                                                Column(
+                                                Box(
                                                     Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                    verticalArrangement = Arrangement.Center,
+                                                    contentAlignment = Alignment.CenterStart,
                                                 ) {
                                                     Text(
                                                         b.name,
@@ -1685,19 +1669,6 @@ private fun ClassroomBuildingPickerSheet(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
-                                                    if (usedCount >= 2) {
-                                                        Text(
-                                                            stringResource(R.string.classroom_picker_hotspot_used, usedCount),
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                            color =
-                                                                if (isSelected) {
-                                                                    scheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                                                } else {
-                                                                    scheme.onSurfaceVariant
-                                                                },
-                                                            maxLines = 1,
-                                                        )
-                                                    }
                                                 }
                                             }
                                         }

@@ -1316,7 +1316,6 @@
     <string name="classroom_picker_cat_engineering">工学馆</string>
     <string name="classroom_picker_cat_lab">实验楼</string>
     <string name="classroom_picker_cat_other">其他楼栋</string>
-    <string name="classroom_picker_hotspot_used">%1$d次</string>
     <string name="classroom_campus_building">%1$s · %2$s</string>
     <string name="classroom_summary_count">共 %1$d 间 · %2$d 间空闲</string>
     <string name="classroom_summary_loading">共 %1$d 间 · 查询占用中…</string>
