@@ -1833,16 +1833,6 @@ private fun ClassroomRoomRow(
                 }
             }
         }
-    val cardBg =
-        if (!hasOccupancyData) {
-            scheme.surfaceContainerLow
-        } else {
-            androidx.compose.ui.graphics.lerp(
-                scheme.surfaceContainerHigh,
-                scheme.primaryContainer,
-                (freeRatio * 0.65f).coerceIn(0f, 0.65f),
-            )
-        }
     val (statusText, statusBg, statusFg) =
         when (status) {
             null -> {
@@ -1870,10 +1860,16 @@ private fun ClassroomRoomRow(
             }
 
             ClassroomGridHelper.RoomStatus.PARTIAL_FREE -> {
+                val tint =
+                    androidx.compose.ui.graphics.lerp(
+                        scheme.surfaceContainerHighest,
+                        scheme.primaryContainer,
+                        (freeRatio * 0.85f).coerceIn(0.15f, 0.85f),
+                    )
                 Triple(
                     stringResource(R.string.classroom_status_partial_free),
-                    scheme.secondaryContainer,
-                    scheme.onSecondaryContainer,
+                    tint,
+                    if (freeRatio >= 0.4f) scheme.onPrimaryContainer else scheme.onSurface,
                 )
             }
 
@@ -1893,7 +1889,7 @@ private fun ClassroomRoomRow(
 
     MintCard(
         modifier = modifier.fillMaxWidth(),
-        color = cardBg,
+        color = scheme.surfaceContainerLow,
         shape = shape,
         onClick = onClick,
     ) {
