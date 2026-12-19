@@ -34,6 +34,9 @@ class JxfwException(
         /** 会话中途失效 */
         SESSION,
 
+        /** 当前网络/IP 触发学校安全防护或风控拦截（非客户端故障） */
+        BLOCKED,
+
         /** 返回结构不符合预期 */
         PROTOCOL,
 

@@ -134,6 +134,7 @@ internal fun jxfwErrorText(
         JxfwException.Kind.CREDENTIALS -> stringResource(R.string.jxfw_err_credentials)
         JxfwException.Kind.CAPTCHA -> stringResource(R.string.jxfw_err_captcha)
         JxfwException.Kind.SMS -> stringResource(R.string.jxfw_err_sms)
+        JxfwException.Kind.BLOCKED -> stringResource(R.string.jxfw_err_blocked)
         JxfwException.Kind.NETWORK -> raw?.takeIf { it.isNotBlank() } ?: stringResource(R.string.jxfw_err_network)
         JxfwException.Kind.UNSUPPORTED -> stringResource(R.string.jxfw_err_unsupported)
         else -> raw
