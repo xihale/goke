@@ -1274,8 +1274,8 @@
     <string name="classroom_capacity_seats">%1$d座</string>
     <string name="classroom_room_title_with_cap">%1$s · %2$d座</string>
     <string name="classroom_status_free">空闲</string>
-    <string name="classroom_status_all_free">全天空闲</string>
-    <string name="classroom_status_partial_free">部分空闲</string>
+    <string name="classroom_status_all_free">全天</string>
+    <string name="classroom_status_partial_free">部分</string>
     <string name="classroom_status_busy">有占用</string>
     <string name="classroom_status_loading">加载中</string>
     <string name="classroom_status_unknown">暂无数据</string>

@@ -1812,6 +1812,37 @@ private fun ClassroomRoomRow(
                 ClassroomGridHelper.roomDayAvailability(dayOccupancies, room.code)
             }
         }
+    val freeCount =
+        remember(availability, hasOccupancyData) {
+            if (!hasOccupancyData) 0 else (1..12).count { availability[it] == null }
+        }
+    val freeRatio =
+        remember(availability, targetPeriods, freeCount, hasOccupancyData) {
+            when {
+                !hasOccupancyData -> {
+                    0f
+                }
+
+                targetPeriods.isNotEmpty() -> {
+                    val freeInTarget = targetPeriods.count { availability[it] == null }
+                    freeInTarget.toFloat() / targetPeriods.size.toFloat()
+                }
+
+                else -> {
+                    freeCount / 12f
+                }
+            }
+        }
+    val cardBg =
+        if (!hasOccupancyData) {
+            scheme.surfaceContainerLow
+        } else {
+            androidx.compose.ui.graphics.lerp(
+                scheme.surfaceContainerHigh,
+                scheme.primaryContainer,
+                (freeRatio * 0.65f).coerceIn(0f, 0.65f),
+            )
+        }
     val (statusText, statusBg, statusFg) =
         when (status) {
             null -> {
@@ -1862,7 +1893,7 @@ private fun ClassroomRoomRow(
 
     MintCard(
         modifier = modifier.fillMaxWidth(),
-        color = scheme.surfaceContainerLow,
+        color = cardBg,
         shape = shape,
         onClick = onClick,
     ) {
