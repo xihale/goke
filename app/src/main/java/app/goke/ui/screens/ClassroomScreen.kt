@@ -22,6 +22,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -147,19 +149,8 @@ import app.goke.ui.weekdayShort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import kotlin.math.abs
 import kotlin.math.roundToInt
-
-internal enum class PeriodGroup(
-    val code: String,
-    val periods: IntRange,
-) {
-    P0102("0102", 1..2),
-    P0304("0304", 3..4),
-    P05("05", 5..5),
-    P0607("0607", 6..7),
-    P0809("0809", 8..9),
-    P101112("101112", 10..12),
-}
 
 internal data class ClassroomBoxSelection(
     val date: String,
@@ -317,6 +308,62 @@ internal object ClassroomGridHelper {
         }
     }
 
+    fun formatPeriodSpans(periods: Set<Int>): String {
+        val sorted = periods.filter { it in 1..12 }.distinct().sorted()
+        if (sorted.isEmpty()) return ""
+        val spans = mutableListOf<String>()
+        var start = sorted[0]
+        var prev = sorted[0]
+        for (i in 1 until sorted.size) {
+            val cur = sorted[i]
+            if (cur != prev + 1) {
+                spans += if (start == prev) "$start" else "$start–$prev"
+                start = cur
+            }
+            prev = cur
+        }
+        spans += if (start == prev) "$start" else "$start–$prev"
+        return spans.joinToString("、")
+    }
+
+    /** Maps a horizontal touch X inside the 12-period grouped strip (1–4 | 5–9 | 10–12) to period 1..12. */
+    fun periodIndexAtX(
+        x: Float,
+        width: Float,
+        gapPx: Float,
+        groupGapPx: Float,
+    ): Int {
+        if (width <= 0f) return 1
+        val pillW = ((width - 9f * gapPx - 2f * groupGapPx) / 12f).coerceAtLeast(1f)
+        var cursor = 0f
+        for (p in 1..12) {
+            val end = cursor + pillW
+            val nextGap =
+                if (p == 4 || p == 9) {
+                    groupGapPx
+                } else if (p < 12) {
+                    gapPx
+                } else {
+                    0f
+                }
+            if (x < end + nextGap * 0.5f || p == 12) return p
+            cursor = end + nextGap
+        }
+        return 12
+    }
+
+    fun applyPeriodDrag(
+        baseSelected: Set<Int>,
+        anchorPeriod: Int,
+        currentPeriod: Int,
+        selectMode: Boolean,
+    ): Set<Int> {
+        val lo = minOf(anchorPeriod, currentPeriod).coerceIn(1, 12)
+        val hi = maxOf(anchorPeriod, currentPeriod).coerceIn(1, 12)
+        val range = (lo..hi).toSet()
+        return if (selectMode) baseSelected + range else baseSelected - range
+    }
+
     fun personalOverlayForWeek(
         snap: Snapshot,
         week: Int,
@@ -414,7 +461,7 @@ fun ClassroomScreen(
     var selectedBuildingCode by rememberSaveable { mutableStateOf(hotspotStore.lastBuildingCode()) }
     var selectedWeek by rememberSaveable { mutableIntStateOf(defaultWeek) }
     var selectedDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
-    var selectedPeriodGroups by remember { mutableStateOf<Set<PeriodGroup>>(emptySet()) }
+    var selectedPeriods by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var onlyFree by rememberSaveable { mutableStateOf(false) }
 
     var roomsByBuilding by remember { mutableStateOf<Map<String, List<ClassroomRoom>>>(emptyMap()) }
@@ -687,10 +734,7 @@ fun ClassroomScreen(
                     val hasOccupancyData =
                         activeBuilding != null && occupancyByKey.containsKey(activeBuilding.code to weekStart)
                     val dayOccupancies = currentWeekOccupancy[targetDate].orEmpty()
-                    val targetPeriods =
-                        remember(selectedPeriodGroups) {
-                            selectedPeriodGroups.flatMapTo(HashSet()) { it.periods }
-                        }
+                    val targetPeriods = selectedPeriods
                     val freeRoomsCount =
                         remember(currentRooms, dayOccupancies, targetPeriods, hasOccupancyData) {
                             if (!hasOccupancyData) {
@@ -733,15 +777,8 @@ fun ClassroomScreen(
                         onWeekChange = { selectedWeek = it.coerceIn(1, maxWeeks) },
                         selectedDayOfWeek = selectedDayOfWeek,
                         onSelectDayOfWeek = { selectedDayOfWeek = it },
-                        selectedPeriodGroups = selectedPeriodGroups,
-                        onTogglePeriodGroup = { grp ->
-                            selectedPeriodGroups =
-                                if (grp in selectedPeriodGroups) {
-                                    selectedPeriodGroups - grp
-                                } else {
-                                    selectedPeriodGroups + grp
-                                }
-                        },
+                        selectedPeriods = selectedPeriods,
+                        onSelectedPeriodsChange = { selectedPeriods = it },
                         onlyFree = onlyFree,
                         onToggleOnlyFree = { onlyFree = !onlyFree },
                         rooms = displayedRooms,
@@ -801,8 +838,8 @@ private fun ClassroomFinderView(
     onWeekChange: (Int) -> Unit,
     selectedDayOfWeek: Int,
     onSelectDayOfWeek: (Int) -> Unit,
-    selectedPeriodGroups: Set<PeriodGroup>,
-    onTogglePeriodGroup: (PeriodGroup) -> Unit,
+    selectedPeriods: Set<Int>,
+    onSelectedPeriodsChange: (Set<Int>) -> Unit,
     onlyFree: Boolean,
     onToggleOnlyFree: () -> Unit,
     rooms: List<ClassroomRoom>,
@@ -1014,27 +1051,12 @@ private fun ClassroomFinderView(
 
                 Spacer(Modifier.height(10.dp))
 
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    item(key = "only-free") {
-                        InlineTabItem(
-                            label = stringResource(R.string.classroom_only_free),
-                            selected = onlyFree,
-                            role = Role.Checkbox,
-                            onClick = onToggleOnlyFree,
-                        )
-                    }
-                    items(PeriodGroup.entries, key = { it.code }) { grp ->
-                        InlineTabItem(
-                            label = grp.code,
-                            selected = grp in selectedPeriodGroups,
-                            role = Role.Checkbox,
-                            onClick = { onTogglePeriodGroup(grp) },
-                        )
-                    }
-                }
+                ClassroomPeriodSelectorStrip(
+                    selectedPeriods = selectedPeriods,
+                    onlyFree = onlyFree,
+                    onToggleOnlyFree = onToggleOnlyFree,
+                    onSelectedPeriodsChange = onSelectedPeriodsChange,
+                )
             }
         }
 
@@ -1220,6 +1242,227 @@ private fun CompactWeekCapsule(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ClassroomPeriodSelectorStrip(
+    selectedPeriods: Set<Int>,
+    onlyFree: Boolean,
+    onToggleOnlyFree: () -> Unit,
+    onSelectedPeriodsChange: (Set<Int>) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val gapDp = 2.dp
+    val groupGapDp = 6.dp
+    val gapPx = with(density) { gapDp.toPx() }
+    val groupGapPx = with(density) { groupGapDp.toPx() }
+
+    val latestSelected by rememberUpdatedState(selectedPeriods)
+    val latestOnChange by rememberUpdatedState(onSelectedPeriodsChange)
+    var stripWidthPx by remember { mutableIntStateOf(0) }
+    var dragPreview by remember { mutableStateOf<Set<Int>?>(null) }
+
+    val displaySelected = dragPreview ?: selectedPeriods
+    val summaryText =
+        if (displaySelected.isEmpty()) {
+            stringResource(R.string.classroom_periods_all)
+        } else {
+            stringResource(R.string.classroom_periods_selected, ClassroomGridHelper.formatPeriodSpans(displaySelected))
+        }
+    val captionStyle =
+        remember {
+            androidx.compose.ui.text
+                .TextStyle(fontSize = 10.sp, fontFeatureSettings = "tnum")
+        }
+    val numStyle =
+        remember {
+            androidx.compose.ui.text
+                .TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
+        }
+
+    fun toggleGroup(range: IntRange) {
+        val groupSet = range.toSet()
+        val next =
+            if (groupSet.all { it in selectedPeriods }) {
+                selectedPeriods - groupSet
+            } else {
+                selectedPeriods + groupSet
+            }
+        onSelectedPeriodsChange(next)
+    }
+
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                summaryText,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = if (displaySelected.isEmpty()) scheme.onSurfaceVariant else scheme.primary,
+                fontWeight = if (displaySelected.isEmpty()) FontWeight.Normal else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (displaySelected.isNotEmpty() && dragPreview == null) {
+                Text(
+                    stringResource(R.string.classroom_periods_clear),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .mintClickable(pressedScale = 0.94f, role = Role.Button) {
+                                onSelectedPeriodsChange(emptySet())
+                            }.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            InlineTabItem(
+                label = stringResource(R.string.classroom_only_free),
+                selected = onlyFree,
+                role = Role.Checkbox,
+                onClick = onToggleOnlyFree,
+            )
+        }
+
+        // Interactive 12-period strip matching room cards (1–4 | 5–9 | 10–12)
+        // Supports single tap toggle and press-drag multi-select/deselect committed on release
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .onSizeChanged { stripWidthPx = it.width }
+                .pointerInput(gapPx, groupGapPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val width = stripWidthPx.toFloat().coerceAtLeast(size.width.toFloat())
+                        if (width <= 0f) return@awaitEachGesture
+                        val base = latestSelected
+                        val anchor = ClassroomGridHelper.periodIndexAtX(down.position.x, width, gapPx, groupGapPx)
+                        val selectMode = anchor !in base
+                        var lastPeriod = anchor
+                        var dragStarted = false
+                        var abortedForVertical = false
+                        var currentPreview = ClassroomGridHelper.applyPeriodDrag(base, anchor, anchor, selectMode)
+                        dragPreview = currentPreview
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (!abortedForVertical) {
+                                    latestOnChange(currentPreview)
+                                }
+                                dragPreview = null
+                                break
+                            }
+                            val dx = change.position.x - down.position.x
+                            val dy = change.position.y - down.position.y
+                            if (!dragStarted && abs(dy) > viewConfiguration.touchSlop && abs(dy) > abs(dx)) {
+                                // Yield to parent LazyColumn vertical scroll
+                                abortedForVertical = true
+                                dragPreview = null
+                                break
+                            }
+                            if (!dragStarted && abs(dx) > viewConfiguration.touchSlop * 0.5f) {
+                                dragStarted = true
+                            }
+                            val p = ClassroomGridHelper.periodIndexAtX(change.position.x, width, gapPx, groupGapPx)
+                            if (p != lastPeriod) {
+                                lastPeriod = p
+                                dragStarted = true
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentPreview = ClassroomGridHelper.applyPeriodDrag(base, anchor, p, selectMode)
+                                dragPreview = currentPreview
+                            }
+                            if (dragStarted) {
+                                change.consume()
+                            }
+                        }
+                        dragPreview = null
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (p in 1..12) {
+                val isSelected = p in displaySelected
+                val bg = if (isSelected) scheme.primary else scheme.surfaceContainerHighest
+                val fg = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(bg)
+                        .semantics {
+                            role = Role.Checkbox
+                            selected = isSelected
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        p.toString(),
+                        style = numStyle,
+                        color = fg,
+                        maxLines = 1,
+                    )
+                }
+                if (p == 4 || p == 9) {
+                    Spacer(Modifier.width(groupGapDp))
+                } else if (p < 12) {
+                    Spacer(Modifier.width(gapDp))
+                }
+            }
+        }
+
+        // Clickable group labels aligned with the 1–4, 5–9, 10–12 groups
+        Row(Modifier.fillMaxWidth()) {
+            Text(
+                stringResource(R.string.classroom_timeline_morning),
+                style = captionStyle,
+                color = if ((1..4).all { it in displaySelected }) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+                modifier =
+                    Modifier
+                        .weight(4f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .mintClickable(pressedScale = 0.95f, role = Role.Checkbox) { toggleGroup(1..4) }
+                        .padding(vertical = 2.dp),
+            )
+            Spacer(Modifier.width(groupGapDp))
+            Text(
+                stringResource(R.string.classroom_timeline_afternoon),
+                style = captionStyle,
+                color = if ((5..9).all { it in displaySelected }) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+                modifier =
+                    Modifier
+                        .weight(5f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .mintClickable(pressedScale = 0.95f, role = Role.Checkbox) { toggleGroup(5..9) }
+                        .padding(vertical = 2.dp),
+            )
+            Spacer(Modifier.width(groupGapDp))
+            Text(
+                stringResource(R.string.classroom_timeline_evening),
+                style = captionStyle,
+                color = if ((10..12).all { it in displaySelected }) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+                modifier =
+                    Modifier
+                        .weight(3f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .mintClickable(pressedScale = 0.95f, role = Role.Checkbox) { toggleGroup(10..12) }
+                        .padding(vertical = 2.dp),
+            )
         }
     }
 }

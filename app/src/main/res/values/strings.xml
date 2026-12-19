@@ -1271,6 +1271,9 @@
     <string name="classroom_prev_week_cd">上一周</string>
     <string name="classroom_next_week_cd">下一周</string>
     <string name="classroom_only_free">仅看空闲</string>
+    <string name="classroom_periods_all">点按或滑动选节次</string>
+    <string name="classroom_periods_selected">第 %1$s 节</string>
+    <string name="classroom_periods_clear">清空</string>
     <string name="classroom_capacity_seats">%1$d座</string>
     <string name="classroom_room_title_with_cap">%1$s · %2$d座</string>
     <string name="classroom_status_free">空闲</string>

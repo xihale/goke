@@ -151,6 +151,28 @@ class ClassroomGridHelperTest {
     }
 
     @Test
+    fun periodDragSelectionAndSpanFormatting() {
+        assertEquals("", ClassroomGridHelper.formatPeriodSpans(emptySet()))
+        assertEquals("1–4、6–7、10", ClassroomGridHelper.formatPeriodSpans(setOf(1, 2, 3, 4, 6, 7, 10)))
+        assertEquals("5", ClassroomGridHelper.formatPeriodSpans(setOf(5)))
+
+        val added = ClassroomGridHelper.applyPeriodDrag(setOf(1, 2), anchorPeriod = 5, currentPeriod = 7, selectMode = true)
+        assertEquals(setOf(1, 2, 5, 6, 7), added)
+
+        val reversed = ClassroomGridHelper.applyPeriodDrag(emptySet(), anchorPeriod = 4, currentPeriod = 2, selectMode = true)
+        assertEquals(setOf(2, 3, 4), reversed)
+
+        val removed = ClassroomGridHelper.applyPeriodDrag(setOf(1, 2, 3, 4, 5), anchorPeriod = 2, currentPeriod = 4, selectMode = false)
+        assertEquals(setOf(1, 5), removed)
+
+        // width = 12*10 + 9*2 + 2*6 = 150
+        assertEquals(1, ClassroomGridHelper.periodIndexAtX(0f, 150f, 2f, 6f))
+        assertEquals(4, ClassroomGridHelper.periodIndexAtX(42f, 150f, 2f, 6f))
+        assertEquals(5, ClassroomGridHelper.periodIndexAtX(52f, 150f, 2f, 6f))
+        assertEquals(12, ClassroomGridHelper.periodIndexAtX(149f, 150f, 2f, 6f))
+    }
+
+    @Test
     fun todoEditPrefillsLocationWhenCreatingNewEvent() {
         val app = ApplicationProvider.getApplicationContext<GokeApp>()
         val route = Route.TodoEdit(id = null, location = "教3-101")
