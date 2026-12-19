@@ -2034,6 +2034,7 @@ private fun ClassroomRoomRow(
                         }
                     }
                 val highlighted = p in targetPeriods
+                val highlightColor = if (hasOccupancyData && availability[p] != null) scheme.error else scheme.primary
                 Box(
                     Modifier
                         .weight(1f)
@@ -2042,7 +2043,7 @@ private fun ClassroomRoomRow(
                         .background(barColor)
                         .then(
                             if (highlighted) {
-                                Modifier.border(1.dp, scheme.primary, RoundedCornerShape(3.5.dp))
+                                Modifier.border(1.dp, highlightColor, RoundedCornerShape(3.5.dp))
                             } else {
                                 Modifier
                             },
