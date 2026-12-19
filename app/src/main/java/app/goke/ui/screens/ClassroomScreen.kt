@@ -407,8 +407,11 @@ fun ClassroomScreen(
     var buildingsError by remember { mutableStateOf<String?>(null) }
     var buildingsErrorKind by remember { mutableStateOf<JxfwException.Kind?>(null) }
 
-    var selectedCampus by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedBuildingCode by rememberSaveable { mutableStateOf<String?>(null) }
+    val hotspotStore = remember(ctx) { ClassroomHotspotStore(ctx) }
+    var hotspots by remember { mutableStateOf(hotspotStore.loadHotspots()) }
+
+    var selectedCampus by rememberSaveable { mutableStateOf(hotspotStore.lastCampus()) }
+    var selectedBuildingCode by rememberSaveable { mutableStateOf(hotspotStore.lastBuildingCode()) }
     var selectedWeek by rememberSaveable { mutableIntStateOf(defaultWeek) }
     var selectedDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
     var selectedPeriodGroups by remember { mutableStateOf<Set<PeriodGroup>>(emptySet()) }
@@ -450,12 +453,13 @@ fun ClassroomScreen(
 
     val campuses =
         remember(buildings) {
-            buildings.mapNotNull { it.campusName.takeIf { n -> n.isNotBlank() } }.distinct()
+            ClassroomPickerLogic.sortedCampuses(buildings)
         }
     val activeCampus = selectedCampus?.takeIf { it in campuses } ?: campuses.firstOrNull()
     val campusBuildings =
         remember(buildings, activeCampus) {
-            if (activeCampus == null) buildings else buildings.filter { it.campusName == activeCampus }
+            val scoped = if (activeCampus == null) buildings else buildings.filter { it.campusName == activeCampus }
+            ClassroomPickerLogic.sortBuildings(scoped)
         }
     val activeBuilding =
         remember(campusBuildings, selectedBuildingCode) {
@@ -492,7 +496,7 @@ fun ClassroomScreen(
 
     val currentRooms =
         remember(activeBuilding, roomsByBuilding) {
-            activeBuilding?.let { roomsByBuilding[it.code] }.orEmpty()
+            ClassroomPickerLogic.sortRooms(activeBuilding?.let { roomsByBuilding[it.code] }.orEmpty())
         }
     val currentWeekOccupancy =
         remember(activeBuilding, weekStart, occupancyByKey) {
@@ -713,7 +717,9 @@ fun ClassroomScreen(
                         activeCampus = activeCampus,
                         allBuildings = buildings,
                         activeBuilding = activeBuilding,
+                        hotspots = hotspots,
                         onSelectBuilding = { b ->
+                            hotspots = hotspotStore.recordSelection(b)
                             if (b.campusName.isNotBlank()) {
                                 selectedCampus = b.campusName
                             }
@@ -786,6 +792,7 @@ private fun ClassroomFinderView(
     activeCampus: String?,
     allBuildings: List<ClassroomBuilding>,
     activeBuilding: ClassroomBuilding?,
+    hotspots: List<ClassroomHotspot>,
     onSelectBuilding: (ClassroomBuilding) -> Unit,
     week: Int,
     maxWeeks: Int,
@@ -1128,6 +1135,7 @@ private fun ClassroomFinderView(
             activeCampus = activeCampus,
             allBuildings = allBuildings,
             activeBuildingCode = activeBuilding?.code,
+            hotspots = hotspots,
             onSelect = { b ->
                 onSelectBuilding(b)
                 showBuildingSheet = false
@@ -1216,6 +1224,21 @@ private fun CompactWeekCapsule(
     }
 }
 
+private enum class BuildingPickerStep {
+    CAMPUS,
+    CATEGORY,
+    BUILDING,
+}
+
+@Composable
+private fun BuildingCategory.label(): String =
+    when (this) {
+        BuildingCategory.TEACHING -> stringResource(R.string.classroom_picker_cat_teaching)
+        BuildingCategory.ENGINEERING -> stringResource(R.string.classroom_picker_cat_engineering)
+        BuildingCategory.LAB -> stringResource(R.string.classroom_picker_cat_lab)
+        BuildingCategory.OTHER -> stringResource(R.string.classroom_picker_cat_other)
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClassroomBuildingPickerSheet(
@@ -1223,26 +1246,89 @@ private fun ClassroomBuildingPickerSheet(
     activeCampus: String?,
     allBuildings: List<ClassroomBuilding>,
     activeBuildingCode: String?,
+    hotspots: List<ClassroomHotspot>,
     onSelect: (ClassroomBuilding) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var sheetCampus by remember(activeCampus) { mutableStateOf(activeCampus ?: campuses.firstOrNull()) }
+    val reduce = reduceMotion()
+    val slideSpec = MintTheme.spec<IntOffset>()
+    val fadeSpec = MintTheme.spec<Float>()
+
     var query by remember { mutableStateOf("") }
-    val filtered =
-        remember(allBuildings, sheetCampus, query) {
-            val q = query.trim()
-            if (q.isNotEmpty()) {
-                allBuildings.filter {
-                    it.name.contains(q, ignoreCase = true) || it.campusName.contains(q, ignoreCase = true)
-                }
-            } else if (sheetCampus != null) {
-                allBuildings.filter { it.campusName == sheetCampus }
+    var pickedCampus by remember(activeCampus, campuses) {
+        mutableStateOf(activeCampus ?: campuses.firstOrNull())
+    }
+    val initialCategories =
+        remember(allBuildings, pickedCampus) {
+            ClassroomPickerLogic.categoriesForCampus(allBuildings, pickedCampus)
+        }
+    var pickedCategory by remember(pickedCampus) {
+        val activeCat =
+            activeBuildingCode
+                ?.let { code -> allBuildings.firstOrNull { it.code == code && it.campusName == pickedCampus } }
+                ?.let { ClassroomPickerLogic.classifyBuilding(it.name) }
+        mutableStateOf(
+            when {
+                activeCat != null -> activeCat
+                initialCategories.size == 1 -> initialCategories.first().first
+                else -> null
+            },
+        )
+    }
+    var step by remember {
+        mutableStateOf(
+            when {
+                campuses.size <= 1 && initialCategories.size <= 1 -> BuildingPickerStep.BUILDING
+                campuses.size <= 1 -> BuildingPickerStep.CATEGORY
+                pickedCategory != null -> BuildingPickerStep.BUILDING
+                else -> BuildingPickerStep.CATEGORY
+            },
+        )
+    }
+
+    val buildingByCode = remember(allBuildings) { allBuildings.associateBy { it.code } }
+    val hotspotCounts = remember(hotspots) { hotspots.associate { it.buildingCode to it.count } }
+    val topHotspots =
+        remember(hotspots, buildingByCode) {
+            ClassroomPickerLogic
+                .topHotspots(hotspots, buildingByCode.keys, limit = 6)
+                .mapNotNull { h -> buildingByCode[h.buildingCode]?.let { h to it } }
+        }
+
+    val categoriesInCampus =
+        remember(allBuildings, pickedCampus) {
+            ClassroomPickerLogic.categoriesForCampus(allBuildings, pickedCampus)
+        }
+    val buildingsInStep =
+        remember(categoriesInCampus, pickedCategory) {
+            val cat = pickedCategory
+            if (cat != null) {
+                categoriesInCampus.firstOrNull { it.first == cat }?.second.orEmpty()
             } else {
-                allBuildings
+                ClassroomPickerLogic.sortBuildings(categoriesInCampus.flatMap { it.second })
             }
         }
-    val rows = remember(filtered) { filtered.chunked(2) }
+    val searchResults =
+        remember(allBuildings, query) {
+            val q = query.trim()
+            if (q.isEmpty()) {
+                emptyList()
+            } else {
+                ClassroomPickerLogic.sortBuildings(
+                    allBuildings.filter {
+                        it.name.contains(q, ignoreCase = true) || it.campusName.contains(q, ignoreCase = true)
+                    },
+                )
+            }
+        }
+
+    val stepTitle =
+        when (step) {
+            BuildingPickerStep.CAMPUS -> stringResource(R.string.classroom_picker_step_campus)
+            BuildingPickerStep.CATEGORY -> stringResource(R.string.classroom_picker_step_category)
+            BuildingPickerStep.BUILDING -> stringResource(R.string.classroom_picker_step_building)
+        }
 
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1257,27 +1343,374 @@ private fun ClassroomBuildingPickerSheet(
                 stringResource(R.string.classroom_select_building),
                 style = MaterialTheme.typography.titleLarge,
             )
+
             TonalField(
                 label = "",
                 value = query,
                 onChange = { query = it },
                 placeholder = stringResource(R.string.classroom_building_search_hint),
             )
-            if (campuses.size > 1 && query.isBlank()) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+
+            if (query.isBlank()) {
+                if (topHotspots.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            stringResource(R.string.classroom_picker_hotspots),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(topHotspots, key = { (h, _) -> h.buildingCode }) { (h, building) ->
+                                val isSelected = building.code == activeBuildingCode
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                                onSelect(building)
+                                            },
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            building.name,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                        if (h.count >= 2) {
+                                            Text(
+                                                stringResource(R.string.classroom_picker_hotspot_used, h.count),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color =
+                                                    if (isSelected) {
+                                                        scheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Breadcrumb step navigation: 校区 > 区域 > 楼栋
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(campuses, key = { it }) { campus ->
-                        InlineTabItem(
-                            label = campus,
-                            selected = campus == sheetCampus,
-                            onClick = { sheetCampus = campus },
+                    if (campuses.size > 1) {
+                        val campusLabel = pickedCampus ?: stringResource(R.string.classroom_picker_step_campus)
+                        Surface(
+                            shape = CircleShape,
+                            color =
+                                if (step == BuildingPickerStep.CAMPUS) {
+                                    scheme.primaryContainer
+                                } else {
+                                    scheme.surfaceContainerHighest
+                                },
+                            modifier =
+                                Modifier
+                                    .clip(CircleShape)
+                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                        step = BuildingPickerStep.CAMPUS
+                                    },
+                        ) {
+                            Text(
+                                campusLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (step == BuildingPickerStep.CAMPUS) FontWeight.SemiBold else FontWeight.Medium,
+                                color =
+                                    if (step == BuildingPickerStep.CAMPUS) {
+                                        scheme.onPrimaryContainer
+                                    } else {
+                                        scheme.onSurfaceVariant
+                                    },
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+
+                    if (categoriesInCampus.size > 1) {
+                        val catLabel = pickedCategory?.label() ?: stringResource(R.string.classroom_picker_step_category)
+                        Surface(
+                            shape = CircleShape,
+                            color =
+                                if (step == BuildingPickerStep.CATEGORY) {
+                                    scheme.primaryContainer
+                                } else {
+                                    scheme.surfaceContainerHighest
+                                },
+                            modifier =
+                                Modifier
+                                    .clip(CircleShape)
+                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                        step = BuildingPickerStep.CATEGORY
+                                    },
+                        ) {
+                            Text(
+                                catLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (step == BuildingPickerStep.CATEGORY) FontWeight.SemiBold else FontWeight.Medium,
+                                color =
+                                    if (step == BuildingPickerStep.CATEGORY) {
+                                        scheme.onPrimaryContainer
+                                    } else {
+                                        scheme.onSurfaceVariant
+                                    },
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                        if (step == BuildingPickerStep.BUILDING) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    if (step == BuildingPickerStep.BUILDING) {
+                        Text(
+                            stepTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.primary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
                 }
-            }
-            if (rows.isEmpty()) {
+
+                AnimatedContent(
+                    targetState = Triple(step, pickedCampus, pickedCategory),
+                    transitionSpec = {
+                        if (reduce) {
+                            fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
+                        } else if (targetState.first.ordinal >= initialState.first.ordinal) {
+                            (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
+                                (slideOutHorizontally(slideSpec) { -it / 5 } + fadeOut(fadeSpec))
+                        } else {
+                            (slideInHorizontally(slideSpec) { -it / 5 } + fadeIn(fadeSpec)) togetherWith
+                                (slideOutHorizontally(slideSpec) { it / 5 } + fadeOut(fadeSpec))
+                        }
+                    },
+                    label = "classroom-picker-step",
+                ) { (curStep, curCampus, _) ->
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        when (curStep) {
+                            BuildingPickerStep.CAMPUS -> {
+                                itemsIndexed(campuses, key = { _, it -> "campus-$it" }) { idx, campus ->
+                                    val cats = ClassroomPickerLogic.categoriesForCampus(allBuildings, campus)
+                                    val totalCount = cats.sumOf { it.second.size }
+                                    val isCurrent = campus == curCampus
+                                    Surface(
+                                        shape = expressiveItemShape(idx, campuses.size),
+                                        color = if (isCurrent) scheme.primaryContainer else scheme.surfaceContainerLow,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .clip(expressiveItemShape(idx, campuses.size))
+                                                .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                                    pickedCampus = campus
+                                                    if (cats.size == 1) {
+                                                        pickedCategory = cats.first().first
+                                                        step = BuildingPickerStep.BUILDING
+                                                    } else {
+                                                        pickedCategory = null
+                                                        step = BuildingPickerStep.CATEGORY
+                                                    }
+                                                },
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                campus,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (isCurrent) scheme.onPrimaryContainer else scheme.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                stringResource(
+                                                    R.string.classroom_picker_count_categories,
+                                                    cats.size,
+                                                    totalCount,
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                color =
+                                                    if (isCurrent) {
+                                                        scheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint =
+                                                    if (isCurrent) {
+                                                        scheme.onPrimaryContainer
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            BuildingPickerStep.CATEGORY -> {
+                                itemsIndexed(categoriesInCampus, key = { _, (cat, _) -> "cat-${cat.name}" }) { idx, (cat, list) ->
+                                    val isCurrent = cat == pickedCategory
+                                    Surface(
+                                        shape = expressiveItemShape(idx, categoriesInCampus.size),
+                                        color = if (isCurrent) scheme.primaryContainer else scheme.surfaceContainerLow,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .clip(expressiveItemShape(idx, categoriesInCampus.size))
+                                                .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                                    pickedCategory = cat
+                                                    step = BuildingPickerStep.BUILDING
+                                                },
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                cat.label(),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (isCurrent) scheme.onPrimaryContainer else scheme.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                stringResource(R.string.classroom_picker_count_buildings, list.size),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                color =
+                                                    if (isCurrent) {
+                                                        scheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint =
+                                                    if (isCurrent) {
+                                                        scheme.onPrimaryContainer
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            BuildingPickerStep.BUILDING -> {
+                                val rows = buildingsInStep.chunked(2)
+                                items(rows, key = { pair -> pair.joinToString(",") { it.code } }) { pair ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        pair.forEach { b ->
+                                            val isSelected = b.code == activeBuildingCode
+                                            val usedCount = hotspotCounts[b.code] ?: 0
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHighest,
+                                                modifier =
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .semantics {
+                                                            role = Role.RadioButton
+                                                            selected = isSelected
+                                                        }.mintClickable(pressedScale = 0.96f) { onSelect(b) },
+                                            ) {
+                                                Column(
+                                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalArrangement = Arrangement.Center,
+                                                ) {
+                                                    Text(
+                                                        b.name,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (usedCount >= 2) {
+                                                        Text(
+                                                            stringResource(R.string.classroom_picker_hotspot_used, usedCount),
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                            color =
+                                                                if (isSelected) {
+                                                                    scheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                                } else {
+                                                                    scheme.onSurfaceVariant
+                                                                },
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (pair.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (searchResults.isEmpty()) {
                 Text(
                     stringResource(R.string.classroom_building_search_empty),
                     style = MaterialTheme.typography.bodyMedium,
@@ -1285,9 +1718,7 @@ private fun ClassroomBuildingPickerSheet(
                     modifier = Modifier.padding(vertical = 20.dp),
                 )
             } else {
-                val itemFadeIn = MintTheme.spec<Float>()
-                val itemPlacement = MintTheme.spec<IntOffset>()
-                val itemFadeOut = MintTheme.press<Float>()
+                val rows = searchResults.chunked(2)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1295,13 +1726,7 @@ private fun ClassroomBuildingPickerSheet(
                 ) {
                     items(rows, key = { pair -> pair.joinToString(",") { it.code } }) { pair ->
                         Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .animateItem(
-                                    fadeInSpec = itemFadeIn,
-                                    placementSpec = itemPlacement,
-                                    fadeOutSpec = itemFadeOut,
-                                ),
+                            Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             pair.forEach { b ->
@@ -1331,11 +1756,16 @@ private fun ClassroomBuildingPickerSheet(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (query.isNotBlank() && b.campusName.isNotBlank()) {
+                                        if (b.campusName.isNotBlank()) {
                                             Text(
                                                 b.campusName,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isSelected) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
+                                                color =
+                                                    if (isSelected) {
+                                                        scheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )

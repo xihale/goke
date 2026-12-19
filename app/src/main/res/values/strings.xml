@@ -1306,6 +1306,17 @@
     <string name="classroom_building_picker_cd">切换校区或教学楼</string>
     <string name="classroom_building_search_hint">搜索教学楼或校区…</string>
     <string name="classroom_building_search_empty">没有匹配的教学楼</string>
+    <string name="classroom_picker_hotspots">常用</string>
+    <string name="classroom_picker_step_campus">选择校区</string>
+    <string name="classroom_picker_step_category">选择区域</string>
+    <string name="classroom_picker_step_building">选择楼栋</string>
+    <string name="classroom_picker_count_buildings">%1$d 栋</string>
+    <string name="classroom_picker_count_categories">%1$d 类 · %2$d 栋</string>
+    <string name="classroom_picker_cat_teaching">教学楼</string>
+    <string name="classroom_picker_cat_engineering">工学馆</string>
+    <string name="classroom_picker_cat_lab">实验楼</string>
+    <string name="classroom_picker_cat_other">其他楼栋</string>
+    <string name="classroom_picker_hotspot_used">%1$d次</string>
     <string name="classroom_campus_building">%1$s · %2$s</string>
     <string name="classroom_summary_count">共 %1$d 间 · %2$d 间空闲</string>
     <string name="classroom_summary_loading">共 %1$d 间 · 查询占用中…</string>
