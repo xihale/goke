@@ -227,25 +227,55 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                     emptyList()
                 }
             val first = rows.firstOrNull()
-            val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
-            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
-            val padV = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 6 else 8)
+            val padStart =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.isTallSingleRow -> 18
+                        else -> 14
+                    },
+                )
+            val padEnd =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.isTallSingleRow -> 16
+                        else -> 12
+                    },
+                )
+            val padV =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 6
+                        size.isTallSingleRow -> 14
+                        else -> 8
+                    },
+                )
             views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
 
             if (first == null) {
                 views.setViewVisibility(R.id.sched_mini_bar, View.GONE)
                 views.setViewVisibility(R.id.sched_mini_time_col, View.GONE)
                 views.setViewVisibility(R.id.sched_mini_body, View.GONE)
+                views.setViewVisibility(R.id.sched_mini_more, View.GONE)
                 views.setViewVisibility(R.id.sched_mini_empty, View.VISIBLE)
                 views.setTextViewText(
                     R.id.sched_mini_empty,
-                    if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.SCHEDULE, size.poetryTier(), now.toLocalDate(), multiline = false),
+                    if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.SCHEDULE, size.poetryTier(), now.toLocalDate(), multiline = size.isTallSingleRow),
                 )
                 views.setTextViewTextSize(
                     R.id.sched_mini_empty,
                     TypedValue.COMPLEX_UNIT_SP,
-                    if (size.ultraCompactWidth) 11.5f else 13f,
+                    when {
+                        size.ultraCompactWidth -> 11.5f
+                        size.isTallSingleRow -> 14.5f
+                        else -> 13f
+                    },
                 )
+                views.setInt(R.id.sched_mini_empty, "setMaxLines", if (size.isTallSingleRow) 3 else 2)
                 views.setOnClickPendingIntent(R.id.sched_mini_empty, openTimetable)
                 return views
             }
@@ -258,15 +288,21 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             if (!size.compactWidth) {
                 views.setTextViewText(R.id.sched_mini_start, first.startTime)
                 views.setTextViewText(R.id.sched_mini_end, first.endTime)
+                views.setTextViewTextSize(R.id.sched_mini_start, TypedValue.COMPLEX_UNIT_SP, if (size.isTallSingleRow) 15.5f else 14f)
+                views.setTextViewTextSize(R.id.sched_mini_end, TypedValue.COMPLEX_UNIT_SP, if (size.isTallSingleRow) 11.5f else 10f)
             }
 
             views.setTextViewText(R.id.sched_mini_title, first.name)
             views.setTextViewTextSize(
                 R.id.sched_mini_title,
                 TypedValue.COMPLEX_UNIT_SP,
-                if (size.ultraCompactWidth) 12.5f else 14.5f,
+                when {
+                    size.ultraCompactWidth -> 12.5f
+                    size.isTallSingleRow -> if (size.compactWidth) 14.5f else 16.5f
+                    else -> 14.5f
+                },
             )
-            views.setInt(R.id.sched_mini_title, "setMaxLines", if (size.ultraCompactWidth) 2 else 1)
+            views.setInt(R.id.sched_mini_title, "setMaxLines", if (size.ultraCompactWidth || size.isTallSingleRow) 2 else 1)
 
             val timeRange = "${first.startTime}–${first.endTime}"
             val subText =
@@ -281,18 +317,27 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 views.setTextViewTextSize(
                     R.id.sched_mini_sub,
                     TypedValue.COMPLEX_UNIT_SP,
-                    if (size.ultraCompactWidth) 10f else 11.5f,
+                    when {
+                        size.ultraCompactWidth -> 10f
+                        size.isTallSingleRow -> if (size.compactWidth) 11.5f else 13f
+                        else -> 11.5f
+                    },
                 )
+                views.setInt(R.id.sched_mini_sub, "setMaxLines", if (size.isTallSingleRow) 2 else 1)
             } else {
                 views.setViewVisibility(R.id.sched_mini_sub, View.GONE)
             }
 
-            if (!size.ultraCompactWidth && rows.size > 1) {
-                views.setViewVisibility(R.id.sched_mini_more, View.VISIBLE)
-                views.setTextViewText(R.id.sched_mini_more, "+${rows.size - 1}")
-            } else {
-                views.setViewVisibility(R.id.sched_mini_more, View.GONE)
-            }
+            WidgetKit.bindMoreButton(
+                ctx = ctx,
+                views = views,
+                viewId = R.id.sched_mini_more,
+                moreCount = (rows.size - 1).coerceAtLeast(0),
+                size = size,
+                requestCode = 40000 + widgetId,
+                kind = WidgetListKind.SCHEDULE,
+                widgetId = widgetId,
+            )
 
             if (first.phase == WidgetKit.TimePhase.ONGOING) {
                 views.setViewVisibility(R.id.sched_mini_progress, View.VISIBLE)

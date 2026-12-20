@@ -44,6 +44,7 @@ import app.goke.ui.screens.requestPinWidget
 import app.goke.ui.screens.totalAddedWidgets
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
+import app.goke.widget.OverlayTarget
 import app.goke.widget.ParcelWidgetProvider
 import app.goke.widget.ParcelWidgetService
 import app.goke.widget.ScheduleWidgetProvider
@@ -54,6 +55,7 @@ import app.goke.widget.TodoWidgetPrefs
 import app.goke.widget.TodoWidgetProvider
 import app.goke.widget.TodoWidgetService
 import app.goke.widget.WidgetKit
+import app.goke.widget.WidgetListKind
 import app.goke.widget.WidgetOverlayActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -299,6 +301,14 @@ class WidgetsAndCalendarSyncTest {
             assertEquals("教3-204", nextView.findViewById<TextView>(R.id.next_sub).text.toString())
             assertEquals(View.VISIBLE, nextView.findViewById<ProgressBar>(R.id.next_progress).visibility)
             assertEquals("高等数学", nextView.findViewById<TextView>(R.id.next_title).text.toString())
+            assertEquals(View.VISIBLE, nextView.findViewById<TextView>(R.id.next_more).visibility)
+            assertTrue(
+                nextView
+                    .findViewById<TextView>(R.id.next_more)
+                    .text
+                    .toString()
+                    .startsWith("+"),
+            )
             assertEquals(DeepLink.Course("c1"), DeepLinks.parseUri(DeepLinks.courseUri("c1")))
             assertEquals(DeepLink.Add("买牛奶", "c1"), DeepLinks.parseUri(DeepLinks.addUri("买牛奶", "c1")))
 
@@ -455,6 +465,7 @@ class WidgetsAndCalendarSyncTest {
                     72,
                 )
             assertEquals(View.GONE, nextOneByOne.findViewById<View>(R.id.next_badge).visibility)
+            assertEquals(View.GONE, nextOneByOne.findViewById<View>(R.id.next_more).visibility)
 
             val parcelCompact =
                 renderRemoteViews(
@@ -486,6 +497,7 @@ class WidgetsAndCalendarSyncTest {
                     68,
                 )
             assertEquals(parcelRows.first().code, parcelOneRow.findViewById<TextView>(R.id.parcel_mini_code).text.toString())
+            assertEquals(View.VISIBLE, parcelOneRow.findViewById<TextView>(R.id.parcel_mini_more).visibility)
             assertEquals("+1", parcelOneRow.findViewById<TextView>(R.id.parcel_mini_more).text.toString())
             assertEquals(View.VISIBLE, parcelOneRow.findViewById<View>(R.id.parcel_mini_check).visibility)
 
@@ -1128,6 +1140,52 @@ class WidgetsAndCalendarSyncTest {
             }
         }
     }
+
+    @Test
+    fun widgetListOverlayIntentRoundTripsForAllKinds() {
+        val kinds = WidgetListKind.entries
+        for (kind in kinds) {
+            val wid = if (kind == WidgetListKind.TODO) 42 else AppWidgetManager.INVALID_APPWIDGET_ID
+            val intent = WidgetOverlayActivity.listIntent(app, kind, wid)
+            val parsed = WidgetOverlayActivity.parseTarget(intent)
+            assertEquals(OverlayTarget.WidgetList(kind, wid), parsed)
+        }
+    }
+
+    @Test
+    fun nextMiniMoreButtonHiddenWhenOnlyOneOrZeroItems() {
+        val emptyView = renderRemoteViews("widget_next_empty", NextWidgetProvider.build(app, null, Settings()), 340, 68)
+        assertEquals(View.GONE, emptyView.findViewById<View>(R.id.next_more).visibility)
+    }
+
+    @Test
+    fun tallLauncherSingleRowHeightUsesMiniLayout() {
+        val tallOneRow = WidgetKit.sizeClassFor(280, 135)
+        assertTrue(tallOneRow.isMini)
+        assertTrue(tallOneRow.isTallSingleRow)
+        assertTrue(!tallOneRow.isMultiRowCard)
+        val compactOneRow = WidgetKit.sizeClassFor(320, 68)
+        assertTrue(compactOneRow.isMini)
+        assertTrue(!compactOneRow.isTallSingleRow)
+        val twoRows = WidgetKit.sizeClassFor(280, 192)
+        assertTrue(!twoRows.isMini)
+        assertTrue(!twoRows.isTallSingleRow)
+        assertTrue(twoRows.isMultiRowCard)
+    }
+
+    @Test
+    fun tallSingleRowRendersRoomierTypography(): Unit =
+        runBlocking {
+            app.repo.load()
+            val now = LocalDateTime.of(2026, 9, 14, 10, 0)
+            val snap = app.repo.snapshot.value
+            val st = app.settings.value
+            val tallOneRow = WidgetKit.sizeClassFor(300, 135)
+            val nextTall = renderRemoteViews("widget_next_tall_1row", NextWidgetProvider.build(app, snap, st, now, size = tallOneRow), 300, 135)
+            val parcelTall = renderRemoteViews("widget_parcel_tall_1row", ParcelWidgetProvider.build(app, 99, now, size = tallOneRow), 300, 135)
+            assertEquals(2, nextTall.findViewById<TextView>(R.id.next_title).maxLines)
+            assertEquals(3, parcelTall.findViewById<TextView>(R.id.parcel_mini_empty).maxLines)
+        }
 }
 
 private object TestUtilCompat {

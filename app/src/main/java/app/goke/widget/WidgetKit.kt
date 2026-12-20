@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
@@ -43,8 +44,8 @@ internal object WidgetKit {
     /** 两格窄宽阈值（dp）：小于此值时启用紧凑布局（折叠周次/左侧时间列/附加按钮）。 */
     const val COMPACT_WIDTH_DP = 180
 
-    /** 单行矮高阈值（dp）：小于此值时折叠顶栏，让列表直接占满 1 行高度。 */
-    const val COMPACT_HEIGHT_DP = 115
+    /** 单行矮高阈值（dp）：小于此值时折叠顶栏/多行看板，让单行卡片占满 1 行高度（兼容 4×5 高屏网格 1 行约 135dp）。 */
+    const val COMPACT_HEIGHT_DP = 145
     const val PROGRESS_MAX = 1000
     const val ONGOING_TICK_MINUTES = 5L
 
@@ -66,6 +67,9 @@ internal object WidgetKit {
 
         /** 3 行及以上高尺寸（1×3 / 2×3 / 3×3 / 4×3）。 */
         val isTall: Boolean get() = heightDp >= 220
+
+        /** 偏高单行卡片（如 Android 17 / 4×5 高屏网格，1 行约 100–144dp）：放大字号、放宽行数与留白。 */
+        val isTallSingleRow: Boolean get() = compactHeight && !ultraCompactWidth && heightDp >= 100
 
         /** 是否接近方形单元格（n×n 网格在竖屏通常略高、横屏略宽）。 */
         val isSquare: Boolean
@@ -372,6 +376,56 @@ internal object WidgetKit {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+
+    fun bindMoreButton(
+        ctx: Context,
+        views: RemoteViews,
+        viewId: Int,
+        moreCount: Int,
+        size: SizeClass,
+        requestCode: Int,
+        kind: WidgetListKind,
+        widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+    ) {
+        if (size.ultraCompactWidth || moreCount <= 0) {
+            views.setViewVisibility(viewId, View.GONE)
+            return
+        }
+        views.setViewVisibility(viewId, View.VISIBLE)
+        views.setTextViewText(viewId, "+$moreCount")
+        views.setContentDescription(viewId, ctx.getString(R.string.widget_more_preview_desc, moreCount))
+        val padH =
+            dp(
+                ctx,
+                when {
+                    size.compactWidth -> 5
+                    size.isTallSingleRow -> 12
+                    else -> 10
+                },
+            )
+        val minW =
+            dp(
+                ctx,
+                when {
+                    size.compactWidth -> 24
+                    size.isTallSingleRow -> 36
+                    else -> 32
+                },
+            )
+        val textSp =
+            when {
+                size.compactWidth -> 10.5f
+                size.isTallSingleRow -> 13f
+                else -> 12f
+            }
+        views.setViewPadding(viewId, padH, 0, padH, 0)
+        views.setInt(viewId, "setMinWidth", minW)
+        views.setTextViewTextSize(viewId, TypedValue.COMPLEX_UNIT_SP, textSp)
+        views.setOnClickPendingIntent(
+            viewId,
+            overlayIntent(ctx, requestCode, WidgetOverlayActivity.listIntent(ctx, kind, widgetId)),
+        )
+    }
 
     fun refreshAllWidgets(app: GokeApp) {
         val snap = app.repo.snapshot.value

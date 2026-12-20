@@ -14,6 +14,7 @@ import android.view.View
 import android.widget.RemoteViews
 import app.goke.DeepLinks
 import app.goke.R
+import app.goke.core.model.Snapshot
 import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoWidgetRange
 import app.goke.gokeApp
@@ -144,16 +145,23 @@ class TodoWidgetProvider : AppWidgetProvider() {
         ): Pair<List<Row>, Int> {
             val app = ctx.gokeApp
             if (!app.repo.ready.value) return emptyList<Row>() to 0
-            val snap =
-                app.repo.snapshot.value
-                    .live()
-            val allInRange = TaskLogic.forWidgetRange(snap.tasks, range, now)
+            return buildRows(ctx, app.repo.snapshot.value, now, range)
+        }
+
+        internal fun buildRows(
+            ctx: Context,
+            snap: Snapshot,
+            now: LocalDateTime = LocalDateTime.now(),
+            range: TodoWidgetRange = TodoWidgetRange.TODAY,
+        ): Pair<List<Row>, Int> {
+            val live = snap.live()
+            val allInRange = TaskLogic.forWidgetRange(live.tasks, range, now)
             val totalCount = allInRange.size
-            val listNames = snap.lists.associate { it.id to it.name }
+            val listNames = live.lists.associate { it.id to it.name }
             val date = now.toLocalDate()
             val items =
                 allInRange.take(MAX_ROWS).map { t ->
-                    val due = TaskLogic.effectiveDue(t, snap.currentSemester, snap.courses, snap.exceptions, now)
+                    val due = TaskLogic.effectiveDue(t, live.currentSemester, live.courses, live.exceptions, now)
                     val code = WidgetKit.parcelCode(t)
                     val cleanTitle = if (code != null) WidgetKit.cleanTitleWithCode(ctx, t) else t.title
                     Row(
@@ -215,22 +223,44 @@ class TodoWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_root, openTodo)
 
             if (first == null) {
-                val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
-                val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
-                val padV = WidgetKit.dp(ctx, 8)
+                val padStart =
+                    WidgetKit.dp(
+                        ctx,
+                        when {
+                            size.ultraCompactWidth -> 8
+                            size.isTallSingleRow -> 18
+                            else -> 14
+                        },
+                    )
+                val padEnd =
+                    WidgetKit.dp(
+                        ctx,
+                        when {
+                            size.ultraCompactWidth -> 8
+                            size.isTallSingleRow -> 16
+                            else -> 12
+                        },
+                    )
+                val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
                 views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
                 views.setViewVisibility(R.id.todo_mini_check, View.GONE)
                 views.setViewVisibility(R.id.todo_mini_body, View.GONE)
+                views.setViewVisibility(R.id.todo_mini_more, View.GONE)
                 views.setViewVisibility(R.id.todo_mini_empty, View.VISIBLE)
                 views.setTextViewText(
                     R.id.todo_mini_empty,
-                    EmptyPoetry.pick(ctx, emptyKind(range), size.poetryTier(), now.toLocalDate(), multiline = false),
+                    EmptyPoetry.pick(ctx, emptyKind(range), size.poetryTier(), now.toLocalDate(), multiline = size.isTallSingleRow),
                 )
                 views.setTextViewTextSize(
                     R.id.todo_mini_empty,
                     TypedValue.COMPLEX_UNIT_SP,
-                    if (size.ultraCompactWidth) 12f else 13f,
+                    when {
+                        size.ultraCompactWidth -> 12f
+                        size.isTallSingleRow -> 14.5f
+                        else -> 13f
+                    },
                 )
+                views.setInt(R.id.todo_mini_empty, "setMaxLines", if (size.isTallSingleRow) 3 else 2)
                 views.setOnClickPendingIntent(R.id.todo_mini_empty, openTodo)
                 return views
             }
@@ -241,11 +271,28 @@ class TodoWidgetProvider : AppWidgetProvider() {
                     when {
                         size.ultraCompactWidth -> 8
                         size.compactWidth -> 8
+                        size.isTallSingleRow -> 14
                         else -> 10
                     },
                 )
-            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
-            val padV = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 6 else 8)
+            val padEnd =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.isTallSingleRow -> 16
+                        else -> 12
+                    },
+                )
+            val padV =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 6
+                        size.isTallSingleRow -> 14
+                        else -> 8
+                    },
+                )
             views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
             views.setViewVisibility(R.id.todo_mini_empty, View.GONE)
             views.setViewVisibility(R.id.todo_mini_body, View.VISIBLE)
@@ -257,11 +304,12 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 TypedValue.COMPLEX_UNIT_SP,
                 when {
                     size.ultraCompactWidth -> 12.5f
-                    size.compactWidth -> 14f
+                    size.compactWidth -> if (size.isTallSingleRow) 14.5f else 14f
+                    size.isTallSingleRow -> 16.5f
                     else -> 14.5f
                 },
             )
-            views.setInt(R.id.todo_mini_title, "setMaxLines", if (size.ultraCompactWidth) 2 else 1)
+            views.setInt(R.id.todo_mini_title, "setMaxLines", if (size.ultraCompactWidth || size.isTallSingleRow) 2 else 1)
 
             val subText =
                 when {
@@ -275,8 +323,13 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 views.setTextViewTextSize(
                     R.id.todo_mini_sub,
                     TypedValue.COMPLEX_UNIT_SP,
-                    if (size.ultraCompactWidth) 10f else 11.5f,
+                    when {
+                        size.ultraCompactWidth -> 10f
+                        size.isTallSingleRow -> if (size.compactWidth) 11.5f else 13f
+                        else -> 11.5f
+                    },
                 )
+                views.setInt(R.id.todo_mini_sub, "setMaxLines", if (size.isTallSingleRow) 2 else 1)
                 views.setTextColor(
                     R.id.todo_mini_sub,
                     ctx.getColor(if (first.overdue) R.color.widget_overdue else R.color.widget_muted),
@@ -285,12 +338,16 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.todo_mini_sub, View.GONE)
             }
 
-            if (!size.ultraCompactWidth && totalCount > 1) {
-                views.setViewVisibility(R.id.todo_mini_more, View.VISIBLE)
-                views.setTextViewText(R.id.todo_mini_more, "+${totalCount - 1}")
-            } else {
-                views.setViewVisibility(R.id.todo_mini_more, View.GONE)
-            }
+            WidgetKit.bindMoreButton(
+                ctx = ctx,
+                views = views,
+                viewId = R.id.todo_mini_more,
+                moreCount = (totalCount - 1).coerceAtLeast(0),
+                size = size,
+                requestCode = 10000 + widgetId,
+                kind = WidgetListKind.TODO,
+                widgetId = widgetId,
+            )
 
             views.setInt(R.id.todo_mini_check, "setColorFilter", WidgetKit.priorityColor(ctx, first.priority, first.overdue))
             views.setOnClickPendingIntent(

@@ -115,6 +115,7 @@ class NextWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_TICK = "app.goke.widget.NEXT_TICK"
+        internal const val MAX_PREVIEW_SUMMARIES = 20
 
         fun refreshAll(
             ctx: Context,
@@ -641,7 +642,9 @@ class NextWidgetProvider : AppWidgetProvider() {
                 )
             }
             val views = RemoteViews(ctx.packageName, R.layout.widget_next)
-            val s = pickSummary(ctx, snap, st, now, tier = tier)
+            val summaries = pickSummaries(ctx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES, tier = tier)
+            val s = summaries.first()
+            val moreCount = if (s.isEmpty) 0 else (summaries.size - 1).coerceAtLeast(0)
             if (s.ongoing) {
                 views.setViewVisibility(R.id.next_progress, View.VISIBLE)
                 views.setProgressBar(R.id.next_progress, WidgetKit.PROGRESS_MAX, WidgetKit.progressPermille(s.progress), false)
@@ -653,30 +656,62 @@ class NextWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(R.id.next_time_col, if (showLeftTime) View.VISIBLE else View.GONE)
             if (showLeftTime) {
                 views.setTextViewText(R.id.next_time, s.startTime)
+                views.setTextViewTextSize(R.id.next_time, TypedValue.COMPLEX_UNIT_SP, if (size.isTallSingleRow) 15.5f else 14f)
                 if (s.endTime != null) {
                     views.setViewVisibility(R.id.next_end, View.VISIBLE)
                     views.setTextViewText(R.id.next_end, s.endTime)
+                    views.setTextViewTextSize(R.id.next_end, TypedValue.COMPLEX_UNIT_SP, if (size.isTallSingleRow) 11.5f else 10f)
                 } else {
                     views.setViewVisibility(R.id.next_end, View.GONE)
                 }
             }
-            val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
-            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
-            val padV = WidgetKit.dp(ctx, 8)
+            val padStart =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.isTallSingleRow -> 18
+                        else -> 14
+                    },
+                )
+            val padEnd =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.isTallSingleRow -> 16
+                        else -> 12
+                    },
+                )
+            val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
             views.setViewPadding(R.id.next_content, padStart, padV, padEnd, padV)
-            if (size.ultraCompactWidth) {
-                views.setTextViewTextSize(R.id.next_title, TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                views.setInt(R.id.next_title, "setMaxLines", 2)
-                views.setTextViewTextSize(R.id.next_sub, TypedValue.COMPLEX_UNIT_SP, 10f)
-            } else {
-                views.setTextViewTextSize(R.id.next_title, TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                views.setInt(R.id.next_title, "setMaxLines", 1)
-                views.setTextViewTextSize(R.id.next_sub, TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            when {
+                size.ultraCompactWidth -> {
+                    views.setTextViewTextSize(R.id.next_title, TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    views.setInt(R.id.next_title, "setMaxLines", 2)
+                    views.setTextViewTextSize(R.id.next_sub, TypedValue.COMPLEX_UNIT_SP, 10f)
+                    views.setInt(R.id.next_sub, "setMaxLines", 1)
+                }
+
+                size.isTallSingleRow -> {
+                    views.setTextViewTextSize(R.id.next_title, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 14.5f else 16.5f)
+                    views.setInt(R.id.next_title, "setMaxLines", 2)
+                    views.setTextViewTextSize(R.id.next_sub, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 11.5f else 13f)
+                    views.setInt(R.id.next_sub, "setMaxLines", 2)
+                }
+
+                else -> {
+                    views.setTextViewTextSize(R.id.next_title, TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    views.setInt(R.id.next_title, "setMaxLines", 1)
+                    views.setTextViewTextSize(R.id.next_sub, TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    views.setInt(R.id.next_sub, "setMaxLines", 1)
+                }
             }
             views.setInt(R.id.next_bar, "setColorFilter", s.barColor)
             val showBadge = !size.ultraCompactWidth && s.badge.isNotEmpty()
             views.setViewVisibility(R.id.next_badge, if (showBadge) View.VISIBLE else View.GONE)
             views.setTextViewText(R.id.next_badge, s.badge)
+            views.setTextViewTextSize(R.id.next_badge, TypedValue.COMPLEX_UNIT_SP, if (size.isTallSingleRow) 12f else 11f)
             when (s.badgeTone) {
                 BadgeTone.CODE -> {
                     val pxH = WidgetKit.dp(ctx, 6)
@@ -723,6 +758,15 @@ class NextWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.next_sub, View.GONE)
             }
             views.setTextViewText(R.id.next_title, s.title)
+            WidgetKit.bindMoreButton(
+                ctx = ctx,
+                views = views,
+                viewId = R.id.next_more,
+                moreCount = moreCount,
+                size = size,
+                requestCode = 55,
+                kind = WidgetListKind.NEXT,
+            )
 
             val bodyPending = pendingIntentFor(ctx, s, 50)
             views.setOnClickPendingIntent(R.id.next_body, bodyPending)

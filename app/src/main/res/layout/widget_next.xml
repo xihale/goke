@@ -129,5 +129,23 @@
                 android:progressDrawable="@drawable/widget_next_progress_drawable"
                 android:visibility="gone" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/next_more"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/widget_pill_bg"
+            android:ellipsize="none"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minWidth="32dp"
+            android:paddingEnd="10dp"
+            android:paddingStart="10dp"
+            android:textColor="@color/widget_pill_fg"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

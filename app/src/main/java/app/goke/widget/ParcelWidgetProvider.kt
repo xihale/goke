@@ -14,6 +14,7 @@ import android.view.View
 import android.widget.RemoteViews
 import app.goke.DeepLinks
 import app.goke.R
+import app.goke.core.model.Snapshot
 import app.goke.core.todo.TaskLogic
 import app.goke.gokeApp
 import app.goke.ui.EmptyPoetry
@@ -86,12 +87,18 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         ): List<Row> {
             val app = ctx.gokeApp
             if (!app.repo.ready.value) return emptyList()
-            val snap =
-                app.repo.snapshot.value
-                    .live()
+            return buildRows(ctx, app.repo.snapshot.value, now)
+        }
+
+        internal fun buildRows(
+            ctx: Context,
+            snap: Snapshot,
+            now: LocalDateTime = LocalDateTime.now(),
+        ): List<Row> {
+            val live = snap.live()
             val today = now.toLocalDate()
             return TaskLogic
-                .topLevel(snap.tasks)
+                .topLevel(live.tasks)
                 .filter { !it.done && WidgetKit.isParcel(it) }
                 .sortedWith(
                     compareBy<app.goke.core.model.Task>(
@@ -101,7 +108,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                     ),
                 ).take(MAX_ROWS)
                 .map { t ->
-                    val due = TaskLogic.effectiveDue(t, snap.currentSemester, snap.courses, snap.exceptions, now)
+                    val due = TaskLogic.effectiveDue(t, live.currentSemester, live.courses, live.exceptions, now)
                     val overdue = due != null && due.isBefore(now)
                     Row(
                         id = t.id,
@@ -126,23 +133,45 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_root, openParcel)
 
             if (first == null) {
-                val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
-                val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
-                val padV = WidgetKit.dp(ctx, 8)
+                val padStart =
+                    WidgetKit.dp(
+                        ctx,
+                        when {
+                            size.ultraCompactWidth -> 8
+                            size.isTallSingleRow -> 18
+                            else -> 14
+                        },
+                    )
+                val padEnd =
+                    WidgetKit.dp(
+                        ctx,
+                        when {
+                            size.ultraCompactWidth -> 8
+                            size.isTallSingleRow -> 16
+                            else -> 12
+                        },
+                    )
+                val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
                 views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
                 views.setViewVisibility(R.id.parcel_mini_check, View.GONE)
                 views.setViewVisibility(R.id.parcel_mini_body, View.GONE)
+                views.setViewVisibility(R.id.parcel_mini_more, View.GONE)
                 views.setViewVisibility(R.id.parcel_mini_icon, if (size.ultraCompactWidth) View.GONE else View.VISIBLE)
                 views.setViewVisibility(R.id.parcel_mini_empty, View.VISIBLE)
                 views.setTextViewText(
                     R.id.parcel_mini_empty,
-                    EmptyPoetry.pick(ctx, EmptyPoetry.Kind.PARCEL, size.poetryTier(), now.toLocalDate(), multiline = false),
+                    EmptyPoetry.pick(ctx, EmptyPoetry.Kind.PARCEL, size.poetryTier(), now.toLocalDate(), multiline = size.isTallSingleRow),
                 )
                 views.setTextViewTextSize(
                     R.id.parcel_mini_empty,
                     TypedValue.COMPLEX_UNIT_SP,
-                    if (size.ultraCompactWidth) 12f else 13f,
+                    when {
+                        size.ultraCompactWidth -> 12f
+                        size.isTallSingleRow -> 14.5f
+                        else -> 13f
+                    },
                 )
+                views.setInt(R.id.parcel_mini_empty, "setMaxLines", if (size.isTallSingleRow) 3 else 2)
                 views.setOnClickPendingIntent(R.id.parcel_mini_empty, openParcel)
                 return views
             }
@@ -152,12 +181,30 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                     ctx,
                     when {
                         size.ultraCompactWidth -> 8
-                        size.compactWidth -> 8
+                        size.compactWidth -> 4
+                        size.isTallSingleRow -> 14
                         else -> 10
                     },
                 )
-            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
-            val padV = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 6 else 8)
+            val padEnd =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.compactWidth -> 8
+                        size.isTallSingleRow -> 16
+                        else -> 12
+                    },
+                )
+            val padV =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 6
+                        size.isTallSingleRow -> 14
+                        else -> 8
+                    },
+                )
             views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
             views.setViewVisibility(R.id.parcel_mini_icon, View.GONE)
             views.setViewVisibility(R.id.parcel_mini_empty, View.GONE)
@@ -170,16 +217,21 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 TypedValue.COMPLEX_UNIT_SP,
                 when {
                     size.ultraCompactWidth -> 13.5f
-                    size.compactWidth -> 14.5f
+                    size.compactWidth -> if (size.isTallSingleRow) 14f else 12.5f
+                    size.isTallSingleRow -> 19.5f
                     else -> 15f
                 },
             )
-            if (!size.ultraCompactWidth && parcelRows.size > 1) {
-                views.setViewVisibility(R.id.parcel_mini_more, View.VISIBLE)
-                views.setTextViewText(R.id.parcel_mini_more, "+${parcelRows.size - 1}")
-            } else {
-                views.setViewVisibility(R.id.parcel_mini_more, View.GONE)
-            }
+            WidgetKit.bindMoreButton(
+                ctx = ctx,
+                views = views,
+                viewId = R.id.parcel_mini_more,
+                moreCount = (parcelRows.size - 1).coerceAtLeast(0),
+                size = size,
+                requestCode = 30000 + widgetId,
+                kind = WidgetListKind.PARCEL,
+                widgetId = widgetId,
+            )
             val place = WidgetKit.shortParcelPlace(first.place)
             val subText =
                 if (!size.compactWidth && !first.due.isNullOrBlank()) {
@@ -193,10 +245,12 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 TypedValue.COMPLEX_UNIT_SP,
                 when {
                     size.ultraCompactWidth -> 10.5f
-                    size.compactWidth -> 12f
+                    size.compactWidth -> if (size.isTallSingleRow) 12.5f else 12f
+                    size.isTallSingleRow -> 13.5f
                     else -> 12.5f
                 },
             )
+            views.setInt(R.id.parcel_mini_place, "setMaxLines", if (size.isTallSingleRow) 2 else 1)
             views.setInt(R.id.parcel_mini_check, "setColorFilter", WidgetKit.priorityColor(ctx, 0, first.overdue))
             views.setOnClickPendingIntent(
                 R.id.parcel_mini_check,

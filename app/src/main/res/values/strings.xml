@@ -1003,6 +1003,11 @@
     <string name="widget_overlay_no_list">不设清单</string>
     <string name="widget_overlay_deleted_toast">已删除「%1$s」</string>
     <string name="widget_overlay_subtasks">子任务</string>
+    <string name="widget_more_preview_desc">还有 %1$d 项，点此预览</string>
+    <string name="widget_overlay_list_count">%1$d 项</string>
+    <string name="widget_overlay_list_empty">暂无其他项</string>
+    <string name="widget_overlay_back_to_list">返回列表</string>
+    <string name="widget_overlay_current_badge">当前</string>
     <!-- Today overdue tidy handoff -->
     <string name="today_overdue_tidy_hint">积压待办可去待办页批量整理</string>
     <string name="today_overdue_tidy_action">去整理</string>

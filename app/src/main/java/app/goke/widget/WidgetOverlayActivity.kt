@@ -1,5 +1,6 @@
 package app.goke.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -142,13 +143,16 @@ import app.goke.core.todo.QuickAddConfig
 import app.goke.core.todo.QuickBatchItem
 import app.goke.core.todo.QuickTokenKind
 import app.goke.core.todo.TaskLogic
+import app.goke.core.todo.TodoWidgetRange
 import app.goke.data.DarkMode
+import app.goke.data.Settings
 import app.goke.gokeApp
 import app.goke.notify.ReminderAlertService
 import app.goke.notify.ReminderReceiver
 import app.goke.notify.SnoozeOption
 import app.goke.notify.SnoozePlan
 import app.goke.notify.SnoozePlanner
+import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CourseNoteBox
@@ -160,6 +164,7 @@ import app.goke.ui.components.ProvideMintModalScope
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TimeDialSheet
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.mintPressScale
 import app.goke.ui.components.parcelPlaceAnnotatedString
@@ -187,6 +192,7 @@ import app.goke.ui.screens.WhenPanel
 import app.goke.ui.screens.WhenPick
 import app.goke.ui.screens.buildQuickTasks
 import app.goke.ui.screens.freqLabel
+import app.goke.ui.screens.pruneDismissedTokens
 import app.goke.ui.screens.remindSummaryLabel
 import app.goke.ui.screens.rewriteQuickField
 import app.goke.ui.screens.tokenRanges
@@ -214,6 +220,14 @@ internal data class ReminderOverlayContext(
     val targetAtEpochMs: Long? = null,
 )
 
+internal enum class WidgetListKind {
+    NEXT,
+    TODAY,
+    SCHEDULE,
+    PARCEL,
+    TODO,
+}
+
 internal sealed interface OverlayTarget {
     data class Add(
         val initialCourseId: String? = null,
@@ -236,6 +250,11 @@ internal sealed interface OverlayTarget {
     data class EventDetail(
         val eventId: String,
     ) : OverlayTarget
+
+    data class WidgetList(
+        val kind: WidgetListKind,
+        val widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+    ) : OverlayTarget
 }
 
 /**
@@ -245,6 +264,7 @@ internal sealed interface OverlayTarget {
  */
 class WidgetOverlayActivity : ComponentActivity() {
     private val targetState = mutableStateOf<OverlayTarget>(OverlayTarget.Add())
+    private val returnToListState = mutableStateOf<OverlayTarget.WidgetList?>(null)
     private val visibleState = mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -254,6 +274,7 @@ class WidgetOverlayActivity : ComponentActivity() {
         window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
         stopReminderAlertIfRequested(intent)
         targetState.value = parseTarget(intent)
+        returnToListState.value = null
         visibleState.value = true
         val app = gokeApp
         setContent {
@@ -282,7 +303,21 @@ class WidgetOverlayActivity : ComponentActivity() {
                     snap = snap,
                     target = targetState.value,
                     visible = visibleState.value,
-                    onChangeTarget = { targetState.value = it },
+                    returnToList = returnToListState.value,
+                    onChangeTarget = { next ->
+                        val current = targetState.value
+                        if (current is OverlayTarget.WidgetList && next !is OverlayTarget.WidgetList) {
+                            returnToListState.value = current
+                        } else if (next is OverlayTarget.WidgetList) {
+                            returnToListState.value = null
+                        }
+                        targetState.value = next
+                    },
+                    onBackToList = {
+                        val back = returnToListState.value ?: return@WidgetOverlayRoot
+                        returnToListState.value = null
+                        targetState.value = back
+                    },
                     onOpenInApp = { uri ->
                         startActivity(
                             Intent(Intent.ACTION_VIEW, uri, this, MainActivity::class.java)
@@ -302,6 +337,7 @@ class WidgetOverlayActivity : ComponentActivity() {
         setIntent(intent)
         stopReminderAlertIfRequested(intent)
         targetState.value = parseTarget(intent)
+        returnToListState.value = null
         visibleState.value = true
     }
 
@@ -324,11 +360,14 @@ class WidgetOverlayActivity : ComponentActivity() {
         internal const val EXTRA_DATE = "date"
         internal const val EXTRA_START_PERIOD = "start_period"
         internal const val EXTRA_END_PERIOD = "end_period"
+        internal const val EXTRA_LIST_KIND = "list_kind"
+        internal const val EXTRA_WIDGET_ID = "widget_id"
         private const val EXTRA_FROM_REMINDER = "from_reminder"
         private const val MODE_ADD = "add"
         internal const val MODE_COURSE = "course"
         private const val MODE_TASK = "task"
         private const val MODE_EVENT = "event"
+        internal const val MODE_LIST = "list"
 
         fun addIntent(
             ctx: Context,
@@ -393,12 +432,31 @@ class WidgetOverlayActivity : ComponentActivity() {
                 .putExtra(EXTRA_MODE, MODE_EVENT)
                 .putExtra(EXTRA_EVENT_ID, eventId)
 
-        private fun parseTarget(intent: Intent?): OverlayTarget {
+        internal fun listIntent(
+            ctx: Context,
+            kind: WidgetListKind,
+            widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+        ): Intent =
+            Intent(ctx, WidgetOverlayActivity::class.java)
+                .putExtra(EXTRA_MODE, MODE_LIST)
+                .putExtra(EXTRA_LIST_KIND, kind.name)
+                .apply {
+                    if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                        putExtra(EXTRA_WIDGET_ID, widgetId)
+                    }
+                }
+
+        internal fun parseTarget(intent: Intent?): OverlayTarget {
             intent ?: return OverlayTarget.Add()
             val mode = intent.getStringExtra(EXTRA_MODE)
             val taskId = intent.getStringExtra(TodoWidgetProvider.EXTRA_TASK_ID)
             val courseId = intent.getStringExtra(EXTRA_COURSE_ID)
             val eventId = intent.getStringExtra(EXTRA_EVENT_ID)
+            val listKind =
+                intent.getStringExtra(EXTRA_LIST_KIND)?.let { raw ->
+                    WidgetListKind.entries.firstOrNull { it.name == raw }
+                }
+            val listWidgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             val reminderCtx =
                 if (intent.getBooleanExtra(EXTRA_FROM_REMINDER, false)) {
                     ReminderOverlayContext(
@@ -413,6 +471,10 @@ class WidgetOverlayActivity : ComponentActivity() {
                     null
                 }
             return when {
+                mode == MODE_LIST && listKind != null -> {
+                    OverlayTarget.WidgetList(listKind, listWidgetId)
+                }
+
                 mode == MODE_COURSE && !courseId.isNullOrBlank() -> {
                     val sp = intent.getIntExtra(EXTRA_START_PERIOD, -1).takeIf { it > 0 }
                     val ep = intent.getIntExtra(EXTRA_END_PERIOD, -1).takeIf { it > 0 }
@@ -462,6 +524,8 @@ internal fun WidgetOverlayRoot(
     onOpenInApp: (Uri) -> Unit,
     onDismiss: () -> Unit,
     visible: Boolean = true,
+    returnToList: OverlayTarget.WidgetList? = null,
+    onBackToList: (() -> Unit)? = null,
     onExited: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -500,6 +564,7 @@ internal fun WidgetOverlayRoot(
                 }
                 when {
                     thenOpenUri != null -> onOpenInApp(thenOpenUri)
+                    closeAfter && returnToList != null && target !is OverlayTarget.WidgetList && onBackToList != null -> onBackToList()
                     closeAfter -> onDismiss()
                 }
             } catch (e: CancellationException) {
@@ -546,6 +611,16 @@ internal fun WidgetOverlayRoot(
     val slideSpec = MintTheme.spec<androidx.compose.ui.unit.IntOffset>()
     val fadeSpec = MintTheme.spec<Float>()
     var hasNestedModal by remember { mutableStateOf(false) }
+    val canReturnToList = returnToList != null && target !is OverlayTarget.WidgetList && onBackToList != null
+
+    BackHandler(enabled = visible && canReturnToList && !hasNestedModal && !closing && dismissHook?.first != true) {
+        val hook = dismissHook
+        if (hook != null) {
+            hook.second()
+        } else {
+            onBackToList?.invoke()
+        }
+    }
 
     ProvideMintModalScope(
         active = visible,
@@ -566,7 +641,7 @@ internal fun WidgetOverlayRoot(
                 },
                 scrimAlpha = 0.26f,
                 canDragDismiss = !closing && !hasNestedModal,
-                predictiveBackEnabled = visible && !hasNestedModal,
+                predictiveBackEnabled = visible && !hasNestedModal && !canReturnToList,
                 needsConfirmOnDismiss = dismissHook?.first == true,
                 onDismissConfirmRequest = { dismissHook?.second?.invoke() },
                 onExited = onExited,
@@ -595,20 +670,24 @@ internal fun WidgetOverlayRoot(
                             is OverlayTarget.CourseDetail -> "course:${t.courseId}:${t.dateStr}:${t.startPeriod}:${t.endPeriod}"
                             is OverlayTarget.TaskDetail -> "task:${t.taskId}:${t.reminder?.notifId ?: 0}"
                             is OverlayTarget.EventDetail -> "event:${t.eventId}"
+                            is OverlayTarget.WidgetList -> "list:${t.kind.name}:${t.widgetId}"
                         }
                     },
                     transitionSpec = {
                         if (reduce) {
                             fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
                         } else {
-                            (slideInHorizontally(slideSpec) { it / 6 } + fadeIn(fadeSpec)) togetherWith
-                                (slideOutHorizontally(slideSpec) { -it / 6 } + fadeOut(fadeSpec)) using
+                            val backToList = targetState is OverlayTarget.WidgetList && initialState !is OverlayTarget.WidgetList
+                            val dir = if (backToList) -1 else 1
+                            (slideInHorizontally(slideSpec) { dir * (it / 6) } + fadeIn(fadeSpec)) togetherWith
+                                (slideOutHorizontally(slideSpec) { -dir * (it / 6) } + fadeOut(fadeSpec)) using
                                 SizeTransform(clip = false)
                         }
                     },
                     label = "overlay-target",
                 ) { activeTarget ->
                     val targetIsAdd = activeTarget is OverlayTarget.Add
+                    val showBackRow = returnToList != null && activeTarget !is OverlayTarget.WidgetList && onBackToList != null
                     Column(
                         modifier =
                             Modifier
@@ -621,6 +700,36 @@ internal fun WidgetOverlayRoot(
                                     bottom = if (targetIsAdd) 10.dp else 16.dp,
                                 ),
                     ) {
+                        if (showBackRow) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .padding(bottom = 6.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                            val hook = dismissHook
+                                            if (hook != null) {
+                                                hook.second()
+                                            } else {
+                                                onBackToList.invoke()
+                                            }
+                                        }.padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = null,
+                                    tint = scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    stringResource(R.string.widget_overlay_back_to_list),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         when (activeTarget) {
                             is OverlayTarget.Add -> {
                                 OverlayQuickAddCard(
@@ -792,6 +901,43 @@ internal fun WidgetOverlayRoot(
                                     )
                                 }
                             }
+
+                            is OverlayTarget.WidgetList -> {
+                                OverlayWidgetListCard(
+                                    snap = live,
+                                    settings = settings,
+                                    kind = activeTarget.kind,
+                                    widgetId = activeTarget.widgetId,
+                                    onToggleTask = { taskId, done ->
+                                        val task = live.tasks.firstOrNull { it.id == taskId } ?: return@OverlayWidgetListCard
+                                        val nowDt = LocalDateTime.now()
+                                        val clearedToday = done && isClearingTodayTasks(live, setOf(task.id), nowDt)
+                                        app.feedback.play(
+                                            when {
+                                                clearedToday -> FeedbackEvent.CELEBRATE
+                                                done -> FeedbackEvent.TASK_COMPLETE
+                                                else -> FeedbackEvent.SOFT_TICK
+                                            },
+                                        )
+                                        val isParcel = WidgetKit.isParcel(task)
+                                        val msg =
+                                            when {
+                                                clearedToday -> ctx.getString(R.string.today_all_done_toast)
+                                                done && isParcel -> ctx.getString(R.string.widget_overlay_parcel_done_toast, task.title)
+                                                done -> ctx.getString(R.string.widget_overlay_task_done_toast, task.title)
+                                                else -> null
+                                            }
+                                        val desc = ctx.getString(R.string.edit_task_desc, task.title)
+                                        commitAndRefresh(
+                                            Edits.toggleTask(live, task, done, System.currentTimeMillis(), nowDt, desc),
+                                            toast = msg,
+                                            closeAfter = false,
+                                        )
+                                    },
+                                    onOpenTarget = onChangeTarget,
+                                    onOpenInApp = onOpenInApp,
+                                )
+                            }
                         }
                     }
                 }
@@ -829,6 +975,7 @@ private fun OverlayQuickAddCard(
     val linkedCourse = remember(snap, initialCourseId) { initialCourseId?.let { id -> snap.courses.firstOrNull { it.id == id } } }
 
     var field by remember(initialText) { mutableStateOf(TextFieldValue(initialText, TextRange(initialText.length))) }
+    var dismissedTokens by remember(initialText) { mutableStateOf(emptySet<app.goke.core.todo.QuickToken>()) }
     val text = field.text
     var toolPanel by remember { mutableStateOf<QuickPanel?>(null) }
     var whenPanel by remember { mutableStateOf(false) }
@@ -843,8 +990,8 @@ private fun OverlayQuickAddCard(
     var confirmDiscard by remember { mutableStateOf(false) }
 
     val parsed =
-        remember(text, now, quickAddConfig) {
-            if (text.isBlank()) null else QuickAdd.parse(text, now, quickAddConfig)
+        remember(text, now, quickAddConfig, dismissedTokens) {
+            if (text.isBlank()) null else QuickAdd.parse(text, now, quickAddConfig, dismissedTokens)
         }
     val tokens = parsed?.tokens.orEmpty()
     val remindHighlightColor = if (parsed?.remindPersistent == true) scheme.error else scheme.primary
@@ -869,12 +1016,14 @@ private fun OverlayQuickAddCard(
         kinds: Set<QuickTokenKind>,
         add: String?,
     ) {
-        field = rewriteQuickField(field.text, parsed?.tokens.orEmpty(), kinds, add)
+        val next = rewriteQuickField(field.text, parsed?.tokens.orEmpty(), kinds, add)
+        dismissedTokens = pruneDismissedTokens(dismissedTokens, next.text)
+        field = next
         focusRequester.requestFocus()
     }
 
     fun submit() {
-        val items = QuickAdd.parseLines(text, now, quickAddConfig)
+        val items = QuickAdd.parseLines(text, now, quickAddConfig, dismissedTokens)
         if (items.isEmpty()) return
         val first = items.first().result
         val desc = ctx.getString(R.string.add_task_desc, first.title)
@@ -943,10 +1092,16 @@ private fun OverlayQuickAddCard(
         snap = snap,
         now = now,
         field = field,
-        onFieldChange = { field = it },
+        onFieldChange = { next ->
+            if (next.text != field.text) {
+                dismissedTokens = pruneDismissedTokens(dismissedTokens, next.text)
+            }
+            field = next
+        },
         parsed = parsed,
         highlight = highlight,
         focusRequester = focusRequester,
+        onDismissToken = { tok -> dismissedTokens = dismissedTokens + tok },
         toolPanel = toolPanel,
         onToolPanelChange = { toolPanel = it },
         panelWhen = panelWhen,
@@ -2692,5 +2847,655 @@ private fun OverlayEventCard(
         Icon(Icons.Rounded.OpenInFull, null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Text(stringResource(R.string.widget_overlay_open_in_app))
+    }
+}
+
+@Composable
+private fun OverlayWidgetListCard(
+    snap: Snapshot,
+    settings: Settings,
+    kind: WidgetListKind,
+    widgetId: Int,
+    onToggleTask: (String, Boolean) -> Unit,
+    onOpenTarget: (OverlayTarget) -> Unit,
+    onOpenInApp: (Uri) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val colors = MintTheme.colors
+    val now = remember { LocalDateTime.now() }
+    val seatSuffix = stringResource(R.string.widget_exam_seat_suffix)
+
+    val todoRange =
+        remember(kind, widgetId) {
+            if (kind == WidgetListKind.TODO && widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                TodoWidgetPrefs.getRange(ctx, widgetId)
+            } else {
+                TodoWidgetRange.TODAY
+            }
+        }
+
+    val nextItems =
+        remember(kind, snap, settings, now) {
+            if (kind == WidgetListKind.NEXT) {
+                NextWidgetProvider
+                    .pickSummaries(
+                        ctx = ctx,
+                        snap = snap,
+                        st = settings,
+                        now = now,
+                        limit = NextWidgetProvider.MAX_PREVIEW_SUMMARIES,
+                        tier = EmptyPoetry.WidthTier.WIDE,
+                    ).filter { !it.isEmpty }
+            } else {
+                emptyList()
+            }
+        }
+    val todayItems =
+        remember(kind, snap, settings, now) {
+            if (kind == WidgetListKind.TODAY) {
+                TodayWidgetProvider.buildRows(ctx, snap, settings, now).filter { !it.finished }
+            } else {
+                emptyList()
+            }
+        }
+    val scheduleItems =
+        remember(kind, snap, settings, now, seatSuffix) {
+            if (kind == WidgetListKind.SCHEDULE) {
+                ScheduleWidgetProvider.buildRows(snap, settings, now, seatSuffix = seatSuffix)
+            } else {
+                emptyList()
+            }
+        }
+    val parcelItems =
+        remember(kind, snap, now) {
+            if (kind == WidgetListKind.PARCEL) {
+                ParcelWidgetProvider.buildRows(ctx, snap, now)
+            } else {
+                emptyList()
+            }
+        }
+    val todoData =
+        remember(kind, snap, now, todoRange) {
+            if (kind == WidgetListKind.TODO) {
+                TodoWidgetProvider.buildRows(ctx, snap, now, todoRange)
+            } else {
+                emptyList<TodoWidgetProvider.Row>() to 0
+            }
+        }
+
+    val headerTitle =
+        when (kind) {
+            WidgetListKind.NEXT -> stringResource(R.string.widget_next_label)
+            WidgetListKind.TODAY -> stringResource(R.string.widget_today_name)
+            WidgetListKind.SCHEDULE -> stringResource(R.string.widget_schedule_name)
+            WidgetListKind.PARCEL -> stringResource(R.string.widget_parcel_title)
+            WidgetListKind.TODO -> "${stringResource(R.string.tab_todo)} · ${stringResource(TodoWidgetProvider.rangeLabelRes(todoRange))}"
+        }
+    val totalCount =
+        when (kind) {
+            WidgetListKind.NEXT -> nextItems.size
+            WidgetListKind.TODAY -> todayItems.size
+            WidgetListKind.SCHEDULE -> scheduleItems.size
+            WidgetListKind.PARCEL -> parcelItems.size
+            WidgetListKind.TODO -> todoData.second
+        }
+    val openUri =
+        when (kind) {
+            WidgetListKind.NEXT, WidgetListKind.SCHEDULE -> DeepLinks.timetableUri()
+            WidgetListKind.TODAY -> DeepLinks.todayUri()
+            WidgetListKind.PARCEL -> DeepLinks.parcelUri()
+            WidgetListKind.TODO -> DeepLinks.todoUri()
+        }
+    val showQuickAdd = kind == WidgetListKind.NEXT || kind == WidgetListKind.TODAY || kind == WidgetListKind.TODO
+
+    fun copyPickupCode(code: String) {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("parcel_code", code))
+        Toast.makeText(ctx, ctx.getString(R.string.parcel_code_copied, code), Toast.LENGTH_SHORT).show()
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 0.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                headerTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (totalCount > 0) {
+                Tag(
+                    stringResource(R.string.widget_overlay_list_count, totalCount),
+                    scheme.secondaryContainer,
+                    scheme.onSecondaryContainer,
+                )
+            }
+        }
+        if (showQuickAdd) {
+            OverlayIconBtn(
+                icon = Icons.Rounded.Add,
+                contentDescription = stringResource(R.string.add),
+                tint = scheme.primary,
+                iconSize = 22.dp,
+                onClick = { onOpenTarget(OverlayTarget.Add()) },
+            )
+        }
+        OverlayIconBtn(
+            icon = Icons.Rounded.OpenInFull,
+            contentDescription = stringResource(R.string.widget_overlay_open_in_app),
+            tint = scheme.onSurfaceVariant,
+            iconSize = 18.dp,
+            onClick = { onOpenInApp(openUri) },
+        )
+    }
+
+    if (totalCount == 0) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                stringResource(R.string.widget_overlay_list_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+
+    val todoRegularRows = if (kind == WidgetListKind.TODO) todoData.first.filter { !it.isMoreFooter } else emptyList()
+    val todoMoreFooter = if (kind == WidgetListKind.TODO) todoData.first.firstOrNull { it.isMoreFooter } else null
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        when (kind) {
+            WidgetListKind.NEXT -> {
+                nextItems.forEachIndexed { idx, s ->
+                    val isParcelRow = s.badgeTone == NextWidgetProvider.BadgeTone.CODE && s.taskId != null
+                    val checkableTaskId = s.taskId?.takeIf { s.startTime == null }
+                    OverlayPreviewRow(
+                        index = idx,
+                        count = nextItems.size,
+                        highlighted = idx == 0 && s.ongoing,
+                        progress = if (s.ongoing) s.progress else 0f,
+                        onClick = {
+                            when {
+                                s.taskId != null -> onOpenTarget(OverlayTarget.TaskDetail(s.taskId))
+                                s.courseId != null -> onOpenTarget(OverlayTarget.CourseDetail(s.courseId, s.courseDate, s.startPeriod, s.endPeriod))
+                                s.eventId != null -> onOpenTarget(OverlayTarget.EventDetail(s.eventId))
+                                else -> onOpenInApp(s.uri)
+                            }
+                        },
+                        leading = {
+                            if (checkableTaskId != null) {
+                                MintCheck(
+                                    checked = false,
+                                    onChange = { onToggleTask(checkableTaskId, true) },
+                                    size = 20.dp,
+                                    tint = Color(s.barColor),
+                                )
+                            } else {
+                                OverlayTimeOrDotLead(
+                                    dotColor = Color(s.barColor),
+                                    startTime = s.startTime,
+                                    endTime = s.endTime,
+                                )
+                            }
+                        },
+                        trailing =
+                            if (isParcelRow) {
+                                {
+                                    OverlayIconBtn(
+                                        icon = Icons.Rounded.ContentCopy,
+                                        contentDescription = stringResource(R.string.parcel_copy_code, s.badge),
+                                        tint = scheme.primary,
+                                        iconSize = 18.dp,
+                                        onClick = { copyPickupCode(s.badge) },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                s.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (s.ongoing) {
+                                Tag(
+                                    stringResource(R.string.widget_overlay_current_badge),
+                                    scheme.primaryContainer,
+                                    scheme.onPrimaryContainer,
+                                )
+                            } else if (s.badge.isNotBlank()) {
+                                when (s.badgeTone) {
+                                    NextWidgetProvider.BadgeTone.CODE -> {
+                                        Tag(s.badge, scheme.primaryContainer, scheme.onPrimaryContainer)
+                                    }
+
+                                    NextWidgetProvider.BadgeTone.OVERDUE -> {
+                                        Text(
+                                            s.badge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.error,
+                                            maxLines = 1,
+                                        )
+                                    }
+
+                                    NextWidgetProvider.BadgeTone.MUTED -> {
+                                        Text(
+                                            s.badge,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (!s.sub.isNullOrBlank()) {
+                            Text(
+                                s.sub,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            WidgetListKind.TODAY -> {
+                todayItems.forEachIndexed { idx, row ->
+                    val isCheckableTask = row.taskId != null && row.colorIndex < 0
+                    val barColor = if (row.colorIndex >= 0) colors.fg(row.colorIndex) else scheme.primary
+                    val meta =
+                        if (isCheckableTask) {
+                            listOfNotNull(row.sub?.takeIf { it.isNotBlank() }, row.listName?.takeIf { it.isNotBlank() }).joinToString(" · ")
+                        } else {
+                            row.sub.orEmpty()
+                        }
+                    OverlayPreviewRow(
+                        index = idx,
+                        count = todayItems.size,
+                        highlighted = row.ongoing,
+                        progress = if (row.ongoing) row.progress else 0f,
+                        onClick = {
+                            when {
+                                row.taskId != null -> onOpenTarget(OverlayTarget.TaskDetail(row.taskId))
+                                row.courseId != null -> onOpenTarget(OverlayTarget.CourseDetail(row.courseId, row.courseDate, row.startPeriod, row.endPeriod))
+                                row.eventId != null -> onOpenTarget(OverlayTarget.EventDetail(row.eventId))
+                                else -> onOpenInApp(Uri.parse(row.targetUri))
+                            }
+                        },
+                        leading = {
+                            val checkTaskId = row.taskId?.takeIf { isCheckableTask }
+                            if (checkTaskId != null) {
+                                MintCheck(
+                                    checked = false,
+                                    onChange = { onToggleTask(checkTaskId, true) },
+                                    size = 20.dp,
+                                    tint = if (row.overdue) scheme.error else colors.priorityColor(row.priority),
+                                )
+                            } else {
+                                OverlayTimeOrDotLead(
+                                    dotColor = barColor,
+                                    startTime = row.time.takeIf { it.isNotBlank() },
+                                    endTime = row.endTime,
+                                )
+                            }
+                        },
+                        trailing =
+                            if (!row.code.isNullOrBlank()) {
+                                {
+                                    OverlayIconBtn(
+                                        icon = Icons.Rounded.ContentCopy,
+                                        contentDescription = stringResource(R.string.parcel_copy_code, row.code),
+                                        tint = scheme.primary,
+                                        iconSize = 18.dp,
+                                        onClick = { copyPickupCode(row.code) },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                row.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (row.ongoing) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (!row.code.isNullOrBlank()) {
+                                Tag(row.code, scheme.primaryContainer, scheme.onPrimaryContainer)
+                            } else if (row.ongoing) {
+                                Tag(
+                                    stringResource(R.string.widget_overlay_current_badge),
+                                    scheme.primaryContainer,
+                                    scheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (row.overdue) scheme.error else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            WidgetListKind.SCHEDULE -> {
+                scheduleItems.forEachIndexed { idx, row ->
+                    val ongoing = row.phase == WidgetKit.TimePhase.ONGOING
+                    OverlayPreviewRow(
+                        index = idx,
+                        count = scheduleItems.size,
+                        highlighted = ongoing,
+                        progress = if (ongoing) row.progress else 0f,
+                        onClick = {
+                            onOpenTarget(OverlayTarget.CourseDetail(row.courseId, row.courseDate, row.startPeriod, row.endPeriod))
+                        },
+                        leading = {
+                            OverlayTimeOrDotLead(
+                                dotColor = colors.fg(row.colorIndex),
+                                startTime = row.startTime,
+                                endTime = row.endTime,
+                            )
+                        },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                row.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (ongoing) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (ongoing) {
+                                Tag(
+                                    stringResource(R.string.widget_overlay_current_badge),
+                                    scheme.primaryContainer,
+                                    scheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                        if (row.room.isNotBlank()) {
+                            Text(
+                                row.room,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            WidgetListKind.PARCEL -> {
+                parcelItems.forEachIndexed { idx, row ->
+                    OverlayPreviewRow(
+                        index = idx,
+                        count = parcelItems.size,
+                        highlighted = false,
+                        progress = 0f,
+                        onClick = { onOpenTarget(OverlayTarget.TaskDetail(row.id)) },
+                        leading = {
+                            MintCheck(
+                                checked = false,
+                                onChange = { onToggleTask(row.id, true) },
+                                size = 20.dp,
+                                tint = if (row.overdue) scheme.error else scheme.primary,
+                            )
+                        },
+                        trailing = {
+                            OverlayIconBtn(
+                                icon = Icons.Rounded.ContentCopy,
+                                contentDescription = stringResource(R.string.parcel_copy_code, row.code),
+                                tint = scheme.primary,
+                                iconSize = 18.dp,
+                                onClick = { copyPickupCode(row.code) },
+                            )
+                        },
+                    ) {
+                        Text(
+                            row.code,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val placeText = parcelPlaceAnnotatedString(place = row.place)
+                        Text(
+                            placeText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!row.due.isNullOrBlank()) {
+                            Text(
+                                row.due,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (row.overdue) scheme.error else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            WidgetListKind.TODO -> {
+                todoRegularRows.forEachIndexed { idx, row ->
+                    val meta =
+                        listOfNotNull(
+                            row.due?.takeIf { it.isNotBlank() },
+                            row.listName?.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                    OverlayPreviewRow(
+                        index = idx,
+                        count = todoRegularRows.size,
+                        highlighted = false,
+                        progress = 0f,
+                        onClick = { onOpenTarget(OverlayTarget.TaskDetail(row.id)) },
+                        leading = {
+                            MintCheck(
+                                checked = false,
+                                onChange = { onToggleTask(row.id, true) },
+                                size = 20.dp,
+                                tint = if (row.overdue) scheme.error else colors.priorityColor(row.priority),
+                            )
+                        },
+                        trailing =
+                            if (!row.code.isNullOrBlank()) {
+                                {
+                                    OverlayIconBtn(
+                                        icon = Icons.Rounded.ContentCopy,
+                                        contentDescription = stringResource(R.string.parcel_copy_code, row.code),
+                                        tint = scheme.primary,
+                                        iconSize = 18.dp,
+                                        onClick = { copyPickupCode(row.code) },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                row.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (!row.code.isNullOrBlank()) {
+                                Tag(row.code, scheme.primaryContainer, scheme.onPrimaryContainer)
+                            }
+                        }
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (row.overdue) scheme.error else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (todoMoreFooter != null) {
+        TextButton(
+            onClick = { onOpenInApp(openUri) },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        ) {
+            Text(stringResource(R.string.widget_todo_more, todoMoreFooter.moreCount))
+        }
+    }
+}
+
+@Composable
+private fun OverlayTimeOrDotLead(
+    dotColor: Color,
+    startTime: String?,
+    endTime: String?,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        if (!startTime.isNullOrBlank()) {
+            Column(
+                modifier = Modifier.widthIn(min = 42.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text(
+                    startTime,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                )
+                if (!endTime.isNullOrBlank()) {
+                    Text(
+                        endTime,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayPreviewRow(
+    index: Int,
+    count: Int,
+    highlighted: Boolean,
+    progress: Float,
+    onClick: () -> Unit,
+    leading: @Composable () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = expressiveItemShape(index, count)
+    val rowBg = if (highlighted) scheme.primaryContainer.copy(alpha = 0.35f) else scheme.surfaceContainer
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = rowBg,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .mintClickable(pressedScale = 0.985f, role = Role.Button, onClick = onClick)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                leading()
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    content()
+                }
+                trailing?.invoke()
+            }
+            if (progress > 0f) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(scheme.surfaceContainerHighest),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth(progress.coerceIn(0.03f, 1f))
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(scheme.primary),
+                    )
+                }
+            }
+        }
     }
 }

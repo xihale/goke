@@ -369,24 +369,46 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 }
             val first = activeRows.firstOrNull()
             if (first == null) {
-                val padStart = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 14)
-                val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
-                val padV = WidgetKit.dp(ctx, 8)
+                val padStart =
+                    WidgetKit.dp(
+                        ctx,
+                        when {
+                            size.ultraCompactWidth -> 8
+                            size.isTallSingleRow -> 18
+                            else -> 14
+                        },
+                    )
+                val padEnd =
+                    WidgetKit.dp(
+                        ctx,
+                        when {
+                            size.ultraCompactWidth -> 8
+                            size.isTallSingleRow -> 16
+                            else -> 12
+                        },
+                    )
+                val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
                 views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
                 views.setViewVisibility(R.id.today_mini_check, View.GONE)
                 views.setViewVisibility(R.id.today_mini_bar, View.GONE)
                 views.setViewVisibility(R.id.today_mini_time_col, View.GONE)
                 views.setViewVisibility(R.id.today_mini_body, View.GONE)
+                views.setViewVisibility(R.id.today_mini_more, View.GONE)
                 views.setViewVisibility(R.id.today_mini_empty, View.VISIBLE)
                 views.setTextViewText(
                     R.id.today_mini_empty,
-                    if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.TODAY, size.poetryTier(), now.toLocalDate(), multiline = false),
+                    if (snap == null) "" else EmptyPoetry.pick(ctx, EmptyPoetry.Kind.TODAY, size.poetryTier(), now.toLocalDate(), multiline = size.isTallSingleRow),
                 )
                 views.setTextViewTextSize(
                     R.id.today_mini_empty,
                     TypedValue.COMPLEX_UNIT_SP,
-                    if (size.ultraCompactWidth) 11.5f else 13f,
+                    when {
+                        size.ultraCompactWidth -> 11.5f
+                        size.isTallSingleRow -> 14.5f
+                        else -> 13f
+                    },
                 )
+                views.setInt(R.id.today_mini_empty, "setMaxLines", if (size.isTallSingleRow) 3 else 2)
                 views.setOnClickPendingIntent(R.id.today_mini_empty, openToday)
                 return views
             }
@@ -396,13 +418,47 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 WidgetKit.dp(
                     ctx,
                     when {
-                        size.ultraCompactWidth -> 8
-                        isCheckableTask -> if (size.compactWidth) 8 else 10
-                        else -> 14
+                        size.ultraCompactWidth -> {
+                            8
+                        }
+
+                        isCheckableTask -> {
+                            if (size.compactWidth) {
+                                8
+                            } else if (size.isTallSingleRow) {
+                                14
+                            } else {
+                                10
+                            }
+                        }
+
+                        size.isTallSingleRow -> {
+                            18
+                        }
+
+                        else -> {
+                            14
+                        }
                     },
                 )
-            val padEnd = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 8 else 12)
-            val padV = WidgetKit.dp(ctx, if (size.ultraCompactWidth) 6 else 8)
+            val padEnd =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 8
+                        size.isTallSingleRow -> 16
+                        else -> 12
+                    },
+                )
+            val padV =
+                WidgetKit.dp(
+                    ctx,
+                    when {
+                        size.ultraCompactWidth -> 6
+                        size.isTallSingleRow -> 14
+                        else -> 8
+                    },
+                )
             views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
             views.setViewVisibility(R.id.today_mini_empty, View.GONE)
             views.setViewVisibility(R.id.today_mini_body, View.VISIBLE)
@@ -436,9 +492,11 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 views.setInt(R.id.today_mini_bar, "setColorFilter", barColor)
                 if (!size.compactWidth) {
                     views.setTextViewText(R.id.today_mini_start, first.time)
+                    views.setTextViewTextSize(R.id.today_mini_start, TypedValue.COMPLEX_UNIT_SP, if (size.isTallSingleRow) 15.5f else 14f)
                     if (!first.endTime.isNullOrBlank()) {
                         views.setViewVisibility(R.id.today_mini_end, View.VISIBLE)
                         views.setTextViewText(R.id.today_mini_end, first.endTime)
+                        views.setTextViewTextSize(R.id.today_mini_end, TypedValue.COMPLEX_UNIT_SP, if (size.isTallSingleRow) 11.5f else 10f)
                     } else {
                         views.setViewVisibility(R.id.today_mini_end, View.GONE)
                     }
@@ -449,9 +507,13 @@ class TodayWidgetProvider : AppWidgetProvider() {
             views.setTextViewTextSize(
                 R.id.today_mini_title,
                 TypedValue.COMPLEX_UNIT_SP,
-                if (size.ultraCompactWidth) 12.5f else 14.5f,
+                when {
+                    size.ultraCompactWidth -> 12.5f
+                    size.isTallSingleRow -> if (size.compactWidth) 14.5f else 16.5f
+                    else -> 14.5f
+                },
             )
-            views.setInt(R.id.today_mini_title, "setMaxLines", if (size.ultraCompactWidth) 2 else 1)
+            views.setInt(R.id.today_mini_title, "setMaxLines", if (size.ultraCompactWidth || size.isTallSingleRow) 2 else 1)
 
             val timeRange =
                 if (!first.endTime.isNullOrBlank()) {
@@ -472,8 +534,13 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 views.setTextViewTextSize(
                     R.id.today_mini_sub,
                     TypedValue.COMPLEX_UNIT_SP,
-                    if (size.ultraCompactWidth) 10f else 11.5f,
+                    when {
+                        size.ultraCompactWidth -> 10f
+                        size.isTallSingleRow -> if (size.compactWidth) 11.5f else 13f
+                        else -> 11.5f
+                    },
                 )
+                views.setInt(R.id.today_mini_sub, "setMaxLines", if (size.isTallSingleRow) 2 else 1)
                 views.setTextColor(
                     R.id.today_mini_sub,
                     ctx.getColor(if (first.overdue) R.color.widget_overdue else R.color.widget_muted),
@@ -482,12 +549,16 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.today_mini_sub, View.GONE)
             }
 
-            if (!size.ultraCompactWidth && activeRows.size > 1) {
-                views.setViewVisibility(R.id.today_mini_more, View.VISIBLE)
-                views.setTextViewText(R.id.today_mini_more, "+${activeRows.size - 1}")
-            } else {
-                views.setViewVisibility(R.id.today_mini_more, View.GONE)
-            }
+            WidgetKit.bindMoreButton(
+                ctx = ctx,
+                views = views,
+                viewId = R.id.today_mini_more,
+                moreCount = (activeRows.size - 1).coerceAtLeast(0),
+                size = size,
+                requestCode = 20000 + widgetId,
+                kind = WidgetListKind.TODAY,
+                widgetId = widgetId,
+            )
 
             if (first.ongoing) {
                 views.setViewVisibility(R.id.today_mini_progress, View.VISIBLE)
