@@ -37,6 +37,7 @@ class ParcelPlaceHighlightTest {
         assertEquals(listOf("西区妈妈驿站"), highlights("梅苑西区妈妈驿站"))
         assertEquals(listOf("西门送档口"), highlights("梅苑西门送档口"))
         assertEquals(listOf("北门菜鸟驿站"), highlights("大学城北门菜鸟驿站"))
+        assertEquals(listOf("4号丰巢前面中通快递点"), highlights("广工西区三饭4号丰巢前面中通快递点"))
     }
 
     @Test

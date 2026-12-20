@@ -25,6 +25,9 @@ object ParcelRuleEngine {
 
     private val FEE_SUFFIX_REGEX = Regex("(?:免费\\d+小时)?超时.*$")
 
+    private val ADDRESS_SUFFIX_REGEX =
+        Regex("(?:^|[，,。；;\\s])(?:取件|详细|具体)?地址\\s*[:：]\\s*((?:(?<=\\d)\\.(?=\\d)|[^，。,.；;！!\\n]){2,40})")
+
     /** 内置种子（spec S014 表，顺序即优先级；语料回放 374 命中 / 46 噪声 / 76 正确忽略）。 */
     val BUILTIN =
         listOf(
@@ -83,13 +86,14 @@ object ParcelRuleEngine {
             val c = compiledFor(rule.template)
             val m = c.regex.find(text) ?: continue
             val code = m.group(c, "code")?.takeIf { it.isNotBlank() } ?: continue
-            val place =
+            val rawPlace =
                 m
                     .group(c, "place")
                     ?.trim()
                     ?.replace(FEE_SUFFIX_REGEX, "")
                     ?.trim()
                     .orEmpty()
+            val place = resolvePlace(rawPlace, rule.template, text.substring(m.range.last + 1))
             val company =
                 rule.company
                     ?: m.group(c, "company")
@@ -97,6 +101,27 @@ object ParcelRuleEngine {
             return ParcelInfo(code, place, company, deadline(rule.deadline, c, m, now), text, rule.id)
         }
         return null
+    }
+
+    private fun resolvePlace(
+        matchedPlace: String,
+        template: String,
+        tail: String,
+    ): String {
+        if (template.contains("地址") || tail.isEmpty()) return matchedPlace
+        val addr =
+            ADDRESS_SUFFIX_REGEX
+                .find(tail)
+                ?.groupValues
+                ?.get(1)
+                ?.trim()
+                ?.replace(FEE_SUFFIX_REGEX, "")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: return matchedPlace
+        val addrRank = ParcelPlaceHighlight.locationRank(addr)
+        val matchedRank = ParcelPlaceHighlight.locationRank(matchedPlace)
+        return if (matchedPlace.isBlank() || (addrRank > 0 && addrRank >= matchedRank)) addr else matchedPlace
     }
 
     private fun resolveCompany(text: String): String {

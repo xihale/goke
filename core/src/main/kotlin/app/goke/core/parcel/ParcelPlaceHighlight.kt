@@ -42,7 +42,8 @@ object ParcelPlaceHighlight {
     private const val NUMBERED_SHOP = "(?:(?<![0-9月])$NUM" + "号店)"
     private const val LANDMARK_ANCHOR = "(?:(?:岗亭|保安室|值班室|门卫室)(?:旁|边|前|后|侧|口|内|对面))"
 
-    private const val CORE = "(?:$LOCKER_BRAND|$LOCKER_GENERIC|$LOCKER_NUMBERED|$STATION|$NUMBERED_SHOP|$LANDMARK_ANCHOR)"
+    private const val SPECIFIC_CORE = "(?:$LOCKER_BRAND|$LOCKER_GENERIC|$LOCKER_NUMBERED|$STATION|$LANDMARK_ANCHOR)"
+    private const val CORE = "(?:$SPECIFIC_CORE|$NUMBERED_SHOP)"
 
     // 设施后的位置/延伸点/格口修饰（如「丰巢柜前代收点」「蜂巢柜前」「驿站门口」「菜鸟驿站3号货架」「丰巢柜左侧」）
     private const val SUFFIX_POS = "(?:(?:左|右|东|西|南|北)(?:侧|边)|前面?|后面?|旁边?|门口|侧|口|内|里|对面)"
@@ -52,6 +53,7 @@ object ParcelPlaceHighlight {
 
     /** 主规则：前缀定位（0+）+ 取件设施核心 + 后缀方位/格口（0+）。 */
     private val PRIMARY_REGEX = Regex("$PREFIX*$CORE$SUFFIX*")
+    private val SPECIFIC_PRIMARY_REGEX = Regex("$PREFIX*$SPECIFIC_CORE$SUFFIX*")
 
     /**
      * 兜底规则：文本中无显式柜/驿站词时，仍高亮明确的方位/楼栋/楼层/排/门组合（如「梅苑三号楼一层」「教学楼右侧」）。
@@ -83,6 +85,16 @@ object ParcelPlaceHighlight {
         if (spans.isEmpty()) return text.trim()
         return spans.joinToString(" ") { it.slice(text) }
     }
+
+    /** 地址具体度：0 无关键位置，1 兜底楼栋/方位，2 编号门店，3 明确取件设施（柜/驿站/快递点/摊位/岗亭旁）。 */
+    internal fun locationRank(text: String): Int =
+        when {
+            text.isBlank() -> 0
+            SPECIFIC_PRIMARY_REGEX.containsMatchIn(text) -> 3
+            PRIMARY_REGEX.containsMatchIn(text) -> 2
+            FALLBACK_REGEX.containsMatchIn(text) -> 1
+            else -> 0
+        }
 
     private fun collectMerged(
         regex: Regex,

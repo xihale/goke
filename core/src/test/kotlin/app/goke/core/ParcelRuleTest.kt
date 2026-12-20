@@ -96,6 +96,31 @@ class ParcelRuleTest {
     }
 
     @Test
+    fun tuxiPrefersDetailedAddressSuffix() {
+        val halfColon = parse("兔喜生活，【兔喜生活】您有包裹已到达广工三饭1号店，取件码为22-3-5811，地址:广工西区三饭4号丰巢前面中通快递点")!!
+        assertEquals("tuxi", halfColon.ruleId)
+        assertEquals("22-3-5811", halfColon.code)
+        assertEquals("广工西区三饭4号丰巢前面中通快递点", halfColon.place)
+        assertEquals("兔喜生活", halfColon.company)
+        assertNull(halfColon.deadline)
+
+        val fullColon = parse("【兔喜生活】您有包裹已到达广工三饭1号店，取件码为22-3-5811。地址：广工西区三饭4号丰巢前面，营业时间9:00-22:00")!!
+        assertEquals("tuxi", fullColon.ruleId)
+        assertEquals("22-3-5811", fullColon.code)
+        assertEquals("广工西区三饭4号丰巢前面", fullColon.place)
+    }
+
+    @Test
+    fun trailingAddressDoesNotDowngradeSpecificPlace() {
+        val r = parse("【兔喜生活】您有包裹已到达广工西区三饭4号丰巢前面中通快递点，取件码为22-3-5811，地址:广工三饭1号店")!!
+        assertEquals("广工西区三饭4号丰巢前面中通快递点", r.place)
+
+        val fallbackCode = parse("您的快递已放入丰巢，取件码：A7K9Q2，地址：翠湖路12号")!!
+        assertEquals("code_colon", fallbackCode.ruleId)
+        assertEquals("翠湖路12号", fallbackCode.place)
+    }
+
+    @Test
     fun arrivedCodeWithBracketCompany() {
         // 蜜罐类消息被「已到-取件码」吃掉，公司名回落到【】标签
         val r = parse("【蜜罐】您单号JT5289999467662的极兔快递包裹已到首创禧瑞阅府1号岗亭保安室旁，取件码63550878")!!
