@@ -2,6 +2,7 @@ package app.goke.data
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.DeadSystemException
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -343,6 +344,30 @@ class ErrorReporterTest {
                 .first()
                 .detail
                 .contains("unexpected parser crash"),
+        )
+    }
+
+    @Test
+    fun `忽略 system_server 死亡引发的 DeadSystemException 异常链`() {
+        val reporter = ErrorReporter { 1_700_000_006_000L }
+        reporter.attach(ctx)
+
+        reporter.record("UncaughtException", DeadSystemException(), fatal = true, threadName = "main")
+        val wrapped =
+            RuntimeException(
+                "Unable to unbind to service ScheduleWidgetService",
+                RuntimeException("DeadSystemRuntimeException", DeadSystemException()),
+            )
+        reporter.record("UncaughtException", wrapped, fatal = true, threadName = "main")
+        assertTrue(reporter.reports.value.isEmpty())
+        assertNull(reporter.pendingModal.value)
+
+        reporter.record("UncaughtException", IllegalStateException("app bug"), fatal = true, threadName = "main")
+        assertEquals(1, reporter.reports.value.size)
+        assertTrue(
+            reporter.pendingModal.value!!
+                .detail
+                .contains("IllegalStateException: app bug"),
         )
     }
 }

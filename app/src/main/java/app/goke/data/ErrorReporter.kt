@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.DeadSystemException
 import android.util.Log
 import app.goke.BuildConfig
 import kotlinx.coroutines.CancellationException
@@ -118,7 +119,7 @@ class ErrorReporter(
         fatal: Boolean = false,
         threadName: String = Thread.currentThread().name,
     ) {
-        if (throwable is CancellationException) return
+        if (throwable is CancellationException || isSystemProcessDeath(throwable)) return
         val now = clock()
         val summary = buildSummary(throwable)
         val detail = formatDetail(source = source, throwable = throwable, fatal = fatal, timestampMs = now, threadName = threadName)
@@ -322,6 +323,7 @@ class ErrorReporter(
         private const val MAX_CONTEXT_VALUE_CHARS = 500
         private const val DEDUP_WINDOW_MS = 1_500L
         private const val MIN_NORMALIZED_MATCH_LEN = 6
+        private const val MAX_CAUSE_DEPTH = 16
 
         private val URL_REGEX = Regex("""https?://[^\s,;)}\]]+""", RegexOption.IGNORE_CASE)
         private val SECRET_KV_REGEX =
@@ -334,6 +336,18 @@ class ErrorReporter(
         private val PAREN_CONTENT_REGEX = Regex("""[（(]([^()（）]+)[）)]""")
 
         internal fun isSensitiveContextKey(key: String): Boolean = SENSITIVE_KEY_REGEX.containsMatchIn(key)
+
+        /** 识别由 system_server 死亡引发的连带异常，避免将系统级崩溃误报为应用自身故障。 */
+        internal fun isSystemProcessDeath(throwable: Throwable): Boolean {
+            var current: Throwable? = throwable
+            var depth = 0
+            while (current != null && depth < MAX_CAUSE_DEPTH) {
+                if (current is DeadSystemException) return true
+                current = current.cause
+                depth++
+            }
+            return false
+        }
 
         /**
          * 压缩面包屑：同 `[tag] 消息` 只保留首次出现，并只取最近 [MAX_DETAIL_BREADCRUMBS] 条，
