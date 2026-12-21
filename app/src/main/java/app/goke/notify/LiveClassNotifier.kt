@@ -329,6 +329,7 @@ object LiveClassNotifier {
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): Notification {
         val body = formatBody(ctx, state)
+        val expandedDetail = formatExpandedDetail(ctx, state)
         val shortText = formatShortCriticalText(ctx, state)
         val targetEpochMillis = targetMillis(state, zoneId)
         val timeoutMillis = (targetEpochMillis - nowEpochMillis).coerceAtLeast(MIN_TIMEOUT_MILLIS)
@@ -364,6 +365,9 @@ object LiveClassNotifier {
             .setTimeoutAfter(timeoutMillis)
             .setStyle(progressStyle)
             .apply {
+                if (expandedDetail != null) {
+                    setSubText(expandedDetail)
+                }
                 OemIslandAdapter.applyHyperOsExtras(
                     ctx = ctx,
                     builder = this,

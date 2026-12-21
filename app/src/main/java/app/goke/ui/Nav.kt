@@ -185,6 +185,9 @@ class Nav(
     /** 要求课表跳到某一天（冲突面板「去查看」用），课表消费后清空。 */
     var focusDate by mutableStateOf<java.time.LocalDate?>(null)
 
+    /** 要求课表打开某门课程的只读详情抽屉（DeepLink.Course 用），课表消费后清空。 */
+    var pendingCourseId by mutableStateOf<String?>(null)
+
     /** 从「今日」逾期摘要跳转待办并立即拉起整理面板（一次性消费）。 */
     var openTodoTidy by mutableStateOf(false)
 

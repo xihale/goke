@@ -66,7 +66,7 @@ class LiveClassNotifierBuildTest {
     }
 
     @Test
-    fun buildPromotedNotificationUsesCleanTitleNoSubTextAndStyledProgress() {
+    fun buildPromotedNotificationUsesCleanTitleSubTextAndStyledProgress() {
         val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
         val zone = ZoneId.of("Asia/Shanghai")
         val state =
@@ -95,7 +95,7 @@ class LiveClassNotifierBuildTest {
         assertTrue(shortText!!.length <= 7)
         assertEquals(Notification.CATEGORY_PROGRESS, notification.category)
         assertEquals("高等数学", notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
-        assertNull(notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals("下节：线性代数 · B202", notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
         assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
         assertTrue(notification.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
         assertEquals(expectedTargetMillis, notification.`when`)

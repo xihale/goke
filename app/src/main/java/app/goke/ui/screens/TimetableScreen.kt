@@ -578,6 +578,34 @@ fun TimetableScreen() {
         if (w in 1..sem.totalWeeks) pager.scrollToPage(w - 1)
         nav.focusDate = null
     }
+    // 深链/实时课程通知点进课程：优先在当前周（其次最近周）打开只读课程详情抽屉，找不到则回退到课程编辑页
+    LaunchedEffect(nav.pendingCourseId, sem, snap, diffBefore, diffAfter) {
+        val courseId = nav.pendingCourseId ?: return@LaunchedEffect
+        nav.pendingCourseId = null
+        val candidateWeeks = (1..sem.totalWeeks).sortedBy { w -> kotlin.math.abs(w - currentWeek) }
+        var targetWeek = -1
+        var targetCell: TimetableCell? = null
+        for (w in candidateWeeks) {
+            val weekCells = weekDiffCache.getOrPut(w) { TimetableDiff.week(diffBefore, diffAfter, w) }
+            val matches = weekCells.filter { it.occ.course.id == courseId && it.kind != CellKind.REMOVED }
+            if (matches.isNotEmpty()) {
+                targetWeek = w
+                targetCell =
+                    matches.firstOrNull { it.occ.date == today && !now.isAfter(it.occ.end) }
+                        ?: matches.firstOrNull { it.occ.date == today }
+                        ?: matches.minByOrNull { kotlin.math.abs(ChronoUnit.DAYS.between(today, it.occ.date)) }
+                break
+            }
+        }
+        if (targetCell != null && targetWeek in 1..sem.totalWeeks) {
+            if (pager.currentPage != targetWeek - 1) {
+                pager.scrollToPage(targetWeek - 1)
+            }
+            selected = targetCell
+        } else {
+            nav.push(Route.CourseEdit(id = courseId))
+        }
+    }
 
     val slideSpec = MintTheme.spec<IntOffset>()
     val fadeSpec = MintTheme.spec<Float>()

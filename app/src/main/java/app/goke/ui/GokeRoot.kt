@@ -231,7 +231,9 @@ fun GokeRoot(
             }
 
             is DeepLink.Course -> {
-                nav.push(Route.CourseEdit(id = l.id))
+                nav.clearToRoot()
+                nav.tab = Tab.TIMETABLE
+                nav.pendingCourseId = l.id
             }
 
             DeepLink.Today -> {
