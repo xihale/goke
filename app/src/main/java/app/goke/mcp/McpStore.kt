@@ -12,9 +12,12 @@ data class McpPrefs(
     val enabled: Boolean = false,
     val allowLan: Boolean = false,
     val port: Int = DEFAULT_PORT,
+    val autoCloseMinutes: Int = DEFAULT_AUTO_CLOSE_MINUTES,
 ) {
     companion object {
         const val DEFAULT_PORT = 17530
+        const val DEFAULT_AUTO_CLOSE_MINUTES = 10
+        val AUTO_CLOSE_OPTIONS = listOf(0, 5, 10, 15, 30, 60)
     }
 }
 
@@ -33,15 +36,23 @@ class McpStore(
             enabled = sp.getBoolean("enabled", false),
             allowLan = sp.getBoolean("allowLan", false),
             port = sp.getInt("port", McpPrefs.DEFAULT_PORT).coerceIn(1024, 65535),
+            autoCloseMinutes = sp.getInt("autoCloseMinutes", McpPrefs.DEFAULT_AUTO_CLOSE_MINUTES).coerceAtLeast(0),
         )
 
     fun update(block: (McpPrefs) -> McpPrefs) {
-        val next = block(_prefs.value).let { it.copy(port = it.port.coerceIn(1024, 65535)) }
+        val next =
+            block(_prefs.value).let {
+                it.copy(
+                    port = it.port.coerceIn(1024, 65535),
+                    autoCloseMinutes = it.autoCloseMinutes.coerceAtLeast(0),
+                )
+            }
         sp
             .edit()
             .putBoolean("enabled", next.enabled)
             .putBoolean("allowLan", next.allowLan)
             .putInt("port", next.port)
+            .putInt("autoCloseMinutes", next.autoCloseMinutes)
             .apply()
         _prefs.value = next
     }

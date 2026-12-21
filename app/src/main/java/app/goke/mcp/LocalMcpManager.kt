@@ -9,10 +9,13 @@ import app.goke.data.Repository
 import app.goke.data.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -67,6 +70,10 @@ class LocalMcpManager(
         )
     private val mutex = Mutex()
     private var server: LocalMcpServer? = null
+    private var idleJob: Job? = null
+
+    @Volatile
+    private var lastActivityMs: Long = 0L
     private val prettyJson = Json { prettyPrint = true }
 
     private val _state =
@@ -99,6 +106,10 @@ class LocalMcpManager(
 
     fun setPort(port: Int) {
         store.update { it.copy(port = port.coerceIn(1024, 65535)) }
+    }
+
+    fun setAutoCloseMinutes(minutes: Int) {
+        store.update { it.copy(autoCloseMinutes = minutes.coerceAtLeast(0)) }
     }
 
     fun refreshNetwork() {
@@ -136,6 +147,8 @@ class LocalMcpManager(
 
     private suspend fun reconcile(prefs: McpPrefs) =
         mutex.withLock {
+            idleJob?.cancel()
+            idleJob = null
             server?.stop()
             server = null
             val lanIp = detectLanIpv4()
@@ -162,12 +175,15 @@ class LocalMcpManager(
                     tokenProvider = { _state.value.token.ifBlank { store.ensureToken() } },
                     onRequest = {
                         val now = System.currentTimeMillis()
+                        lastActivityMs = now
                         _state.update { it.copy(requestCount = it.requestCount + 1, lastRequestAt = now) }
                     },
                 )
             runCatching { srv.start() }
                 .onSuccess {
                     server = srv
+                    lastActivityMs = System.currentTimeMillis()
+                    scheduleIdleClose(srv, prefs.autoCloseMinutes)
                     _state.update {
                         it.copy(
                             prefs = prefs,
@@ -192,6 +208,39 @@ class LocalMcpManager(
                     }
                 }
         }
+
+    private fun scheduleIdleClose(
+        target: LocalMcpServer,
+        timeoutMinutes: Int,
+    ) {
+        idleJob?.cancel()
+        idleJob = null
+        if (timeoutMinutes <= 0) return
+        val timeoutMs = timeoutMinutes * 60_000L
+        idleJob =
+            scope.launch(Dispatchers.IO) {
+                while (isActive) {
+                    val elapsed = System.currentTimeMillis() - lastActivityMs
+                    val remaining = timeoutMs - elapsed
+                    if (remaining <= 0L) {
+                        val shouldClose =
+                            mutex.withLock {
+                                server === target &&
+                                    store.prefs.value.enabled &&
+                                    store.prefs.value.autoCloseMinutes == timeoutMinutes &&
+                                    (System.currentTimeMillis() - lastActivityMs) >= timeoutMs
+                            }
+                        if (shouldClose) {
+                            store.update { it.copy(enabled = false) }
+                            break
+                        }
+                        delay(1_000L)
+                    } else {
+                        delay(remaining.coerceAtLeast(1_000L))
+                    }
+                }
+            }
+    }
 
     companion object {
         fun detectLanIpv4(): String? =

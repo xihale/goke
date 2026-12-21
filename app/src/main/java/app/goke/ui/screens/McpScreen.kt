@@ -48,10 +48,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.goke.R
+import app.goke.mcp.McpPrefs
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.LocalInExpressiveGroup
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintScreen
@@ -72,6 +74,7 @@ fun McpScreen(onBack: () -> Unit) {
     val state by app.mcp.state.collectAsState()
     var showToken by remember { mutableStateOf(false) }
     var editPort by remember { mutableStateOf(false) }
+    var editAutoClose by remember { mutableStateOf(false) }
     var confirmRegen by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -130,6 +133,13 @@ fun McpScreen(onBack: () -> Unit) {
                         subtitle = enableSubtitle,
                         checked = state.prefs.enabled,
                         onChange = { app.mcp.setEnabled(it) },
+                    )
+                }
+                item {
+                    ValueRow(
+                        label = stringResource(R.string.mcp_auto_close),
+                        value = autoCloseLabel(state.prefs.autoCloseMinutes),
+                        onClick = { editAutoClose = true },
                     )
                 }
             }
@@ -218,6 +228,17 @@ fun McpScreen(onBack: () -> Unit) {
                 )
             }
         }
+    }
+
+    if (editAutoClose) {
+        AutoCloseDialog(
+            selected = state.prefs.autoCloseMinutes,
+            onDismiss = { editAutoClose = false },
+            onSelect = { minutes ->
+                app.mcp.setAutoCloseMinutes(minutes)
+                editAutoClose = false
+            },
+        )
     }
 
     if (editPort) {
@@ -315,6 +336,37 @@ private fun PortDialog(
             ) { Text(stringResource(R.string.ok)) }
         },
         dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun autoCloseLabel(minutes: Int): String =
+    if (minutes <= 0) {
+        stringResource(R.string.mcp_auto_close_never)
+    } else {
+        stringResource(R.string.mcp_auto_close_minutes, minutes)
+    }
+
+@Composable
+private fun AutoCloseDialog(
+    selected: Int,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit,
+) {
+    val options = McpPrefs.AUTO_CLOSE_OPTIONS.map { it to autoCloseLabel(it) }
+    MintAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.mcp_auto_close)) },
+        text = {
+            FlatOptionGroup(
+                options = options,
+                selected = selected,
+                onSelect = onSelect,
+            )
+        },
+        confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         },
     )
