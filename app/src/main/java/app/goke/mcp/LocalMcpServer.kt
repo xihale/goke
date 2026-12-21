@@ -272,6 +272,9 @@ internal class LocalMcpServer(
                         putJsonObject("tools") {
                             put("listChanged", false)
                         }
+                        putJsonObject("resources") {
+                            put("listChanged", false)
+                        }
                     }
                     putJsonObject("serverInfo") {
                         put("name", SERVER_NAME)
@@ -279,7 +282,7 @@ internal class LocalMcpServer(
                     }
                     put(
                         "instructions",
-                        "Goke 本地 MCP 服务：可直接查询与修改手机上的课表、排班、考试、日程时间块、待办、快递与本地缓存的校园信息。所有修改均记录在操作历史中，支持随时撤销。",
+                        "Goke 本地 MCP 服务：可直接查询与修改手机上的课表、调停课、独立日程、排班、考试、日程时间块、待办、清单、回收站与快递，并支持校园只读刷新、空教室查询、空闲时间段计算与 MCP 资源读取。所有修改均记录在操作历史中，支持撤销与重做。",
                     )
                 }
             }
@@ -334,6 +337,45 @@ internal class LocalMcpServer(
                         }
                         put("isError", true)
                     }
+                }
+            }
+
+            "resources/list" -> {
+                buildJsonObject {
+                    putJsonArray("resources") {
+                        for (r in tools.resources) {
+                            add(
+                                buildJsonObject {
+                                    put("uri", r.uri)
+                                    put("name", r.name)
+                                    put("description", r.description)
+                                    put("mimeType", r.mimeType)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            "resources/read" -> {
+                val uri =
+                    (params["uri"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: throw RpcMethodException(-32602, "Missing resource uri")
+                try {
+                    val (def, data) = tools.readResource(uri)
+                    buildJsonObject {
+                        putJsonArray("contents") {
+                            add(
+                                buildJsonObject {
+                                    put("uri", def.uri)
+                                    put("mimeType", def.mimeType)
+                                    put("text", json.encodeToString(JsonElement.serializer(), data))
+                                },
+                            )
+                        }
+                    }
+                } catch (e: McpToolError) {
+                    throw RpcMethodException(-32002, e.message)
                 }
             }
 

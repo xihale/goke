@@ -224,6 +224,63 @@ class LocalMcpServerTest {
         assertTrue("get_grades" in toolNames)
         assertTrue("list_notices" in toolNames)
         assertTrue("get_campus_status" in toolNames)
+        assertTrue("save_event" in toolNames)
+        assertTrue("list_events" in toolNames)
+        assertTrue("delete_event" in toolNames)
+        assertTrue("update_list" in toolNames)
+        assertTrue("delete_list" in toolNames)
+        assertTrue("delete_course" in toolNames)
+        assertTrue("save_course_exception" in toolNames)
+        assertTrue("delete_course_exception" in toolNames)
+        assertTrue("batch_tasks" in toolNames)
+        assertTrue("quick_add_task" in toolNames)
+        assertTrue("list_trash" in toolNames)
+        assertTrue("restore_trash" in toolNames)
+        assertTrue("list_changes" in toolNames)
+        assertTrue("redo_change" in toolNames)
+        assertTrue("find_free_slots" in toolNames)
+        assertTrue("refresh_campus_data" in toolNames)
+        assertTrue("query_free_classrooms" in toolNames)
+
+        // initialize 声明 resources 能力
+        assertTrue(initRes["capabilities"]!!.jsonObject.containsKey("resources"))
+
+        // resources/list & resources/read
+        val (resListCode, resListBody) = postMcp("""{"jsonrpc":"2.0","id":3,"method":"resources/list"}""")
+        assertEquals(200, resListCode)
+        val uris =
+            json
+                .parseToJsonElement(resListBody)
+                .jsonObject["result"]!!
+                .jsonObject["resources"]!!
+                .jsonArray
+                .map { it.jsonObject["uri"]!!.jsonPrimitive.content }
+                .toSet()
+        assertTrue("goke://agenda/today" in uris)
+        assertTrue("goke://tasks/open" in uris)
+        assertTrue("goke://campus/status" in uris)
+
+        val (readCode, readBody) = postMcp("""{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"goke://tasks/open"}}""")
+        assertEquals(200, readCode)
+        val contents =
+            json
+                .parseToJsonElement(readBody)
+                .jsonObject["result"]!!
+                .jsonObject["contents"]!!
+                .jsonArray
+        assertEquals(1, contents.size)
+        assertEquals("goke://tasks/open", contents[0].jsonObject["uri"]!!.jsonPrimitive.content)
+
+        val (badCode, badBody) = postMcp("""{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"goke://nope"}}""")
+        assertEquals(200, badCode)
+        assertEquals(
+            -32002,
+            json
+                .parseToJsonElement(badBody)
+                .jsonObject["error"]!!
+                .jsonObject["code"]!!
+                .jsonPrimitive.int,
+        )
     }
 
     @Test
@@ -733,6 +790,211 @@ class LocalMcpServerTest {
         assertTrue(cloud["supported"]!!.jsonPrimitive.boolean)
         assertEquals("图书馆助理", cloud["jobName"]!!.jsonPrimitive.content)
         assertEquals(1, cloud["items"]!!.jsonArray.size)
+    }
+
+    @Test
+    fun expandedCrudBatchTrashHistoryAndFreeSlots() {
+        // 1. list CRUD: create -> update -> delete (tasks moved to inbox)
+        val (clErr, clRes) =
+            callTool(
+                "create_list",
+                buildJsonObject {
+                    put("name", "学习")
+                    put("colorIndex", 2)
+                },
+            )
+        assertFalse(clErr)
+        val listId = clRes["id"]!!.jsonPrimitive.content
+
+        val (ulErr, ulRes) =
+            callTool(
+                "update_list",
+                buildJsonObject {
+                    put("id", listId)
+                    put("name", "课程作业")
+                    put("colorIndex", 5)
+                },
+            )
+        assertFalse(ulErr)
+        assertEquals("课程作业", ulRes["list"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+
+        // 2. quick_add_task (dryRun + real)
+        val (qaDryErr, qaDryRes) =
+            callTool(
+                "quick_add_task",
+                buildJsonObject {
+                    put("text", "明天 @高数 !2 交作业")
+                    put("dryRun", true)
+                },
+            )
+        assertFalse(qaDryErr)
+        assertTrue(qaDryRes["dryRun"]!!.jsonPrimitive.boolean)
+        assertEquals(2, qaDryRes["parsed"]!!.jsonObject["priority"]!!.jsonPrimitive.int)
+
+        val (qaErr, qaRes) = callTool("quick_add_task", buildJsonObject { put("text", "明天 @高数 !2 交作业") })
+        assertFalse(qaErr)
+        val qaTaskId = qaRes["task"]!!.jsonObject["id"]!!.jsonPrimitive.content
+
+        // 3. batch_tasks: move_list -> complete -> delete
+        val (bmErr, bmRes) =
+            callTool(
+                "batch_tasks",
+                buildJsonObject {
+                    put("ids", json.parseToJsonElement("""["$qaTaskId"]"""))
+                    put("action", "move_list")
+                    put("listId", listId)
+                },
+            )
+        assertFalse(bmErr)
+        assertEquals(1, bmRes["affected"]!!.jsonPrimitive.int)
+
+        // search_tasks with priority & tag filters
+        val (stErr, stRes) =
+            callTool(
+                "search_tasks",
+                buildJsonObject {
+                    put("priority", 2)
+                    put("tag", "高数")
+                },
+            )
+        assertFalse(stErr)
+        assertEquals(1, stRes["total"]!!.jsonPrimitive.int)
+
+        // delete_list moves task back to inbox
+        val (dlErr, dlRes) = callTool("delete_list", buildJsonObject { put("id", listId) })
+        assertFalse(dlErr)
+        assertEquals(1, dlRes["movedTasksToInbox"]!!.jsonPrimitive.int)
+
+        // batch delete -> list_trash -> restore_trash
+        val (bdErr, _) =
+            callTool(
+                "batch_tasks",
+                buildJsonObject {
+                    put("ids", json.parseToJsonElement("""["$qaTaskId"]"""))
+                    put("action", "delete")
+                },
+            )
+        assertFalse(bdErr)
+
+        val (ltErr, ltRes) = callTool("list_trash", buildJsonObject { put("type", "task") })
+        assertFalse(ltErr)
+        assertTrue(ltRes["items"]!!.jsonArray.any { it.jsonObject["id"]!!.jsonPrimitive.content == qaTaskId })
+
+        val (rtErr, rtRes) = callTool("restore_trash", buildJsonObject { put("id", qaTaskId) })
+        assertFalse(rtErr)
+        assertTrue(rtRes["restored"]!!.jsonPrimitive.boolean)
+
+        // 4. list_changes -> undo_change -> redo_change
+        val (lcErr, lcRes) = callTool("list_changes", buildJsonObject { put("limit", 10) })
+        assertFalse(lcErr)
+        assertTrue(lcRes["total"]!!.jsonPrimitive.int >= 1)
+
+        val (uErr, uRes) = callTool("undo_change")
+        assertFalse(uErr)
+        val undoneId = uRes["changeSetId"]!!.jsonPrimitive.content
+        assertTrue(uRes["undone"]!!.jsonPrimitive.boolean)
+
+        val (rErr, rRes) = callTool("redo_change", buildJsonObject { put("changeSetId", undoneId) })
+        assertFalse(rErr)
+        assertTrue(rRes["redone"]!!.jsonPrimitive.boolean)
+
+        // 5. event CRUD + find_free_slots (use an empty date outside DemoData's semester)
+        val (seErr, seRes) =
+            callTool(
+                "save_event",
+                buildJsonObject {
+                    put("title", "小组讨论")
+                    put("start", "2027-03-01 10:00")
+                    put("end", "2027-03-01 12:00")
+                    put("location", "工学一号馆")
+                },
+            )
+        assertFalse(seErr)
+        val evId = seRes["event"]!!.jsonObject["id"]!!.jsonPrimitive.content
+
+        val (leErr, leRes) =
+            callTool(
+                "list_events",
+                buildJsonObject {
+                    put("from", "2027-03-01")
+                    put("to", "2027-03-01")
+                },
+            )
+        assertFalse(leErr)
+        assertEquals(1, leRes["total"]!!.jsonPrimitive.int)
+
+        val (fsErr, fsRes) =
+            callTool(
+                "find_free_slots",
+                buildJsonObject {
+                    put("from", "2027-03-01")
+                    put("to", "2027-03-01")
+                    put("dayStart", "08:00")
+                    put("dayEnd", "14:00")
+                    put("minMinutes", 60)
+                },
+            )
+        assertFalse(fsErr)
+        val slots =
+            fsRes["days"]!!
+                .jsonArray[0]
+                .jsonObject["freeSlots"]!!
+                .jsonArray
+        assertEquals(2, slots.size)
+        assertEquals("08:00", slots[0].jsonObject["start"]!!.jsonPrimitive.content)
+        assertEquals("10:00", slots[0].jsonObject["end"]!!.jsonPrimitive.content)
+        assertEquals("12:00", slots[1].jsonObject["start"]!!.jsonPrimitive.content)
+        assertEquals("14:00", slots[1].jsonObject["end"]!!.jsonPrimitive.content)
+
+        val (deErr, deRes) = callTool("delete_event", buildJsonObject { put("id", evId) })
+        assertFalse(deErr)
+        assertTrue(deRes["deleted"]!!.jsonPrimitive.boolean)
+
+        // 6. course exception + delete_course cascades
+        val (scErr, scRes) =
+            callTool(
+                "save_course",
+                buildJsonObject {
+                    put("name", "线性代数")
+                    put("dayOfWeek", 2)
+                    put("startPeriod", 1)
+                    put("endPeriod", 2)
+                    put("weeks", json.parseToJsonElement("[1,2,3]"))
+                },
+            )
+        assertFalse(scErr)
+        val courseId = scRes["id"]!!.jsonPrimitive.content
+
+        val (exErr, exRes) =
+            callTool(
+                "save_course_exception",
+                buildJsonObject {
+                    put("courseId", courseId)
+                    put("week", 2)
+                    put("type", "CANCEL")
+                },
+            )
+        assertFalse(exErr)
+        val exId = exRes["exception"]!!.jsonObject["id"]!!.jsonPrimitive.content
+
+        val (dcErr, dcRes) = callTool("delete_course", buildJsonObject { put("id", courseId) })
+        assertFalse(dcErr)
+        assertEquals(1, dcRes["removedExceptions"]!!.jsonPrimitive.int)
+        assertFalse(
+            app.repo.snapshot.value
+                .live()
+                .exceptions
+                .any { it.id == exId },
+        )
+
+        // 7. campus refresh & classrooms degrade gracefully when unsupported
+        val (rcErr, rcRes) = callTool("refresh_campus_data", buildJsonObject { put("target", "grades") })
+        assertFalse(rcErr)
+        assertFalse(rcRes["supported"]!!.jsonPrimitive.boolean)
+
+        val (qcErr, qcRes) = callTool("query_free_classrooms")
+        assertFalse(qcErr)
+        assertFalse(qcRes["supported"]!!.jsonPrimitive.boolean)
     }
 
     private fun testEvalItem(

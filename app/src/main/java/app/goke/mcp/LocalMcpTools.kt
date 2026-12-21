@@ -14,13 +14,18 @@ import app.goke.core.campus.WorkStudyAdapter
 import app.goke.core.change.Edits
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.model.Course
+import app.goke.core.model.CourseException
+import app.goke.core.model.Event
 import app.goke.core.model.EventKind
+import app.goke.core.model.ExceptionType
 import app.goke.core.model.Freq
+import app.goke.core.model.Record
 import app.goke.core.model.Recurrence
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
 import app.goke.core.parcel.ParcelPlaceHighlight
+import app.goke.core.todo.QuickAdd
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
 import app.goke.core.workstudy.WorkStudyBalancePlanner
@@ -42,11 +47,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 internal class McpToolError(
     override val message: String,
@@ -57,6 +64,14 @@ internal data class McpToolDef(
     val description: String,
     val inputSchema: JsonObject,
     val handler: suspend (JsonObject) -> JsonElement,
+)
+
+internal data class McpResourceDef(
+    val uri: String,
+    val name: String,
+    val description: String,
+    val mimeType: String = "application/json",
+    val reader: suspend () -> JsonElement,
 )
 
 /**
@@ -106,14 +121,20 @@ internal class LocalMcpTools(
             ),
             McpToolDef(
                 name = "search_tasks",
-                description = "搜索待办：支持关键词、清单、状态（open/done/dropped/all）、来源（parcel/manual/code/import）与日期范围",
+                description = "搜索待办：支持关键词、清单、状态（open/done/dropped/all）、来源、优先级、标签、关联课程与日期范围",
                 inputSchema =
                     objectSchema(
                         required = emptyList(),
                         "query" to prop("string", "关键词：匹配标题、备注、标签"),
-                        "listId" to prop("string", "限定清单 id"),
+                        "listId" to prop("string", "限定清单 id；传空字符串限定收集箱"),
                         "status" to prop("string", "open / done / dropped / all，默认 open"),
-                        "source" to prop("string", "来源筛选：all（默认）/ parcel / manual / code / import"),
+                        "source" to prop("string", "来源筛选：all（默认）/ parcel / manual / code / import / ai"),
+                        "priority" to prop("integer", "限定优先级：0 无 / 1 低 / 2 中 / 3 高"),
+                        "tag" to prop("string", "限定包含指定标签"),
+                        "courseId" to prop("string", "限定关联课程 id"),
+                        "parentId" to prop("string", "限定父待办 id（传空字符串仅顶层任务）"),
+                        "hasDue" to prop("boolean", "true 仅含截止日期 / false 仅无截止日期"),
+                        "overdue" to prop("boolean", "true 仅返回已逾期未完成任务"),
                         "from" to prop("string", "起始日期 YYYY-MM-DD（含）"),
                         "to" to prop("string", "结束日期 YYYY-MM-DD（含）"),
                         "limit" to prop("integer", "最多返回条数，默认 50，上限 200"),
@@ -303,7 +324,7 @@ internal class LocalMcpTools(
             ),
             McpToolDef(
                 name = "undo_change",
-                description = "撤销一次修改（默认撤销最近一次未撤销的 MCP 修改，也可指定 changeSetId）",
+                description = "撤销一次修改（默认撤销最近一次未撤销的修改，也可指定 changeSetId）",
                 inputSchema =
                     objectSchema(
                         required = emptyList(),
@@ -311,9 +332,277 @@ internal class LocalMcpTools(
                     ),
                 handler = ::undoChange,
             ),
+            McpToolDef(
+                name = "update_list",
+                description = "重命名或调整待办清单配色",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("id"),
+                        "id" to prop("string", "清单 id（必填）"),
+                        "name" to prop("string", "新名称"),
+                        "colorIndex" to prop("integer", "配色序号 0..7"),
+                    ),
+                handler = ::updateList,
+            ),
+            McpToolDef(
+                name = "delete_list",
+                description = "删除待办清单（其下待办保留并移回收集箱，支持撤销）",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("id"),
+                        "id" to prop("string", "清单 id（必填）"),
+                    ),
+                handler = ::deleteList,
+            ),
+            McpToolDef(
+                name = "delete_course",
+                description = "删除课程/考试/排班及其关联调停课记录（支持撤销）",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("id"),
+                        "id" to prop("string", "课程 id（必填）"),
+                    ),
+                handler = ::deleteCourse,
+            ),
+            McpToolDef(
+                name = "save_course_exception",
+                description = "新建或更新单周调停课记录（CANCEL 停课 / RESCHEDULE 调课）",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "id" to prop("string", "调停课记录 id；缺省新建"),
+                        "courseId" to prop("string", "课程 id（新建必填）"),
+                        "week" to prop("integer", "原教学周次（新建必填）"),
+                        "type" to prop("string", "CANCEL（停课）或 RESCHEDULE（调课）（新建必填）"),
+                        "newWeek" to prop("integer", "调至周次（可选，默认原周次）"),
+                        "newDayOfWeek" to prop("integer", "调至星期几 1..7"),
+                        "newStartPeriod" to prop("integer", "调至开始节次"),
+                        "newEndPeriod" to prop("integer", "调至结束节次"),
+                        "newRoom" to prop("string", "调至教室；传空字符串清除"),
+                    ),
+                handler = ::saveCourseException,
+            ),
+            McpToolDef(
+                name = "delete_course_exception",
+                description = "删除一条单周调停课记录（支持撤销）",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("id"),
+                        "id" to prop("string", "调停课记录 id（必填）"),
+                    ),
+                handler = ::deleteCourseException,
+            ),
+            McpToolDef(
+                name = "list_events",
+                description = "列出独立日程 Event（可按日期范围、类型与关键词筛选）",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "from" to prop("string", "起始日期 YYYY-MM-DD（含）"),
+                        "to" to prop("string", "结束日期 YYYY-MM-DD（含）"),
+                        "kind" to prop("string", "类型筛选：all（默认）/ NORMAL / EXAM / COUNTDOWN / SHIFT"),
+                        "query" to prop("string", "关键词：匹配标题、地点、备注、分类"),
+                        "limit" to prop("integer", "最多返回条数，默认 50，上限 200"),
+                    ),
+                handler = ::listEvents,
+            ),
+            McpToolDef(
+                name = "save_event",
+                description = "新建或更新独立日程 Event（支持全天、重复规则与多提醒）",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "id" to prop("string", "日程 id；缺省新建"),
+                        "title" to prop("string", "标题（新建必填）"),
+                        "start" to prop("string", "开始时间 YYYY-MM-DD 或 YYYY-MM-DD HH:MM（新建必填）"),
+                        "end" to prop("string", "结束时间 YYYY-MM-DD 或 YYYY-MM-DD HH:MM（新建缺省为开始后 1 小时或当天）"),
+                        "allDay" to prop("boolean", "是否全天日程"),
+                        "location" to prop("string", "地点；传空字符串清除"),
+                        "note" to prop("string", "备注；传空字符串清除"),
+                        "category" to prop("string", "分类；传空字符串清除"),
+                        "kind" to prop("string", "NORMAL（默认）/ EXAM / COUNTDOWN / SHIFT"),
+                        "colorIndex" to prop("integer", "配色序号 0..7"),
+                        "remindMinutes" to prop("integer", "提前提醒分钟数；传 -1 清除"),
+                        "remindMinutesList" to arrayProp("integer", "多个提前提醒分钟数列表；传空数组清除"),
+                        "repeat" to repeatSchema("重复规则；freq 传 NONE 清除重复"),
+                    ),
+                handler = ::saveEvent,
+            ),
+            McpToolDef(
+                name = "delete_event",
+                description = "删除一条独立日程 Event（移入回收站并支持撤销）",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("id"),
+                        "id" to prop("string", "日程 id（必填）"),
+                    ),
+                handler = ::deleteEvent,
+            ),
+            McpToolDef(
+                name = "batch_tasks",
+                description = "在一次可撤销操作中批量处理多条待办：complete / reopen / drop / reschedule / move_list / delete",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("ids", "action"),
+                        "ids" to arrayProp("string", "待办 id 列表（必填）"),
+                        "action" to prop("string", "complete / reopen / drop / reschedule / move_list / delete"),
+                        "date" to prop("string", "reschedule 目标日期 YYYY-MM-DD；传空字符串清除日期"),
+                        "listId" to prop("string", "move_list 目标清单 id；传空字符串移回收集箱"),
+                    ),
+                handler = ::batchTasks,
+            ),
+            McpToolDef(
+                name = "quick_add_task",
+                description = "用自然语言语法快速解析并创建待办（清单 #、标签 @、优先级 !高/!中/!低 或 !1/!2/!3、课程 /、提醒，如「明天下午3点 #学习 @高数 !2 提醒 交作业」），支持 dryRun 仅预览",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("text"),
+                        "text" to prop("string", "自然语言待办文本（必填）"),
+                        "dryRun" to prop("boolean", "true 仅返回解析结果不写入，默认 false"),
+                    ),
+                handler = ::quickAddTask,
+            ),
+            McpToolDef(
+                name = "list_trash",
+                description = "列出回收站中已软删除的记录（支持按类型筛选）",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "type" to prop("string", "all（默认）/ task / event / course / list"),
+                        "limit" to prop("integer", "最多返回条数，默认 50，上限 200"),
+                    ),
+                handler = ::listTrash,
+            ),
+            McpToolDef(
+                name = "restore_trash",
+                description = "从回收站恢复一条已删除记录",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("id"),
+                        "id" to prop("string", "回收站记录 id（必填）"),
+                    ),
+                handler = ::restoreTrash,
+            ),
+            McpToolDef(
+                name = "list_changes",
+                description = "列出最近的操作历史记录，含是否可撤销（undoable）与可重做（redoable）标记",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "limit" to prop("integer", "最多返回条数，默认 20，上限 100"),
+                    ),
+                handler = ::listChanges,
+            ),
+            McpToolDef(
+                name = "redo_change",
+                description = "重做一次已撤销的修改（默认重做最近一条可重做操作，也可指定 changeSetId）",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "changeSetId" to prop("string", "要重做的变更集 id；缺省重做最近一条可重做操作"),
+                    ),
+                handler = ::redoChange,
+            ),
+            McpToolDef(
+                name = "find_free_slots",
+                description = "按课程表、独立日程与任务时间块计算日期区间内每天的空闲时间段",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("from", "to"),
+                        "from" to prop("string", "起始日期 YYYY-MM-DD（含）"),
+                        "to" to prop("string", "结束日期 YYYY-MM-DD（含，最多 31 天）"),
+                        "minMinutes" to prop("integer", "最短空闲分钟数，默认 30"),
+                        "dayStart" to prop("string", "每日开始时刻 HH:MM，默认 08:00"),
+                        "dayEnd" to prop("string", "每日结束时刻 HH:MM，默认 22:00"),
+                    ),
+                handler = ::findFreeSlots,
+            ),
+            McpToolDef(
+                name = "refresh_campus_data",
+                description = "触发只读校园数据刷新（grades / notices / hot_water / work_study / tzcs），不执行提交/选课/开关阀等写操作",
+                inputSchema =
+                    objectSchema(
+                        required = listOf("target"),
+                        "target" to prop("string", "刷新目标：grades / notices / hot_water / work_study / tzcs"),
+                        "term" to prop("string", "grades 可选学年学期代码，如 202601"),
+                        "month" to prop("string", "work_study 可选月份 YYYY-MM，默认当月"),
+                    ),
+                handler = ::refreshCampusData,
+            ),
+            McpToolDef(
+                name = "query_free_classrooms",
+                description = "查询教学楼列表，或查询指定教学楼在某日（可选指定节次）的教室占用与空教室",
+                inputSchema =
+                    objectSchema(
+                        required = emptyList(),
+                        "buildingCode" to prop("string", "教学楼代码；缺省返回全部教学楼列表"),
+                        "date" to prop("string", "查询日期 YYYY-MM-DD；缺省为今天"),
+                        "period" to prop("integer", "可选节次（如 1..12），传入时仅返回该节次空闲的教室"),
+                        "forceRefresh" to prop("boolean", "是否强制刷新缓存，默认 false"),
+                    ),
+                handler = ::queryFreeClassrooms,
+            ),
+        )
+
+    val resources: List<McpResourceDef> =
+        listOf(
+            McpResourceDef(
+                uri = "goke://agenda/today",
+                name = "今日日程",
+                description = "今天的课表、独立日程、时间块与到期任务",
+                reader = {
+                    val today = nowProvider().toLocalDate().toString()
+                    getAgenda(
+                        buildJsonObject {
+                            put("from", today)
+                            put("to", today)
+                        },
+                    )
+                },
+            ),
+            McpResourceDef(
+                uri = "goke://agenda/week",
+                name = "未来 7 天日程",
+                description = "从今天起未来 7 天的完整日程",
+                reader = {
+                    val today = nowProvider().toLocalDate()
+                    getAgenda(
+                        buildJsonObject {
+                            put("from", today.toString())
+                            put("to", today.plusDays(6).toString())
+                        },
+                    )
+                },
+            ),
+            McpResourceDef(
+                uri = "goke://tasks/open",
+                name = "未完成待办",
+                description = "最多 100 条未完成待办摘要",
+                reader = {
+                    searchTasks(
+                        buildJsonObject {
+                            put("status", "open")
+                            put("limit", 100)
+                        },
+                    )
+                },
+            ),
+            McpResourceDef(
+                uri = "goke://courses/current",
+                name = "当前学期课表",
+                description = "全部学期配置、课程与单周调停课记录",
+                reader = { listCourses(JsonObject(emptyMap())) },
+            ),
+            McpResourceDef(
+                uri = "goke://campus/status",
+                name = "校园缓存状态",
+                description = "智慧热水、教学评价与体测成绩的本地缓存摘要",
+                reader = { getCampusStatus() },
+            ),
         )
 
     private val byName = definitions.associateBy { it.name }
+    private val resourcesByUri = resources.associateBy { it.uri }
 
     suspend fun call(
         name: String,
@@ -322,6 +611,12 @@ internal class LocalMcpTools(
         val tool = byName[name] ?: throw McpToolError("未知工具：$name")
         repo.ready.first { it }
         return tool.handler(arguments)
+    }
+
+    suspend fun readResource(uri: String): Pair<McpResourceDef, JsonElement> {
+        val def = resourcesByUri[uri] ?: throw McpToolError("未知资源：$uri")
+        repo.ready.first { it }
+        return def to def.reader()
     }
 
     private fun listLists(): JsonElement {
@@ -406,6 +701,18 @@ internal class LocalMcpTools(
                 ?.lowercase()
                 .orEmpty()
         val listFilter = args.str("listId")
+        val priorityFilter = args.int("priority")
+        val tagFilter =
+            args
+                .str("tag")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.lowercase()
+        val courseFilter = args.str("courseId")?.trim()?.takeIf { it.isNotEmpty() }
+        val parentFilter = args.str("parentId")
+        val hasDueFilter = args.bool("hasDue")
+        val overdueFilter = args.bool("overdue")
+        val nowDt = nowProvider()
         val snap = repo.snapshot.value.live()
         val listNames = snap.lists.associate { it.id to it.name }
 
@@ -428,9 +735,19 @@ internal class LocalMcpTools(
                             "code" -> t.source == Source.CODE
                             "import" -> t.source == Source.IMPORT
                             "ai" -> t.source == Source.AI
-                            else -> throw McpToolError("source 仅支持 all / parcel / manual / code / import")
+                            else -> throw McpToolError("source 仅支持 all / parcel / manual / code / import / ai")
                         }
                     val listOk = listFilter == null || (listFilter.isEmpty() && t.listId == null) || t.listId == listFilter
+                    val priorityOk = priorityFilter == null || t.priority == priorityFilter
+                    val tagOk = tagFilter == null || t.tags.any { it.lowercase() == tagFilter }
+                    val courseOk = courseFilter == null || t.courseId == courseFilter
+                    val parentOk = parentFilter == null || (parentFilter.isEmpty() && t.parentId == null) || t.parentId == parentFilter
+                    val hasDueOk = hasDueFilter == null || (t.due != null) == hasDueFilter
+                    val isOverdue =
+                        !t.done &&
+                            t.due != null &&
+                            if (t.dueHasTime) t.due!!.isBefore(nowDt) else t.due!!.toLocalDate().isBefore(nowDt.toLocalDate())
+                    val overdueOk = overdueFilter == null || isOverdue == overdueFilter
                     val textOk =
                         q.isEmpty() ||
                             t.title.lowercase().contains(q) ||
@@ -444,7 +761,7 @@ internal class LocalMcpTools(
                                     (from == null || !anchorDate.isBefore(from)) &&
                                     (to == null || !anchorDate.isAfter(to))
                             )
-                    statusOk && sourceOk && listOk && textOk && dateOk
+                    statusOk && sourceOk && listOk && priorityOk && tagOk && courseOk && parentOk && hasDueOk && overdueOk && textOk && dateOk
                 }.take(limit)
 
         return buildJsonObject {
@@ -1381,6 +1698,773 @@ internal class LocalMcpTools(
             put("undone", true)
             put("changeSetId", target.id)
             put("description", target.description)
+        }
+    }
+
+    private suspend fun updateList(args: JsonObject): JsonElement {
+        val id = args.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: throw McpToolError("id 不能为空")
+        val snap = repo.snapshot.value.live()
+        val old = snap.lists.firstOrNull { it.id == id } ?: throw McpToolError("未找到清单：$id")
+        val newName = args.str("name")?.trim() ?: old.name
+        if (newName.isEmpty()) throw McpToolError("清单名称不能为空")
+        val newColor = (args.int("colorIndex") ?: old.colorIndex).coerceIn(0, 7)
+        val updated = old.copy(name = newName, colorIndex = newColor, updatedAt = clock())
+        val cs = Edits.save(snap, updated, "MCP 更新清单：$newName", clock())
+        repo.commit(cs)
+        return buildJsonObject {
+            put("changeSetId", cs.id)
+            put("list", MintJson.encodeToJsonElement(TaskList.serializer(), updated))
+        }
+    }
+
+    private suspend fun deleteList(args: JsonObject): JsonElement {
+        val id = args.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: throw McpToolError("id 不能为空")
+        val snap = repo.snapshot.value.live()
+        val target = snap.lists.firstOrNull { it.id == id } ?: throw McpToolError("未找到清单：$id")
+        val movedTasks = snap.tasks.count { it.listId == id }
+        val cs = Edits.delete(snap, target, "MCP 删除清单：${target.name}", clock())
+        repo.commit(cs)
+        return buildJsonObject {
+            put("deleted", true)
+            put("id", id)
+            put("movedTasksToInbox", movedTasks)
+            put("changeSetId", cs.id)
+        }
+    }
+
+    private suspend fun deleteCourse(args: JsonObject): JsonElement {
+        val id = args.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: throw McpToolError("id 不能为空")
+        val snap = repo.snapshot.value.live()
+        val target = snap.courses.firstOrNull { it.id == id } ?: throw McpToolError("未找到课程：$id")
+        val removedExceptions = snap.exceptions.count { it.courseId == id }
+        val cs = Edits.delete(snap, target, "MCP 删除课程：${target.name}", clock())
+        repo.commit(cs)
+        return buildJsonObject {
+            put("deleted", true)
+            put("id", id)
+            put("removedExceptions", removedExceptions)
+            put("changeSetId", cs.id)
+        }
+    }
+
+    private suspend fun saveCourseException(args: JsonObject): JsonElement {
+        val snap = repo.snapshot.value.live()
+        val requestedId = args.str("id")?.trim()?.takeIf { it.isNotEmpty() }
+        val existing = requestedId?.let { id -> snap.exceptions.firstOrNull { it.id == id } ?: throw McpToolError("未找到调停课记录：$id") }
+        val courseId = args.str("courseId")?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.courseId ?: throw McpToolError("新建调停课需提供 courseId")
+        val course = snap.courses.firstOrNull { it.id == courseId } ?: throw McpToolError("未找到关联课程：$courseId")
+        val week = args.int("week") ?: existing?.week ?: throw McpToolError("新建调停课需提供 week")
+        if (week < 1) throw McpToolError("week 须为正整数")
+        val typeRaw = args.str("type")?.trim()?.uppercase()
+        val type =
+            when {
+                typeRaw != null -> {
+                    runCatching { ExceptionType.valueOf(typeRaw) }
+                        .getOrElse { throw McpToolError("type 仅支持 CANCEL / RESCHEDULE") }
+                }
+
+                existing != null -> {
+                    existing.type
+                }
+
+                else -> {
+                    throw McpToolError("新建调停课需提供 type（CANCEL / RESCHEDULE）")
+                }
+            }
+        val newWeek = if (args.containsKey("newWeek")) args.int("newWeek")?.takeIf { it > 0 } else existing?.newWeek
+        val newDay =
+            if (args.containsKey("newDayOfWeek")) {
+                args.int("newDayOfWeek")?.also { if (it !in 1..7) throw McpToolError("newDayOfWeek 须在 1..7 之间") }
+            } else {
+                existing?.newDayOfWeek
+            }
+        val newStart = if (args.containsKey("newStartPeriod")) args.int("newStartPeriod")?.takeIf { it > 0 } else existing?.newStartPeriod
+        val newEnd = if (args.containsKey("newEndPeriod")) args.int("newEndPeriod")?.takeIf { it > 0 } else existing?.newEndPeriod
+        if (newStart != null && newEnd != null && newEnd < newStart) throw McpToolError("newEndPeriod 不能小于 newStartPeriod")
+        val newRoom =
+            if (args.containsKey("newRoom")) {
+                args.str("newRoom")?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                existing?.newRoom
+            }
+        val ex =
+            CourseException(
+                id = existing?.id ?: Ids.next(),
+                courseId = courseId,
+                week = week,
+                type = type,
+                newWeek = newWeek,
+                newDayOfWeek = newDay,
+                newStartPeriod = newStart,
+                newEndPeriod = newEnd,
+                newRoom = newRoom,
+                updatedAt = clock(),
+            )
+        val action = if (existing == null) "新增" else "更新"
+        val cs = Edits.save(snap, ex, "MCP $action${course.name}第${week}周调停课", clock())
+        repo.commit(cs)
+        return buildJsonObject {
+            put("changeSetId", cs.id)
+            put("created", existing == null)
+            put("exception", MintJson.encodeToJsonElement(CourseException.serializer(), ex))
+        }
+    }
+
+    private suspend fun deleteCourseException(args: JsonObject): JsonElement {
+        val id = args.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: throw McpToolError("id 不能为空")
+        val snap = repo.snapshot.value.live()
+        val target = snap.exceptions.firstOrNull { it.id == id } ?: throw McpToolError("未找到调停课记录：$id")
+        val cs = Edits.delete(snap, target, "MCP 删除调停课记录", clock())
+        repo.commit(cs)
+        return buildJsonObject {
+            put("deleted", true)
+            put("id", id)
+            put("changeSetId", cs.id)
+        }
+    }
+
+    private fun listEvents(args: JsonObject): JsonElement {
+        val from = args.str("from")?.takeIf { it.isNotBlank() }?.let(::parseDateStrict)
+        val to = args.str("to")?.takeIf { it.isNotBlank() }?.let(::parseDateStrict)
+        val kindRaw = args.str("kind")?.trim().orEmpty()
+        val kindFilter =
+            if (kindRaw.isEmpty() || kindRaw.equals("all", ignoreCase = true)) {
+                null
+            } else {
+                runCatching { EventKind.valueOf(kindRaw.uppercase()) }
+                    .getOrElse { throw McpToolError("kind 仅支持 all / NORMAL / EXAM / COUNTDOWN / SHIFT") }
+            }
+        val q =
+            args
+                .str("query")
+                ?.trim()
+                ?.lowercase()
+                .orEmpty()
+        val limit = (args.int("limit") ?: 50).coerceIn(1, 200)
+        val snap = repo.snapshot.value.live()
+        val matched =
+            snap.events
+                .filter { e ->
+                    val kindOk = kindFilter == null || e.kind == kindFilter
+                    val dateOk =
+                        (from == null && to == null) ||
+                            (
+                                (from == null || !e.end.toLocalDate().isBefore(from)) &&
+                                    (to == null || !e.start.toLocalDate().isAfter(to))
+                            )
+                    val textOk =
+                        q.isEmpty() ||
+                            e.title.lowercase().contains(q) ||
+                            e.location.lowercase().contains(q) ||
+                            e.note.lowercase().contains(q) ||
+                            e.category.lowercase().contains(q)
+                    kindOk && dateOk && textOk
+                }.sortedBy { it.start }
+                .take(limit)
+        return buildJsonObject {
+            put("total", matched.size)
+            putJsonArray("events") {
+                matched.forEach { e -> add(MintJson.encodeToJsonElement(Event.serializer(), e)) }
+            }
+        }
+    }
+
+    private suspend fun saveEvent(args: JsonObject): JsonElement {
+        val snap = repo.snapshot.value.live()
+        val requestedId = args.str("id")?.trim()?.takeIf { it.isNotEmpty() }
+        val existing = requestedId?.let { id -> snap.events.firstOrNull { it.id == id } ?: throw McpToolError("未找到日程：$id") }
+        val title = args.str("title")?.trim() ?: existing?.title ?: throw McpToolError("新建日程需提供 title")
+        if (title.isEmpty()) throw McpToolError("title 不能为空")
+        val parsedStart = args.str("start")?.takeIf { it.isNotBlank() }?.let(::parseDateOrDateTime)
+        val allDay =
+            args.bool("allDay")
+                ?: when {
+                    parsedStart != null -> !parsedStart.second
+                    existing != null -> existing.allDay
+                    else -> false
+                }
+        val start =
+            when {
+                parsedStart != null -> if (allDay) parsedStart.first.toLocalDate().atStartOfDay() else parsedStart.first
+                existing != null -> existing.start
+                else -> throw McpToolError("新建日程需提供 start")
+            }
+        val parsedEnd = args.str("end")?.takeIf { it.isNotBlank() }?.let(::parseDateOrDateTime)
+        val end =
+            when {
+                parsedEnd != null -> if (allDay) parsedEnd.first.toLocalDate().atTime(23, 59) else parsedEnd.first
+                existing != null -> existing.end
+                allDay -> start.toLocalDate().atTime(23, 59)
+                else -> start.plusHours(1)
+            }
+        if (end.isBefore(start)) throw McpToolError("结束时间不能早于开始时间")
+        val kindRaw = args.str("kind")?.trim()?.uppercase()
+        val kind =
+            if (kindRaw != null) {
+                runCatching { EventKind.valueOf(kindRaw) }
+                    .getOrElse { throw McpToolError("kind 仅支持 NORMAL / EXAM / COUNTDOWN / SHIFT") }
+            } else {
+                existing?.kind ?: EventKind.NORMAL
+            }
+        val location = if (args.containsKey("location")) args.str("location").orEmpty().trim() else existing?.location.orEmpty()
+        val note = if (args.containsKey("note")) args.str("note").orEmpty() else existing?.note.orEmpty()
+        val category = if (args.containsKey("category")) args.str("category").orEmpty().trim() else existing?.category.orEmpty()
+        val colorIndex = (args.int("colorIndex") ?: existing?.colorIndex ?: 4).coerceIn(0, 7)
+        val remindList =
+            when {
+                args.containsKey("remindMinutesList") -> {
+                    args.intList("remindMinutesList")
+                }
+
+                args.containsKey("remindMinutes") -> {
+                    args
+                        .int("remindMinutes")
+                        ?.takeIf { it >= 0 }
+                        ?.let { listOf(it) }
+                        .orEmpty()
+                }
+
+                else -> {
+                    existing?.effectiveRemindMinutes.orEmpty()
+                }
+            }
+        val recurrence =
+            if (args.containsKey("repeat")) {
+                (args["repeat"] as? JsonObject)?.let(::parseRepeat)
+            } else {
+                existing?.recurrence
+            }
+        val ev =
+            Event(
+                id = existing?.id ?: Ids.next(),
+                title = title,
+                start = start,
+                end = end,
+                allDay = allDay,
+                location = location,
+                note = note,
+                colorIndex = colorIndex,
+                category = category,
+                remindMinutes = remindList.firstOrNull(),
+                remindMinutesList = remindList,
+                recurrence = recurrence,
+                kind = kind,
+                source = existing?.source ?: Source.MANUAL,
+                updatedAt = clock(),
+            )
+        val action = if (existing == null) "新建" else "更新"
+        val cs = Edits.save(snap, ev, "MCP ${action}日程：$title", clock())
+        repo.commit(cs)
+        return buildJsonObject {
+            put("changeSetId", cs.id)
+            put("created", existing == null)
+            put("event", MintJson.encodeToJsonElement(Event.serializer(), ev))
+        }
+    }
+
+    private suspend fun deleteEvent(args: JsonObject): JsonElement {
+        val id = args.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: throw McpToolError("id 不能为空")
+        val snap = repo.snapshot.value.live()
+        val target = snap.events.firstOrNull { it.id == id } ?: throw McpToolError("未找到日程：$id")
+        val cs = Edits.delete(snap, target, "MCP 删除日程：${target.title}", clock())
+        repo.commit(cs)
+        return buildJsonObject {
+            put("deleted", true)
+            put("id", id)
+            put("changeSetId", cs.id)
+        }
+    }
+
+    private suspend fun batchTasks(args: JsonObject): JsonElement {
+        val ids = args.strList("ids").distinct()
+        if (ids.isEmpty()) throw McpToolError("ids 不能为空")
+        val action =
+            args
+                .str("action")
+                ?.trim()
+                ?.lowercase()
+                .orEmpty()
+        val snap = repo.snapshot.value.live()
+        val tasksById = snap.tasks.associateBy { it.id }
+        val missing = ids.filter { it !in tasksById }
+        val targets = ids.mapNotNull { tasksById[it] }
+        if (targets.isEmpty()) throw McpToolError("未找到任何匹配的待办")
+        val now = clock()
+        val nowDt = nowProvider()
+        val cs =
+            when (action) {
+                "complete" -> {
+                    val changes =
+                        targets.flatMap { t ->
+                            Edits.toggleTask(snap, t, done = true, now = now, nowDt = nowDt, description = "").changes
+                        }
+                    app.goke.core.change
+                        .ChangeSet(Ids.next(), "MCP 批量完成 ${targets.size} 条待办", Source.MANUAL, now, changes)
+                }
+
+                "reopen" -> {
+                    val changes =
+                        targets.flatMap { t ->
+                            Edits.toggleTask(snap, t, done = false, now = now, nowDt = nowDt, description = "").changes
+                        }
+                    app.goke.core.change
+                        .ChangeSet(Ids.next(), "MCP 批量重开 ${targets.size} 条待办", Source.MANUAL, now, changes)
+                }
+
+                "drop" -> {
+                    Edits.dropTasks(targets, "MCP 批量放弃 ${targets.size} 条待办", now)
+                }
+
+                "reschedule" -> {
+                    val raw = args.str("date")?.trim()
+                    val date = if (raw.isNullOrEmpty()) null else parseDateStrict(raw)
+                    Edits.reschedule(targets, date, "MCP 批量改期 ${targets.size} 条待办", now, clearTimeIfPast = nowDt)
+                }
+
+                "move_list" -> {
+                    val listIdRaw = args.str("listId")?.trim()
+                    val targetListId =
+                        if (listIdRaw.isNullOrEmpty()) {
+                            null
+                        } else {
+                            if (snap.lists.none { it.id == listIdRaw }) throw McpToolError("未找到清单：$listIdRaw")
+                            listIdRaw
+                        }
+                    Edits.updateTasks(targets, "MCP 批量移动 ${targets.size} 条待办", now) { it.copy(listId = targetListId) }
+                }
+
+                "delete" -> {
+                    val changes =
+                        targets.flatMap { t ->
+                            Edits.delete(snap, t, "", now).changes
+                        }
+                    app.goke.core.change
+                        .ChangeSet(Ids.next(), "MCP 批量删除 ${targets.size} 条待办", Source.MANUAL, now, changes)
+                }
+
+                else -> {
+                    throw McpToolError("action 仅支持 complete / reopen / drop / reschedule / move_list / delete")
+                }
+            }
+        if (!cs.isEmpty) repo.commit(cs)
+        return buildJsonObject {
+            put("action", action)
+            put("affected", targets.size)
+            put("changed", cs.changes.size)
+            if (!cs.isEmpty) put("changeSetId", cs.id)
+            if (missing.isNotEmpty()) {
+                putJsonArray("missingIds") { missing.forEach { add(JsonPrimitive(it)) } }
+            }
+        }
+    }
+
+    private suspend fun quickAddTask(args: JsonObject): JsonElement {
+        val text = args.str("text")?.trim()?.takeIf { it.isNotEmpty() } ?: throw McpToolError("text 不能为空")
+        val dryRun = args.bool("dryRun") ?: false
+        val nowDt = nowProvider()
+        val parsed = QuickAdd.parse(text, nowDt, settings().quickAddConfig)
+        val snap = repo.snapshot.value.live()
+        val matchedList = parsed.listName?.let { name -> snap.lists.firstOrNull { it.name.equals(name, ignoreCase = true) } }
+        val matchedCourse = parsed.courseName?.let { name -> snap.courses.firstOrNull { it.name.contains(name, ignoreCase = true) } }
+        val preview =
+            buildJsonObject {
+                put("title", parsed.title)
+                parsed.due?.let { put("due", if (parsed.dueHasTime) it.format(DT_FMT) else it.toLocalDate().toString()) }
+                put("dueHasTime", parsed.dueHasTime)
+                put("priority", parsed.priority)
+                parsed.listName?.let { put("listName", it) }
+                matchedList?.let { put("listId", it.id) }
+                parsed.courseName?.let { put("courseName", it) }
+                matchedCourse?.let { put("courseId", it.id) }
+                putJsonArray("tags") { parsed.tags.forEach { add(JsonPrimitive(it)) } }
+                if (parsed.remindMinutesList.isNotEmpty()) {
+                    putJsonArray("remindMinutesList") { parsed.remindMinutesList.forEach { add(JsonPrimitive(it)) } }
+                }
+                if (parsed.remindPersistent) put("remindPersistent", true)
+            }
+        if (dryRun) {
+            return buildJsonObject {
+                put("dryRun", true)
+                put("parsed", preview)
+            }
+        }
+        val task =
+            Task(
+                id = Ids.next(),
+                title = parsed.title.ifBlank { text },
+                listId = matchedList?.id,
+                priority = parsed.priority,
+                due = parsed.due,
+                dueHasTime = parsed.dueHasTime,
+                remindMinutes = parsed.remindMinutesList.firstOrNull(),
+                remindMinutesList = parsed.remindMinutesList,
+                remindPersistent = parsed.remindPersistent,
+                courseId = matchedCourse?.id,
+                dueBeforeNextClass = matchedCourse != null,
+                tags = parsed.tags,
+                source = Source.MANUAL,
+                updatedAt = clock(),
+            )
+        val cs = Edits.save(snap, task, "MCP 快速新建待办：${task.title}", clock())
+        repo.commit(cs)
+        return buildJsonObject {
+            put("dryRun", false)
+            put("changeSetId", cs.id)
+            put("parsed", preview)
+            put("task", MintJson.encodeToJsonElement(Task.serializer(), task))
+        }
+    }
+
+    private fun listTrash(args: JsonObject): JsonElement {
+        val typeFilter =
+            args
+                .str("type")
+                ?.trim()
+                ?.lowercase()
+                ?.ifBlank { "all" } ?: "all"
+        val limit = (args.int("limit") ?: 50).coerceIn(1, 200)
+        val raw = repo.snapshot.value
+        val items = mutableListOf<Triple<String, String, Record>>()
+        if (typeFilter == "all" || typeFilter == "task") {
+            raw.tasks.filter { it.deletedAt != null }.forEach { items += Triple("task", it.title, it) }
+        }
+        if (typeFilter == "all" || typeFilter == "event") {
+            raw.events.filter { it.deletedAt != null }.forEach { items += Triple("event", it.title, it) }
+        }
+        if (typeFilter == "all" || typeFilter == "course") {
+            raw.courses.filter { it.deletedAt != null }.forEach { items += Triple("course", it.name, it) }
+        }
+        if (typeFilter == "all" || typeFilter == "list") {
+            raw.lists.filter { it.deletedAt != null }.forEach { items += Triple("list", it.name, it) }
+        }
+        if (typeFilter !in setOf("all", "task", "event", "course", "list")) {
+            throw McpToolError("type 仅支持 all / task / event / course / list")
+        }
+        val sorted = items.sortedByDescending { it.third.deletedAt ?: 0L }.take(limit)
+        return buildJsonObject {
+            put("total", sorted.size)
+            putJsonArray("items") {
+                for ((type, title, rec) in sorted) {
+                    add(
+                        buildJsonObject {
+                            put("id", rec.id)
+                            put("type", type)
+                            put("title", title)
+                            rec.deletedAt?.let { put("deletedAt", it) }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun restoreTrash(args: JsonObject): JsonElement {
+        val id = args.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: throw McpToolError("id 不能为空")
+        val target =
+            repo.snapshot.value
+                .find(id)
+                ?.takeIf { it.deletedAt != null } ?: throw McpToolError("回收站中未找到记录：$id")
+        repo.restoreFromTrash(target)
+        return buildJsonObject {
+            put("restored", true)
+            put("id", id)
+        }
+    }
+
+    private suspend fun listChanges(args: JsonObject): JsonElement {
+        repo.ensureHistoryLoaded()
+        val limit = (args.int("limit") ?: 20).coerceIn(1, 100)
+        val snap = repo.snapshot.value
+        val ops = repo.history.value.take(limit)
+        return buildJsonObject {
+            put("total", ops.size)
+            putJsonArray("changes") {
+                for (op in ops) {
+                    add(
+                        buildJsonObject {
+                            put("changeSetId", op.id)
+                            put("time", op.createdAt)
+                            put("description", op.description)
+                            put("source", op.source)
+                            op.undoneAt?.let { put("undoneAt", it) }
+                            put("undoable", repo.undoable(op, snap))
+                            put("redoable", repo.redoable(op, snap))
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun redoChange(args: JsonObject): JsonElement {
+        repo.ensureHistoryLoaded()
+        val requestedId = args.str("changeSetId")?.trim()?.takeIf { it.isNotEmpty() }
+        val ops = repo.history.value
+        val target =
+            if (requestedId != null) {
+                ops.firstOrNull { it.id == requestedId } ?: throw McpToolError("未找到操作记录：$requestedId")
+            } else {
+                ops.firstOrNull { repo.redoable(it) } ?: throw McpToolError("当前没有可重做的操作")
+            }
+        val ok = repo.redo(target.id)
+        if (!ok) throw McpToolError("无法重做操作 ${target.id}（内容可能已发生变更）")
+        return buildJsonObject {
+            put("redone", true)
+            put("changeSetId", target.id)
+            put("description", target.description)
+        }
+    }
+
+    private fun findFreeSlots(args: JsonObject): JsonElement {
+        val from = parseDateStrict(args.str("from") ?: throw McpToolError("缺少参数 from"))
+        val to = parseDateStrict(args.str("to") ?: throw McpToolError("缺少参数 to"))
+        if (to.isBefore(from)) throw McpToolError("to 不能早于 from")
+        val days = ChronoUnit.DAYS.between(from, to) + 1
+        if (days > 31) throw McpToolError("日期跨度最多 31 天")
+        val minMinutes = (args.int("minMinutes") ?: 30).coerceIn(5, 720)
+        val dayStart = args.str("dayStart")?.takeIf { it.isNotBlank() }?.let(::parseTimeStrict) ?: LocalTime.of(8, 0)
+        val dayEnd = args.str("dayEnd")?.takeIf { it.isNotBlank() }?.let(::parseTimeStrict) ?: LocalTime.of(22, 0)
+        if (!dayEnd.isAfter(dayStart)) throw McpToolError("dayEnd 须晚于 dayStart")
+
+        val snap = repo.snapshot.value.live()
+        val byDay = Agenda.range(snap, from, to, includeDoneTasks = false)
+        return buildJsonObject {
+            put("from", from.toString())
+            put("to", to.toString())
+            put("minMinutes", minMinutes)
+            putJsonArray("days") {
+                var d = from
+                while (!d.isAfter(to)) {
+                    val winStart = LocalDateTime.of(d, dayStart)
+                    val winEnd = LocalDateTime.of(d, dayEnd)
+                    val busyRaw =
+                        byDay[d]
+                            .orEmpty()
+                            .mapNotNull { item ->
+                                val (s, e) =
+                                    when (item) {
+                                        is CourseItem -> item.occ.start to item.occ.end
+                                        is EventItem -> if (item.allDay) return@mapNotNull null else item.start to item.end
+                                        is BlockItem -> item.start to item.end
+                                        is TaskItem -> return@mapNotNull null
+                                    }
+                                val cs = if (s.isBefore(winStart)) winStart else s
+                                val ce = if (e.isAfter(winEnd)) winEnd else e
+                                if (ce.isAfter(cs)) cs to ce else null
+                            }.sortedBy { it.first }
+                    val merged = mutableListOf<Pair<LocalDateTime, LocalDateTime>>()
+                    for ((s, e) in busyRaw) {
+                        val last = merged.lastOrNull()
+                        if (last == null || s.isAfter(last.second)) {
+                            merged += s to e
+                        } else if (e.isAfter(last.second)) {
+                            merged[merged.lastIndex] = last.first to e
+                        }
+                    }
+                    val free = mutableListOf<Pair<LocalDateTime, LocalDateTime>>()
+                    var cursor = winStart
+                    for ((s, e) in merged) {
+                        if (Duration.between(cursor, s).toMinutes() >= minMinutes) free += cursor to s
+                        if (e.isAfter(cursor)) cursor = e
+                    }
+                    if (Duration.between(cursor, winEnd).toMinutes() >= minMinutes) free += cursor to winEnd
+
+                    add(
+                        buildJsonObject {
+                            put("date", d.toString())
+                            putJsonArray("freeSlots") {
+                                for ((s, e) in free) {
+                                    add(
+                                        buildJsonObject {
+                                            put("start", s.toLocalTime().toString().take(5))
+                                            put("end", e.toLocalTime().toString().take(5))
+                                            put("minutes", Duration.between(s, e).toMinutes())
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    d = d.plusDays(1)
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshCampusData(args: JsonObject): JsonElement {
+        val target =
+            args
+                .str("target")
+                ?.trim()
+                ?.lowercase()
+                .orEmpty()
+        return when (target) {
+            "grades" -> {
+                val adapter = jxfw
+                if (adapter == null || !adapter.isSupported) {
+                    return buildJsonObject {
+                        put("supported", false)
+                        put("target", target)
+                    }
+                }
+                val term = args.str("term")?.trim().orEmpty()
+                val res = adapter.refreshGrades(term)
+                buildJsonObject {
+                    put("supported", true)
+                    put("target", target)
+                    put("ok", res.isSuccess)
+                    res.onSuccess { put("count", it.size) }
+                    res.onFailure { put("error", it.message ?: "刷新失败") }
+                }
+            }
+
+            "notices" -> {
+                val adapter = jxfw
+                if (adapter == null || !adapter.isSupported) {
+                    return buildJsonObject {
+                        put("supported", false)
+                        put("target", target)
+                    }
+                }
+                val res = adapter.refreshNotices(notify = false)
+                buildJsonObject {
+                    put("supported", true)
+                    put("target", target)
+                    put("ok", res.isSuccess)
+                    res.onSuccess { put("count", it.size) }
+                    res.onFailure { put("error", it.message ?: "刷新失败") }
+                }
+            }
+
+            "hot_water" -> {
+                val adapter = hotWater
+                if (adapter == null || !adapter.isSupported) {
+                    return buildJsonObject {
+                        put("supported", false)
+                        put("target", target)
+                    }
+                }
+                val res = adapter.refreshStatusAndCheckArrears(probeBle = false)
+                val s = adapter.state.value
+                buildJsonObject {
+                    put("supported", true)
+                    put("target", target)
+                    put("ok", res.ok)
+                    put("phase", res.phase.name)
+                    if (res.detail.isNotBlank()) put("detail", res.detail)
+                    put("canUseAmount", s.canUseAmount)
+                    put("isArrearage", s.isArrearage)
+                }
+            }
+
+            "work_study" -> {
+                val adapter = workStudy
+                if (adapter == null || !adapter.isSupported) {
+                    return buildJsonObject {
+                        put("supported", false)
+                        put("target", target)
+                    }
+                }
+                val month =
+                    args
+                        .str("month")
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { parseYearMonthStrict(it).toString() } ?: YearMonth.from(nowProvider()).toString()
+                val res = adapter.fetchMonth(month, updateActiveState = true)
+                buildJsonObject {
+                    put("supported", true)
+                    put("target", target)
+                    put("month", month)
+                    put("ok", res.isSuccess)
+                    res.onSuccess { put("count", it.size) }
+                    res.onFailure { put("error", it.message ?: "刷新失败") }
+                }
+            }
+
+            "tzcs" -> {
+                val adapter = tzcs
+                if (adapter == null || !adapter.isSupported) {
+                    return buildJsonObject {
+                        put("supported", false)
+                        put("target", target)
+                    }
+                }
+                val res = adapter.refreshIfSessionActive()
+                buildJsonObject {
+                    put("supported", true)
+                    put("target", target)
+                    put("ok", res.isSuccess)
+                    res.onSuccess { put("count", it.size) }
+                    res.onFailure { put("error", it.message ?: "刷新失败") }
+                }
+            }
+
+            else -> {
+                throw McpToolError("target 仅支持 grades / notices / hot_water / work_study / tzcs")
+            }
+        }
+    }
+
+    private suspend fun queryFreeClassrooms(args: JsonObject): JsonElement {
+        val adapter = jxfw
+        if (adapter == null || !adapter.isSupported) {
+            return buildJsonObject { put("supported", false) }
+        }
+        val buildingCode = args.str("buildingCode")?.trim()?.takeIf { it.isNotEmpty() }
+        val forceRefresh = args.bool("forceRefresh") ?: false
+        if (buildingCode == null) {
+            val buildings = adapter.fetchClassroomBuildings(forceRefresh)
+            return buildJsonObject {
+                put("supported", true)
+                putJsonArray("buildings") {
+                    for (b in buildings) {
+                        add(
+                            buildJsonObject {
+                                put("code", b.code)
+                                put("name", b.name)
+                                if (b.campusName.isNotBlank()) put("campusName", b.campusName)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        val date = args.str("date")?.takeIf { it.isNotBlank() }?.let(::parseDateStrict) ?: nowProvider().toLocalDate()
+        val periodFilter = args.int("period")
+        val weekStart = date.minusDays((date.dayOfWeek.value - 1).toLong())
+        val rooms = adapter.fetchClassroomRooms(buildingCode, forceRefresh)
+        val occupancyByDay = adapter.fetchClassroomWeekOccupancy(buildingCode, weekStart, forceRefresh)
+        val occupiedByRoom = occupancyByDay[date].orEmpty().groupBy { it.roomCode }
+        val results =
+            rooms.mapNotNull { room ->
+                val busyPeriods =
+                    occupiedByRoom[room.code]
+                        .orEmpty()
+                        .flatMap { it.periods }
+                        .distinct()
+                        .sorted()
+                if (periodFilter != null && periodFilter in busyPeriods) return@mapNotNull null
+                room to busyPeriods
+            }
+        return buildJsonObject {
+            put("supported", true)
+            put("buildingCode", buildingCode)
+            put("date", date.toString())
+            periodFilter?.let { put("period", it) }
+            put("total", results.size)
+            putJsonArray("rooms") {
+                for ((room, busyPeriods) in results) {
+                    add(
+                        buildJsonObject {
+                            put("code", room.code)
+                            put("name", room.name)
+                            room.capacity?.let { put("capacity", it) }
+                            putJsonArray("busyPeriods") { busyPeriods.forEach { add(JsonPrimitive(it)) } }
+                        },
+                    )
+                }
+            }
         }
     }
 
