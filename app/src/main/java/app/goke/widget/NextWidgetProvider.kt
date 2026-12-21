@@ -685,6 +685,16 @@ class NextWidgetProvider : AppWidgetProvider() {
                 )
             val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
             views.setViewPadding(R.id.next_content, padStart, padV, padEnd, padV)
+            val promoteParcelCode = s.badgeTone == BadgeTone.CODE && s.badge.isNotEmpty() && !size.ultraCompactWidth
+            val displayTitle = if (promoteParcelCode) s.badge else s.title
+            val displayBadge =
+                if (promoteParcelCode) {
+                    s.sub?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.widget_parcel_name)
+                } else {
+                    s.badge
+                }
+            val displaySub = if (promoteParcelCode) s.title else s.sub
+
             when {
                 size.ultraCompactWidth -> {
                     views.setTextViewTextSize(R.id.next_title, TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -695,9 +705,9 @@ class NextWidgetProvider : AppWidgetProvider() {
 
                 size.isTallSingleRow -> {
                     views.setTextViewTextSize(R.id.next_title, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 14.5f else 16.5f)
-                    views.setInt(R.id.next_title, "setMaxLines", 2)
+                    views.setInt(R.id.next_title, "setMaxLines", if (promoteParcelCode) 1 else 2)
                     views.setTextViewTextSize(R.id.next_sub, TypedValue.COMPLEX_UNIT_SP, if (size.compactWidth) 11.5f else 13f)
-                    views.setInt(R.id.next_sub, "setMaxLines", 2)
+                    views.setInt(R.id.next_sub, "setMaxLines", if (promoteParcelCode) 1 else 2)
                 }
 
                 else -> {
@@ -708,17 +718,16 @@ class NextWidgetProvider : AppWidgetProvider() {
                 }
             }
             views.setInt(R.id.next_bar, "setColorFilter", s.barColor)
-            val showBadge = !size.ultraCompactWidth && s.badge.isNotEmpty()
+            val showBadge = !size.ultraCompactWidth && displayBadge.isNotEmpty()
             views.setViewVisibility(R.id.next_badge, if (showBadge) View.VISIBLE else View.GONE)
-            views.setTextViewText(R.id.next_badge, s.badge)
+            views.setTextViewText(R.id.next_badge, displayBadge)
             views.setTextViewTextSize(R.id.next_badge, TypedValue.COMPLEX_UNIT_SP, if (size.isTallSingleRow) 12f else 11f)
             when (s.badgeTone) {
                 BadgeTone.CODE -> {
-                    val pxH = WidgetKit.dp(ctx, 6)
-                    val pxV = WidgetKit.dp(ctx, 1)
-                    views.setInt(R.id.next_badge, "setBackgroundResource", R.drawable.widget_pill_bg)
-                    views.setViewPadding(R.id.next_badge, pxH, pxV, pxH, pxV)
-                    views.setTextColor(R.id.next_badge, ctx.getColor(R.color.widget_pill_fg))
+                    // 取件码已提为主标题；右侧标签改为轻量灰字，避免与 +N 胶囊双胶囊冲突。
+                    views.setInt(R.id.next_badge, "setBackgroundResource", 0)
+                    views.setViewPadding(R.id.next_badge, 0, 0, 0, 0)
+                    views.setTextColor(R.id.next_badge, ctx.getColor(R.color.widget_muted))
                 }
 
                 BadgeTone.OVERDUE -> {
@@ -747,9 +756,9 @@ class NextWidgetProvider : AppWidgetProvider() {
             }
             val subText =
                 when {
-                    size.ultraCompactWidth -> s.sub?.takeIf { it.isNotBlank() }
-                    size.compactWidth -> listOfNotNull(s.sub?.takeIf { it.isNotBlank() }, timeRange).joinToString(" · ").ifEmpty { null }
-                    else -> s.sub?.takeIf { it.isNotBlank() }
+                    size.ultraCompactWidth -> displaySub?.takeIf { it.isNotBlank() }
+                    size.compactWidth -> listOfNotNull(displaySub?.takeIf { it.isNotBlank() }, timeRange).joinToString(" · ").ifEmpty { null }
+                    else -> displaySub?.takeIf { it.isNotBlank() }
                 }
             if (subText != null) {
                 views.setViewVisibility(R.id.next_sub, View.VISIBLE)
@@ -757,7 +766,7 @@ class NextWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setViewVisibility(R.id.next_sub, View.GONE)
             }
-            views.setTextViewText(R.id.next_title, s.title)
+            views.setTextViewText(R.id.next_title, displayTitle)
             WidgetKit.bindMoreButton(
                 ctx = ctx,
                 views = views,

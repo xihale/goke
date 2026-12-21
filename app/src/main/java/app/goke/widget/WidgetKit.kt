@@ -399,8 +399,8 @@ internal object WidgetKit {
                 ctx,
                 when {
                     size.compactWidth -> 5
-                    size.isTallSingleRow -> 12
-                    else -> 10
+                    size.isTallSingleRow -> 10
+                    else -> 9
                 },
             )
         val minW =
@@ -408,15 +408,15 @@ internal object WidgetKit {
                 ctx,
                 when {
                     size.compactWidth -> 24
-                    size.isTallSingleRow -> 36
-                    else -> 32
+                    size.isTallSingleRow -> 32
+                    else -> 28
                 },
             )
         val textSp =
             when {
                 size.compactWidth -> 10.5f
-                size.isTallSingleRow -> 13f
-                else -> 12f
+                size.isTallSingleRow -> 12f
+                else -> 11.5f
             }
         views.setViewPadding(viewId, padH, 0, padH, 0)
         views.setInt(viewId, "setMinWidth", minW)

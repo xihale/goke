@@ -88,9 +88,9 @@ class TodoWidgetService : RemoteViewsService() {
             v.setInt(R.id.item_check, "setColorFilter", WidgetKit.priorityColor(ctx, r.priority, r.overdue))
             v.setInt(R.id.item_remind, "setColorFilter", muted)
             v.setInt(R.id.item_repeat, "setColorFilter", muted)
-            val hasDue = r.code == null && !r.due.isNullOrBlank()
-            val showRemind = !compact && r.code == null && r.hasRemind
-            val showRepeat = !compact && r.code == null && r.repeating
+            val hasDue = !r.due.isNullOrBlank()
+            val showRemind = !compact && r.hasRemind
+            val showRepeat = !compact && r.repeating
             val showList = !compact && r.listName != null
             if (r.code != null) {
                 v.setViewVisibility(R.id.item_code, View.VISIBLE)
@@ -98,7 +98,6 @@ class TodoWidgetService : RemoteViewsService() {
                 v.setViewVisibility(R.id.item_title, View.GONE)
                 v.setViewVisibility(R.id.item_note, View.VISIBLE)
                 v.setTextViewText(R.id.item_note, WidgetKit.shortParcelPlace(r.title))
-                v.setViewVisibility(R.id.item_due, View.GONE)
             } else {
                 v.setViewVisibility(R.id.item_code, View.GONE)
                 v.setViewVisibility(R.id.item_title, View.VISIBLE)
@@ -109,13 +108,13 @@ class TodoWidgetService : RemoteViewsService() {
                 } else {
                     v.setViewVisibility(R.id.item_note, View.GONE)
                 }
-                if (hasDue) {
-                    v.setViewVisibility(R.id.item_due, View.VISIBLE)
-                    v.setTextViewText(R.id.item_due, r.due)
-                    v.setTextColor(R.id.item_due, ctx.getColor(if (r.overdue) R.color.widget_overdue else R.color.widget_accent))
-                } else {
-                    v.setViewVisibility(R.id.item_due, View.GONE)
-                }
+            }
+            if (hasDue) {
+                v.setViewVisibility(R.id.item_due, View.VISIBLE)
+                v.setTextViewText(R.id.item_due, r.due)
+                v.setTextColor(R.id.item_due, ctx.getColor(if (r.overdue) R.color.widget_overdue else R.color.widget_accent))
+            } else {
+                v.setViewVisibility(R.id.item_due, View.GONE)
             }
             v.setViewVisibility(R.id.item_remind, if (showRemind) View.VISIBLE else View.GONE)
             v.setViewVisibility(R.id.item_repeat, if (showRepeat) View.VISIBLE else View.GONE)
