@@ -2,8 +2,10 @@ package app.goke.notify
 
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
@@ -50,6 +52,7 @@ class ReminderAlertService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var timeoutRunnable: Runnable? = null
     private var rampRunnable: Runnable? = null
+    private var volumeReceiver: BroadcastReceiver? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,10 +66,7 @@ class ReminderAlertService : Service() {
         if (intent?.action == ACTION_STOP) {
             val targetId = intent.getIntExtra(ReminderReceiver.EXTRA_ID, 0)
             if (targetId == 0 || targetId == activeNotifId) {
-                stopPlayback()
-                activeNotifId = 0
-                stopForegroundCompat(removeNotification = true)
-                stopSelf()
+                dismissAlert(cancelNotification = false)
             }
             return START_NOT_STICKY
         }
@@ -117,6 +117,7 @@ class ReminderAlertService : Service() {
         activeNotifId = notifId
         acquireWakeLock()
         startLoopingAlert(important)
+        registerVolumeReceiver()
         scheduleAutoStop()
 
         return START_NOT_STICKY
@@ -299,7 +300,63 @@ class ReminderAlertService : Service() {
         mainHandler.postDelayed(task, AUTO_STOP_MS)
     }
 
+    private fun registerVolumeReceiver() {
+        if (volumeReceiver != null) return
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context,
+                    intent: Intent,
+                ) {
+                    if (intent.action != ACTION_VOLUME_CHANGED || isInitialStickyBroadcast) return
+                    val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
+                    val newVolume = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
+                    val prevVolume = intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
+                    val maxVolume =
+                        runCatching {
+                            getSystemService(AudioManager::class.java)?.getStreamMaxVolume(streamType) ?: -1
+                        }.getOrDefault(-1)
+                    if (
+                        shouldDismissOnVolumeChange(
+                            streamType = streamType,
+                            newVolume = newVolume,
+                            prevVolume = prevVolume,
+                            maxVolume = maxVolume,
+                            audioPlaying = mediaPlayer != null,
+                        )
+                    ) {
+                        dismissAlert(cancelNotification = true)
+                    }
+                }
+            }
+        volumeReceiver = receiver
+        val filter = IntentFilter(ACTION_VOLUME_CHANGED)
+        runCatching {
+            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        }.onFailure {
+            volumeReceiver = null
+        }
+    }
+
+    private fun unregisterVolumeReceiver() {
+        val receiver = volumeReceiver ?: return
+        volumeReceiver = null
+        runCatching { unregisterReceiver(receiver) }
+    }
+
+    private fun dismissAlert(cancelNotification: Boolean) {
+        val id = activeNotifId
+        stopPlayback()
+        activeNotifId = 0
+        stopForegroundCompat(removeNotification = true)
+        if (cancelNotification && id != 0) {
+            runCatching { getSystemService(NotificationManager::class.java)?.cancel(id) }
+        }
+        stopSelf()
+    }
+
     private fun stopPlayback() {
+        unregisterVolumeReceiver()
         timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         timeoutRunnable = null
         rampRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -353,6 +410,10 @@ class ReminderAlertService : Service() {
         const val ACTION_START = "app.goke.notify.ACTION_ALERT_START"
         const val ACTION_STOP = "app.goke.notify.ACTION_ALERT_STOP"
         const val EXTRA_STOP_ALERT_ID = "stop_alert_id"
+        internal const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        internal const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+        internal const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
+        internal const val EXTRA_PREV_VOLUME_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
         private const val FALLBACK_NOTIF_ID = 9004
         private const val AUTO_STOP_MS = 45_000L
         private const val RAMP_STEP_MS = 400L
@@ -365,6 +426,28 @@ class ReminderAlertService : Service() {
             private set
 
         internal fun isQuietHours(time: LocalTime): Boolean = time.hour >= 23 || time.hour < 7
+
+        internal fun shouldDismissOnVolumeChange(
+            streamType: Int,
+            newVolume: Int,
+            prevVolume: Int,
+            maxVolume: Int,
+            audioPlaying: Boolean,
+        ): Boolean {
+            if (newVolume < 0 || prevVolume < 0) return false
+            val streamMatches =
+                if (audioPlaying) {
+                    streamType == AudioManager.STREAM_ALARM
+                } else {
+                    streamType == AudioManager.STREAM_ALARM ||
+                        streamType == AudioManager.STREAM_RING ||
+                        streamType == AudioManager.STREAM_MUSIC
+                }
+            if (!streamMatches) return false
+            if (newVolume > prevVolume) return true
+            // 已在最大音量时再次按音量加，部分机型仍会广播 (max, max)
+            return maxVolume > 0 && newVolume == maxVolume && prevVolume == maxVolume
+        }
 
         internal fun resolveAlertOutput(
             interruptionFilter: Int?,
@@ -502,6 +585,14 @@ class ReminderAlertService : Service() {
             if (id != 0) {
                 runCatching { ctx.getSystemService(NotificationManager::class.java)?.cancel(id) }
             }
+        }
+
+        /** 若当前有正在响铃的持续提醒则立即关闭并消费事件，否则返回 false。 */
+        fun stopActiveIfRunning(ctx: Context): Boolean {
+            val id = activeNotifId
+            if (id == 0) return false
+            stop(ctx, id)
+            return true
         }
     }
 }

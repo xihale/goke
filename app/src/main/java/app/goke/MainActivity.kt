@@ -3,6 +3,7 @@ package app.goke
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -84,6 +85,17 @@ class MainActivity : ComponentActivity() {
         if (gokeApp.repo.ready.value) {
             LiveClassNotifier.refresh(this, gokeApp.repo.snapshot.value, gokeApp.settings.value.liveClassEnabled)
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
+            event.action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount == 0 &&
+            ReminderAlertService.stopActiveIfRunning(this)
+        ) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

@@ -1187,4 +1187,90 @@ class NotifyFixesTest {
         )
         assertTrue(reminders.all { it.important && it.persistent })
     }
+
+    @Test
+    fun shouldDismissOnVolumeChangeMatchesVolumeUpRules() {
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_ALARM,
+                newVolume = 5,
+                prevVolume = 4,
+                maxVolume = 7,
+                audioPlaying = true,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_ALARM,
+                newVolume = 7,
+                prevVolume = 7,
+                maxVolume = 7,
+                audioPlaying = true,
+            ),
+        )
+        assertFalse(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_ALARM,
+                newVolume = 3,
+                prevVolume = 4,
+                maxVolume = 7,
+                audioPlaying = true,
+            ),
+        )
+        assertFalse(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_MUSIC,
+                newVolume = 5,
+                prevVolume = 4,
+                maxVolume = 15,
+                audioPlaying = true,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_RING,
+                newVolume = 3,
+                prevVolume = 2,
+                maxVolume = 7,
+                audioPlaying = false,
+            ),
+        )
+    }
+
+    @Test
+    fun volumeUpBroadcastDismissesActiveReminderAlertAndIgnoresVolumeDown() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Notifications.ensureChannels(app)
+        val serviceIntent =
+            Intent(app, ReminderAlertService::class.java)
+                .setAction(ReminderAlertService.ACTION_START)
+                .putExtra(ReminderReceiver.EXTRA_ID, 888)
+                .putExtra(ReminderReceiver.EXTRA_TITLE, "闹钟提醒")
+                .putExtra(ReminderReceiver.EXTRA_TEXT, "测试")
+        val controller = Robolectric.buildService(ReminderAlertService::class.java, serviceIntent).create().startCommand(0, 0)
+        assertEquals(888, ReminderAlertService.activeNotifId)
+
+        // 音量减不关闭提醒
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
+                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 5)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 4),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertEquals(888, ReminderAlertService.activeNotifId)
+
+        // 音量加快速关闭提醒并清除通知
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
+                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 4)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 5),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertEquals(0, ReminderAlertService.activeNotifId)
+        assertNull(shadowOf(nm).getNotification(888))
+        controller.destroy()
+    }
 }
