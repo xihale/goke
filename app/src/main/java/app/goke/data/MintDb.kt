@@ -125,6 +125,18 @@ class MintDb(
         return out
     }
 
+    /** 按主键读取单条操作记录，避免撤销/重做时把整批 JSON 读进内存。 */
+    fun opById(id: String): OpRow? {
+        readableDatabase
+            .rawQuery(
+                "SELECT id, created_at, description, source, json, undone_at FROM oplog WHERE id = ? LIMIT 1",
+                arrayOf(id),
+            ).use { c ->
+                if (!c.moveToFirst()) return null
+                return OpRow(c.getString(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4), if (c.isNull(5)) null else c.getLong(5))
+            }
+    }
+
     fun loadPurged(): List<Record> {
         val out = ArrayList<Record>()
         readableDatabase.rawQuery("SELECT json FROM purged", null).use { c ->

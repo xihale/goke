@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -52,6 +53,7 @@ internal class LocalMcpServer(
             encodeDefaults = true
         }
     private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val connectionSemaphore = Semaphore(MAX_CONCURRENT_CONNECTIONS)
     private var acceptJob: Job? = null
 
     @Volatile
@@ -83,7 +85,17 @@ internal class LocalMcpServer(
                             android.util.Log.w("LocalMcpServer", "accept loop error", e)
                             continue
                         }
-                    launch { handleClient(client) }
+                    if (!connectionSemaphore.tryAcquire()) {
+                        runCatching { client.close() }
+                        continue
+                    }
+                    launch {
+                        try {
+                            handleClient(client)
+                        } finally {
+                            connectionSemaphore.release()
+                        }
+                    }
                 }
             }
     }
@@ -545,6 +557,7 @@ internal class LocalMcpServer(
         private const val SERVER_NAME = "goke-local"
         private const val DEFAULT_PROTOCOL_VERSION = "2025-03-26"
         private val SUPPORTED_VERSIONS = setOf("2025-06-18", "2025-03-26", "2024-11-05")
+        private const val MAX_CONCURRENT_CONNECTIONS = 8
         private const val MAX_LINE_BYTES = 8 * 1024
         private const val MAX_BODY_BYTES = 2 * 1024 * 1024
     }

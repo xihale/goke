@@ -36,6 +36,11 @@ private const val WALLPAPER_JPEG_QUALITY = 88
 @Volatile
 private var cachedWallpaper: Pair<Long, ImageBitmap>? = null
 
+/** 清空课表背景图内存缓存（线程安全，供 `onTrimMemory` 等场景回收）。 */
+fun clearWallpaperCache() {
+    cachedWallpaper = null
+}
+
 /** 从相册 URI 降采样（最长边 <= 1920px）并按 EXIF 旋正后，原子写入应用私有目录；失败返回 null。 */
 suspend fun importTimetableWallpaper(
     context: Context,
@@ -115,7 +120,19 @@ fun rememberTimetableWallpaper(wallpaperUpdatedAt: Long): ImageBitmap? {
                 if (!file.exists()) {
                     null
                 } else {
-                    runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull()?.also { bmp ->
+                    runCatching {
+                        val dm = ctx.resources.displayMetrics
+                        val screenMax = maxOf(dm.widthPixels, dm.heightPixels).takeIf { it > 0 } ?: MAX_WALLPAPER_DIM_PX
+                        val targetMax = minOf(MAX_WALLPAPER_DIM_PX, screenMax)
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(file.absolutePath, bounds)
+                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                        val decodeOpts =
+                            BitmapFactory.Options().apply {
+                                inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, targetMax)
+                            }
+                        BitmapFactory.decodeFile(file.absolutePath, decodeOpts)?.asImageBitmap()
+                    }.getOrNull()?.also { bmp ->
                         cachedWallpaper = wallpaperUpdatedAt to bmp
                     }
                 }

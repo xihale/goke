@@ -60,6 +60,23 @@ class Repository(
 
     private val lock = Mutex()
 
+    /** 缓存已解析的变更集，避免历史页重组时反复 JSON 反序列化；按 LRU 限制上限。 */
+    private val changeSetCache =
+        object : LinkedHashMap<String, ChangeSet>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ChangeSet>?): Boolean = size > CHANGE_SET_CACHE_LIMIT
+        }
+
+    private fun parseChangeSet(op: OpRow): ChangeSet? {
+        synchronized(changeSetCache) {
+            changeSetCache[op.id]?.let { return it }
+        }
+        val parsed = runCatching { ChangeSet.fromJson(op.json) }.getOrNull() ?: return null
+        synchronized(changeSetCache) {
+            changeSetCache[op.id] = parsed
+        }
+        return parsed
+    }
+
     suspend fun load() =
         withContext(Dispatchers.IO) {
             lock.withLock {
@@ -139,19 +156,19 @@ class Repository(
     fun undoable(
         op: OpRow,
         snapshot: Snapshot = _snapshot.value,
-    ): Boolean = op.undoneAt == null && runCatching { snapshot.canUndo(ChangeSet.fromJson(op.json)) }.getOrDefault(false)
+    ): Boolean = op.undoneAt == null && parseChangeSet(op)?.let { snapshot.canUndo(it) } == true
 
     fun redoable(
         op: OpRow,
         snapshot: Snapshot = _snapshot.value,
-    ): Boolean = op.undoneAt != null && runCatching { snapshot.canRedo(ChangeSet.fromJson(op.json)) }.getOrDefault(false)
+    ): Boolean = op.undoneAt != null && parseChangeSet(op)?.let { snapshot.canRedo(it) } == true
 
     /** 撤销某次操作。若之后的操作改动了同样的内容则返回 false，不做任何事。可连续撤销多步。 */
     suspend fun undo(opId: String): Boolean =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val op = db.ops(100).firstOrNull { it.id == opId && it.undoneAt == null } ?: return@withLock false
-                val cs = ChangeSet.fromJson(op.json)
+                val op = db.opById(opId)?.takeIf { it.undoneAt == null } ?: return@withLock false
+                val cs = parseChangeSet(op) ?: return@withLock false
                 if (!_snapshot.value.canUndo(cs)) return@withLock false
                 val now = clock()
                 val next = _snapshot.value.undo(cs, now)
@@ -169,8 +186,8 @@ class Repository(
     suspend fun redo(opId: String): Boolean =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val op = db.ops(100).firstOrNull { it.id == opId && it.undoneAt != null } ?: return@withLock false
-                val cs = ChangeSet.fromJson(op.json)
+                val op = db.opById(opId)?.takeIf { it.undoneAt != null } ?: return@withLock false
+                val cs = parseChangeSet(op) ?: return@withLock false
                 if (!_snapshot.value.canRedo(cs)) return@withLock false
                 val now = clock()
                 val next = _snapshot.value.apply(cs, now)
@@ -214,10 +231,12 @@ class Repository(
                 db.write(snapshot.allRecords(), emptyList())
                 _snapshot.value = snapshot
                 _history.value = emptyList()
+                synchronized(changeSetCache) { changeSetCache.clear() }
             }
         }
 
     companion object {
         const val TRASH_DAYS = 30
+        private const val CHANGE_SET_CACHE_LIMIT = 128
     }
 }

@@ -56,6 +56,8 @@ import app.goke.notify.ReminderScheduler
 import app.goke.share.TimetableShareManager
 import app.goke.share.TimetableShareStore
 import app.goke.sync.PeriodicSync
+import app.goke.ui.campus.clearRepairBitmapCache
+import app.goke.ui.components.clearWallpaperCache
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
 import app.goke.widget.ParcelWidgetProvider
@@ -313,8 +315,32 @@ open class GokeApp : Application() {
                         if (enabled) Notifications.postQuickAdd(this@GokeApp) else Notifications.cancelQuickAdd(this@GokeApp)
                     }
             }
-            // 数据或设置变化后重新排提醒并刷新全部 5 款桌面小组件（防抖，避免连续编辑时反复调度）
-            combine(repo.snapshot, settings.flow) { s, st -> s to st }
+            // 数据或设置变化后重新排提醒并刷新全部 5 款桌面小组件（防抖，避免连续编辑时反复调度；仅监听影响提醒/备份/小组件的设置字段）
+            val relevantSettings =
+                settings.flow
+                    .map { st ->
+                        SideEffectSettingsKey(
+                            autoBackup = st.autoBackup,
+                            autoMute = st.autoMute,
+                            backupKeep = st.backupKeep,
+                            dailyDigest = st.dailyDigest,
+                            defaultBlockMinutes = st.defaultBlockMinutes,
+                            digestHour = st.digestHour,
+                            digestMinute = st.digestMinute,
+                            courseRemindMinutes = st.effectiveCourseRemindMinutes,
+                            examRemindMinutes = st.effectiveExamRemindMinutes,
+                            examRemindPersistent = st.examRemindPersistent,
+                            liveClassEnabled = st.liveClassEnabled,
+                            parcelEnabled = st.parcelEnabled,
+                            remindCourse = st.remindCourse,
+                            remindEvent = st.remindEvent,
+                            remindExam = st.remindExam,
+                            remindTask = st.remindTask,
+                            showSmsEnabled = st.showSmsEnabled,
+                            showTeacher = st.showTeacher,
+                        ) to st
+                    }.distinctUntilChanged { old, new -> old.first == new.first }
+            combine(repo.snapshot, relevantSettings) { s, (_, st) -> s to st }
                 .debounce(800)
                 .collect { (snap, st) ->
                     reminders.reschedule(snap, st)
@@ -330,6 +356,35 @@ open class GokeApp : Application() {
                 }
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            clearWallpaperCache()
+            clearRepairBitmapCache()
+        }
+    }
+
+    private data class SideEffectSettingsKey(
+        val autoBackup: Boolean,
+        val autoMute: Boolean,
+        val backupKeep: Int,
+        val dailyDigest: Boolean,
+        val defaultBlockMinutes: Int,
+        val digestHour: Int,
+        val digestMinute: Int,
+        val courseRemindMinutes: List<Int>,
+        val examRemindMinutes: List<Int>,
+        val examRemindPersistent: Boolean,
+        val liveClassEnabled: Boolean,
+        val parcelEnabled: Boolean,
+        val remindCourse: Boolean,
+        val remindEvent: Boolean,
+        val remindExam: Boolean,
+        val remindTask: Boolean,
+        val showSmsEnabled: Boolean,
+        val showTeacher: Boolean,
+    )
 
     private fun loadCampusAdapterFactory(): CampusAdapterFactory =
         runCatching {

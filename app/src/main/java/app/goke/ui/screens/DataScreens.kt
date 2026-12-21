@@ -95,8 +95,44 @@ import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
+
+private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
+private const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
+
+private fun readIntoBoundedBuffer(
+    input: InputStream,
+    maxBytes: Int,
+    tooLargeMessage: String,
+): ByteArrayOutputStream {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val n = input.read(buf)
+        if (n <= 0) break
+        total += n
+        if (total > maxBytes) throw IllegalStateException(tooLargeMessage)
+        out.write(buf, 0, n)
+    }
+    return out
+}
+
+private fun readBytesBounded(
+    input: InputStream,
+    maxBytes: Int,
+    tooLargeMessage: String,
+): ByteArray = readIntoBoundedBuffer(input, maxBytes, tooLargeMessage).toByteArray()
+
+private fun readUtf8Bounded(
+    input: InputStream,
+    maxBytes: Int,
+    tooLargeMessage: String,
+): String = readIntoBoundedBuffer(input, maxBytes, tooLargeMessage).toString(Charsets.UTF_8.name())
 
 @Composable
 fun DataScreen(onBack: () -> Unit) {
@@ -116,12 +152,11 @@ fun DataScreen(onBack: () -> Unit) {
                     val parsed =
                         withContext(Dispatchers.IO) {
                             runCatching {
-                                ExportBundle.fromJson(
-                                    ctx.contentResolver
-                                        .openInputStream(uri)!!
-                                        .use { it.readBytes() }
-                                        .toString(Charsets.UTF_8),
-                                )
+                                val text =
+                                    ctx.contentResolver.openInputStream(uri)!!.use { input ->
+                                        readUtf8Bounded(input, MAX_BACKUP_BYTES, ctx.getString(R.string.restore_failed))
+                                    }
+                                ExportBundle.fromJson(text)
                             }
                         }
                     parsed.onSuccess { restoreBundle = it }.onFailure { actions.toast(ctx.getString(R.string.restore_failed)) }
@@ -302,7 +337,7 @@ private sealed interface ImportState {
 
     data class Ready(
         val kind: Kind,
-        val bytes: ByteArray,
+        val bytes: ByteArray?,
         val text: String?,
     ) : ImportState
 
@@ -343,26 +378,39 @@ fun ImportScreen(
                 withContext(Dispatchers.IO) {
                     runCatching {
                         val name = readName(ctx, u)
-                        val bytes = ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() }
-                        val isZip = ShiftCsvImporter.isZipBytes(bytes)
+                        val tooLargeMsg = ctx.getString(R.string.import_failed)
                         name to
-                            if (isZip) {
-                                val kind =
-                                    if (ShiftCsvImporter.looksLikeShiftXlsx(bytes)) {
-                                        ImportState.Kind.SHIFT_XLSX
-                                    } else {
-                                        ImportState.Kind.XLSX
-                                    }
-                                ImportState.Ready(kind, bytes, null)
-                            } else {
-                                val text = bytes.toString(Charsets.UTF_8)
-                                val kind =
-                                    if (ShiftCsvImporter.looksLikeShiftCsv(text)) {
-                                        ImportState.Kind.SHIFT_CSV
-                                    } else {
-                                        ImportState.Kind.ICS
-                                    }
-                                ImportState.Ready(kind, bytes, text)
+                            ctx.contentResolver.openInputStream(u)!!.use { raw ->
+                                val input = BufferedInputStream(raw)
+                                input.mark(4)
+                                val header = ByteArray(4)
+                                var headerLen = 0
+                                while (headerLen < header.size) {
+                                    val n = input.read(header, headerLen, header.size - headerLen)
+                                    if (n <= 0) break
+                                    headerLen += n
+                                }
+                                input.reset()
+                                val isZip = headerLen == 4 && ShiftCsvImporter.isZipBytes(header)
+                                if (isZip) {
+                                    val bytes = readBytesBounded(input, MAX_IMPORT_BYTES, tooLargeMsg)
+                                    val kind =
+                                        if (ShiftCsvImporter.looksLikeShiftXlsx(bytes)) {
+                                            ImportState.Kind.SHIFT_XLSX
+                                        } else {
+                                            ImportState.Kind.XLSX
+                                        }
+                                    ImportState.Ready(kind, bytes, null)
+                                } else {
+                                    val text = readUtf8Bounded(input, MAX_IMPORT_BYTES, tooLargeMsg)
+                                    val kind =
+                                        if (ShiftCsvImporter.looksLikeShiftCsv(text)) {
+                                            ImportState.Kind.SHIFT_CSV
+                                        } else {
+                                            ImportState.Kind.ICS
+                                        }
+                                    ImportState.Ready(kind, null, text)
+                                }
                             }
                     }
                 }
@@ -430,7 +478,7 @@ fun ImportScreen(
                             parsed =
                                 withContext(Dispatchers.Default) {
                                     if (s.kind == ImportState.Kind.SHIFT_XLSX) {
-                                        ShiftCsvImporter.parseXlsx(s.bytes, sem)
+                                        ShiftCsvImporter.parseXlsx(s.bytes ?: return@withContext null, sem)
                                     } else {
                                         ShiftCsvImporter.parse(s.text.orEmpty(), sem)
                                     }
@@ -521,7 +569,7 @@ fun ImportScreen(
                                 runCatching {
                                     when {
                                         s.kind == ImportState.Kind.XLSX -> {
-                                            val r = XlsxTimetableImporter.import(s.bytes, usedSem, now)
+                                            val r = XlsxTimetableImporter.import(s.bytes ?: ByteArray(0), usedSem, now)
                                             PlanResult(r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc) }, r.warnings, r.errors, r.value?.skipped.orEmpty(), r.value?.maxWeek ?: 0)
                                         }
 

@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -48,7 +49,6 @@ import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Base64
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
@@ -105,8 +105,15 @@ internal class LanWebServer(
 
     private val sessionUserId: Long = nextSessionId(clock())
     private val random = SecureRandom()
-    private val activeTokens = ConcurrentHashMap.newKeySet<String>()
-    private val rateLimiter = PinRateLimiter(maxAttempts = MAX_PIN_FAILS, lockoutMs = LOCKOUT_MS)
+    private val activeTokens = LinkedHashMap<String, Long>(16, 0.75f, true)
+    private val connectionSemaphore = Semaphore(MAX_CONCURRENT_CONNECTIONS)
+    private val rateLimiter =
+        PinRateLimiter(
+            maxAttempts = MAX_PIN_FAILS,
+            lockoutMs = LOCKOUT_MS,
+            entryTtlMs = RATE_LIMIT_ENTRY_TTL_MS,
+            maxBuckets = MAX_RATE_LIMIT_BUCKETS,
+        )
     private val syncMutex = Mutex()
     private val seqTracker = SessionSeqTracker(clock)
 
@@ -135,7 +142,17 @@ internal class LanWebServer(
                         } catch (_: Throwable) {
                             continue
                         }
-                    launch { handleClient(client) }
+                    if (!connectionSemaphore.tryAcquire()) {
+                        runCatching { client.close() }
+                        continue
+                    }
+                    launch {
+                        try {
+                            handleClient(client)
+                        } finally {
+                            connectionSemaphore.release()
+                        }
+                    }
                 }
             }
     }
@@ -145,7 +162,7 @@ internal class LanWebServer(
         serverSocket = null
         acceptJob?.cancel()
         acceptJob = null
-        activeTokens.clear()
+        synchronized(activeTokens) { activeTokens.clear() }
         serverScope.cancel()
     }
 
@@ -268,7 +285,7 @@ internal class LanWebServer(
             req.method == "POST" && req.path == "/api/v1/logout" -> {
                 val token = requireAuth(req, output) ?: return
                 onActivity()
-                activeTokens.remove(token)
+                revokeToken(token)
                 writeResponse(
                     output,
                     204,
@@ -378,7 +395,7 @@ internal class LanWebServer(
         rateLimiter.reset(clientIp)
         onActivity()
         val token = generateToken()
-        activeTokens.add(token)
+        issueToken(token, now)
 
         val payload =
             buildJsonObject {
@@ -619,11 +636,57 @@ internal class LanWebServer(
             return null
         }
         val token = header.substring("Bearer ".length).trim()
-        if (token.isEmpty() || !activeTokens.contains(token)) {
+        if (token.isEmpty() || !isValidToken(token, clock())) {
             writeApiError(output, 401, "Unauthorized", "unauthorized", "登录已失效，请重新登录")
             return null
         }
         return token
+    }
+
+    private fun issueToken(
+        token: String,
+        nowMs: Long,
+    ) {
+        synchronized(activeTokens) {
+            pruneExpiredTokensLocked(nowMs)
+            while (activeTokens.size >= MAX_ACTIVE_TOKENS) {
+                val it = activeTokens.entries.iterator()
+                if (!it.hasNext()) break
+                it.next()
+                it.remove()
+            }
+            activeTokens[token] = nowMs + TOKEN_TTL_MS
+        }
+    }
+
+    private fun isValidToken(
+        token: String,
+        nowMs: Long,
+    ): Boolean {
+        synchronized(activeTokens) {
+            val expiresAt = activeTokens[token] ?: return false
+            if (nowMs >= expiresAt) {
+                activeTokens.remove(token)
+                return false
+            }
+            activeTokens[token] = nowMs + TOKEN_TTL_MS
+            return true
+        }
+    }
+
+    private fun revokeToken(token: String) {
+        synchronized(activeTokens) {
+            activeTokens.remove(token)
+        }
+    }
+
+    private fun pruneExpiredTokensLocked(nowMs: Long) {
+        val it = activeTokens.entries.iterator()
+        while (it.hasNext()) {
+            if (nowMs >= it.next().value) {
+                it.remove()
+            }
+        }
     }
 
     private fun generateToken(): String {
@@ -921,10 +984,15 @@ internal class LanWebServer(
         const val DEFAULT_PORT = 17531
         private const val LAN_USERNAME = "本机 (局域网)"
         private const val SOCKET_TIMEOUT_MS = 15_000
+        private const val MAX_CONCURRENT_CONNECTIONS = 16
         private const val MAX_LINE_BYTES = 8 * 1024
         private const val MAX_BODY_BYTES = 2 * 1024 * 1024
+        private const val MAX_ACTIVE_TOKENS = 64
+        private const val TOKEN_TTL_MS = 24L * 60 * 60 * 1000
         private const val MAX_PIN_FAILS = 5
         private const val LOCKOUT_MS = 30_000L
+        private const val RATE_LIMIT_ENTRY_TTL_MS = 5L * 60 * 1000
+        private const val MAX_RATE_LIMIT_BUCKETS = 256
         private const val DEFAULT_PULL_LIMIT = 500
         private const val MAX_PULL_LIMIT = 1000
         private const val MAX_PUSH_BATCH = 1000
@@ -992,10 +1060,13 @@ internal class LanWebServer(
 /** 单会话单调递增 seq 追踪器：将 [Snapshot] 的实时状态变化映射为供 Web 端增量拉取的游标序列。 */
 private class SessionSeqTracker(
     private val clock: () -> Long,
+    private val tombstoneTtlMs: Long = DEFAULT_TOMBSTONE_TTL_MS,
+    private val maxTombstones: Int = DEFAULT_MAX_TOMBSTONES,
 ) {
     data class Entry(
         val seq: Long,
         val record: Record,
+        val tombstonedAtMs: Long? = null,
     )
 
     var currentSeq: Long = 0L
@@ -1004,6 +1075,7 @@ private class SessionSeqTracker(
     private val entries = LinkedHashMap<String, Entry>()
 
     fun reconcile(snapshot: Snapshot) {
+        val now = clock()
         val all = snapshot.allRecords()
         val liveIds = HashSet<String>(all.size * 2)
         for (r in all) {
@@ -1011,17 +1083,43 @@ private class SessionSeqTracker(
             val prev = entries[r.id]
             if (prev == null || prev.record != r) {
                 currentSeq += 1L
-                entries[r.id] = Entry(currentSeq, r)
+                val tombstonedAt = if (r.deletedAt != null) now else null
+                entries[r.id] = Entry(currentSeq, r, tombstonedAt)
             }
         }
         // 若手机端物理移除了记录（例如撤销「新增」或清空回收站），补一条墓碑通知 Web 端删除。
-        val now = clock()
         for (id in entries.keys.toList()) {
             val prev = entries[id] ?: continue
             if (id !in liveIds && prev.record.deletedAt == null) {
                 val ts = maxOf(now, prev.record.updatedAt + 1L)
                 currentSeq += 1L
-                entries[id] = Entry(currentSeq, prev.record.withMeta(ts, ts))
+                entries[id] = Entry(currentSeq, prev.record.withMeta(ts, ts), now)
+            }
+        }
+        pruneTombstones(liveIds, now)
+    }
+
+    private fun pruneTombstones(
+        liveIds: Set<String>,
+        now: Long,
+    ) {
+        val expiredIt = entries.entries.iterator()
+        while (expiredIt.hasNext()) {
+            val (id, entry) = expiredIt.next()
+            if (id !in liveIds && entry.tombstonedAtMs != null && now - entry.tombstonedAtMs >= tombstoneTtlMs) {
+                expiredIt.remove()
+            }
+        }
+        val extraTombstones =
+            entries.entries
+                .filter { (id, entry) -> id !in liveIds && entry.record.deletedAt != null }
+        if (extraTombstones.size > maxTombstones) {
+            val toEvict =
+                extraTombstones
+                    .sortedBy { it.value.seq }
+                    .take(extraTombstones.size - maxTombstones)
+            for ((id, _) in toEvict) {
+                entries.remove(id)
             }
         }
     }
@@ -1029,25 +1127,34 @@ private class SessionSeqTracker(
     fun since(seq: Long): List<Entry> = entries.values.filter { it.seq > seq }.sortedBy { it.seq }
 
     fun seqOf(id: String): Long? = entries[id]?.seq
+
+    companion object {
+        private const val DEFAULT_TOMBSTONE_TTL_MS = 24L * 60 * 60 * 1000
+        private const val DEFAULT_MAX_TOMBSTONES = 1000
+    }
 }
 
 /** 按客户端 IP 限制 PIN 登录尝试：连续失败 [maxAttempts] 次后锁定 [lockoutMs] 毫秒并返回 429。 */
 private class PinRateLimiter(
     private val maxAttempts: Int,
     private val lockoutMs: Long,
+    private val entryTtlMs: Long = maxOf(lockoutMs * 10, 5L * 60 * 1000),
+    private val maxBuckets: Int = 256,
 ) {
     private data class Bucket(
         var fails: Int = 0,
         var lockedUntilMs: Long = 0L,
+        var lastSeenMs: Long = 0L,
     )
 
-    private val buckets = HashMap<String, Bucket>()
+    private val buckets = LinkedHashMap<String, Bucket>(16, 0.75f, true)
 
     @Synchronized
     fun isBlocked(
         key: String,
         nowMs: Long,
     ): Boolean {
+        pruneLocked(nowMs)
         val b = buckets[key] ?: return false
         if (b.lockedUntilMs > 0L) {
             if (nowMs < b.lockedUntilMs) return true
@@ -1061,11 +1168,21 @@ private class PinRateLimiter(
         key: String,
         nowMs: Long,
     ) {
-        val b = buckets.getOrPut(key) { Bucket() }
+        pruneLocked(nowMs)
+        if (key !in buckets) {
+            while (buckets.size >= maxBuckets) {
+                val it = buckets.entries.iterator()
+                if (!it.hasNext()) break
+                it.next()
+                it.remove()
+            }
+        }
+        val b = buckets.getOrPut(key) { Bucket(lastSeenMs = nowMs) }
         if (b.lockedUntilMs in 1L..nowMs) {
             b.fails = 0
             b.lockedUntilMs = 0L
         }
+        b.lastSeenMs = nowMs
         b.fails += 1
         if (b.fails >= maxAttempts) {
             b.lockedUntilMs = nowMs + lockoutMs
@@ -1075,5 +1192,17 @@ private class PinRateLimiter(
     @Synchronized
     fun reset(key: String) {
         buckets.remove(key)
+    }
+
+    private fun pruneLocked(nowMs: Long) {
+        val it = buckets.entries.iterator()
+        while (it.hasNext()) {
+            val b = it.next().value
+            val lockExpired = b.lockedUntilMs > 0L && nowMs >= b.lockedUntilMs
+            val idleExpired = b.lockedUntilMs == 0L && nowMs - b.lastSeenMs >= entryTtlMs
+            if (lockExpired || idleExpired) {
+                it.remove()
+            }
+        }
     }
 }
