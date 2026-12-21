@@ -61,24 +61,8 @@ import com.materialkolor.dynamicColorScheme
 import com.materialkolor.dynamiccolor.ColorSpec
 import kotlinx.coroutines.launch
 
-/** 预设主题：薄荷为品牌主题（手写 Token），其余由种子色生成。 */
-enum class Preset(
-    val key: String,
-    val seed: Color,
-    val label: Int,
-) {
-    MINT("mint", Color(0xFF2E776C), R.string.preset_mint),
-    PEACH("peach", Color(0xFFE8836B), R.string.preset_peach),
-    LAVENDER("lavender", Color(0xFF7A6CC4), R.string.preset_lavender),
-    SKY("sky", Color(0xFF4A90D9), R.string.preset_sky),
-    ROSE("rose", Color(0xFFD65C7A), R.string.preset_rose),
-    LEMON("lemon", Color(0xFFC9A227), R.string.preset_lemon),
-    ;
-
-    companion object {
-        fun of(key: String) = entries.firstOrNull { it.key == key } ?: MINT
-    }
-}
+/** 默认蓝色主题种子（系统动态取色不可用时自动回退）。 */
+val DefaultBlueSeed = Color(0xFF2B6CB0)
 
 @Immutable
 class MintColors(
@@ -186,12 +170,12 @@ fun mintColors(
         removed = if (dark) Color(0xFFE56458) else Color(0xFFB23E50),
         conflictBg = if (dark) Color(0xFF4A2A27) else Color(0xFFFCE9E7),
         success = Color(0xFF46A171),
-        // 低=中性灰绿（安静），中=金（提醒），高=红（同 removed/错误族）
+        // 低=中性冷灰（安静），中=金（提醒），高=红（同 removed/错误族）
         priority =
             if (dark) {
-                listOf(Color(0xFF93A39E), Color(0xFFE0B45C), Color(0xFFFF8F84))
+                listOf(Color(0xFF98A1AE), Color(0xFFE0B45C), Color(0xFFFF8F84))
             } else {
-                listOf(Color(0xFF5E6F69), Color(0xFFB07F1E), Color(0xFFB23E50))
+                listOf(Color(0xFF55606E), Color(0xFFB07F1E), Color(0xFFB23E50))
             },
         stickyBg = if (dark) Color(0xFFF6CF65) else Color(0xFFFFF0A8),
         stickyBorder = if (dark) Color(0xFFD9A734) else Color(0xFFE6C64C),
@@ -324,67 +308,66 @@ object MintTheme {
         }
 }
 
-private fun brandLight() =
+private fun defaultBlueLight() =
     lightColorScheme(
-        primary = Color(0xFF2E776C),
+        primary = Color(0xFF2B6CB0),
         onPrimary = Color.White,
-        primaryContainer = Color(0xFFCDEBE3),
-        onPrimaryContainer = Color(0xFF1B473F),
-        secondary = Color(0xFFB4694B),
+        primaryContainer = Color(0xFFD6E4F5),
+        onPrimaryContainer = Color(0xFF0F3258),
+        secondary = Color(0xFF4F6378),
         onSecondary = Color.White,
-        secondaryContainer = Color(0xFFFBE3D6),
-        onSecondaryContainer = Color(0xFF7A4630),
-        tertiary = Color(0xFF6C63B5),
+        secondaryContainer = Color(0xFFD8E4F0),
+        onSecondaryContainer = Color(0xFF1C2E40),
+        tertiary = Color(0xFF5D5FA3),
         onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFE4E0F6),
-        onTertiaryContainer = Color(0xFF3D3873),
-        background = Color(0xFFF2F7F5),
-        onBackground = Color(0xFF24312D),
+        tertiaryContainer = Color(0xFFE2E3F8),
+        onTertiaryContainer = Color(0xFF242657),
+        background = Color(0xFFF5F7FA),
+        onBackground = Color(0xFF181C22),
         surface = Color(0xFFFFFFFF),
-        onSurface = Color(0xFF24312D),
-        surfaceVariant = Color(0xFFE9F1EE),
-        // 副文同时落在白卡和页面底上。#5E6F69 在 #F2F7F5 上 4.91:1，在白上 5.31:1
-        onSurfaceVariant = Color(0xFF5E6F69),
+        onSurface = Color(0xFF181C22),
+        surfaceVariant = Color(0xFFE6EBF1),
+        onSurfaceVariant = Color(0xFF55606E),
         surfaceContainerLowest = Color(0xFFFFFFFF),
-        surfaceContainerLow = Color(0xFFF8FBFA),
-        surfaceContainer = Color(0xFFEFF5F3),
-        surfaceContainerHigh = Color(0xFFE6EFEC),
-        surfaceContainerHighest = Color(0xFFDCE7E3),
-        outline = Color(0xFF6E7F7A),
-        outlineVariant = Color(0xFFE4ECE9),
+        surfaceContainerLow = Color(0xFFF8FAFC),
+        surfaceContainer = Color(0xFFEFF3F7),
+        surfaceContainerHigh = Color(0xFFE7ECF2),
+        surfaceContainerHighest = Color(0xFFDEE5ED),
+        outline = Color(0xFF6E7987),
+        outlineVariant = Color(0xFFDDE3EA),
         error = Color(0xFFB23E50),
         onError = Color.White,
         errorContainer = Color(0xFFFCE9E7),
         onErrorContainer = Color(0xFF7A2A22),
     )
 
-private fun brandDark() =
+private fun defaultBlueDark() =
     darkColorScheme(
-        primary = Color(0xFF7CCDBA),
-        onPrimary = Color(0xFF0B2A24),
-        primaryContainer = Color(0xFF24413B),
-        onPrimaryContainer = Color(0xFFBFEDE2),
-        secondary = Color(0xFFB3D8CF),
-        onSecondary = Color(0xFF14352F),
-        secondaryContainer = Color(0xFF1E3632),
-        onSecondaryContainer = Color(0xFFCDEBE3),
-        tertiary = Color(0xFFC9C3F5),
-        onTertiary = Color(0xFF2F2C45),
-        tertiaryContainer = Color(0xFF2F2C45),
-        onTertiaryContainer = Color(0xFFE4E0F6),
-        background = Color(0xFF111716),
-        onBackground = Color(0xFFE6EEEB),
-        surface = Color(0xFF111716),
-        onSurface = Color(0xFFE6EEEB),
-        surfaceVariant = Color(0xFF2A3431),
-        onSurfaceVariant = Color(0xFF93A39E),
-        surfaceContainerLowest = Color(0xFF0C1110),
-        surfaceContainerLow = Color(0xFF19201E),
-        surfaceContainer = Color(0xFF1E2624),
-        surfaceContainerHigh = Color(0xFF26302D),
-        surfaceContainerHighest = Color(0xFF2F3A37),
-        outline = Color(0xFF6C7C77),
-        outlineVariant = Color(0xFF2A3431),
+        primary = Color(0xFF8FB8EE),
+        onPrimary = Color(0xFF0A294A),
+        primaryContainer = Color(0xFF1E3E66),
+        onPrimaryContainer = Color(0xFFD6E6FB),
+        secondary = Color(0xFFAEC2DA),
+        onSecondary = Color(0xFF1B2D40),
+        secondaryContainer = Color(0xFF2A3B4D),
+        onSecondaryContainer = Color(0xFFD8E6F5),
+        tertiary = Color(0xFFC0C2F2),
+        onTertiary = Color(0xFF272852),
+        tertiaryContainer = Color(0xFF383A63),
+        onTertiaryContainer = Color(0xFFE2E3F8),
+        background = Color(0xFF111317),
+        onBackground = Color(0xFFE6EAF0),
+        surface = Color(0xFF111317),
+        onSurface = Color(0xFFE6EAF0),
+        surfaceVariant = Color(0xFF272B33),
+        onSurfaceVariant = Color(0xFF98A1AE),
+        surfaceContainerLowest = Color(0xFF0C0E11),
+        surfaceContainerLow = Color(0xFF181B20),
+        surfaceContainer = Color(0xFF1D2026),
+        surfaceContainerHigh = Color(0xFF252930),
+        surfaceContainerHighest = Color(0xFF2E333C),
+        outline = Color(0xFF6F7885),
+        outlineVariant = Color(0xFF2A2F38),
         error = Color(0xFFFF8F84),
         onError = Color(0xFF3B0A06),
         errorContainer = Color(0xFF4A2A27),
@@ -464,7 +447,7 @@ fun resolveColorScheme(
                     val seedInt =
                         runCatching {
                             ContextCompat.getColor(ctx, android.R.color.system_accent1_500)
-                        }.getOrDefault(Preset.MINT.seed.toArgb())
+                        }.getOrDefault(DefaultBlueSeed.toArgb())
                     dynamicColorScheme(
                         seedColor = Color(seedInt),
                         isDark = dark,
@@ -487,25 +470,14 @@ fun resolveColorScheme(
                 )
             }
 
-            settings.themeSource == ThemeSource.PRESET && Preset.of(settings.preset) != Preset.MINT -> {
-                dynamicColorScheme(
-                    seedColor = Preset.of(settings.preset).seed,
-                    isDark = dark,
-                    isAmoled = settings.amoledBlack,
-                    style = style,
-                    contrastLevel = contrast.value,
-                    specVersion = spec,
-                )
-            }
-
             else -> {
-                if (dark) brandDark() else brandLight()
+                if (dark) defaultBlueDark() else defaultBlueLight()
             }
         }
     return if (dark && settings.amoledBlack) raw.applyAmoled() else raw
 }
 
-/** 解析最终配色：动态取色（Android 12+）→ 预设 → 自定义种子色；动态取色不可用时回退薄荷。 */
+/** 解析最终配色：自动读取系统动态取色（Android 12+）→ 默认蓝色回退 / 自定义种子色。 */
 @Composable
 fun resolveColorScheme(
     settings: Settings,
@@ -514,7 +486,6 @@ fun resolveColorScheme(
     val ctx = LocalContext.current
     return remember(
         settings.themeSource,
-        settings.preset,
         settings.seedColor,
         settings.paletteStyle,
         settings.contrastLevel,

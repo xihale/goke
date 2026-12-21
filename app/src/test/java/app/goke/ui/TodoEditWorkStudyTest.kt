@@ -92,8 +92,8 @@ class TodoEditWorkStudyTest {
     private fun mountDarkTodoEdit(app: GokeApp) {
         val darkSettings =
             Settings(
-                themeSource = ThemeSource.PRESET,
-                preset = "sky",
+                themeSource = ThemeSource.CUSTOM,
+                seedColor = 0xFF4A90D9.toInt(),
                 darkMode = DarkMode.DARK,
                 amoledBlack = true,
             )

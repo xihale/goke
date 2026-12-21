@@ -186,7 +186,7 @@ class SystemCalendarSync(
                     put(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
                     put(CalendarContract.Calendars.NAME, "goke_local")
                     put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, label)
-                    put(CalendarContract.Calendars.CALENDAR_COLOR, MINT_COLOR)
+                    put(CalendarContract.Calendars.CALENDAR_COLOR, DEFAULT_CALENDAR_COLOR)
                     put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
                     put(CalendarContract.Calendars.OWNER_ACCOUNT, LOCAL_ACCOUNT_NAME)
                     put(CalendarContract.Calendars.VISIBLE, 1)
@@ -400,7 +400,7 @@ class SystemCalendarSync(
                         val display = c.getString(1).orEmpty().ifBlank { c.getString(2).orEmpty() }
                         val accName = c.getString(2).orEmpty()
                         val accType = c.getString(3).orEmpty()
-                        val color = if (c.isNull(4)) MINT_COLOR else c.getInt(4)
+                        val color = if (c.isNull(4)) DEFAULT_CALENDAR_COLOR else c.getInt(4)
                         val access = if (c.isNull(5)) 0 else c.getInt(5)
                         out +=
                             SystemCalendarAccount(
@@ -618,6 +618,6 @@ class SystemCalendarSync(
 
     companion object {
         const val LOCAL_ACCOUNT_NAME = "Goke"
-        private const val MINT_COLOR = 0xFF2E776C.toInt()
+        private const val DEFAULT_CALENDAR_COLOR = 0xFF2B6CB0.toInt()
     }
 }

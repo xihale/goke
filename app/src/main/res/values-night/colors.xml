@@ -1,36 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 与 Theme.kt brandDark / web COURSE_COLORS.dark 同源 -->
-    <color name="window_bg">#141A19</color>
-    <color name="widget_bg">#1E2624</color>
-    <color name="widget_card">#26302E</color>
-    <color name="widget_text">#E6EEEB</color>
-    <color name="widget_muted">#93A39E</color>
-    <color name="widget_accent">#7CCDBA</color>
-    <color name="widget_pill_bg">#24413B</color>
-    <color name="widget_pill_fg">#BFEDE2</color>
+    <!-- 与 Theme.kt defaultBlueDark / web COURSE_COLORS.dark 同源 -->
+    <color name="window_bg">#111317</color>
+    <color name="widget_bg">#1D2026</color>
+    <color name="widget_card">#252930</color>
+    <color name="widget_text">#E6EAF0</color>
+    <color name="widget_muted">#98A1AE</color>
+    <color name="widget_accent">#8FB8EE</color>
+    <color name="widget_pill_bg">#1E3E66</color>
+    <color name="widget_pill_fg">#D6E6FB</color>
     <color name="widget_overdue">#FF8F84</color>
     <color name="widget_priority_mid">#E0B45C</color>
-    <color name="widget_priority_low">#93A39E</color>
-    <color name="widget_now_bg">#24413B</color>
-    <color name="widget_now_fg">#BFEDE2</color>
-    <color name="widget_course_done_bg">#262F2D</color>
-    <color name="widget_course_done_fg">#7C8C87</color>
-    <color name="widget_course_progress_overlay">#9918201E</color>
-    <color name="widget_next_progress_overlay">#2F3D3A</color>
+    <color name="widget_priority_low">#98A1AE</color>
+    <color name="widget_now_bg">#1E3E66</color>
+    <color name="widget_now_fg">#D6E6FB</color>
+    <color name="widget_course_done_bg">#242830</color>
+    <color name="widget_course_done_fg">#7B8594</color>
+    <color name="widget_course_progress_overlay">#9916191E</color>
+    <color name="widget_next_progress_overlay">#2C3542</color>
 
-    <!-- 智慧热水小组件（深色模式植物薄荷绿按钮） -->
-    <color name="widget_hw_idle_bg">#213D37</color>
-    <color name="widget_hw_idle_stroke">#2F554D</color>
-    <color name="widget_hw_idle_fg">#C5F1E5</color>
-    <color name="widget_hw_idle_sub">#8EC0B4</color>
-    <color name="widget_hw_idle_ripple">#28C5F1E5</color>
-    <color name="widget_hw_open_bg">#7CCDBA</color>
-    <color name="widget_hw_open_stroke">#9ADBC9</color>
-    <color name="widget_hw_open_fg">#102B26</color>
-    <color name="widget_hw_open_sub">#214A42</color>
-    <color name="widget_hw_open_ripple">#28102B26</color>
-    <color name="widget_hw_work_stroke">#313D3A</color>
+    <!-- 智慧热水小组件（深色蓝色默认回退） -->
+    <color name="widget_hw_idle_bg">#1E3E66</color>
+    <color name="widget_hw_idle_stroke">#2C5382</color>
+    <color name="widget_hw_idle_fg">#D6E6FB</color>
+    <color name="widget_hw_idle_sub">#9CBCE3</color>
+    <color name="widget_hw_idle_ripple">#28D6E6FB</color>
+    <color name="widget_hw_open_bg">#8FB8EE</color>
+    <color name="widget_hw_open_stroke">#A8C9F5</color>
+    <color name="widget_hw_open_fg">#0A294A</color>
+    <color name="widget_hw_open_sub">#1B3D66</color>
+    <color name="widget_hw_open_ripple">#280A294A</color>
+    <color name="widget_hw_work_stroke">#30353F</color>
     <color name="widget_hw_error_bg">#44232A</color>
     <color name="widget_hw_error_stroke">#63333C</color>
     <color name="widget_hw_error_ripple">#28FF8F84</color>

@@ -130,8 +130,7 @@ spacing:
   - **色板解析链（`resolveColorScheme`）**：
     1. **`ThemeSource.DYNAMIC`（Android 12+ / API 31+ 默认）**：当 `TONAL_SPOT + DEFAULT` 时直接调用系统 `dynamicLightColorScheme(ctx)` / `dynamicDarkColorScheme(ctx)`，零偏差还原壁纸莫奈色阶（含完整 5 级 `surfaceContainerLowest..Highest`，`MintTheme.card = surfaceContainerLow`）；当用户切换其他色板风格或对比度时，读取 `android.R.color.system_accent1_500` 作为种子，经 `material-kolor`（`ColorSpec.SpecVersion.SPEC_2021`）重算色阶。
     2. **`ThemeSource.CUSTOM`（自定义种子色）**：以用户所选 `seedColor` 经 `material-kolor` 生成完整 MD3 色板。
-    3. **`ThemeSource.PRESET`（6 套可选植物种子）**：`MINT`（`#2E776C`）、`PEACH`（`#E8836B`）、`LAVENDER`（`#7A6CC4`）、`SKY`（`#4A90D9`）、`ROSE`（`#D65C7A`）、`LEMON`（`#C9A227`）。
-    4. **旧系统回退（Android 8–11 / API 26–30）**：不支持系统动态取色时，自动回退至 `PRESET`（默认手调静态浅/深回退色板 `brandLight()` / `brandDark()`），不作为现代设备的品牌色约束。
+    3. **旧系统回退（Android 8–11 / API 26–30）**：不支持系统动态取色时，自动回退至默认蓝色浅/深回退色板（`defaultBlueLight()` / `defaultBlueDark()`，`#2B6CB0` / `#8FB8EE`）。
   - **5 项莫奈精细能力**：
     1. **6 套色板风格（`ThemePaletteStyle`）**：`TONAL_SPOT`（默认）、`EXPRESSIVE`、`VIBRANT`、`NEUTRAL`、`MONOCHROME`、`FIDELITY`。
     2. **对比度（`ThemeContrast`）**：UI 暴露 `DEFAULT` / `MEDIUM` / `HIGH`（枚举另含 `REDUCED`）。
@@ -193,7 +192,7 @@ spacing:
 
 | Token 域 | Android（Compose） | Android（小组件 XML） | iOS（SwiftUI / WidgetKit） | Web（Landing & LanWeb） |
 |---|---|---|---|---|
-| **主色与表面（动态优先）** | `Theme.kt`（`resolveColorScheme`：`ThemeSource.DYNAMIC` + `material-kolor`；`< API 31` 回退 `brandLight`/`brandDark`） | `values-v31/colors.xml` & `values-night-v31/colors.xml`（`@android:color/system_*`；`< API 31` 回退 `values{,-night}/colors.xml`） | `GokeTheme.swift`（`GokeTheme.native`：UIKit 动态语义表面 + 原生系统强调色） | `landing/styles.css` & `assets/lanweb/app/styles.css`（静态深浅回退） |
+| **主色与表面（动态优先）** | `Theme.kt`（`resolveColorScheme`：`ThemeSource.DYNAMIC` + `material-kolor`；`< API 31` 回退 `defaultBlueLight`/`defaultBlueDark`） | `values-v31/colors.xml` & `values-night-v31/colors.xml`（`@android:color/system_*`；`< API 31` 回退 `values{,-night}/colors.xml`） | `GokeTheme.swift`（`GokeTheme.native`：UIKit 动态语义表面 + 原生系统强调色） | `landing/styles.css` & `assets/lanweb/app/styles.css`（静态深浅回退） |
 | **课表配色** | `Theme.kt`（默认 `MONET_TONAL` 派生；可选 `THEME_HARMONIZED` / `PLANT_CLASSIC`） | `values{,-night}-v31/colors.xml`（`system_accent1..3_*`；`< API 31` 回退 8 组植物色） | `GokeTheme.swift`（`CourseColorPair.botanical`） | `landing/styles.css`（`--course-*-{bg,fg}`）& `assets/lanweb/app/styles.css`（`--c0..c7-{bg,fg,bar}`） |
 | **语义状态与优先级** | `Theme.kt`（`MintColors`） | `values{,-night}/colors.xml` | UIKit 系统语义色（`GokeTheme.swift`） | `assets/lanweb/app/styles.css`（`--success/modified/error/priority-*`） |
 | **风格 / 对比度 / AMOLED** | `Theme.kt` & `Settings.kt`（`ThemePaletteStyle`/`ThemeContrast`/`amoledBlack`/`ThemeScope`） | 随系统深浅与壁纸自动切换 | 随 iOS 深浅与辅助功能（增强对比度 / 降低透明度）自动切换 | `prefers-color-scheme` + `data-theme` |

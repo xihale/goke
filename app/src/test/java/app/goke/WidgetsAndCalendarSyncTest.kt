@@ -1104,8 +1104,8 @@ class WidgetsAndCalendarSyncTest {
         val darkCtx = app.createConfigurationContext(darkConfig)
         val plantSettings =
             Settings(
-                themeSource = ThemeSource.PRESET,
-                preset = "sky",
+                themeSource = ThemeSource.CUSTOM,
+                seedColor = 0xFF4A90D9.toInt(),
                 courseColorMode = CourseColorMode.PLANT_CLASSIC,
                 themeScopeWidgets = true,
             )

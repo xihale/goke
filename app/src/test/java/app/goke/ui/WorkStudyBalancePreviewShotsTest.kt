@@ -205,7 +205,7 @@ class WorkStudyBalancePreviewShotsTest {
         seedMockSchedule(app)
         installMockWorkStudy(app)
 
-        val lightSettings = Settings(themeSource = ThemeSource.PRESET, preset = "mint", darkMode = DarkMode.LIGHT, workStudyBalanceEnabled = true)
+        val lightSettings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT, workStudyBalanceEnabled = true)
         rule.setContent {
             val nav = rememberNav()
             val scope = rememberCoroutineScope()
@@ -231,7 +231,7 @@ class WorkStudyBalancePreviewShotsTest {
         seedMockSchedule(app)
         installMockWorkStudy(app)
 
-        val darkSettings = Settings(themeSource = ThemeSource.PRESET, preset = "mint", darkMode = DarkMode.DARK, amoledBlack = false, workStudyBalanceEnabled = true)
+        val darkSettings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.DARK, amoledBlack = false, workStudyBalanceEnabled = true)
         rule.setContent {
             val nav = rememberNav()
             val scope = rememberCoroutineScope()
@@ -289,7 +289,7 @@ class WorkStudyBalancePreviewShotsTest {
         val preview = WorkStudyBalancePlanner.buildTimetablePreview(liteSnap, liteSummary, plan, labels)
         app.advanced.stageSyncDiffPreview(preview.before, preview.after, preview.report)
 
-        val lightSettings = Settings(themeSource = ThemeSource.PRESET, preset = "mint", darkMode = DarkMode.LIGHT)
+        val lightSettings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)
         rule.setContent {
             val nav = rememberNav(initialTab = Tab.TIMETABLE)
             val scope = rememberCoroutineScope()

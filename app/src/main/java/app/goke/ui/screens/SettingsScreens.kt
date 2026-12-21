@@ -181,7 +181,6 @@ import app.goke.ui.liveSnapshot
 import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
-import app.goke.ui.theme.Preset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -447,16 +446,9 @@ fun SettingsScreen() {
                         }
                     }
                     item(key = "settings_section", contentType = "form_section") {
-                        val themeSource =
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && st.themeSource == ThemeSource.DYNAMIC) {
-                                ThemeSource.PRESET
-                            } else {
-                                st.themeSource
-                            }
                         val sourceLabel =
-                            when (themeSource) {
+                            when (st.themeSource) {
                                 ThemeSource.DYNAMIC -> stringResource(R.string.theme_dynamic)
-                                ThemeSource.PRESET -> stringResource(Preset.entries.firstOrNull { it.key == st.preset }?.label ?: R.string.theme_preset)
                                 ThemeSource.CUSTOM -> stringResource(R.string.theme_custom)
                             }
                         val enabledReminders =
@@ -1417,12 +1409,11 @@ fun AppearanceScreen(onBack: () -> Unit) {
     val st = settingsState()
     val dynamicOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val sources =
-        remember(dynamicOk) {
-            buildList {
-                if (dynamicOk) add(ThemeSource.DYNAMIC to ctx.getString(R.string.theme_dynamic))
-                add(ThemeSource.PRESET to ctx.getString(R.string.theme_preset))
-                add(ThemeSource.CUSTOM to ctx.getString(R.string.theme_custom))
-            }
+        remember {
+            listOf(
+                ThemeSource.DYNAMIC to ctx.getString(R.string.theme_dynamic),
+                ThemeSource.CUSTOM to ctx.getString(R.string.theme_custom),
+            )
         }
     val darkModes =
         remember {
@@ -1459,11 +1450,7 @@ fun AppearanceScreen(onBack: () -> Unit) {
                 CourseColorMode.MONET_TONAL to ctx.getString(R.string.theme_course_monet),
             )
         }
-    val presetItems =
-        remember {
-            Preset.entries.map { it to ctx.getString(it.label) }
-        }
-    val source = if (!dynamicOk && st.themeSource == ThemeSource.DYNAMIC) ThemeSource.PRESET else st.themeSource
+    val source = st.themeSource
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val onSurfaceColor = scheme.onSurface
@@ -1608,7 +1595,7 @@ fun AppearanceScreen(onBack: () -> Unit) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         SegmentedPill(sources, source, { v -> app.settings.update { it.copy(themeSource = v) } })
-                        if (!dynamicOk) {
+                        if (!dynamicOk && source == ThemeSource.DYNAMIC) {
                             Text(
                                 stringResource(R.string.theme_dynamic_unavailable),
                                 style = typography.bodySmall,
@@ -1618,52 +1605,6 @@ fun AppearanceScreen(onBack: () -> Unit) {
                         }
                         when (source) {
                             ThemeSource.DYNAMIC -> {}
-
-                            ThemeSource.PRESET -> {
-                                Spacer(Modifier.height(12.dp))
-                                Column(
-                                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    presetItems.chunked(3).forEach { rowItems ->
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            rowItems.forEach { (p, name) ->
-                                                val sel = st.preset == p.key
-                                                val checkTint = if (p.seed.luminance() > 0.5f) onSurfaceColor else Color.White
-                                                Column(
-                                                    Modifier.weight(1f),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                                ) {
-                                                    Box(
-                                                        Modifier
-                                                            .size(52.dp)
-                                                            .then(if (sel) Modifier.border(2.dp, p.seed, CircleShape) else Modifier)
-                                                            .padding(4.dp)
-                                                            .clip(CircleShape)
-                                                            .background(p.seed)
-                                                            .semantics {
-                                                                contentDescription = name
-                                                                role = Role.RadioButton
-                                                                selected = sel
-                                                            }.mintClickable(pressedScale = 0.96f) { app.settings.update { it.copy(preset = p.key) } },
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        if (sel) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = checkTint)
-                                                    }
-                                                    Text(name, style = labelSmallStyle, color = onSurfaceVariantColor, maxLines = 1)
-                                                }
-                                            }
-                                            repeat(3 - rowItems.size) {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
 
                             ThemeSource.CUSTOM -> {
                                 Spacer(Modifier.height(12.dp))

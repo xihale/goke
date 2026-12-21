@@ -26,10 +26,10 @@
 ## 3. 核心工程红线（以简约为主）
 
 1. **简约设计与原生优先（遵循 [DESIGN.md](DESIGN.md)）**：
-   - 坚持「以简约为主、一屏一事、无冗余装饰」，双端统一品牌薄荷色（`#2E776C` / `#7CCDBA`）与 8 套植物系课程色板；普通点击**不振动**，触觉仅用于长按/拖拽/滑动提交。
+   - 坚持「以简约为主、一屏一事、无冗余装饰」，默认自动读取系统动态取色（不可用时回退默认蓝色 `#2B6CB0` / `#8FB8EE`）与 8 套植物系课程色板；普通点击**不振动**，触觉仅用于长按/拖拽/滑动提交。
    - **Android**：业务代码严禁硬编码 `Color(0xFF…)` 与裸 `.clickable`，可点区域统一用 `mintClickable` / `mintPressable`；遵循 Ponytail 原则，二级页骨架优先用 `MintScreen`，底部抽屉优先用 `MintBottomSheet`（确需自定义须在 KDoc 与 `docs/architecture.md` 说明）。
    - **iOS**：坚持原生 SwiftUI（`GokeTheme.native`、`NativeKit`、系统 `TabView`/`List`/`Form`/工具栏 `+`），不强搬 Android 纸感画布、主题色盘或 Material FAB。
-   - 修改薄荷或课程 Token 须同步 Android `Theme.kt`、小组件 `values{,-night}/colors.xml`、iOS `GokeTheme.swift`（含 `AccentColor.colorset`）及 `landing/styles.css`。
+   - 修改默认回退色或课程 Token 须同步 Android `Theme.kt`、小组件 `values{,-night}/colors.xml`、iOS `GokeTheme.swift`（含 `AccentColor.colorset`）、`app/src/main/assets/lanweb/app/styles.css` 及 `landing/styles.css`。
 2. **双端无 ViewModel & 统一 `ChangeSet` 提交链**：
    - Android 经 `LocalApp` / `LocalActions` / `LocalNav` 下传状态，UI 写操作统一走 `Actions.commit(ChangeSet)`（后台/小组件等待 `repo.ready` 后调 `repo.commit`）；iOS 经 `@MainActor @Observable`（`.environment`）下传，写操作统一走 `ActionDispatcher.commit(_:)` -> `RepositoryActor`。严禁绕过提交链或污染撤销历史。
    - **导航路由穷尽分发，拒绝重型封装**：Android 二级页统一定义在 `Route` sealed interface 并经 `GokeRoot.RouteStackHost` 穷尽分发，禁用 `NavHost` / `ModalHost` 或旁路根级 `BackHandler`；子页 `BackHandler` 仅用于页内瞬态（抽屉/筛选/放弃确认），须带 `enabled = <条件>` 且绝不允许无放弃路径的死锁。iOS 统一经 `AppRouter`（`GokeRoute` / `GokeSheet` + 每 Tab 独立 `NavigationPath`）分发。

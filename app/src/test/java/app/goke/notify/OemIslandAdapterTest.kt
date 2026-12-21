@@ -459,7 +459,7 @@ class OemIslandAdapterTest {
                 title = "喝水",
                 text = "",
                 important = false,
-                accentColor = 0xFF2E776C.toInt(),
+                accentColor = 0xFF2B6CB0.toInt(),
                 autoStopAtMs = nowMillis + 5_000L,
                 nowEpochMillis = nowMillis,
             )
@@ -474,7 +474,7 @@ class OemIslandAdapterTest {
                 title = "喝水",
                 text = "",
                 important = false,
-                accentColor = 0xFF2E776C.toInt(),
+                accentColor = 0xFF2B6CB0.toInt(),
                 autoStopAtMs = null,
                 nowEpochMillis = nowMillis,
             )

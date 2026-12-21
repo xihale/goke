@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 
-enum class ThemeSource { DYNAMIC, PRESET, CUSTOM }
+enum class ThemeSource { DYNAMIC, CUSTOM }
 
 enum class ThemePaletteStyle { EXPRESSIVE, TONAL_SPOT, VIBRANT, NEUTRAL, MONOCHROME, FIDELITY }
 
@@ -119,8 +119,7 @@ data class TimetableCardStyle(
 
 data class Settings(
     val themeSource: ThemeSource = ThemeSource.DYNAMIC,
-    val preset: String = "mint",
-    val seedColor: Int = 0xFF2E776C.toInt(),
+    val seedColor: Int = 0xFF2B6CB0.toInt(),
     val darkMode: DarkMode = DarkMode.SYSTEM,
     val paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
     val contrastLevel: ThemeContrast = ThemeContrast.DEFAULT,
@@ -351,7 +350,6 @@ class SettingsStore(
         val parsedExamRemindList = readMinutesList("examRemindMinutesList", d.examRemindMinutesList)
         return Settings(
             themeSource = runCatching { ThemeSource.valueOf(sp.getString("themeSource", d.themeSource.name)!!) }.getOrDefault(d.themeSource),
-            preset = sp.getString("preset", d.preset)!!,
             seedColor = sp.getInt("seedColor", d.seedColor),
             darkMode = runCatching { DarkMode.valueOf(sp.getString("darkMode", d.darkMode.name)!!) }.getOrDefault(d.darkMode),
             paletteStyle = runCatching { ThemePaletteStyle.valueOf(sp.getString("paletteStyle", d.paletteStyle.name)!!) }.getOrDefault(d.paletteStyle),
@@ -450,7 +448,6 @@ class SettingsStore(
         sp
             .edit()
             .putString("themeSource", n.themeSource.name)
-            .putString("preset", n.preset)
             .putInt("seedColor", n.seedColor)
             .putString("darkMode", n.darkMode.name)
             .putString("paletteStyle", n.paletteStyle.name)

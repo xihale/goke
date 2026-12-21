@@ -326,10 +326,9 @@
     <string name="entity_list">清单</string>
     <string name="appearance">外观</string>
     <string name="theme_color">配色来源</string>
-    <string name="theme_dynamic">莫奈动态</string>
-    <string name="theme_preset">植物预设</string>
+    <string name="theme_dynamic">跟随系统</string>
     <string name="theme_custom">自定义种子色</string>
-    <string name="theme_dynamic_unavailable">当前系统不支持壁纸取色，已回退至植物预设。</string>
+    <string name="theme_dynamic_unavailable">当前系统不支持壁纸取色，已回退至默认蓝色。</string>
     <string name="theme_hue">色相</string>
     <string name="theme_palette_section">色盘风格与对比度</string>
     <string name="theme_palette_style">色盘风格</string>
@@ -731,12 +730,6 @@
     <string name="theme_hex_invalid">格式：#RRGGBB</string>
     <string name="theme_hex_current">当前</string>
     <string name="theme_hex_new">新颜色</string>
-    <string name="preset_mint">薄荷</string>
-    <string name="preset_peach">蜜桃</string>
-    <string name="preset_lavender">薰衣草</string>
-    <string name="preset_sky">天空</string>
-    <string name="preset_rose">玫瑰</string>
-    <string name="preset_lemon">柠檬</string>
     <string name="backup_keep">保留份数</string>
     <string name="backup_keep_n">保留 %1$d 份</string>
     <string name="detail_editor_clear_plan">清除安排</string>
