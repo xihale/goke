@@ -2,6 +2,7 @@ package app.goke.ui
 
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -232,6 +233,7 @@ class Actions(
     val app: GokeApp,
     val scope: CoroutineScope,
     val nav: Nav,
+    private val viewProvider: () -> View? = { null },
 ) {
     /** 当前可撤销的一步；非空即显示底部说明条。 */
     var undo by mutableStateOf<UndoPrompt?>(null)
@@ -264,7 +266,7 @@ class Actions(
 
     /** 触发统一触觉与音效反馈。 */
     fun feedback(event: FeedbackEvent) {
-        app.feedback.play(event)
+        app.feedback.play(event, viewProvider())
     }
 
     /** 撤销当前提示对应的操作。 */
@@ -274,7 +276,7 @@ class Actions(
         scope.launch {
             try {
                 val ok = app.repo.undo(p.csId)
-                if (ok) app.feedback.play(FeedbackEvent.UNDO)
+                if (ok) app.feedback.play(FeedbackEvent.UNDO, viewProvider())
                 toast(app.getString(if (ok) R.string.undone_toast else R.string.history_blocked_toast))
             } catch (e: CancellationException) {
                 throw e

@@ -9,6 +9,8 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.HapticFeedbackConstants
+import android.view.View
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.BlockItem
@@ -43,7 +45,9 @@ enum class FeedbackEvent {
 /**
  * 统一触觉与轻音效引擎。
  * - 音效走 `SoundPool`（`USAGE_ASSISTANCE_SONIFICATION`），低延迟且不抢占媒体焦点，仅在普通响铃模式发声；
- * - 触觉在普通与震动模式生效，静音/考试勿扰模式自动静默；
+ * - 触觉优先继承系统原语：UI 内有 [View] 时走 `performHapticFeedback(HapticFeedbackConstants.*)`，
+ *   后台/小组件无 [View] 时走 API 29+ `VibrationEffect.createPredefined(...)`，API 26–28 回退基础波形；
+ * - 触觉在普通与震动模式生效，静音/考试勿扰模式自动静默，同时遵循系统触控振动开关；
  * - 所有硬件调用均做容错保护，在 Robolectric / 无马达设备上安全降级。
  */
 class FeedbackEngine(
@@ -58,11 +62,14 @@ class FeedbackEngine(
     private var pendingPlaySoundId: Int = 0
     private var pendingPlayVolume: Float = 0.6f
 
-    fun play(event: FeedbackEvent) {
+    fun play(
+        event: FeedbackEvent,
+        view: View? = null,
+    ) {
         val st = settings()
         val ringerMode = currentRingerMode()
         if (shouldVibrate(st.hapticFeedback, ringerMode)) {
-            vibrate(event)
+            performHaptic(event, view)
         }
         if (shouldPlaySound(st.soundFeedback, ringerMode)) {
             playSound(event)
@@ -70,9 +77,9 @@ class FeedbackEngine(
     }
 
     /** 设置页开启触觉开关时的即时试震。 */
-    fun previewHaptic() {
+    fun previewHaptic(view: View? = null) {
         if (shouldVibrate(enabled = true, ringerMode = currentRingerMode())) {
-            vibrate(FeedbackEvent.TASK_COMPLETE)
+            performHaptic(FeedbackEvent.TASK_COMPLETE, view)
         }
     }
 
@@ -149,6 +156,19 @@ class FeedbackEngine(
         return sp
     }
 
+    private fun performHaptic(
+        event: FeedbackEvent,
+        view: View?,
+    ) {
+        if (view != null) {
+            runCatching {
+                view.performHapticFeedback(hapticConstantFor(event, Build.VERSION.SDK_INT))
+            }
+            return
+        }
+        vibrate(event)
+    }
+
     private fun vibrate(event: FeedbackEvent) {
         runCatching {
             val vibrator =
@@ -159,7 +179,7 @@ class FeedbackEngine(
                     appContext.getSystemService(Vibrator::class.java)
                 } ?: return
             if (!vibrator.hasVibrator()) return
-            val effect = buildVibrationEffect(vibrator, event)
+            val effect = buildVibrationEffect(event)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val attrs =
                     VibrationAttributes
@@ -173,102 +193,12 @@ class FeedbackEngine(
         }
     }
 
-    private fun buildVibrationEffect(
-        vibrator: Vibrator,
-        event: FeedbackEvent,
-    ): VibrationEffect {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val composed = composePrimitiveEffect(vibrator, event)
-            if (composed != null) return composed
+    private fun buildVibrationEffect(event: FeedbackEvent): VibrationEffect {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return VibrationEffect.createPredefined(predefinedEffectFor(event))
         }
         val (timings, amplitudes) = waveformFor(event)
         return VibrationEffect.createWaveform(timings, amplitudes, -1)
-    }
-
-    private fun composePrimitiveEffect(
-        vibrator: Vibrator,
-        event: FeedbackEvent,
-    ): VibrationEffect? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return when (event) {
-            FeedbackEvent.TASK_COMPLETE -> {
-                if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
-                    VibrationEffect
-                        .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f, 0)
-                        .compose()
-                } else {
-                    null
-                }
-            }
-
-            FeedbackEvent.CELEBRATE -> {
-                if (vibrator.areAllPrimitivesSupported(
-                        VibrationEffect.Composition.PRIMITIVE_TICK,
-                        VibrationEffect.Composition.PRIMITIVE_CLICK,
-                    )
-                ) {
-                    VibrationEffect
-                        .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.4f, 0)
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.65f, 70)
-                        .compose()
-                } else {
-                    null
-                }
-            }
-
-            FeedbackEvent.SUCCESS -> {
-                if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
-                    VibrationEffect
-                        .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.45f, 0)
-                        .compose()
-                } else {
-                    null
-                }
-            }
-
-            FeedbackEvent.UNDO -> {
-                if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
-                    VibrationEffect
-                        .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.38f, 0)
-                        .compose()
-                } else {
-                    null
-                }
-            }
-
-            FeedbackEvent.SOFT_TICK -> {
-                if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
-                    VibrationEffect
-                        .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.3f, 0)
-                        .compose()
-                } else {
-                    null
-                }
-            }
-
-            FeedbackEvent.DELETE -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
-                ) {
-                    VibrationEffect
-                        .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.5f, 0)
-                        .compose()
-                } else if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
-                    VibrationEffect
-                        .startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.45f, 0)
-                        .compose()
-                } else {
-                    null
-                }
-            }
-        }
     }
 
     companion object {
@@ -291,14 +221,54 @@ class FeedbackEngine(
                 FeedbackEvent.SOFT_TICK, FeedbackEvent.DELETE -> null
             }
 
+        internal fun hapticConstantFor(
+            event: FeedbackEvent,
+            sdkInt: Int = Build.VERSION.SDK_INT,
+        ): Int =
+            when (event) {
+                FeedbackEvent.TASK_COMPLETE -> {
+                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
+                }
+
+                FeedbackEvent.CELEBRATE -> {
+                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS
+                }
+
+                FeedbackEvent.SUCCESS -> {
+                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK
+                }
+
+                FeedbackEvent.UNDO -> {
+                    HapticFeedbackConstants.CLOCK_TICK
+                }
+
+                FeedbackEvent.SOFT_TICK -> {
+                    HapticFeedbackConstants.CLOCK_TICK
+                }
+
+                FeedbackEvent.DELETE -> {
+                    if (sdkInt >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+                }
+            }
+
+        internal fun predefinedEffectFor(event: FeedbackEvent): Int =
+            when (event) {
+                FeedbackEvent.TASK_COMPLETE -> VibrationEffect.EFFECT_CLICK
+                FeedbackEvent.CELEBRATE -> VibrationEffect.EFFECT_DOUBLE_CLICK
+                FeedbackEvent.SUCCESS -> VibrationEffect.EFFECT_CLICK
+                FeedbackEvent.UNDO -> VibrationEffect.EFFECT_TICK
+                FeedbackEvent.SOFT_TICK -> VibrationEffect.EFFECT_TICK
+                FeedbackEvent.DELETE -> VibrationEffect.EFFECT_HEAVY_CLICK
+            }
+
         internal fun waveformFor(event: FeedbackEvent): Pair<LongArray, IntArray> =
             when (event) {
-                FeedbackEvent.TASK_COMPLETE -> longArrayOf(0, 12) to intArrayOf(0, 110)
-                FeedbackEvent.CELEBRATE -> longArrayOf(0, 10, 65, 16) to intArrayOf(0, 85, 0, 145)
-                FeedbackEvent.SUCCESS -> longArrayOf(0, 10) to intArrayOf(0, 100)
-                FeedbackEvent.UNDO -> longArrayOf(0, 8) to intArrayOf(0, 80)
-                FeedbackEvent.SOFT_TICK -> longArrayOf(0, 8) to intArrayOf(0, 65)
-                FeedbackEvent.DELETE -> longArrayOf(0, 14) to intArrayOf(0, 120)
+                FeedbackEvent.TASK_COMPLETE -> longArrayOf(0, 18, 45, 28) to intArrayOf(0, 140, 0, 220)
+                FeedbackEvent.CELEBRATE -> longArrayOf(0, 18, 50, 24) to intArrayOf(0, 120, 0, 200)
+                FeedbackEvent.SUCCESS -> longArrayOf(0, 16) to intArrayOf(0, 160)
+                FeedbackEvent.UNDO -> longArrayOf(0, 12) to intArrayOf(0, 110)
+                FeedbackEvent.SOFT_TICK -> longArrayOf(0, 10) to intArrayOf(0, 90)
+                FeedbackEvent.DELETE -> longArrayOf(0, 22) to intArrayOf(0, 170)
             }
     }
 }

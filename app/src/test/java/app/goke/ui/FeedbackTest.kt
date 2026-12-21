@@ -1,6 +1,9 @@
 package app.goke.ui
 
 import android.media.AudioManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.view.HapticFeedbackConstants
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import org.junit.Assert.assertFalse
@@ -38,6 +41,21 @@ class FeedbackTest {
             val (timings, amplitudes) = FeedbackEngine.waveformFor(event)
             assertTrue("waveform timings non-empty for $event", timings.isNotEmpty())
             assertTrue("timings and amplitudes match length for $event", timings.size == amplitudes.size)
+        }
+    }
+
+    @Test
+    fun systemHapticMappingsCoverAllEvents() {
+        assertTrue(FeedbackEngine.hapticConstantFor(FeedbackEvent.TASK_COMPLETE, Build.VERSION_CODES.R) == HapticFeedbackConstants.CONFIRM)
+        assertTrue(FeedbackEngine.hapticConstantFor(FeedbackEvent.DELETE, Build.VERSION_CODES.R) == HapticFeedbackConstants.REJECT)
+        assertTrue(FeedbackEngine.hapticConstantFor(FeedbackEvent.UNDO, Build.VERSION_CODES.R) == HapticFeedbackConstants.CLOCK_TICK)
+        assertTrue(FeedbackEngine.hapticConstantFor(FeedbackEvent.TASK_COMPLETE, Build.VERSION_CODES.P) == HapticFeedbackConstants.VIRTUAL_KEY)
+        assertTrue(FeedbackEngine.predefinedEffectFor(FeedbackEvent.CELEBRATE) == VibrationEffect.EFFECT_DOUBLE_CLICK)
+        assertTrue(FeedbackEngine.predefinedEffectFor(FeedbackEvent.TASK_COMPLETE) == VibrationEffect.EFFECT_CLICK)
+        FeedbackEvent.entries.forEach { event ->
+            FeedbackEngine.hapticConstantFor(event, Build.VERSION_CODES.R)
+            FeedbackEngine.hapticConstantFor(event, Build.VERSION_CODES.O)
+            FeedbackEngine.predefinedEffectFor(event)
         }
     }
 

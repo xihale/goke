@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -548,6 +549,7 @@ fun SettingsScreen() {
 fun PreferencesScreen(onBack: () -> Unit) {
     val app = LocalApp.current
     val st = settingsState()
+    val view = LocalView.current
 
     MintScreen(title = stringResource(R.string.prefs_title), onBack = onBack) {
         Column(
@@ -591,7 +593,7 @@ fun PreferencesScreen(onBack: () -> Unit) {
                 item {
                     SwitchRow(stringResource(R.string.haptic_feedback), stringResource(R.string.haptic_feedback_desc), st.hapticFeedback) { v ->
                         app.settings.update { it.copy(hapticFeedback = v) }
-                        if (v) app.feedback.previewHaptic()
+                        if (v) app.feedback.previewHaptic(view)
                     }
                 }
                 item {
