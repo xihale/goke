@@ -2,17 +2,21 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp"
     android:height="48dp"
-    android:viewportWidth="48"
-    android:viewportHeight="48">
+    android:viewportWidth="512"
+    android:viewportHeight="512">
     <path
-        android:fillColor="#CDEBE3"
-        android:pathData="M24,2 A22,22 0 1,1 23.99,2 Z" />
-    <group android:translateY="-2">
+        android:fillColor="@color/ic_launcher_bg"
+        android:pathData="M256,22 A234,234 0 1,1 255.99,22 Z" />
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="1.05"
+        android:scaleY="1.05">
         <path
-            android:fillColor="#1B473F"
-            android:pathData="M23.5,33.5 C16.0,32.3 12.8,26.2 14.0,19.5 C20.4,20.1 24.1,23.3 23.5,33.5 Z" />
+            android:fillColor="#F2F7F5"
+            android:pathData="M130.00,184.00 A54.00,54.00 0 0,1 184.00,130.00 L259.15,130.00 A16.00,16.00 0 0,1 274.36,150.94 L202.88,370.94 A16.00,16.00 0 0,1 187.66,382.00 L161.18,382.00 A31.18,31.18 0 0,1 130.00,350.82 Z" />
         <path
-            android:fillColor="#2B6CB0"
-            android:pathData="M23.5,33.5 C24.7,25.9 28.8,22.4 35.0,22.4 C35.0,28.8 31.5,32.9 23.5,33.5 Z" />
+            android:fillColor="#8AE0CB"
+            android:pathData="M309.12,141.06 A16.00,16.00 0 0,1 324.34,130.00 L350.82,130.00 A31.18,31.18 0 0,1 382.00,161.18 L382.00,328.00 A54.00,54.00 0 0,1 328.00,382.00 L252.85,382.00 A16.00,16.00 0 0,1 237.64,361.06 Z" />
     </group>
 </vector>
