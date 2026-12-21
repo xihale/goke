@@ -408,6 +408,8 @@ private class UnavailableHotWaterAdapter : HotWaterAdapter {
     ): HotWaterApiResult<HotWaterOrderPage> = HotWaterApiResult.Err(HotWaterErrorCode.UNSUPPORTED)
 
     override suspend fun toggleValve(): HotWaterOpResult = unsupportedOp()
+
+    override fun resetValveState() = Unit
 }
 
 private class UnavailableWorkStudyAdapter : WorkStudyAdapter {

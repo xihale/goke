@@ -1476,6 +1476,7 @@
     <string name="hotwater_valve_close_btn">关水结算</string>
     <string name="hotwater_valve_working_btn">正在连接水表…</string>
     <string name="hotwater_refresh_status">刷新状态</string>
+    <string name="hotwater_reset_valve_state">已在别处关水？重置状态</string>
     <string name="hotwater_meter_sn">表号 %1$s</string>
     <string name="hotwater_no_meter">未同步水表信息，请先刷新</string>
     <string name="hotwater_can_use_amount">余额 ¥%1$.2f</string>

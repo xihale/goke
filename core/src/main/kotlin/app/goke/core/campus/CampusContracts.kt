@@ -358,6 +358,9 @@ interface HotWaterAdapter {
     ): HotWaterApiResult<HotWaterOrderPage>
 
     suspend fun toggleValve(): HotWaterOpResult
+
+    /** 仅重置本地残留的“出水中”状态为待机（不发起蓝牙开关指令，用于已在别处关水后的兜底同步）。 */
+    fun resetValveState() = Unit
 }
 
 /** 勤工俭学同步/提交阶段状态。 */

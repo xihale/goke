@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +94,14 @@ fun HotWaterScreen(onBack: () -> Unit) {
     var uuidInput by remember { mutableStateOf("") }
     var confirmUnbind by remember { mutableStateOf(false) }
     var hasBlePerm by remember { mutableStateOf(checkBlePermissions(ctx)) }
+    var autoProbed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.isBound, state.phase, hasBlePerm) {
+        if (state.isBound && state.phase == HotWaterPhase.VALVE_OPEN && hasBlePerm && !autoProbed && !state.busy) {
+            autoProbed = true
+            app.hotWater.refreshStatusAndCheckArrears(probeBle = true)
+        }
+    }
 
     val permLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -473,6 +482,22 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+
+                            if (state.phase == HotWaterPhase.VALVE_OPEN && !isWorking) {
+                                TextButton(
+                                    onClick = {
+                                        app.hotWater.resetValveState()
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.hotwater_reset_valve_state),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
