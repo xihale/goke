@@ -155,6 +155,7 @@ object QuickAdd {
         input: String,
         now: LocalDateTime,
         config: QuickAddConfig = QuickAddConfig.DEFAULT,
+        ignoredTokens: Set<QuickToken> = emptySet(),
     ): QuickAddResult {
         var text = input.trim()
         var priority = 0
@@ -270,9 +271,38 @@ object QuickAdd {
         var time: LocalTime? = null
         var impliedPm = false
         val today = now.toLocalDate()
+        var scan = text
+
+        fun blankOf(range: IntRange): String = " ".repeat(range.last - range.first + 1)
+
+        fun consumeToken(
+            range: IntRange,
+            kind: QuickTokenKind,
+        ): Boolean {
+            val tok = QuickToken(scan.substring(range).trim(), kind)
+            val blank = blankOf(range)
+            scan = scan.replaceRange(range, blank)
+            if (tok in ignoredTokens) return false
+            tokens += tok
+            text = text.replaceRange(range, blank)
+            return true
+        }
+
+        fun findDateToken(
+            regex: Regex,
+            onMatch: (MatchResult) -> Unit,
+        ) {
+            while (true) {
+                val m = regex.find(scan) ?: break
+                if (consumeToken(m.range, QuickTokenKind.DATE)) {
+                    onMatch(m)
+                    break
+                }
+            }
+        }
 
         // 「周末」先于「周X」处理，否则星期正则会把「末」当作未知字
-        Regex("(下下|下|这|本)?周末").find(text)?.let { m ->
+        findDateToken(Regex("(下下|下|这|本)?周末")) { m ->
             var d = today.with(DayOfWeek.SATURDAY)
             if (d.isBefore(today)) d = d.plusWeeks(1)
             date =
@@ -283,9 +313,8 @@ object QuickAdd {
                         else -> 0L
                     },
                 )
-            text = eat(text, m.value, QuickTokenKind.DATE)
         }
-        Regex("(下下|下|这|本)?(周|星期|礼拜)([一二三四五六日天1-7])").find(text)?.let { m ->
+        findDateToken(Regex("(下下|下|这|本)?(周|星期|礼拜)([一二三四五六日天1-7])")) { m ->
             val dow =
                 when (m.groupValues[3]) {
                     "一", "1" -> 1
@@ -305,10 +334,8 @@ object QuickAdd {
             var d = today.with(DayOfWeek.MONDAY).plusWeeks(weekOffset).plusDays((dow - 1).toLong())
             if (weekOffset == 0L && d.isBefore(today)) d = d.plusWeeks(1)
             date = d
-            text = eat(text, m.value, QuickTokenKind.DATE)
         }
-        val relative = Regex("(大后天|后天|明天|明早|明晚|今天|今晚|今早|今日|明日)").find(text)
-        if (relative != null) {
+        findDateToken(Regex("(大后天|后天|明天|明早|明晚|今天|今晚|今早|今日|明日)")) { relative ->
             date =
                 when (relative.value) {
                     "大后天" -> today.plusDays(3)
@@ -321,22 +348,18 @@ object QuickAdd {
                 impliedPm = true
             }
             if (relative.value.endsWith("早")) time = LocalTime.of(8, 0)
-            text = eat(text, relative.value, QuickTokenKind.DATE)
         }
         // 单说「下周」= 下周一（「下周三」这类已在上一步被吃掉）
-        Regex("(下下|下)周(?!\\s*[一二三四五六日天])").find(text)?.let { m ->
+        findDateToken(Regex("(下下|下)周(?!\\s*[一二三四五六日天])")) { m ->
             date = today.with(DayOfWeek.MONDAY).plusWeeks(if (m.groupValues[1] == "下下") 2L else 1L)
-            text = eat(text, m.value, QuickTokenKind.DATE)
         }
-        Regex("(\\d{1,3}|[一二两三四五六七八九十]{1,3})天后").find(text)?.let { m ->
+        findDateToken(Regex("(\\d{1,3}|[一二两三四五六七八九十]{1,3})天后")) { m ->
             cnNumber(m.groupValues[1])?.let { date = today.plusDays(it.toLong()) }
-            text = eat(text, m.value, QuickTokenKind.DATE)
         }
-        Regex("(这|本)?月底").find(text)?.let { m ->
+        findDateToken(Regex("(这|本)?月底")) {
             date = today.withDayOfMonth(today.lengthOfMonth())
-            text = eat(text, m.value, QuickTokenKind.DATE)
         }
-        Regex("(\\d{1,2})月(\\d{1,2})[日号]?").find(text)?.let { m ->
+        findDateToken(Regex("(\\d{1,2})月(\\d{1,2})[日号]?")) { m ->
             val mo = m.groupValues[1].toInt()
             val da = m.groupValues[2].toInt()
             runCatching {
@@ -344,35 +367,49 @@ object QuickAdd {
                 if (d.isBefore(today)) d = d.plusYears(1)
                 date = d
             }
-            text = eat(text, m.value, QuickTokenKind.DATE)
         }
-        Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(text)?.let { m ->
+        findDateToken(Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})")) { m ->
             runCatching { date = LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) }
-            text = eat(text, m.value, QuickTokenKind.DATE)
         }
         // M/D、M-D（放在 ISO 之后，否则 2026-10-24 会被切成 10-24）
-        Regex("(\\d{1,2})[/-](\\d{1,2})").find(text)?.let { m ->
+        findDateToken(Regex("(\\d{1,2})[/-](\\d{1,2})")) { m ->
             runCatching {
                 var d = LocalDate.of(today.year, m.groupValues[1].toInt(), m.groupValues[2].toInt())
                 if (d.isBefore(today)) d = d.plusYears(1)
                 date = d
             }
-            text = eat(text, m.value, QuickTokenKind.DATE)
         }
         // 「N号」= 本月 N 日，已过则下个月（「27号」）
-        Regex("(\\d{1,2})\\s*号").find(text)?.let { m ->
-            runCatching {
-                var d = LocalDate.of(today.year, today.month, m.groupValues[1].toInt())
-                if (!d.isAfter(today)) d = d.plusMonths(1)
-                date = d
-                text = eat(text, m.value, QuickTokenKind.DATE)
+        run {
+            val dayOfMonthRegex = Regex("(\\d{1,2})\\s*号")
+            var from = 0
+            while (true) {
+                val m = dayOfMonthRegex.find(scan, from) ?: break
+                val d =
+                    runCatching {
+                        var dd = LocalDate.of(today.year, today.month, m.groupValues[1].toInt())
+                        if (!dd.isAfter(today)) dd = dd.plusMonths(1)
+                        dd
+                    }.getOrNull()
+                if (d == null) {
+                    from = m.range.last + 1
+                    continue
+                }
+                if (consumeToken(m.range, QuickTokenKind.DATE)) {
+                    date = d
+                    break
+                }
+                from = m.range.last + 1
             }
         }
         // 时间：先解析「差X分Y点」，再解析标准中/混合时间
         var parsedExplicitTime = false
-        Regex("$PERIOD?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*$PERIOD?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)")
-            .find(text)
-            ?.let { m ->
+        run {
+            val subTimeRegex =
+                Regex("$PERIOD?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*$PERIOD?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)")
+            var from = 0
+            while (true) {
+                val m = subTimeRegex.find(scan, from) ?: break
                 val period = m.groupValues[1].ifEmpty { m.groupValues[3] }
                 val subMin =
                     when (val g = m.groupValues[2]) {
@@ -382,31 +419,40 @@ object QuickAdd {
                     }
                 val targetHour = cnNumber(m.groupValues[4])?.let { adjustHour(period, it, impliedPm) }
                 if (subMin != null && subMin in 1..59 && targetHour != null) {
-                    time = LocalTime.of(targetHour, 0).minusMinutes(subMin.toLong())
-                    text = eatRange(text, m.range, QuickTokenKind.TIME)
-                    parsedExplicitTime = true
-                }
-            }
-        if (!parsedExplicitTime) {
-            Regex("$PERIOD?\\s*$HOUR_PART\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:$MIN_PART\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)")
-                .find(text)
-                ?.let { m ->
-                    val period = m.groupValues[1]
-                    val hour = cnNumber(m.groupValues[2])?.let { adjustHour(period, it, impliedPm) }
-                    val minStr = m.groupValues[3].ifEmpty { m.groupValues[4] }
-                    val mm =
-                        when (minStr) {
-                            "半", "两刻", "二刻" -> 30
-                            "一刻" -> 15
-                            "三刻" -> 45
-                            "" -> 0
-                            else -> cnNumber(minStr)?.takeIf { it in 0..59 }
-                        }
-                    if (hour != null && mm != null) {
-                        time = LocalTime.of(hour, mm)
-                        text = eatRange(text, m.range, QuickTokenKind.TIME)
+                    if (consumeToken(m.range, QuickTokenKind.TIME)) {
+                        time = LocalTime.of(targetHour, 0).minusMinutes(subMin.toLong())
+                        parsedExplicitTime = true
+                        break
                     }
                 }
+                from = m.range.last + 1
+            }
+        }
+        if (!parsedExplicitTime) {
+            val stdTimeRegex =
+                Regex("$PERIOD?\\s*$HOUR_PART\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:$MIN_PART\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)")
+            var from = 0
+            while (true) {
+                val m = stdTimeRegex.find(scan, from) ?: break
+                val period = m.groupValues[1]
+                val hour = cnNumber(m.groupValues[2])?.let { adjustHour(period, it, impliedPm) }
+                val minStr = m.groupValues[3].ifEmpty { m.groupValues[4] }
+                val mm =
+                    when (minStr) {
+                        "半", "两刻", "二刻" -> 30
+                        "一刻" -> 15
+                        "三刻" -> 45
+                        "" -> 0
+                        else -> cnNumber(minStr)?.takeIf { it in 0..59 }
+                    }
+                if (hour != null && mm != null) {
+                    if (consumeToken(m.range, QuickTokenKind.TIME)) {
+                        time = LocalTime.of(hour, mm)
+                        break
+                    }
+                }
+                from = m.range.last + 1
+            }
         }
         val hasTime = time != null
         var due: LocalDateTime? = null
@@ -440,6 +486,7 @@ object QuickAdd {
         input: String,
         now: LocalDateTime,
         config: QuickAddConfig = QuickAddConfig.DEFAULT,
+        ignoredTokens: Set<QuickToken> = emptySet(),
     ): List<QuickBatchItem> {
         val out = mutableListOf<QuickBatchItem>()
         var lastTop: Int? = null
@@ -450,7 +497,7 @@ object QuickAdd {
             val body = raw.trim().replace(Regex("^([-*•·]|\\d{1,2}[.、)）])\\s*"), "").trim()
             if (body.isEmpty()) continue
             val parent = if ((indented || dash) && lastTop != null) lastTop else null
-            out += QuickBatchItem(parse(body, now, config), parent)
+            out += QuickBatchItem(parse(body, now, config, ignoredTokens), parent)
             if (parent == null) lastTop = out.lastIndex
         }
         return out

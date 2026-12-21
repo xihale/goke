@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +87,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -114,6 +116,7 @@ import app.goke.core.recurrence.RecurrenceEngine
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.WeekSets
 import app.goke.core.todo.QuickAdd
+import app.goke.core.todo.QuickToken
 import app.goke.core.todo.QuickTokenKind
 import app.goke.core.todo.TaskLogic
 import app.goke.core.util.Ids
@@ -193,6 +196,7 @@ fun TodoEditScreen(
     repeatUntilArg: String? = null,
     repeatByDaysArg: String? = null,
     repeatByMonthsArg: String? = null,
+    ignoredTokensArg: List<String> = emptyList(),
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -258,6 +262,7 @@ fun TodoEditScreen(
         }
 
     var field by remember { mutableStateOf(TextFieldValue(existing?.title ?: textDraft.orEmpty())) }
+    var dismissedTokens by remember { mutableStateOf(decodeDismissedTokens(ignoredTokensArg)) }
     var note by remember { mutableStateOf(existing?.note ?: noteDraft.orEmpty()) }
     var location by remember { mutableStateOf(existing?.extra?.get("location") ?: locationArg.orEmpty()) }
     var attachments by remember { mutableStateOf(existing?.attachments.orEmpty()) }
@@ -391,8 +396,8 @@ fun TodoEditScreen(
 
     val text = field.text
     val parsed =
-        remember(text, settings.quickAddConfig) {
-            if (text.isBlank()) null else QuickAdd.parse(text, baseNow, settings.quickAddConfig)
+        remember(text, settings.quickAddConfig, dismissedTokens) {
+            if (text.isBlank()) null else QuickAdd.parse(text, baseNow, settings.quickAddConfig, dismissedTokens)
         }
     val tokens =
         remember(parsed) {
@@ -810,10 +815,17 @@ fun TodoEditScreen(
                 ) {
                     SmartTitle(
                         field,
-                        { field = it },
+                        { next ->
+                            if (next.text != field.text) {
+                                dismissedTokens = pruneDismissedTokens(dismissedTokens, next.text)
+                            }
+                            field = next
+                        },
                         ranges,
                         titleFocus,
                         done = existing?.done == true,
+                        tokens = tokens,
+                        onDismissToken = { tok -> dismissedTokens = dismissedTokens + tok },
                     )
                     WhenRow(
                         whenPick = whenPick,
@@ -1550,7 +1562,7 @@ fun TodoEditScreen(
     }
 }
 
-/** 标题输入：识别到的日期时间就地染色。 */
+/** 标题输入：识别到的日期时间就地染色；单击日期/时间片段可取消识别。 */
 @Composable
 private fun SmartTitle(
     value: TextFieldValue,
@@ -1558,9 +1570,16 @@ private fun SmartTitle(
     ranges: List<IntRange>,
     focus: FocusRequester,
     done: Boolean = false,
+    tokens: List<QuickToken> = emptyList(),
+    onDismissToken: ((QuickToken) -> Unit)? = null,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val hint = stringResource(R.string.entry_hint)
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val currentText by rememberUpdatedState(value.text)
+    val currentTokens by rememberUpdatedState(tokens)
+    val currentOnDismissToken by rememberUpdatedState(onDismissToken)
+    val hasDismissable = onDismissToken != null && tokens.any { it.kind in DISMISSABLE_TOKEN_KINDS }
     BasicTextField(
         value = value,
         onValueChange = onChange,
@@ -1579,8 +1598,15 @@ private fun SmartTitle(
             ),
         cursorBrush = SolidColor(accent),
         visualTransformation = TokenPaint(ranges, accent),
+        onTextLayout = { textLayout = it },
         decorationBox = { innerTextField ->
-            Box {
+            Box(
+                Modifier.observeSingleTap(enabled = hasDismissable) { pos ->
+                    val layout = textLayout ?: return@observeSingleTap
+                    val hit = findTappedToken(layout, currentText, currentTokens, pos) ?: return@observeSingleTap
+                    currentOnDismissToken?.invoke(hit)
+                },
+            ) {
                 if (value.text.isEmpty()) {
                     Text(
                         hint,

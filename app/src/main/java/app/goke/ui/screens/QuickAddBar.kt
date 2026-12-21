@@ -15,6 +15,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,10 +72,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -83,6 +88,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -242,6 +248,7 @@ internal fun QuickAddSheet(
     val ctx = LocalContext.current
     val actions = LocalActions.current
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var dismissedTokens by rememberSaveable(stateSaver = DismissedTokensSaver) { mutableStateOf(emptySet()) }
     val text = field.text
     // 工具栏的优先级 / 清单同样就地展开，不弹浮层（浮层在键盘上方会留一条空、还遮住输入）
     var toolPanel by remember { mutableStateOf<QuickPanel?>(null) }
@@ -258,8 +265,8 @@ internal fun QuickAddSheet(
     var confirmDiscard by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     val parsed =
-        remember(text, now, settings.quickAddConfig) {
-            if (text.isBlank()) null else QuickAdd.parse(text, now, settings.quickAddConfig)
+        remember(text, now, settings.quickAddConfig, dismissedTokens) {
+            if (text.isBlank()) null else QuickAdd.parse(text, now, settings.quickAddConfig, dismissedTokens)
         }
     val isTabVisible = LocalTabVisible.current.value
     val currentOnDismiss by rememberUpdatedState(onDismiss)
@@ -301,7 +308,9 @@ internal fun QuickAddSheet(
         kinds: Set<QuickTokenKind>,
         add: String?,
     ) {
-        field = rewriteQuickField(field.text, parsed?.tokens.orEmpty(), kinds, add)
+        val next = rewriteQuickField(field.text, parsed?.tokens.orEmpty(), kinds, add)
+        dismissedTokens = pruneDismissedTokens(dismissedTokens, next.text)
+        field = next
         focus.requestFocus()
     }
 
@@ -342,6 +351,7 @@ internal fun QuickAddSheet(
 
     fun clearDraft() {
         field = TextFieldValue("")
+        dismissedTokens = emptySet()
         panelWhen = null
         panelRemindList = emptyList()
         panelPersistent = false
@@ -412,6 +422,7 @@ internal fun QuickAddSheet(
                 .takeIf { it.isNotEmpty() && panelFreq == Freq.YEARLY }
                 ?.sorted()
                 ?.joinToString(",")
+        val ignoredArg = encodeDismissedTokens(dismissedTokens)
         // 草稿移交编辑页：浮层清空收起，回来不残留旧文字与面板状态
         clearDraft()
         onDismiss()
@@ -431,6 +442,7 @@ internal fun QuickAddSheet(
                 repeatUntil = untilArg,
                 repeatByDays = byDaysArg,
                 repeatByMonths = byMonthsArg,
+                ignoredTokens = ignoredArg,
             ),
         )
     }
@@ -470,10 +482,16 @@ internal fun QuickAddSheet(
                 snap = snap,
                 now = now,
                 field = field,
-                onFieldChange = { field = it },
+                onFieldChange = { next ->
+                    if (next.text != field.text) {
+                        dismissedTokens = pruneDismissedTokens(dismissedTokens, next.text)
+                    }
+                    field = next
+                },
                 parsed = parsed,
                 highlight = highlight,
                 focusRequester = focus,
+                onDismissToken = { tok -> dismissedTokens = dismissedTokens + tok },
                 toolPanel = toolPanel,
                 onToolPanelChange = { toolPanel = it },
                 panelWhen = panelWhen,
@@ -598,6 +616,7 @@ internal fun QuickAddComposer(
     quickAddConfig: QuickAddConfig = QuickAddConfig.DEFAULT,
     onSetPanelRemind: ((List<Int>, Boolean) -> Unit)? = null,
     onClearPanelRemind: (() -> Unit)? = null,
+    onDismissToken: ((QuickToken) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -682,6 +701,12 @@ internal fun QuickAddComposer(
                     .fillMaxWidth()
                     .heightIn(min = 60.dp),
             ) {
+                var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+                val currentText by rememberUpdatedState(text)
+                val currentTokens by rememberUpdatedState(parsed?.tokens.orEmpty())
+                val currentOnDismissToken by rememberUpdatedState(onDismissToken)
+                val hasDismissable =
+                    onDismissToken != null && parsed?.tokens.orEmpty().any { it.kind in DISMISSABLE_TOKEN_KINDS }
                 BasicTextField(
                     value = field,
                     onValueChange = onFieldChange,
@@ -700,19 +725,31 @@ internal fun QuickAddComposer(
                     visualTransformation = highlight,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { if (canSubmit) onSubmit() }),
+                    onTextLayout = { textLayout = it },
+                    decorationBox = { innerTextField ->
+                        Box(
+                            Modifier.observeSingleTap(enabled = hasDismissable) { pos ->
+                                val layout = textLayout ?: return@observeSingleTap
+                                val hit = findTappedToken(layout, currentText, currentTokens, pos) ?: return@observeSingleTap
+                                currentOnDismissToken?.invoke(hit)
+                            },
+                        ) {
+                            if (text.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.quick_add_prompt),
+                                    Modifier
+                                        .padding(start = 2.dp)
+                                        .clearAndSetSemantics {},
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal),
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
                 )
-                if (text.isEmpty()) {
-                    Text(
-                        stringResource(R.string.quick_add_prompt),
-                        Modifier
-                            .padding(start = 2.dp, top = 6.dp, bottom = 10.dp)
-                            .clearAndSetSemantics {},
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal),
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
         Box(
@@ -1273,6 +1310,111 @@ private fun isRemindBoundaryMatch(
     val rightOk = end == text.length || text[end].isWhitespace() || text[end] in REMIND_RIGHT_DELIMS
     return leftOk && rightOk
 }
+
+internal val DISMISSABLE_TOKEN_KINDS: Set<QuickTokenKind> = setOf(QuickTokenKind.DATE, QuickTokenKind.TIME)
+
+internal val DismissedTokensSaver =
+    listSaver<Set<QuickToken>, String>(
+        save = { encodeDismissedTokens(it) },
+        restore = { decodeDismissedTokens(it) },
+    )
+
+internal fun encodeDismissedTokens(tokens: Set<QuickToken>): List<String> = tokens.map { "${it.kind.name}:${it.text}" }.sorted()
+
+internal fun decodeDismissedTokens(encoded: List<String>): Set<QuickToken> =
+    encoded
+        .mapNotNull { entry ->
+            val parts = entry.split(':', limit = 2)
+            if (parts.size != 2) return@mapNotNull null
+            val kind = runCatching { QuickTokenKind.valueOf(parts[0]) }.getOrNull() ?: return@mapNotNull null
+            val text = parts[1].takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            QuickToken(text, kind)
+        }.toSet()
+
+internal fun pruneDismissedTokens(
+    dismissed: Set<QuickToken>,
+    text: String,
+): Set<QuickToken> = if (dismissed.isEmpty()) dismissed else dismissed.filter { it.text in text }.toSet()
+
+/** 检查点击坐标是否真正落在某个可取消的识别片段上（避免点行尾空白误取消）。 */
+internal fun findTappedToken(
+    layout: TextLayoutResult,
+    text: String,
+    tokens: List<QuickToken>,
+    position: Offset,
+    dismissableKinds: Set<QuickTokenKind> = DISMISSABLE_TOKEN_KINDS,
+): QuickToken? {
+    if (text.isEmpty() || tokens.isEmpty() || layout.layoutInput.text.text != text) return null
+    val lineCount = layout.lineCount
+    if (lineCount == 0) return null
+    val candidates = tokenRanges(text, tokens).filter { it.first.kind in dismissableKinds }
+    if (candidates.isEmpty()) return null
+    val line = layout.getLineForVerticalPosition(position.y)
+    if (line !in 0 until lineCount) return null
+    val lineTop = layout.getLineTop(line)
+    val lineBottom = layout.getLineBottom(line)
+    if (position.y < lineTop || position.y > lineBottom) return null
+    for ((token, range) in candidates) {
+        if (range.first < 0 || range.last >= text.length) continue
+        val startLine = layout.getLineForOffset(range.first)
+        val endLine = layout.getLineForOffset(range.last)
+        if (line < startLine || line > endLine) continue
+        val segStart = if (line == startLine) range.first else layout.getLineStart(line)
+        val segEnd = if (line == endLine) range.last else (layout.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(segStart)
+        var minLeft = Float.POSITIVE_INFINITY
+        var maxRight = Float.NEGATIVE_INFINITY
+        for (i in segStart..segEnd) {
+            val box = layout.getBoundingBox(i)
+            if (box.left < minLeft) minLeft = box.left
+            if (box.right > maxRight) maxRight = box.right
+        }
+        if (position.x in minLeft..maxRight) return token
+    }
+    return null
+}
+
+/** 在 Initial pass 观察单击且不消费事件，保留 BasicTextField 光标定位、拖动选区、长按与滚动。 */
+internal fun Modifier.observeSingleTap(
+    enabled: Boolean,
+    onTap: (Offset) -> Unit,
+): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        pointerInput(Unit) {
+            val touchSlop = viewConfiguration.touchSlop
+            val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val downPos = down.position
+                val downTime = down.uptimeMillis
+                val pointerId = down.id
+                var valid = true
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    if (event.changes.size > 1) {
+                        valid = false
+                        break
+                    }
+                    val change = event.changes.firstOrNull { it.id == pointerId }
+                    if (change == null) {
+                        valid = false
+                        break
+                    }
+                    if ((change.position - downPos).getDistance() > touchSlop) {
+                        valid = false
+                        break
+                    }
+                    if (!change.pressed) {
+                        if (valid && change.uptimeMillis - downTime < longPressTimeout) {
+                            onTap(change.position)
+                        }
+                        break
+                    }
+                }
+            }
+        }
+    }
 
 /** 按文本中非重叠位置匹配解析出的 token 区间，避免替换/高亮误伤同名子串。 */
 internal fun tokenRanges(

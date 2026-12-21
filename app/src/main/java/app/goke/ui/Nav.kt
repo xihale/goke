@@ -144,6 +144,7 @@ sealed interface Route {
         val repeatUntil: String? = null,
         val repeatByDays: String? = null,
         val repeatByMonths: String? = null,
+        val ignoredTokens: List<String> = emptyList(),
     ) : Route
 }
 

@@ -1059,6 +1059,7 @@ private fun RouteContent(
                 repeatUntilArg = route.repeatUntil,
                 repeatByDaysArg = route.repeatByDays,
                 repeatByMonthsArg = route.repeatByMonths,
+                ignoredTokensArg = route.ignoredTokens,
                 onBack = onBack,
             )
         }
