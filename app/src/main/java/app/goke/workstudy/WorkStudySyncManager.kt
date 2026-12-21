@@ -4,6 +4,7 @@ import app.goke.core.campus.WorkStudyAdapter
 import app.goke.core.model.Snapshot
 import app.goke.core.workstudy.LocalShiftDelta
 import app.goke.core.workstudy.PlannedTimesheetEntry
+import app.goke.core.workstudy.WorkStudyBalancePlanner
 import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Settings
 import kotlinx.coroutines.CoroutineDispatcher
@@ -153,6 +154,22 @@ class WorkStudySyncManager(
                             .filter { !it.date.isAfter(today) }
                             .sumOf { it.hours }
                     if (!WorkStudyLogic.canPushToCloud(localHoursUpToToday, remoteTotalHours)) continue
+                    val policy = st.workStudyPolicy
+                    val carryInMinutes =
+                        if (policy.enabled) {
+                            WorkStudyBalancePlanner
+                                .resolveCarryIn(
+                                    snapshot = currentSnapshot,
+                                    targetMonth = month,
+                                    recordedCarryovers = st.workStudyCarryovers,
+                                    hourlyWage = hourlyWage,
+                                    courseTitle = title,
+                                    onePeriodOneHour = st.workStudyOnePeriodOneHour,
+                                    policy = policy,
+                                ).sumOf { it.minutes }
+                        } else {
+                            0
+                        }
                     val plan =
                         WorkStudyLogic.planLocalToCloudSync(
                             snapshot = currentSnapshot,
@@ -164,6 +181,8 @@ class WorkStudySyncManager(
                             today = today,
                             courseTitle = title,
                             remoteTotalHours = remoteTotalHours,
+                            balancePolicy = policy,
+                            carryInMinutes = carryInMinutes,
                         )
                     if (plan.toSubmit.isEmpty()) continue
 

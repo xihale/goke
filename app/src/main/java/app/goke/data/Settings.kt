@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import app.goke.core.model.Reminders
 import app.goke.core.repair.RepairQuickDraftPrefs
 import app.goke.core.todo.QuickAddConfig
+import app.goke.core.workstudy.WorkStudyBalancePlanner
+import app.goke.core.workstudy.WorkStudyCarryoverRecord
+import app.goke.core.workstudy.WorkStudyPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -203,6 +206,14 @@ data class Settings(
     val workStudyTargetHours: Float = 40f,
     /** 勤工俭学排班是否按 1 节 = 1 小时折算（特殊岗位手动开启，默认按实际节次时长）。 */
     val workStudyOnePeriodOneHour: Boolean = false,
+    /** 勤工俭学是否启用削峰填谷与跨月结转（默认开启：周 8h / 月 32h）。 */
+    val workStudyBalanceEnabled: Boolean = true,
+    /** 勤工俭学周上限（小时），超出部分优先在当月其他空闲周填补。 */
+    val workStudyWeeklyCapHours: Float = 8f,
+    /** 勤工俭学月上限（小时），超出部分记录并结转至下月填报。 */
+    val workStudyMonthlyCapHours: Float = 32f,
+    /** 勤工俭学跨月结转台账 JSON（非敏感记录）。 */
+    val workStudyCarryoverJson: String = "",
     /** 上课前与上课中的实时课程通知（Android 16 实况更新 / 状态栏胶囊），默认开启。 */
     val liveClassEnabled: Boolean = true,
     /** 总务报修本地常用地点预设与最近故障偏好（仅存本机，不进跨设备同步包）。 */
@@ -231,6 +242,17 @@ data class Settings(
             Reminders
                 .normalize(null, examRemindMinutesList)
                 .ifEmpty { listOf(60, 1440) }
+
+    val workStudyPolicy: WorkStudyPolicy
+        get() =
+            WorkStudyPolicy(
+                weeklyCapHours = workStudyWeeklyCapHours.toDouble().coerceIn(1.0, 40.0),
+                monthlyCapHours = workStudyMonthlyCapHours.toDouble().coerceIn(4.0, 160.0),
+                enabled = workStudyBalanceEnabled,
+            )
+
+    val workStudyCarryovers: List<WorkStudyCarryoverRecord>
+        get() = WorkStudyBalancePlanner.decodeCarryovers(workStudyCarryoverJson)
 }
 
 /** 轻量设置存储（SharedPreferences + StateFlow）。同步令牌等敏感值另存于 [SecretStore]，不进此处。 */
@@ -391,6 +413,10 @@ class SettingsStore(
             workStudyJobId = runCatching { sp.getString("workStudyJobId", d.workStudyJobId) }.getOrNull()?.trim().orEmpty(),
             workStudyTargetHours = sp.getFloat("workStudyTargetHours", d.workStudyTargetHours).coerceIn(1f, 200f),
             workStudyOnePeriodOneHour = sp.getBoolean("workStudyOnePeriodOneHour", d.workStudyOnePeriodOneHour),
+            workStudyBalanceEnabled = sp.getBoolean("workStudyBalanceEnabled", d.workStudyBalanceEnabled),
+            workStudyWeeklyCapHours = sp.getFloat("workStudyWeeklyCapHours", d.workStudyWeeklyCapHours).coerceIn(1f, 40f),
+            workStudyMonthlyCapHours = sp.getFloat("workStudyMonthlyCapHours", d.workStudyMonthlyCapHours).coerceIn(4f, 160f),
+            workStudyCarryoverJson = sp.getString("workStudyCarryoverJson", d.workStudyCarryoverJson).orEmpty(),
             liveClassEnabled = sp.getBoolean("liveClassEnabled", d.liveClassEnabled),
             repairDraftPrefs =
                 sp.getString("repairDraftPrefs", null)?.let { raw ->
@@ -500,6 +526,10 @@ class SettingsStore(
             .putString("workStudyJobId", n.workStudyJobId.trim())
             .putFloat("workStudyTargetHours", n.workStudyTargetHours.coerceIn(1f, 200f))
             .putBoolean("workStudyOnePeriodOneHour", n.workStudyOnePeriodOneHour)
+            .putBoolean("workStudyBalanceEnabled", n.workStudyBalanceEnabled)
+            .putFloat("workStudyWeeklyCapHours", n.workStudyWeeklyCapHours.coerceIn(1f, 40f))
+            .putFloat("workStudyMonthlyCapHours", n.workStudyMonthlyCapHours.coerceIn(4f, 160f))
+            .putString("workStudyCarryoverJson", n.workStudyCarryoverJson)
             .putBoolean("liveClassEnabled", n.liveClassEnabled)
             .putString("repairDraftPrefs", json.encodeToString(RepairQuickDraftPrefs.serializer(), n.repairDraftPrefs))
             .apply()

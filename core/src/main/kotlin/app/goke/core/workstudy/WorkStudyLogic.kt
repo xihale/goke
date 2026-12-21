@@ -345,6 +345,8 @@ object WorkStudyLogic {
         today: LocalDate = LocalDate.now(),
         courseTitle: String = DEFAULT_COURSE_TITLE,
         remoteTotalHours: Double = remoteItems.sumOf { it.workingHours },
+        balancePolicy: WorkStudyPolicy = WorkStudyPolicy(enabled = false),
+        carryInMinutes: Int = 0,
     ): BidirectionalPushPlan {
         val summary =
             summarizeMonth(
@@ -354,6 +356,9 @@ object WorkStudyLogic {
                 courseTitle = courseTitle,
                 onePeriodOneHour = onePeriodOneHour,
             )
+        if (!WorkStudyBalancePlanner.isSafeForSilentSync(summary, remoteItems, carryInMinutes, onePeriodOneHour, balancePolicy, today)) {
+            return BidirectionalPushPlan(toSubmit = emptyList(), toDeleteIds = emptyList())
+        }
         val remoteDates = remoteItems.map { it.workDate.trim() }.toSet()
 
         val localHoursUpToToday =

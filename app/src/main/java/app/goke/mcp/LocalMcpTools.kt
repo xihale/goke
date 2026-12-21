@@ -23,6 +23,7 @@ import app.goke.core.model.TaskList
 import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
+import app.goke.core.workstudy.WorkStudyBalancePlanner
 import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Repository
 import app.goke.data.Settings
@@ -1106,8 +1107,58 @@ internal class LocalMcpTools(
                 onePeriodOneHour = st.workStudyOnePeriodOneHour,
                 now = now,
             )
+        val wsStateOpt = ws?.takeIf { it.isSupported }?.state?.value
+        val remoteItems = wsStateOpt?.monthCache(monthStr)?.items.orEmpty()
+        val policy = st.workStudyPolicy
+        val carryIn =
+            WorkStudyBalancePlanner.resolveCarryIn(
+                snapshot = snap,
+                targetMonth = ym,
+                recordedCarryovers = st.workStudyCarryovers,
+                hourlyWage = st.workStudyHourlyWage.toDouble(),
+                courseTitle = shiftCourseTitle(),
+                onePeriodOneHour = st.workStudyOnePeriodOneHour,
+                policy = policy,
+            )
+        val balancePlan =
+            WorkStudyBalancePlanner.planMonth(
+                snapshot = snap,
+                summary = summary,
+                remoteItems = remoteItems,
+                carryIn = carryIn,
+                policy = policy,
+                onePeriodOneHour = st.workStudyOnePeriodOneHour,
+                courseTitle = shiftCourseTitle(),
+            )
         return buildJsonObject {
             put("month", monthStr)
+            putJsonObject("balance") {
+                put("enabled", policy.enabled)
+                put("weeklyCapHours", policy.weeklyCapHours)
+                put("monthlyCapHours", policy.monthlyCapHours)
+                put("actualHours", balancePlan.actualHours)
+                put("carryInHours", balancePlan.carryInHours)
+                put("carryOutHours", balancePlan.carryOutHours)
+                put("carryOutTargetMonth", balancePlan.carryOutTargetMonth.toString())
+                put("totalReportableHours", balancePlan.totalReportableHours)
+                put("hasBalancedChanges", balancePlan.hasBalancedChanges)
+                put("lockedOverCapWeeks", balancePlan.lockedOverCapWeeks)
+                putJsonArray("weeks") {
+                    for (w in balancePlan.weeks) {
+                        add(
+                            buildJsonObject {
+                                put("weekStart", w.weekStart.toString())
+                                put("weekEnd", w.weekEnd.toString())
+                                put("rawHours", w.rawHours)
+                                put("lockedHours", w.lockedHours)
+                                put("plannedHours", w.plannedHours)
+                                put("overCap", w.overCap)
+                                put("lockedOverCap", w.lockedOverCap)
+                            },
+                        )
+                    }
+                }
+            }
             putJsonObject("local") {
                 put("workedHours", summary.workedHours)
                 put("workedWage", summary.workedWage)

@@ -114,6 +114,45 @@ class WorkStudySyncManagerTest {
         }
 
     @Test
+    fun silentSyncPausesWhenWeekExceedsCapAndBalanceEnabled() =
+        runBlocking {
+            val adapter = FakeWorkStudyAdapter()
+            var currentSnap = Snapshot(semesters = listOf(sem))
+            val settings = Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f, workStudyBalanceEnabled = true)
+            val manager =
+                WorkStudySyncManager(
+                    workStudy = adapter,
+                    settingsProvider = { settings },
+                    snapshotProvider = { currentSnap },
+                    hasCredentials = { true },
+                    networkAllowed = { true },
+                    courseTitle = { "排班" },
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    todayProvider = { LocalDate.of(2026, 12, 10) },
+                    debounceMs = 0L,
+                )
+            manager.seedBaseline(currentSnap)
+
+            // 第13周新增 3 次共 ~10h（> 8h 周上限），自动同步必须暂缓推送等待用户确认削峰填谷
+            val c1 =
+                Course("c1", sem.id, "图书馆助理", dayOfWeek = 2, startPeriod = 3, endPeriod = 4, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            val c2 =
+                Course("c2", sem.id, "图书馆助理", dayOfWeek = 3, startPeriod = 3, endPeriod = 4, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            val c3 =
+                Course("c3", sem.id, "图书馆助理", dayOfWeek = 4, startPeriod = 5, endPeriod = 7, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            val c4 =
+                Course("c4", sem.id, "图书馆助理", dayOfWeek = 5, startPeriod = 5, endPeriod = 7, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            val c5 =
+                Course("c5", sem.id, "图书馆助理", dayOfWeek = 6, startPeriod = 5, endPeriod = 7, weeks = setOf(13), source = Source.IMPORT, kind = EventKind.SHIFT)
+            currentSnap = currentSnap.copy(courses = listOf(c1, c2, c3, c4, c5))
+            manager.onLocalSnapshotChanged(currentSnap)
+            manager.flushPendingLocalChanges()
+
+            assertTrue(adapter.submittedDates.isEmpty())
+        }
+
+    @Test
     fun skipsAllNetworkCallsWhenCredentialsMissing() =
         runBlocking {
             val adapter = FakeWorkStudyAdapter()
