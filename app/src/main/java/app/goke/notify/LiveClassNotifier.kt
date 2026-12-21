@@ -44,7 +44,30 @@ data class LiveClassState(
     val nextCourseName: String? = null,
     val nextCourseRoom: String? = null,
     val pendingTaskCount: Int = 0,
-)
+    val leadWindowMinutes: Int = LiveClassNotifier.DEFAULT_LEAD_WINDOW_MINUTES,
+) {
+    /** 进度条最大值：上课中为课程总时长（分钟），课前倒计时为提前提醒窗口时长（分钟）。 */
+    internal val progressMax: Int
+        get() =
+            if (phase == LiveClassPhase.IN_PROGRESS) {
+                totalMinutes.coerceAtLeast(1)
+            } else {
+                leadWindowMinutes.coerceAtLeast(1)
+            }
+
+    /** 当前进度值：上课中正向累计（0 → 总时长），课前倒计时反向递减（窗口时长 → 0）。 */
+    internal val progressValue: Int
+        get() =
+            if (phase == LiveClassPhase.IN_PROGRESS) {
+                elapsedMinutes.coerceIn(0, progressMax)
+            } else {
+                remainingMinutes.coerceIn(0, progressMax)
+            }
+
+    /** 当前进度百分比（0–100）：上课中正向推进（0 → 100），课前倒计时反向递减（100 → 0）。 */
+    internal val progressPercent: Int
+        get() = ((progressValue * 100) / progressMax).coerceIn(0, 100)
+}
 
 /**
  * 实时课程通知（Android 16 Promoted Ongoing Notification / Live Updates，API 26–35 降级为常驻进度倒计时通知）。
@@ -56,6 +79,7 @@ object LiveClassNotifier {
     const val DEFAULT_LEAD_WINDOW_MINUTES = 30
     const val ACTION_REFRESH = "app.goke.action.REFRESH_LIVE_CLASS"
     internal const val MIN_TIMEOUT_MILLIS = 1_000L
+    internal const val PROGRESS_BUCKET_SIZE = 5
     private const val REFRESH_BUFFER_MILLIS = 1_000L
     private const val REFRESH_HORIZON_DAYS = 7L
 
@@ -67,9 +91,10 @@ object LiveClassNotifier {
     private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
     /**
-     * 已发出的实时课程通知内容指纹：仅包含课程身份、阶段与排课信息。
-     * 刻意忽略逐分钟变化的 `remainingMinutes` / `elapsedMinutes`（系统倒计时器会自动推进）与待办数量，
-     * 避免应用内任何数据变动或回前台时重复 `notify()`，导致 HyperBridge / 超级岛反复弹窗。
+     * 已发出的实时课程通知内容指纹：包含课程身份、阶段、排课信息与离散进度档位（每 5% 一档）。
+     * 刻意忽略逐分钟微小的 `remainingMinutes` / `elapsedMinutes` 变动与待办数量，
+     * 既避免应用内频繁操作重复 `notify()` 导致 HyperBridge / 超级岛反复弹窗，
+     * 又保证上课期间系统进度条、环形进度与剩余时间能随课程推进持续更新。
      */
     internal data class LiveClassPostedKey(
         val phase: LiveClassPhase,
@@ -83,6 +108,7 @@ object LiveClassNotifier {
         val isExam: Boolean,
         val nextCourseName: String?,
         val nextCourseRoom: String?,
+        val progressBucket: Int,
         val zoneId: ZoneId,
     )
 
@@ -99,6 +125,7 @@ object LiveClassNotifier {
             isExam = isExam,
             nextCourseName = nextCourseName,
             nextCourseRoom = nextCourseRoom,
+            progressBucket = progressPercent / PROGRESS_BUCKET_SIZE,
             zoneId = zoneId,
         )
 
@@ -177,6 +204,7 @@ object LiveClassNotifier {
                     ?.takeIf { it.isNotEmpty() },
             nextCourseRoom = following?.room?.trim()?.takeIf { it.isNotEmpty() },
             pendingTaskCount = nextUp.tasks.size,
+            leadWindowMinutes = leadWindowMinutes,
         )
     }
 
@@ -201,8 +229,8 @@ object LiveClassNotifier {
     /**
      * 计算下一次需要刷新实时课程通知的时间边界：
      * - 尚未进入课前窗口：在 `occ.start - leadWindowMinutes` 触发，展示「即将上课」
-     * - 即将上课阶段：在 `occ.start` 触发，无缝切换为「上课中」
-     * - 上课中阶段：在 `occ.end` 触发，下课后撤回通知或切换到紧接的下一节课
+     * - 即将上课阶段：在下一个反向进度档位边界（每 [PROGRESS_BUCKET_SIZE]% 递减）触发，末段对齐 `occ.start` 切换为「上课中」
+     * - 上课中阶段：在下一个正向进度档位边界（每 [PROGRESS_BUCKET_SIZE]% 递增）触发，末段对齐 `occ.end` 撤回或切换下一节
      */
     internal fun nextRefreshAt(
         snap: Snapshot,
@@ -210,11 +238,45 @@ object LiveClassNotifier {
         leadWindowMinutes: Int = DEFAULT_LEAD_WINDOW_MINUTES,
     ): LocalDateTime? {
         val occ = NextUps.find(snap, now, horizonDays = REFRESH_HORIZON_DAYS)?.occurrence ?: return null
-        val leadStart = occ.start.minusMinutes(leadWindowMinutes.toLong())
+        val safeLeadMinutes = leadWindowMinutes.coerceAtLeast(1)
+        val leadStart = occ.start.minusMinutes(safeLeadMinutes.toLong())
         return when {
-            now.isBefore(leadStart) -> leadStart
-            now.isBefore(occ.start) -> occ.start
-            else -> occ.end
+            now.isBefore(leadStart) -> {
+                leadStart
+            }
+
+            now.isBefore(occ.start) -> {
+                val totalWindowSeconds = safeLeadMinutes * 60L
+                val remainingSeconds = Duration.between(now, occ.start).seconds.coerceIn(0L, totalWindowSeconds)
+                val currentPercent = ((remainingSeconds * 100L) / totalWindowSeconds).toInt()
+                val nextLowerPercent =
+                    if (currentPercent % PROGRESS_BUCKET_SIZE == 0) {
+                        currentPercent - PROGRESS_BUCKET_SIZE
+                    } else {
+                        (currentPercent / PROGRESS_BUCKET_SIZE) * PROGRESS_BUCKET_SIZE
+                    }
+                if (nextLowerPercent <= 0) {
+                    occ.start
+                } else {
+                    val offsetFromStart = (totalWindowSeconds * nextLowerPercent) / 100L
+                    val nextAt = occ.start.minusSeconds(offsetFromStart)
+                    if (nextAt.isAfter(now) && nextAt.isBefore(occ.start)) nextAt else occ.start
+                }
+            }
+
+            else -> {
+                val totalSeconds = Duration.between(occ.start, occ.end).seconds.coerceAtLeast(1L)
+                val elapsedSeconds = Duration.between(occ.start, now).seconds.coerceIn(0L, totalSeconds)
+                val currentPercent = ((elapsedSeconds * 100L) / totalSeconds).toInt()
+                val nextBucketPercent = ((currentPercent / PROGRESS_BUCKET_SIZE) + 1) * PROGRESS_BUCKET_SIZE
+                if (nextBucketPercent >= 100) {
+                    occ.end
+                } else {
+                    val nextOffsetSeconds = ceil(totalSeconds * nextBucketPercent / 100.0).toLong()
+                    val nextAt = occ.start.plusSeconds(nextOffsetSeconds)
+                    if (nextAt.isBefore(occ.end)) nextAt else occ.end
+                }
+            }
         }
     }
 
@@ -336,14 +398,15 @@ object LiveClassNotifier {
         val accentColor = ContextCompat.getColor(ctx, R.color.widget_accent)
         val progressSegment =
             NotificationCompat.ProgressStyle
-                .Segment(state.totalMinutes)
+                .Segment(state.progressMax)
                 .setColor(accentColor)
         val progressStyle =
             NotificationCompat
                 .ProgressStyle()
                 .setStyledByProgress(true)
+                .setProgressIndeterminate(false)
                 .setProgressSegments(listOf(progressSegment))
-                .setProgress(if (state.phase == LiveClassPhase.IN_PROGRESS) state.elapsedMinutes else 0)
+                .setProgress(state.progressValue)
 
         return NotificationCompat
             .Builder(ctx, CHANNEL_LIVE_CLASS)
@@ -417,9 +480,7 @@ object LiveClassNotifier {
                             .bigText("$body\n$expandedDetail"),
                     )
                 }
-                if (state.phase == LiveClassPhase.IN_PROGRESS) {
-                    setProgress(state.totalMinutes, state.elapsedMinutes, false)
-                }
+                setProgress(state.progressMax, state.progressValue, false)
                 OemIslandAdapter.applyHyperOsExtras(
                     ctx = ctx,
                     builder = this,

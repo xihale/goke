@@ -246,7 +246,7 @@ class OemIslandAdapterTest {
     }
 
     @Test
-    fun buildHyperOsFocusParamJsonUpcomingOmitsProgressInfoAndUsesPicInfoWithLiveTimer() {
+    fun buildHyperOsFocusParamJsonUpcomingShowsReverseProgressInfoAndLiveTimer() {
         val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
         val accent = ContextCompat.getColor(ctx, R.color.widget_accent)
         val state = sampleState(LiveClassPhase.UPCOMING, room = "")
@@ -277,15 +277,23 @@ class OemIslandAdapterTest {
         assertEquals(3, paramV2.getInt("protocol"))
         assertEquals(OemIslandAdapter.BUSINESS_LIVE_CLASS, paramV2.getString("business"))
         assertEquals("live_class_c1", paramV2.getString("orderId"))
-        assertFalse(paramV2.has("progressInfo"))
+        val expectedHex = String.format(Locale.ROOT, "#%06X", 0xFFFFFF and accent)
+        val progressInfo = paramV2.getJSONObject("progressInfo")
+        assertEquals(50, progressInfo.getInt("progress"))
+        assertEquals(expectedHex, progressInfo.getString("colorProgress"))
         assertEquals("08:00 上课", paramV2.getJSONObject("hintInfo").getString("title"))
 
         val paramIsland = paramV2.getJSONObject("param_island")
         assertEquals(2, paramIsland.getInt("islandPriority"))
         assertEquals(900, paramIsland.getInt("islandTimeout"))
         val smallIsland = paramIsland.getJSONObject("smallIslandArea")
-        assertFalse(smallIsland.has("combinePicInfo"))
-        assertEquals(OemIslandAdapter.PIC_KEY_APP, smallIsland.getJSONObject("picInfo").getString("pic"))
+        assertFalse(smallIsland.has("picInfo"))
+        val combinePicInfo = smallIsland.getJSONObject("combinePicInfo")
+        assertEquals(OemIslandAdapter.PIC_KEY_APP, combinePicInfo.getJSONObject("picInfo").getString("pic"))
+        val circularProgress = combinePicInfo.getJSONObject("progressInfo")
+        assertEquals(50, circularProgress.getInt("progress"))
+        assertEquals(expectedHex, circularProgress.getString("colorReach"))
+        assertFalse(circularProgress.getBoolean("isCCW"))
 
         val bigIsland = paramIsland.getJSONObject("bigIslandArea")
         assertEquals(

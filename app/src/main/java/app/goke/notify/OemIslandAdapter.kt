@@ -385,9 +385,7 @@ object OemIslandAdapter {
             ((remainingMillis + 999L) / 1000L)
                 .coerceIn(ISLAND_MIN_TIMEOUT_SECONDS, ISLAND_MAX_TIMEOUT_SECONDS)
                 .toInt()
-        val percent =
-            ((state.elapsedMinutes * 100) / state.totalMinutes.coerceAtLeast(1))
-                .coerceIn(0, 100)
+        val percent = state.progressPercent
 
         val appPicInfo =
             JSONObject()
@@ -416,22 +414,18 @@ object OemIslandAdapter {
                 .put("timerInfo", JSONObject(timerInfo.toString()))
 
         val smallIslandArea =
-            if (state.phase == LiveClassPhase.IN_PROGRESS) {
-                JSONObject().put(
-                    "combinePicInfo",
-                    JSONObject()
-                        .put("picInfo", JSONObject(appPicInfo.toString()))
-                        .put(
-                            "progressInfo",
-                            JSONObject()
-                                .put("progress", percent)
-                                .put("colorReach", colorHex)
-                                .put("isCCW", false),
-                        ),
-                )
-            } else {
-                JSONObject().put("picInfo", JSONObject(appPicInfo.toString()))
-            }
+            JSONObject().put(
+                "combinePicInfo",
+                JSONObject()
+                    .put("picInfo", JSONObject(appPicInfo.toString()))
+                    .put(
+                        "progressInfo",
+                        JSONObject()
+                            .put("progress", percent)
+                            .put("colorReach", colorHex)
+                            .put("isCCW", false),
+                    ),
+            )
 
         val bigIslandLeft =
             JSONObject()
@@ -484,14 +478,12 @@ object OemIslandAdapter {
                 .put("picInfo", appPicInfo)
                 .put("param_island", paramIsland)
 
-        if (state.phase == LiveClassPhase.IN_PROGRESS) {
-            paramV2.put(
-                "progressInfo",
-                JSONObject()
-                    .put("progress", percent)
-                    .put("colorProgress", colorHex),
-            )
-        }
+        paramV2.put(
+            "progressInfo",
+            JSONObject()
+                .put("progress", percent)
+                .put("colorProgress", colorHex),
+        )
 
         return JSONObject().put("param_v2", paramV2).toString()
     }

@@ -172,19 +172,29 @@ class LiveClassNotifierTest {
             LocalDateTime.of(monday, LocalTime.of(7, 30, 0)),
             LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(7, 0, 0))),
         )
-        // Inside UPCOMING window -> schedules at class start 08:00
+        // Inside UPCOMING at 07:45 (15/30 min left = 50%) -> next 5% reverse bucket is 45% at 07:46:30
         assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(8, 0, 0)),
+            LocalDateTime.of(monday, LocalTime.of(7, 46, 30)),
             LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(7, 45, 0))),
         )
-        // Inside IN_PROGRESS -> schedules at class end 09:40
+        // Inside final UPCOMING bucket at 07:59 (1/30 min left = 3%) -> aligns to class start 08:00
         assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(9, 40, 0)),
+            LocalDateTime.of(monday, LocalTime.of(8, 0, 0)),
+            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(7, 59, 0))),
+        )
+        // Inside IN_PROGRESS at 08:30 (30% of 100 min) -> next 5% bucket is 35% at 08:35
+        assertEquals(
+            LocalDateTime.of(monday, LocalTime.of(8, 35, 0)),
             LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(8, 30, 0))),
         )
-        // Right at class end (09:40) -> next course starts at 10:00 (already within 30-min lead), schedules at 10:00
+        // Inside final IN_PROGRESS bucket at 09:36 (96% of 100 min) -> aligns to class end 09:40
         assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(10, 0, 0)),
+            LocalDateTime.of(monday, LocalTime.of(9, 40, 0)),
+            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(9, 36, 0))),
+        )
+        // Right at class end (09:40) -> next course starts at 10:00 (20/30 min left = 66%), next reverse bucket is 65% at 09:40:30
+        assertEquals(
+            LocalDateTime.of(monday, LocalTime.of(9, 40, 30)),
             LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(9, 40, 0))),
         )
         // After all courses in horizon -> returns null

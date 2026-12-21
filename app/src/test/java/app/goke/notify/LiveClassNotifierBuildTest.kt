@@ -140,6 +140,7 @@ class LiveClassNotifierBuildTest {
             notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
         )
         assertEquals("15分后", notification.extras.getString("android.shortCriticalText"))
+        assertEquals(15, notification.extras.getInt("android.progress"))
     }
 
     @Test
@@ -187,7 +188,7 @@ class LiveClassNotifierBuildTest {
     }
 
     @Test
-    fun buildCompatNotificationUpcomingOmitsProgressBarAndBigTextWhenNoNextCourse() {
+    fun buildCompatNotificationUpcomingUsesReverseProgressBarAndOmitsBigTextWhenNoNextCourse() {
         val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
         val zone = ZoneId.of("Asia/Shanghai")
         val state = sampleState(phase = LiveClassPhase.UPCOMING)
@@ -214,7 +215,8 @@ class LiveClassNotifierBuildTest {
             notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
         )
         assertNull(notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
-        assertEquals(0, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(15, notification.extras.getInt(Notification.EXTRA_PROGRESS))
+        assertEquals(30, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
     }
 
     @Test
@@ -316,32 +318,48 @@ class LiveClassNotifierBuildTest {
         val firstNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
         assertNotNull(firstNotif)
 
-        // 2. 几分钟后重复刷新、且新增了待办：同一阶段同一课程，不应重复 notify()
-        val upcomingTime2 = LocalDateTime.of(day, LocalTime.of(7, 50))
+        // 2. 同一 5% 反向进度档位内（07:45 -> 15/30 = 50%），新增待办不应重复 notify()
+        val upcomingTimeSameBucket = LocalDateTime.of(day, LocalTime.of(7, 45))
         LiveClassNotifier.refresh(
             ctx,
             snapWith(tasks = listOf(Task(id = "t1", title = "作业", courseId = "c1"))),
             enabled = true,
-            now = upcomingTime2,
+            now = upcomingTimeSameBucket,
             zoneId = zone,
         )
         assertSame(firstNotif, shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
 
-        // 3. 修改教室：关键信息变更，应重新 notify()
+        // 3. 跨过反向进度档位并修改教室：应重新 notify() 并倒减进度
+        val upcomingTime2 = LocalDateTime.of(day, LocalTime.of(7, 50))
         LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = upcomingTime2, zoneId = zone)
         val roomUpdatedNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
         assertNotSame(firstNotif, roomUpdatedNotif)
+        assertEquals(10, roomUpdatedNotif!!.extras.getInt(Notification.EXTRA_PROGRESS))
+        assertEquals(30, roomUpdatedNotif.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
 
         // 4. 阶段从「即将上课」切换到「上课中」：应重新 notify()
         val inProgressTime = LocalDateTime.of(day, LocalTime.of(8, 5))
         LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = inProgressTime, zoneId = zone)
         val inProgressNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
         assertNotSame(roomUpdatedNotif, inProgressNotif)
+        assertEquals(5, inProgressNotif!!.extras.getInt(Notification.EXTRA_PROGRESS))
+
+        // 4b. 同一 5% 进度档位内（08:06 -> 6%）：不应重复 notify()
+        val sameBucketTime = LocalDateTime.of(day, LocalTime.of(8, 6))
+        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = sameBucketTime, zoneId = zone)
+        assertSame(inProgressNotif, shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
+
+        // 4c. 跨过下一个 5% 进度档位（08:10 -> 10%）：应重新 notify() 并推进进度条
+        val nextBucketTime = LocalDateTime.of(day, LocalTime.of(8, 10))
+        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = nextBucketTime, zoneId = zone)
+        val nextBucketNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
+        assertNotSame(inProgressNotif, nextBucketNotif)
+        assertEquals(10, nextBucketNotif!!.extras.getInt(Notification.EXTRA_PROGRESS))
 
         // 5. 关闭开关再重新打开：应撤回后再发出
-        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = false, now = inProgressTime, zoneId = zone)
+        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = false, now = nextBucketTime, zoneId = zone)
         assertNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
-        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = inProgressTime, zoneId = zone)
+        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = nextBucketTime, zoneId = zone)
         assertNotNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
     }
 
