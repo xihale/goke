@@ -119,6 +119,9 @@ internal class LocalMcpServer(
                 } catch (_: PayloadTooLargeException) {
                     writeResponse(output, 413, "Payload Too Large", contentType = "text/plain; charset=utf-8", body = "Payload Too Large".toByteArray())
                     return
+                } catch (_: BadRequestException) {
+                    writeResponse(output, 400, "Bad Request", contentType = "text/plain; charset=utf-8", body = "Bad Request".toByteArray())
+                    return
                 } catch (e: Throwable) {
                     android.util.Log.w("LocalMcpServer", "handleClient failed", e)
                     return
@@ -483,6 +486,10 @@ internal class LocalMcpServer(
 
     private class PayloadTooLargeException : RuntimeException()
 
+    private class BadRequestException(
+        message: String,
+    ) : RuntimeException(message)
+
     private class HttpRequest(
         val method: String,
         val path: String,
@@ -546,8 +553,11 @@ internal class LocalMcpServer(
             val sizeLine = readAsciiLine(input, MAX_LINE_BYTES) ?: throw EOFException("Unexpected EOF in chunk size")
             val hex = sizeLine.substringBefore(';').trim()
             if (hex.isEmpty()) continue
-            val chunkSize = hex.toIntOrNull(16) ?: throw EOFException("Invalid chunk size")
-            if (chunkSize == 0) {
+            if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                throw BadRequestException("Invalid chunk size")
+            }
+            val normalizedHex = hex.trimStart('0')
+            if (normalizedHex.isEmpty()) {
                 // 消费尾部空行或 trailer headers
                 while (true) {
                     val trailer = readAsciiLine(input, MAX_LINE_BYTES) ?: break
@@ -555,8 +565,10 @@ internal class LocalMcpServer(
                 }
                 break
             }
-            if (out.size() + chunkSize > MAX_BODY_BYTES) throw PayloadTooLargeException()
-            out.write(readExact(input, chunkSize))
+            val chunkSize = normalizedHex.toLongOrNull(16) ?: throw PayloadTooLargeException()
+            val remaining = (MAX_BODY_BYTES - out.size()).toLong()
+            if (chunkSize > remaining) throw PayloadTooLargeException()
+            out.write(readExact(input, chunkSize.toInt()))
             readAsciiLine(input, MAX_LINE_BYTES)
         }
         return out.toByteArray()
@@ -566,6 +578,8 @@ internal class LocalMcpServer(
         input: InputStream,
         len: Int,
     ): ByteArray {
+        if (len < 0) throw BadRequestException("Invalid content length")
+        if (len > MAX_BODY_BYTES) throw PayloadTooLargeException()
         if (len == 0) return ByteArray(0)
         val buf = ByteArray(len)
         var off = 0

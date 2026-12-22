@@ -12,13 +12,36 @@
   const STORAGE = {
     token: 'goke_lan_token',
     theme: 'goke_lan_theme',
+    shortcutsEnabled: 'goke_lan_shortcuts',
     wage: 'goke_ws_wage',
     onePeriodOneHour: 'goke_ws_1p1h',
   };
 
+  function readLocalStorage(key, fallback = null) {
+    try {
+      const value = localStorage.getItem(key);
+      return value === null ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeLocalStorage(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Restricted browser storage mode: keep working with in-memory state
+    }
+  }
+
   const DAY_NAMES = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const COLOR_NAMES = ['天青', '薄荷', '鸢尾', '麦穗', '蜜桃', '鼠尾草', '蔷薇', '雾蓝'];
   const REMIND_PRESETS = [5, 10, 15, 30, 60];
+  const PRIORITY_META = {
+    1: { short: '低', label: '低优先级' },
+    2: { short: '中', label: '中优先级' },
+    3: { short: '高', label: '高优先级' },
+  };
 
   const GDUT_PERIODS = [
     { index: 1, start: '08:30', end: '09:15' },
@@ -66,7 +89,8 @@
     cursor: 0,
     lastSyncAt: null,
     syncStatus: 'idle', // idle | syncing | error
-    theme: localStorage.getItem(STORAGE.theme) || 'system',
+    theme: readLocalStorage(STORAGE.theme, 'system') || 'system',
+    shortcutsEnabled: readLocalStorage(STORAGE.shortcutsEnabled) !== 'false',
 
     // Data maps keyed by record id
     semesters: new Map(),
@@ -87,8 +111,8 @@
     taskFilter: 'all', // all | today | parcel | exam | dropped | done
     taskSearch: '',
     workStudyMonth: currentYearMonth(),
-    hourlyWage: parseFloat(localStorage.getItem(STORAGE.wage) || '25') || 25,
-    onePeriodOneHour: localStorage.getItem(STORAGE.onePeriodOneHour) === 'true',
+    hourlyWage: parseFloat(readLocalStorage(STORAGE.wage, '25') || '25') || 25,
+    onePeriodOneHour: readLocalStorage(STORAGE.onePeriodOneHour) === 'true',
 
     // Inspector state
     inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object }
@@ -139,6 +163,40 @@
       }
     }
     return node;
+  }
+
+  function renderLabeledField(id, labelText, control, errorEl = null) {
+    control.id = id;
+    return el(
+      'div',
+      { className: 'field' },
+      el('label', { className: 'label-md text-muted', for: id, text: labelText }),
+      control,
+      errorEl,
+    );
+  }
+
+  function renderToggleButton(attrs, pressed, ...children) {
+    const isPressed = Boolean(pressed);
+    const baseClass = attrs && attrs.className ? `${attrs.className} ` : '';
+    const merged = Object.assign({}, attrs, {
+      type: (attrs && attrs.type) || 'button',
+      className: `${baseClass}${isPressed ? 'is-active' : ''}`.trim(),
+      'aria-pressed': String(isPressed),
+    });
+    return el('button', merged, ...children);
+  }
+
+  function renderPriorityIndicator(priority) {
+    const meta = PRIORITY_META[priority];
+    if (!meta) return null;
+    return el(
+      'span',
+      { className: 'priority-badge', dataset: { priority } },
+      el('span', { className: 'priority-dot', dataset: { priority }, 'aria-hidden': 'true' }),
+      el('span', { className: 'priority-label', 'aria-hidden': 'true', text: meta.short }),
+      el('span', { className: 'sr-only', text: meta.label }),
+    );
   }
 
   function icon(name, sizeClass = 'ic-18') {
@@ -542,7 +600,7 @@
   /* ==================== Theme ==================== */
   function applyTheme(choice) {
     state.theme = choice;
-    localStorage.setItem(STORAGE.theme, choice);
+    writeLocalStorage(STORAGE.theme, choice);
     const root = document.documentElement;
     if (choice === 'light' || choice === 'dark') {
       root.setAttribute('data-theme', choice);
@@ -550,10 +608,19 @@
       root.removeAttribute('data-theme');
     }
     const labelMap = { light: '浅色主题', dark: '深色主题', system: '跟随系统' };
+    const themeLabel = labelMap[choice] || '跟随系统';
     const sidebarLabel = document.getElementById('sidebar-theme-label');
-    if (sidebarLabel) sidebarLabel.textContent = labelMap[choice] || '跟随系统';
+    if (sidebarLabel) sidebarLabel.textContent = themeLabel;
+    const topbarThemeBtn = document.getElementById('topbar-theme-btn');
+    if (topbarThemeBtn) {
+      const ariaLabel = `切换主题（当前：${themeLabel}）`;
+      topbarThemeBtn.setAttribute('aria-label', ariaLabel);
+      topbarThemeBtn.setAttribute('title', ariaLabel);
+    }
     document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.themeChoice === choice);
+      const isActive = btn.dataset.themeChoice === choice;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
     });
   }
 
@@ -561,6 +628,17 @@
     const order = ['system', 'light', 'dark'];
     const next = order[(order.indexOf(state.theme) + 1) % order.length];
     applyTheme(next);
+  }
+
+  function setShortcutsEnabled(enabled) {
+    state.shortcutsEnabled = Boolean(enabled);
+    writeLocalStorage(STORAGE.shortcutsEnabled, String(state.shortcutsEnabled));
+    document.querySelectorAll('[data-shortcuts-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-checked', String(state.shortcutsEnabled));
+    });
+    document.querySelectorAll('[data-shortcut-kind="char"]').forEach((row) => {
+      row.classList.toggle('is-disabled', !state.shortcutsEnabled);
+    });
   }
 
   /* ==================== API & Sync ==================== */
@@ -777,25 +855,42 @@
   }
 
   /* ==================== Gate & Auth UI ==================== */
+  function setPinInvalid(invalid) {
+    document.querySelectorAll('.pin-input').forEach((input) => {
+      if (invalid) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    });
+  }
+
   function showGate(errorMsg = '') {
-    document.getElementById('app-shell').classList.add('hidden');
-    document.getElementById('gate-view').classList.remove('hidden');
+    const shell = document.getElementById('app-shell');
+    const gate = document.getElementById('gate-view');
+    shell.classList.add('hidden');
+    shell.hidden = true;
+    gate.classList.remove('hidden');
+    gate.hidden = false;
     closeInspector(false);
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
       errEl.textContent = errorMsg;
       errEl.classList.remove('hidden');
+      setPinInvalid(true);
     } else {
       errEl.textContent = '';
       errEl.classList.add('hidden');
+      setPinInvalid(false);
     }
     const firstPin = document.getElementById('pin-0');
     if (firstPin) firstPin.focus();
   }
 
   function showWorkbench() {
-    document.getElementById('gate-view').classList.add('hidden');
-    document.getElementById('app-shell').classList.remove('hidden');
+    const gate = document.getElementById('gate-view');
+    const shell = document.getElementById('app-shell');
+    gate.classList.add('hidden');
+    gate.hidden = true;
+    shell.classList.remove('hidden');
+    shell.hidden = false;
     renderAll();
     startPolling();
   }
@@ -816,11 +911,13 @@
         btn.disabled = false;
         label.textContent = '连接并解锁';
         errEl.classList.add('hidden');
+        setPinInvalid(false);
       } else {
         btn.disabled = true;
         label.textContent = `已锁定 (${rem}s)`;
         errEl.textContent = `尝试次数过多，请 ${rem} 秒后再试`;
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
       }
     };
     tick();
@@ -842,6 +939,7 @@
         const digits = input.value.replace(/\D/g, '');
         input.value = digits.slice(-1);
         errEl.classList.add('hidden');
+        setPinInvalid(false);
         if (input.value && idx < inputs.length - 1) {
           inputs[idx + 1].focus();
         }
@@ -860,6 +958,8 @@
       input.addEventListener('paste', (e) => {
         e.preventDefault();
         const pasted = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '').slice(0, 6);
+        errEl.classList.add('hidden');
+        setPinInvalid(false);
         pasted.split('').forEach((ch, i) => {
           if (inputs[i]) inputs[i].value = ch;
         });
@@ -878,6 +978,7 @@
       if (pin.length < 6) {
         errEl.textContent = '请输入完整的 6 位数字连接码';
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
         const empty = inputs.find((i) => !i.value);
         if (empty) empty.focus();
         return;
@@ -886,6 +987,7 @@
       btn.disabled = true;
       label.textContent = '正在验证连接…';
       errEl.classList.add('hidden');
+      setPinInvalid(false);
       try {
         const res = await apiFetch('/api/v1/login', {
           method: 'POST',
@@ -905,6 +1007,7 @@
         if (!res.ok) {
           errEl.textContent = data.message || '连接码不正确';
           errEl.classList.remove('hidden');
+          setPinInvalid(true);
           inputs.forEach((i) => { i.value = ''; });
           inputs[0].focus();
           return;
@@ -912,12 +1015,14 @@
         state.token = data.token || '';
         state.user = data.user || { username: '本机 (局域网)', mode: 'lan' };
         sessionStorage.setItem(STORAGE.token, state.token);
+        setPinInvalid(false);
         inputs.forEach((i) => { i.value = ''; });
         showWorkbench();
         await pullSync(true);
       } catch {
         errEl.textContent = '无法连接到手机端服务，请确认局域网服务已开启';
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
       } finally {
         if (Date.now() >= state.lockoutUntil) {
           btn.disabled = false;
@@ -957,6 +1062,23 @@
     renderAll();
   }
 
+  function renderSegmentedFilterBar({ ariaLabel, options, activeValue, onSelect }) {
+    return el(
+      'div',
+      { className: 'segmented', role: 'group', 'aria-label': ariaLabel },
+      options.map(([value, label]) => {
+        const isActive = activeValue === value;
+        return el('button', {
+          className: `seg-btn${isActive ? ' is-active' : ''}`,
+          type: 'button',
+          'aria-pressed': isActive ? 'true' : 'false',
+          text: label,
+          onClick: () => onSelect(value),
+        });
+      }),
+    );
+  }
+
   function renderTopbar() {
     const left = document.getElementById('topbar-left');
     const center = document.getElementById('topbar-center');
@@ -969,6 +1091,7 @@
       const sem = getActiveSemester();
       const sems = Array.from(state.semesters.values());
       if (sems.length > 1) {
+        left.appendChild(el('h1', { className: 'title-md', text: '周课表' }));
         const sel = el(
           'select',
           {
@@ -985,7 +1108,7 @@
         );
         left.appendChild(sel);
       } else {
-        left.appendChild(el('span', { className: 'title-md', text: sem ? sem.name : '周课表' }));
+        left.appendChild(el('h1', { className: 'title-md', text: sem ? sem.name : '周课表' }));
       }
 
       const maxW = (sem && sem.totalWeeks) || 20;
@@ -1046,21 +1169,15 @@
         ['SHIFT', '勤工'],
       ];
       center.appendChild(
-        el(
-          'div',
-          { className: 'segmented', role: 'tablist', 'aria-label': '课表筛选' },
-          filters.map(([val, lbl]) =>
-            el('button', {
-              className: `seg-btn${state.timetableFilter === val ? ' is-active' : ''}`,
-              type: 'button',
-              text: lbl,
-              onClick: () => {
-                state.timetableFilter = val;
-                renderAll();
-              },
-            }),
-          ),
-        ),
+        renderSegmentedFilterBar({
+          ariaLabel: '课表筛选',
+          options: filters,
+          activeValue: state.timetableFilter,
+          onSelect: (val) => {
+            state.timetableFilter = val;
+            renderAll();
+          },
+        }),
       );
 
       createBtn.classList.remove('hidden');
@@ -1070,13 +1187,14 @@
       const sem = getActiveSemester();
       const wk = sem ? computeCurrentWeek(sem) : null;
       const title = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${DAY_NAMES[isoDayOfWeek(now)]}`;
-      left.appendChild(el('span', { className: 'title-md', text: title }));
+      left.appendChild(el('h1', { className: 'title-md', text: title }));
       if (wk) {
         left.appendChild(el('span', { className: 'meta-pill tabular', text: `第 ${wk} 周` }));
       }
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新建待办';
     } else if (state.view === 'tasks') {
+      left.appendChild(el('h1', { className: 'title-md', text: '任务与快递' }));
       const searchInput = el('input', {
         id: 'task-search-input',
         type: 'search',
@@ -1087,7 +1205,15 @@
           renderMainStage();
         },
       });
-      left.appendChild(el('div', { className: 'search-box' }, icon('search', 'ic-16'), searchInput));
+      left.appendChild(
+        el(
+          'div',
+          { className: 'search-box' },
+          el('label', { className: 'sr-only', for: 'task-search-input', text: '搜索待办、取件码、课程' }),
+          icon('search', 'ic-16'),
+          searchInput,
+        ),
+      );
 
       const filters = [
         ['all', '全部'],
@@ -1098,28 +1224,22 @@
         ['done', '已完成'],
       ];
       center.appendChild(
-        el(
-          'div',
-          { className: 'segmented', role: 'tablist', 'aria-label': '任务筛选' },
-          filters.map(([val, lbl]) =>
-            el('button', {
-              className: `seg-btn${state.taskFilter === val ? ' is-active' : ''}`,
-              type: 'button',
-              text: lbl,
-              onClick: () => {
-                state.taskFilter = val;
-                renderAll();
-              },
-            }),
-          ),
-        ),
+        renderSegmentedFilterBar({
+          ariaLabel: '任务筛选',
+          options: filters,
+          activeValue: state.taskFilter,
+          onSelect: (val) => {
+            state.taskFilter = val;
+            renderAll();
+          },
+        }),
       );
 
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新建待办';
     } else if (state.view === 'workstudy') {
       const [y, m] = state.workStudyMonth.split('-').map(Number);
-      left.appendChild(el('span', { className: 'title-md', text: '勤工助学' }));
+      left.appendChild(el('h1', { className: 'title-md', text: '勤工助学' }));
       left.appendChild(
         el(
           'div',
@@ -1167,7 +1287,7 @@
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新增排班';
     } else if (state.view === 'mcp') {
-      left.appendChild(el('span', { className: 'title-md', text: '连接与本地 MCP 中心' }));
+      left.appendChild(el('h1', { className: 'title-md', text: '连接与本地 MCP 中心' }));
       createBtn.classList.remove('hidden');
       createLabel.textContent = '刷新 MCP';
     }
@@ -1332,7 +1452,17 @@
     }
 
     card.appendChild(grid);
-    stage.appendChild(card);
+    const scrollWrap = el(
+      'div',
+      {
+        className: 'timetable-scroll-wrap',
+        role: 'region',
+        tabindex: '0',
+        'aria-label': `第 ${state.currentWeek} 周课表`,
+      },
+      card,
+    );
+    stage.appendChild(scrollWrap);
 
     if (occs.length === 0) {
       stage.appendChild(
@@ -1522,6 +1652,34 @@
   }
 
   /* ==================== View 3: Unified Tasks & Parcels ==================== */
+  function renderInteractiveRow({
+    className,
+    leading = null,
+    triggerClassName = '',
+    triggerContent = [],
+    trailing = null,
+    isSelected = false,
+    fallbackLabel = null,
+    onActivate,
+  }) {
+    const triggerAttrs = {
+      type: 'button',
+      className: `row-trigger${triggerClassName ? ` ${triggerClassName}` : ''}`,
+      'aria-expanded': isSelected ? 'true' : 'false',
+      'aria-current': isSelected ? 'true' : null,
+      'aria-label': fallbackLabel,
+      onClick: onActivate,
+    };
+    const trigger = el('button', triggerAttrs, ...triggerContent);
+    return el(
+      'div',
+      { className: `interactive-row ${className}${isSelected ? ' is-selected' : ''}` },
+      leading,
+      trigger,
+      trailing,
+    );
+  }
+
   function renderParcelSection(parcels, heading = '待取快递') {
     const activeCount = parcels.filter((p) => !p.done && !p.dropped).length;
     const section = el(
@@ -1539,6 +1697,7 @@
     for (const task of parcels) {
       const meta = getParcelMeta(task);
       const isDone = Boolean(task.done || task.dropped);
+      const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
       const winText = meta.windowStart && meta.windowEnd ? `${meta.windowStart}–${meta.windowEnd}` : '';
 
       const checkBtn = el(
@@ -1556,9 +1715,8 @@
       );
 
       const mainInfo = el(
-        'div',
+        'span',
         { className: 'parcel-main' },
-        checkBtn,
         icon('parcel', 'ic-18'),
         renderHighlightedPlace(meta.place, task.id),
         meta.company ? el('span', { className: 'label-md text-muted', text: `· ${meta.company}` }) : null,
@@ -1583,15 +1741,23 @@
         }
       }
 
-      const row = el(
-        'div',
-        {
-          className: `parcel-row${isDone ? ' is-done' : ''}`,
-          onClick: () => openTaskInspector(task),
-        },
-        mainInfo,
-        actions,
-      );
+      const fallbackLabel =
+        !meta.place && !meta.company && !winText
+          ? meta.code
+            ? `查看快递 ${meta.code}`
+            : '查看快递详情'
+          : null;
+
+      const row = renderInteractiveRow({
+        className: `parcel-row${isDone ? ' is-done' : ''}`,
+        leading: checkBtn,
+        triggerClassName: 'parcel-row-trigger',
+        triggerContent: [mainInfo],
+        trailing: actions,
+        isSelected,
+        fallbackLabel,
+        onActivate: () => openTaskInspector(task),
+      });
       card.appendChild(row);
     }
     section.appendChild(card);
@@ -1637,13 +1803,19 @@
         }
       },
     });
-    return el('div', { className: 'quick-add' }, icon('plus', 'ic-18'), input);
+    return el(
+      'div',
+      { className: 'quick-add' },
+      el('label', { className: 'sr-only', for: 'quick-add-input', text: '快速新建待办' }),
+      icon('plus', 'ic-18'),
+      input,
+    );
   }
 
   function renderTaskRow(task) {
     const isDropped = Boolean(task.dropped);
     const isDone = Boolean(task.done && !isDropped);
-    const isSelected = state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id;
+    const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
     const course = task.courseId ? state.courses.get(task.courseId) : null;
     const courseWeek = task.extra && task.extra.courseWeek ? task.extra.courseWeek : '';
     const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === task.id);
@@ -1664,10 +1836,9 @@
     );
 
     const left = el(
-      'div',
+      'span',
       { className: 'todo-left' },
-      checkBtn,
-      task.priority > 0 ? el('span', { className: 'priority-dot', dataset: { priority: task.priority } }) : null,
+      task.priority > 0 ? renderPriorityIndicator(task.priority) : null,
       el('span', {
         className: 'todo-title body-lg truncate',
         text: isDropped ? `${task.title} · 已标记不做了` : task.title,
@@ -1691,7 +1862,7 @@
       left.appendChild(icon('bell', 'ic-16'));
     }
 
-    const right = el('div', { className: 'todo-right tabular' });
+    const right = el('span', { className: 'todo-right tabular' });
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       right.appendChild(
         el('span', { className: 'meta-pill', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
@@ -1705,15 +1876,15 @@
       right.appendChild(el('span', { className: 'label-md text-muted', text: dueStr }));
     }
 
-    return el(
-      'div',
-      {
-        className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}${isSelected ? ' is-selected' : ''}`,
-        onClick: () => openTaskInspector(task),
-      },
-      left,
-      right,
-    );
+    return renderInteractiveRow({
+      className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}`,
+      leading: checkBtn,
+      triggerClassName: 'todo-row-trigger',
+      triggerContent: right.childNodes.length > 0 ? [left, right] : [left],
+      isSelected,
+      fallbackLabel: task.title ? null : '查看任务详情',
+      onActivate: () => openTaskInspector(task),
+    });
   }
 
   function renderTasksView(stage) {
@@ -1879,23 +2050,22 @@
         const v = Math.max(0, parseFloat(e.target.value) || 0);
         state.hourlyWage = v;
         state.wsPrefsTouched = true;
-        localStorage.setItem(STORAGE.wage, String(v));
+        writeLocalStorage(STORAGE.wage, String(v));
         renderMainStage();
       },
     });
 
-    const p1hBtn = el(
-      'button',
+    const p1hBtn = renderToggleButton(
       {
-        type: 'button',
-        className: `chip${state.onePeriodOneHour ? ' is-active' : ''}`,
+        className: 'chip',
         onClick: () => {
           state.onePeriodOneHour = !state.onePeriodOneHour;
           state.wsPrefsTouched = true;
-          localStorage.setItem(STORAGE.onePeriodOneHour, String(state.onePeriodOneHour));
+          writeLocalStorage(STORAGE.onePeriodOneHour, String(state.onePeriodOneHour));
           renderMainStage();
         },
       },
+      state.onePeriodOneHour,
       state.onePeriodOneHour ? '1 节 = 1 小时：开' : '按实际分钟折算',
     );
 
@@ -2043,22 +2213,80 @@
           ['dark', '深色'],
           ['system', '跟随系统'],
         ].map(([val, lbl]) =>
-          el('button', {
+          renderToggleButton(
+            {
+              className: 'theme-seg-btn',
+              dataset: { themeChoice: val },
+              text: lbl,
+              onClick: () => applyTheme(val),
+            },
+            state.theme === val,
+          ),
+        ),
+      ),
+      el(
+        'div',
+        { className: 'switch-row' },
+        el(
+          'div',
+          { className: 'brand-text' },
+          el('span', { className: 'label-lg', text: '单键快捷键' }),
+          el('span', { className: 'label-md text-muted', text: '关闭后停用 N、/、[、]，Esc 保持可用' }),
+        ),
+        el(
+          'button',
+          {
+            id: 'shortcuts-toggle-btn',
             type: 'button',
-            className: `theme-seg-btn${state.theme === val ? ' is-active' : ''}`,
-            dataset: { themeChoice: val },
-            text: lbl,
-            onClick: () => applyTheme(val),
-          }),
+            role: 'switch',
+            'aria-label': '单键快捷键',
+            'aria-checked': String(state.shortcutsEnabled),
+            className: 'switch-btn',
+            dataset: { shortcutsToggle: 'true' },
+            onClick: () => setShortcutsEnabled(!state.shortcutsEnabled),
+          },
+          el('span', { className: 'switch-knob' }),
         ),
       ),
       el(
         'div',
         { className: 'kv-list' },
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '新建课程 / 待办' }), el('span', { className: 'kbd', text: 'N' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '搜索任务与快递' }), el('span', { className: 'kbd', text: '/' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '切换上一周 / 下一周' }), el('span', { className: 'kbd', text: '[ / ]' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '关闭右侧检查器' }), el('span', { className: 'kbd', text: 'Esc' })),
+        el(
+          'div',
+          {
+            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
+            dataset: { shortcutKind: 'char' },
+          },
+          el('span', { className: 'label-md text-muted', text: '新建课程 / 待办' }),
+          el('span', { className: 'kbd', text: 'N' }),
+        ),
+        el(
+          'div',
+          {
+            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
+            dataset: { shortcutKind: 'char' },
+          },
+          el('span', { className: 'label-md text-muted', text: '搜索任务与快递' }),
+          el('span', { className: 'kbd', text: '/' }),
+        ),
+        el(
+          'div',
+          {
+            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
+            dataset: { shortcutKind: 'char' },
+          },
+          el('span', { className: 'label-md text-muted', text: '切换上一周 / 下一周' }),
+          el('span', { className: 'kbd', text: '[ / ]' }),
+        ),
+        el(
+          'div',
+          {
+            className: 'kv-row',
+            dataset: { shortcutKind: 'escape' },
+          },
+          el('span', { className: 'label-md text-muted', text: '关闭右侧检查器' }),
+          el('span', { className: 'kbd', text: 'Esc' }),
+        ),
       ),
     );
 
@@ -2392,20 +2620,18 @@
       el(
         'div',
         { className: 'tonal-tray' },
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', for: 'inspector-course-name', text: '名称' }),
+        renderLabeledField(
+          'inspector-course-name',
+          '名称',
           nameInput,
           nameErrorEl,
         ),
         el(
           'div',
           { className: 'field-row' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '地点' }),
+          renderLabeledField(
+            'inspector-course-room',
+            '地点',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2414,10 +2640,9 @@
               onInput: (e) => { d.room = e.target.value; },
             }),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '教师 / 备注人' }),
+          renderLabeledField(
+            'inspector-course-teacher',
+            '教师 / 备注人',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2444,15 +2669,17 @@
             ['EXAM', '考试'],
             ['SHIFT', '勤工'],
           ].map(([val, lbl]) =>
-            el('button', {
-              type: 'button',
-              className: `seg-grid-btn${d.kind === val ? ' is-active' : ''}`,
-              text: lbl,
-              onClick: () => {
-                d.kind = val;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'seg-grid-btn',
+                text: lbl,
+                onClick: () => {
+                  d.kind = val;
+                  renderInspector();
+                },
               },
-            }),
+              d.kind === val,
+            ),
           ),
         ),
       ),
@@ -2466,10 +2693,9 @@
         el(
           'div',
           { className: 'field-row-3' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '星期' }),
+          renderLabeledField(
+            'inspector-course-day',
+            '星期',
             el(
               'select',
               {
@@ -2481,10 +2707,9 @@
               ),
             ),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '起始节' }),
+          renderLabeledField(
+            'inspector-course-start-period',
+            '起始节',
             el(
               'select',
               {
@@ -2500,10 +2725,9 @@
               ),
             ),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '结束节' }),
+          renderLabeledField(
+            'inspector-course-end-period',
+            '结束节',
             el(
               'select',
               {
@@ -2520,10 +2744,9 @@
           ? el(
               'div',
               { className: 'field-row' },
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '自定义开始时间' }),
+              renderLabeledField(
+                'inspector-course-start-time',
+                '自定义开始时间',
                 el('input', {
                   className: 'tonal-input tabular',
                   type: 'time',
@@ -2531,10 +2754,9 @@
                   onChange: (e) => { d.startTime = e.target.value || null; },
                 }),
               ),
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '自定义结束时间' }),
+              renderLabeledField(
+                'inspector-course-end-time',
+                '自定义结束时间',
                 el('input', {
                   className: 'tonal-input tabular',
                   type: 'time',
@@ -2604,20 +2826,22 @@
     });
     for (let w = 1; w <= totalWeeks; w += 1) {
       wGrid.appendChild(
-        el('button', {
-          type: 'button',
-          className: `week-cell${weekSet.has(w) ? ' is-active' : ''}`,
-          text: String(w),
-          onClick: () => {
-            if (weekSet.has(w)) weekSet.delete(w);
-            else weekSet.add(w);
-            d.weeks = Array.from(weekSet).sort((a, b) => a - b);
-            if (d.weeks.length > 0 && state.inspector && state.inspector.errors) {
-              delete state.inspector.errors.weeks;
-            }
-            renderInspector();
+        renderToggleButton(
+          {
+            className: 'week-cell',
+            text: String(w),
+            onClick: () => {
+              if (weekSet.has(w)) weekSet.delete(w);
+              else weekSet.add(w);
+              d.weeks = Array.from(weekSet).sort((a, b) => a - b);
+              if (d.weeks.length > 0 && state.inspector && state.inspector.errors) {
+                delete state.inspector.errors.weeks;
+              }
+              renderInspector();
+            },
           },
-        }),
+          weekSet.has(w),
+        ),
       );
     }
     weekSection.appendChild(wGrid);
@@ -2634,17 +2858,19 @@
           'div',
           { className: 'color-dots' },
           COLOR_NAMES.map((name, idx) =>
-            el('button', {
-              type: 'button',
-              className: `color-dot${((d.colorIndex || 0) % 8) === idx ? ' is-active' : ''}`,
-              dataset: { color: idx },
-              'aria-label': name,
-              title: name,
-              onClick: () => {
-                d.colorIndex = idx;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'color-dot',
+                dataset: { color: idx },
+                'aria-label': name,
+                title: name,
+                onClick: () => {
+                  d.colorIndex = idx;
+                  renderInspector();
+                },
               },
-            }),
+              ((d.colorIndex || 0) % 8) === idx,
+            ),
           ),
         ),
       ),
@@ -2661,36 +2887,43 @@
           'div',
           { className: 'chip-row tabular' },
           REMIND_PRESETS.map((min) =>
-            el('button', {
-              type: 'button',
-              className: `chip${remSet.has(min) ? ' is-active' : ''}`,
-              text: `${min} 分钟`,
-              onClick: () => {
-                if (remSet.has(min)) remSet.delete(min);
-                else remSet.add(min);
-                d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
-                d.remindMinutes = d.remindMinutesList[0] ?? null;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'chip',
+                text: `${min} 分钟`,
+                onClick: () => {
+                  if (remSet.has(min)) remSet.delete(min);
+                  else remSet.add(min);
+                  d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
+                  d.remindMinutes = d.remindMinutesList[0] ?? null;
+                  renderInspector();
+                },
               },
-            }),
+              remSet.has(min),
+            ),
           ),
         ),
       ),
     );
 
     bodyEl.appendChild(
-      renderSwitchRow('持续提醒', '响铃直到手动确认或稍后提醒', Boolean(d.remindPersistent), (next) => {
-        d.remindPersistent = next;
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '持续提醒',
+        '响铃直到手动确认或稍后提醒',
+        Boolean(d.remindPersistent),
+        (next) => {
+          d.remindPersistent = next;
+          renderInspector();
+        },
+        'inspector-course-remind-persistent',
+      ),
     );
 
     // Note
     bodyEl.appendChild(
-      el(
-        'div',
-        { className: 'field' },
-        el('label', { className: 'label-md text-muted', text: '备注' }),
+      renderLabeledField(
+        'inspector-course-note',
+        '备注',
         el('textarea', {
           className: 'tonal-textarea tonal-input-flat',
           placeholder: '补充课程要求、教室变动说明…',
@@ -2830,17 +3063,15 @@
       el(
         'div',
         { className: 'tonal-tray' },
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', for: 'inspector-task-title', text: '标题' }),
+        renderLabeledField(
+          'inspector-task-title',
+          '标题',
           titleInput,
           titleErrorEl,
         ),
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', text: '备注' }),
+        renderLabeledField(
+          'inspector-task-note',
+          '备注',
           el('textarea', {
             className: 'tonal-textarea',
             placeholder: '补充详情…',
@@ -2853,16 +3084,22 @@
 
     // Parcel fields (if parcel or toggled)
     bodyEl.appendChild(
-      renderSwitchRow('快递取件卡片', '高亮取件点并提供一键复制取件码', isParcel, (next) => {
-        d.source = next ? 'PARCEL' : 'MANUAL';
-        if (!d.extra) d.extra = {};
-        if (next && !d.extra.code) d.extra.code = '';
-        if (!next) {
-          delete d.extra.code;
-          delete d.extra.pickupCode;
-        }
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '快递取件卡片',
+        '高亮取件点并提供一键复制取件码',
+        isParcel,
+        (next) => {
+          d.source = next ? 'PARCEL' : 'MANUAL';
+          if (!d.extra) d.extra = {};
+          if (next && !d.extra.code) d.extra.code = '';
+          if (!next) {
+            delete d.extra.code;
+            delete d.extra.pickupCode;
+          }
+          renderInspector();
+        },
+        'inspector-task-parcel',
+      ),
     );
 
     if (isParcel) {
@@ -2874,10 +3111,9 @@
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件码' }),
+            renderLabeledField(
+              'inspector-parcel-code',
+              '取件码',
               el('input', {
                 className: 'tonal-input mono',
                 type: 'text',
@@ -2886,10 +3122,9 @@
                 onInput: (e) => { d.extra.code = e.target.value; },
               }),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '快递公司' }),
+            renderLabeledField(
+              'inspector-parcel-company',
+              '快递公司',
               el('input', {
                 className: 'tonal-input',
                 type: 'text',
@@ -2899,10 +3134,9 @@
               }),
             ),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '取件地点' }),
+          renderLabeledField(
+            'inspector-parcel-place',
+            '取件地点',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2924,10 +3158,9 @@
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件窗开始' }),
+            renderLabeledField(
+              'inspector-parcel-window-start',
+              '取件窗开始',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'time',
@@ -2935,10 +3168,9 @@
                 onChange: (e) => { d.extra.windowStart = e.target.value; },
               }),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件窗结束' }),
+            renderLabeledField(
+              'inspector-parcel-window-end',
+              '取件窗结束',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'time',
@@ -2966,15 +3198,17 @@
             [2, '中'],
             [3, '高'],
           ].map(([p, lbl]) =>
-            el('button', {
-              type: 'button',
-              className: `seg-grid-btn${(d.priority || 0) === p ? ' is-active' : ''}`,
-              text: lbl,
-              onClick: () => {
-                d.priority = p;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'seg-grid-btn',
+                text: lbl,
+                onClick: () => {
+                  d.priority = p;
+                  renderInspector();
+                },
               },
-            }),
+              (d.priority || 0) === p,
+            ),
           ),
         ),
       ),
@@ -2993,10 +3227,9 @@
         el(
           'div',
           { className: 'field-row' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '截止日期' }),
+          renderLabeledField(
+            'inspector-task-due-date',
+            '截止日期',
             el('input', {
               className: 'tonal-input tabular',
               type: 'date',
@@ -3012,10 +3245,9 @@
               },
             }),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '截止时刻（可选）' }),
+          renderLabeledField(
+            'inspector-task-due-time',
+            '截止时刻（可选）',
             el('input', {
               className: 'tonal-input tabular',
               type: 'time',
@@ -3034,10 +3266,9 @@
           ),
         ),
         lists.length > 0
-          ? el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '所属清单' }),
+          ? renderLabeledField(
+              'inspector-task-list',
+              '所属清单',
               el(
                 'select',
                 {
@@ -3062,10 +3293,9 @@
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '关联课程' }),
+            renderLabeledField(
+              'inspector-task-course',
+              '关联课程',
               el(
                 'select',
                 {
@@ -3083,10 +3313,9 @@
                 allCourses.map((c) => el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` })),
               ),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '绑定课次周数' }),
+            renderLabeledField(
+              'inspector-task-course-week',
+              '绑定课次周数',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'number',
@@ -3118,43 +3347,57 @@
           'div',
           { className: 'chip-row tabular' },
           REMIND_PRESETS.map((min) =>
-            el('button', {
-              type: 'button',
-              className: `chip${remSet.has(min) ? ' is-active' : ''}`,
-              text: `${min} 分钟`,
-              onClick: () => {
-                if (remSet.has(min)) remSet.delete(min);
-                else remSet.add(min);
-                d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
-                d.remindMinutes = d.remindMinutesList[0] ?? null;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'chip',
+                text: `${min} 分钟`,
+                onClick: () => {
+                  if (remSet.has(min)) remSet.delete(min);
+                  else remSet.add(min);
+                  d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
+                  d.remindMinutes = d.remindMinutesList[0] ?? null;
+                  renderInspector();
+                },
               },
-            }),
+              remSet.has(min),
+            ),
           ),
         ),
       ),
     );
 
     bodyEl.appendChild(
-      renderSwitchRow('持续提醒', '通知铃声持续循环直到完成或稍后', Boolean(d.remindPersistent), (next) => {
-        d.remindPersistent = next;
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '持续提醒',
+        '通知铃声持续循环直到完成或稍后',
+        Boolean(d.remindPersistent),
+        (next) => {
+          d.remindPersistent = next;
+          renderInspector();
+        },
+        'inspector-task-remind-persistent',
+      ),
     );
 
     // Dropped ("不做了") toggle
     bodyEl.appendChild(
-      renderSwitchRow('标记为「不做了」', '放弃此任务（退灰加删除线，归入不做了）', Boolean(d.dropped), (next) => {
-        d.dropped = next;
-        if (next) {
-          d.done = true;
-          d.doneAt = d.doneAt || Date.now();
-        } else {
-          d.done = false;
-          d.doneAt = null;
-        }
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '标记为「不做了」',
+        '放弃此任务（退灰加删除线，归入不做了）',
+        Boolean(d.dropped),
+        (next) => {
+          d.dropped = next;
+          if (next) {
+            d.done = true;
+            d.doneAt = d.doneAt || Date.now();
+          } else {
+            d.done = false;
+            d.doneAt = null;
+          }
+          renderInspector();
+        },
+        'inspector-task-dropped',
+      ),
     );
 
     // Subtasks (for existing tasks)
@@ -3195,6 +3438,7 @@
         );
       }
       const subInput = el('input', {
+        id: 'inspector-task-subtask-input',
         className: 'tonal-input tonal-input-flat',
         type: 'text',
         placeholder: '添加子任务，回车提交…',
@@ -3212,7 +3456,14 @@
         },
       });
       subWrap.appendChild(subList);
-      subWrap.appendChild(el('div', { className: 'subtask-add-row' }, subInput));
+      subWrap.appendChild(
+        el(
+          'div',
+          { className: 'subtask-add-row' },
+          el('label', { className: 'sr-only', for: 'inspector-task-subtask-input', text: '添加子任务' }),
+          subInput,
+        ),
+      );
       bodyEl.appendChild(subWrap);
     }
 
@@ -3286,26 +3537,31 @@
     footerEl.appendChild(el('span', { className: 'label-md text-muted gate-hint', text: '手机端可一键撤销本次修改' }));
   }
 
-  function renderSwitchRow(title, subtitle, checked, onChange) {
+  function renderSwitchRow(title, subtitle, checked, onChange, id) {
+    const baseId = id || `switch-${Array.from(title).map((ch) => ch.codePointAt(0).toString(36)).join('')}`;
+    const titleId = `${baseId}-title`;
+    const descId = subtitle ? `${baseId}-desc` : null;
     return el(
       'div',
       { className: 'switch-row' },
       el(
         'div',
         { className: 'brand-text' },
-        el('span', { className: 'label-lg', text: title }),
-        subtitle ? el('span', { className: 'label-md text-muted', text: subtitle }) : null,
+        el('span', { id: titleId, className: 'label-lg', text: title }),
+        subtitle ? el('span', { id: descId, className: 'label-md text-muted', text: subtitle }) : null,
       ),
       el(
         'button',
         {
           type: 'button',
           role: 'switch',
-          'aria-checked': String(checked),
+          'aria-checked': String(Boolean(checked)),
+          'aria-labelledby': titleId,
+          'aria-describedby': descId,
           className: 'switch-btn',
           onClick: () => onChange(!checked),
         },
-        el('span', { className: 'switch-knob' }),
+        el('span', { className: 'switch-knob', 'aria-hidden': 'true' }),
       ),
     );
   }
@@ -3356,6 +3612,17 @@
 
     document.getElementById('sidebar-theme-btn').addEventListener('click', cycleTheme);
     document.getElementById('sidebar-logout-btn').addEventListener('click', doLogout);
+    const topbarThemeBtn = document.getElementById('topbar-theme-btn');
+    if (topbarThemeBtn) topbarThemeBtn.addEventListener('click', cycleTheme);
+    const topbarLogoutBtn = document.getElementById('topbar-logout-btn');
+    if (topbarLogoutBtn) topbarLogoutBtn.addEventListener('click', doLogout);
+    const skipLink = document.getElementById('skip-to-main');
+    if (skipLink) {
+      skipLink.addEventListener('click', () => {
+        const mainStage = document.getElementById('main-stage');
+        if (mainStage) mainStage.focus();
+      });
+    }
     document.getElementById('sync-status-btn').addEventListener('click', () => pullSync(false));
     document.getElementById('inspector-close-btn').addEventListener('click', () => closeInspector());
     document.getElementById('drawer-scrim').addEventListener('click', () => closeInspector());
@@ -3372,7 +3639,7 @@
       if (!state.token) return;
       const target = e.target;
       const tag = (target && target.tagName) || '';
-      const inInput =
+      const inEditable =
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
@@ -3384,7 +3651,7 @@
       if (state.inspector && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         const panel = document.getElementById('inspector');
         const form = document.getElementById('inspector-form');
-        if (panel && !panel.classList.contains('hidden') && form && (panel.contains(target) || !inInput)) {
+        if (panel && !panel.classList.contains('hidden') && form && (panel.contains(target) || !inEditable)) {
           e.preventDefault();
           if (typeof form.requestSubmit === 'function') {
             form.requestSubmit();
@@ -3394,8 +3661,8 @@
         }
         return;
       }
-      if (inInput) return;
-      if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!state.shortcutsEnabled || e.ctrlKey || e.metaKey || e.altKey || inEditable) return;
+      if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');

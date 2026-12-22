@@ -17,6 +17,9 @@ class ReminderReceiver : BroadcastReceiver() {
     ) {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: return
         val taskId = intent.getStringExtra(EXTRA_TASK_ID)
+        if (taskId != null && SnoozePlanner.isSnoozeIntent(intent)) {
+            SnoozePlanner.markSnoozeFired(context, taskId)
+        }
         val courseId = intent.getStringExtra(EXTRA_COURSE_ID)
         val app = context.applicationContext as? GokeApp
         if ((taskId == null && courseId == null) || app == null) {
