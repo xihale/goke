@@ -3219,6 +3219,7 @@
   function isInspectorDirty() {
     if (!state.inspector) return false;
     if ((state.inspector.subtaskDraftText || '').trim().length > 0) return true;
+    if (Array.isArray(state.inspector.draftSubtasks) && state.inspector.draftSubtasks.length > 0) return true;
     const current = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, state.inspector.draft));
     return current !== state.inspector.baseline;
   }
@@ -3808,6 +3809,7 @@
       pendingAction: null,
       remoteNotice: null,
       subtaskDraftText: '',
+      draftSubtasks: [],
       titleEdited: Boolean(task && task.title && task.title.trim()),
       shouldFocusPrimary: true,
       errors: {},
@@ -5231,63 +5233,225 @@
       ),
     );
 
-    // Subtasks (for existing tasks)
-    if (!isNew) {
-      const subCountEl = el('span', { id: 'inspector-subtask-count', className: 'label-md text-muted' });
-      const subWrap = el('div', { className: 'field' }, subCountEl);
-      const subList = el('div', { id: 'inspector-subtask-list', className: 'subtask-list' });
-      fillInspectorSubtaskList(subList, subCountEl, d.id);
+    // Subtasks (for both new draft tasks and existing tasks)
+    if (!Array.isArray(state.inspector.draftSubtasks)) {
+      state.inspector.draftSubtasks = [];
+    }
 
-      let subSubmitting = false;
-      const subInput = el('input', {
-        id: 'inspector-task-subtask-input',
-        className: 'tonal-input tonal-input-flat',
+    const getSubtasks = () =>
+      isNew
+        ? state.inspector.draftSubtasks
+        : Array.from(state.tasks.values())
+            .filter((t) => t.parentId === d.id)
+            .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+
+    const subCountEl = el('span', { id: 'inspector-subtask-count', className: 'label-md text-muted' });
+    const subWrap = el('div', { className: 'field' }, subCountEl);
+    const subList = el('div', { id: 'inspector-subtask-list', className: 'subtask-list' });
+
+    const renderSubtaskRow = (st) => {
+      let lastCommittedTitle = st.title || '';
+      const titleInput = el('input', {
         type: 'text',
-        placeholder: '添加子任务，回车提交…',
-        value: state.inspector.subtaskDraftText || '',
+        className: `subtask-title-input${st.done ? ' is-done' : ''}`,
+        value: st.title || '',
+        'aria-label': '编辑子任务标题',
         onInput: (e) => {
-          if (state.inspector) state.inspector.subtaskDraftText = e.target.value;
+          if (isNew) {
+            st.title = e.target.value;
+            if (st.title.trim()) lastCommittedTitle = st.title;
+          }
         },
-        onKeydown: async (e) => {
-          if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
-          if (e.isComposing || e.keyCode === 229 || state.isComposing) return;
-          if (subSubmitting) return;
-          const title = subInput.value.trim();
-          if (!title) return;
-          e.preventDefault();
-          subSubmitting = true;
-          subInput.disabled = true;
-          subAddRow.classList.add('is-submitting');
-          try {
-            const child = createBlankTask({ title, parentId: d.id });
-            const ok = await pushWireRecords([buildWireRecord('task', 'Task', child)], '已添加子任务', {
-              preserveInspector: true,
-              preserveTopbar: true,
-            });
-            if (ok) {
-              subInput.value = '';
-              if (state.inspector) state.inspector.subtaskDraftText = '';
-              refreshInspectorSubtasks();
-            }
-          } finally {
-            subSubmitting = false;
-            subInput.disabled = false;
-            subAddRow.classList.remove('is-submitting');
-            const activeSubInput = document.getElementById('inspector-task-subtask-input');
-            if (activeSubInput) activeSubInput.focus();
+        onKeydown: (e) => {
+          if (e.key === 'Enter' && !e.isComposing) {
+            e.preventDefault();
+            titleInput.blur();
+          }
+        },
+        onBlur: async () => {
+          const trimmed = titleInput.value.trim();
+          if (!trimmed) {
+            titleInput.value = lastCommittedTitle;
+            if (isNew) st.title = lastCommittedTitle;
+            return;
+          }
+          if (isNew) {
+            st.title = trimmed;
+            titleInput.value = trimmed;
+            lastCommittedTitle = trimmed;
+            return;
+          }
+          if (trimmed === lastCommittedTitle) {
+            titleInput.value = trimmed;
+            return;
+          }
+          const updated = Object.assign({}, st, { title: trimmed });
+          const ok = await pushWireRecords([buildWireRecord('task', 'Task', updated)], '已更新子任务', {
+            preserveInspector: true,
+            preserveTopbar: true,
+          });
+          if (ok) {
+            st.title = trimmed;
+            lastCommittedTitle = trimmed;
+            titleInput.value = trimmed;
+          } else {
+            titleInput.value = lastCommittedTitle;
           }
         },
       });
-      const subAddRow = el(
+
+      return el(
         'div',
-        { className: 'subtask-add-row' },
-        el('label', { className: 'sr-only', for: 'inspector-task-subtask-input', text: '添加子任务' }),
-        subInput,
+        { className: 'subtask-row' },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `mint-check${st.done ? ' is-checked' : ''}`,
+            'aria-label': '切换子任务完成',
+            onClick: async () => {
+              if (isNew) {
+                st.done = !st.done;
+                st.doneAt = st.done ? Date.now() : null;
+                patchSubtaskSection();
+              } else {
+                const ok = await toggleTaskDone(st);
+                if (ok) patchSubtaskSection();
+              }
+            },
+          },
+          st.done ? icon('check', 'ic-14') : null,
+        ),
+        titleInput,
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            'aria-label': '删除子任务',
+            onClick: async () => {
+              if (isNew) {
+                const idx = state.inspector.draftSubtasks.indexOf(st);
+                if (idx >= 0) state.inspector.draftSubtasks.splice(idx, 1);
+                patchSubtaskSection();
+              } else {
+                const snap = cloneRecord(st);
+                const wire = buildWireRecord('task', 'Task', snap, Date.now());
+                const ok = await pushWireRecords([wire], '已删除子任务', {
+                  preserveInspector: true,
+                  preserveTopbar: true,
+                });
+                if (ok) {
+                  pushUndoableEntry({
+                    message: `已删除子任务「${snap.title || '未命名'}」`,
+                    undoMessage: `已恢复子任务「${snap.title || '未命名'}」`,
+                    items: [
+                      {
+                        typeTag: 'task',
+                        kindName: 'Task',
+                        record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
+                        tombstone: false,
+                      },
+                    ],
+                  });
+                  patchSubtaskSection();
+                }
+              }
+            },
+          },
+          icon('close', 'ic-14'),
+        ),
       );
-      subWrap.appendChild(subList);
-      subWrap.appendChild(subAddRow);
-      bodyEl.appendChild(subWrap);
-    }
+    };
+
+    const patchSubtaskSection = () => {
+      const items = getSubtasks();
+      subCountEl.textContent = `子任务 (${items.length})`;
+      subList.replaceChildren(...items.map(renderSubtaskRow));
+    };
+
+    patchSubtaskSection();
+    if (state.inspector) state.inspector.refreshSubtasks = patchSubtaskSection;
+
+    let subSubmitting = false;
+    const subInput = el('input', {
+      id: 'inspector-task-subtask-input',
+      className: 'tonal-input tonal-input-flat',
+      type: 'text',
+      placeholder: '添加子任务，回车提交…',
+      value: state.inspector.subtaskDraftText || '',
+      onInput: (e) => {
+        if (state.inspector) state.inspector.subtaskDraftText = e.target.value;
+      },
+      onKeydown: (e) => {
+        if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
+        if (e.isComposing || e.keyCode === 229 || state.isComposing) return;
+        e.preventDefault();
+        submitSubtask();
+      },
+    });
+
+    const submitSubtask = async () => {
+      const subTitle = subInput.value.trim();
+      if (!subTitle || subSubmitting) {
+        subInput.focus();
+        return;
+      }
+      subSubmitting = true;
+      subInput.disabled = true;
+      subAddRow.classList.add('is-submitting');
+      try {
+        const items = getSubtasks();
+        const nextOrder = items.reduce((maxOrder, t) => Math.max(maxOrder, t.sortOrder || 0), 0) + 1;
+        if (isNew) {
+          state.inspector.draftSubtasks.push(
+            createBlankTask({ title: subTitle, parentId: d.id, listId: d.listId, sortOrder: nextOrder }),
+          );
+          subInput.value = '';
+          state.inspector.subtaskDraftText = '';
+          patchSubtaskSection();
+        } else {
+          const child = createBlankTask({ title: subTitle, parentId: d.id, sortOrder: nextOrder });
+          const ok = await pushWireRecords([buildWireRecord('task', 'Task', child)], '已添加子任务', {
+            preserveInspector: true,
+            preserveTopbar: true,
+          });
+          if (ok) {
+            subInput.value = '';
+            state.inspector.subtaskDraftText = '';
+            patchSubtaskSection();
+          }
+        }
+      } finally {
+        subSubmitting = false;
+        subInput.disabled = false;
+        subAddRow.classList.remove('is-submitting');
+        subInput.focus();
+      }
+    };
+
+    const subAddBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'btn btn-tonal btn-sm subtask-add-btn',
+        'aria-label': '添加子任务',
+        onClick: () => submitSubtask(),
+      },
+      icon('plus', 'ic-14'),
+      '添加',
+    );
+
+    const subAddRow = el(
+      'div',
+      { className: 'subtask-add-row' },
+      el('label', { className: 'sr-only', for: 'inspector-task-subtask-input', text: '添加子任务' }),
+      subInput,
+      subAddBtn,
+    );
+    subWrap.appendChild(subList);
+    subWrap.appendChild(subAddRow);
+    bodyEl.appendChild(subWrap);
 
     // Read-only attachments badge
     if (Array.isArray(d.attachments) && d.attachments.length > 0) {
@@ -5321,9 +5485,41 @@
       clearFieldError(titleInput, titleErrorEl);
       d.title = d.title.trim();
       d.remindMinutes = d.remindMinutesList[0] ?? null;
-      return runInspectorSubmit(() =>
-        pushWireRecords([buildWireRecord('task', 'Task', d)], '已同步到手机（可撤销）', { preserveInspector: true }),
-      );
+      return runInspectorSubmit(async () => {
+        const pendingTitle = (state.inspector.subtaskDraftText || '').trim();
+        const wireRecords = [buildWireRecord('task', 'Task', d)];
+        if (pendingTitle) {
+          const items = getSubtasks();
+          const nextOrder = items.reduce((maxOrder, t) => Math.max(maxOrder, t.sortOrder || 0), 0) + 1;
+          if (isNew) {
+            state.inspector.draftSubtasks.push(
+              createBlankTask({ title: pendingTitle, parentId: d.id, listId: d.listId, sortOrder: nextOrder }),
+            );
+          } else {
+            wireRecords.push(buildWireRecord('task', 'Task', createBlankTask({ title: pendingTitle, parentId: d.id, sortOrder: nextOrder })));
+          }
+        }
+        if (isNew) {
+          const validDrafts = state.inspector.draftSubtasks
+            .map((st) => Object.assign({}, st, { title: (st.title || '').trim() }))
+            .filter((st) => st.title.length > 0);
+          validDrafts.forEach((st, idx) => {
+            wireRecords.push(
+              buildWireRecord(
+                'task',
+                'Task',
+                Object.assign({}, st, { parentId: d.id, listId: d.listId, sortOrder: idx + 1 }),
+              ),
+            );
+          });
+        }
+        const ok = await pushWireRecords(wireRecords, '已同步到手机（可撤销）', { preserveInspector: true });
+        if (ok && isNew) {
+          state.inspector.draftSubtasks = [];
+          state.inspector.subtaskDraftText = '';
+        }
+        return ok;
+      });
     };
     if (formEl) formEl.onsubmit = submitTask;
 
@@ -5343,6 +5539,7 @@
             } else {
               submitTask();
             }
+
           },
         },
         icon('sync', 'ic-16'),
@@ -5553,7 +5750,12 @@
   }
 
   function refreshInspectorSubtasks() {
-    if (!state.inspector || state.inspector.kind !== 'task' || !state.inspector.id) return;
+    if (!state.inspector || state.inspector.kind !== 'task') return;
+    if (typeof state.inspector.refreshSubtasks === 'function') {
+      state.inspector.refreshSubtasks();
+      return;
+    }
+    if (!state.inspector.id) return;
     const subList = document.getElementById('inspector-subtask-list');
     const subCountEl = document.getElementById('inspector-subtask-count');
     if (subList) {
@@ -5616,10 +5818,10 @@
     }
   }
 
-  function renderAll() {
+  function renderAll(options = {}) {
     renderTopbar();
     renderMainStage();
-    if (state.inspector) renderInspector();
+    if (state.inspector && !options.skipInspectorRender) renderInspector();
   }
 
   /* ==================== Bootstrap & Event Binding ==================== */

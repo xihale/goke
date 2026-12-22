@@ -2150,9 +2150,38 @@ textarea:focus-visible {
   color: var(--on-surface-variant);
 }
 
+.subtask-title-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--on-surface);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 6px;
+  outline: none;
+}
+.subtask-title-input:hover {
+  background: var(--surface-highest);
+}
+.subtask-title-input:focus {
+  background: var(--surface);
+  border-color: var(--primary);
+}
+.subtask-title-input.is-done {
+  text-decoration: line-through;
+  color: var(--on-surface-variant);
+}
+
 .subtask-add-row {
   display: flex;
+  align-items: center;
   gap: 6px;
+}
+
+.subtask-add-btn {
+  flex-shrink: 0;
 }
 
 /* Course Exceptions in Inspector */
