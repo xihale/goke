@@ -60,8 +60,6 @@ import app.goke.core.jxfw.EvalLogic
 import app.goke.core.jxfw.EvalPreset
 import app.goke.core.jxfw.EvalSubmission
 import app.goke.core.jxfw.JxfwParse
-import app.goke.core.jxfw.JxfwSliderChallenge
-import app.goke.core.jxfw.JxfwSliderTrack
 import app.goke.jxfw.JxfwEvaluationState
 import app.goke.jxfw.JxfwException
 import app.goke.ui.FeedbackEvent
@@ -72,15 +70,16 @@ import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintDialog
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
-import app.goke.ui.components.SliderCaptchaSheet
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
@@ -113,88 +112,17 @@ fun EvaluationScreen(
     var showBatchConfirm by remember { mutableStateOf(false) }
     var batchComment by rememberSaveable { mutableStateOf("") }
 
-    var captchaVisible by remember { mutableStateOf(false) }
-    var captchaChallenge by remember { mutableStateOf<JxfwSliderChallenge?>(null) }
-    var captchaLoading by remember { mutableStateOf(false) }
-    var captchaVerifying by remember { mutableStateOf(false) }
-    var captchaError by remember { mutableStateOf<String?>(null) }
-
     val onRefresh: () -> Unit = {
         scope.launch {
             app.jxfw.loadEvaluations()
         }
     }
 
-    val captchaFailedText = stringResource(R.string.jxfw_captcha_failed)
-
-    /**
-     * 拉取一张新的滑块挑战图；[keepError] 为真时保留上一次校验失败的提示。
-     * 服务端判定无需验证码（挑战为 null）时直接重试加载教评。
-     */
-    val prepareCaptcha: (Boolean) -> Unit = { keepError ->
-        scope.launch {
-            captchaLoading = true
-            app.jxfw
-                .prepareLoginCaptcha(jxfwState.username.orEmpty())
-                .onSuccess { challenge ->
-                    captchaLoading = false
-                    captchaChallenge = challenge
-                    if (!keepError) captchaError = null
-                    if (challenge == null) {
-                        captchaVisible = false
-                        captchaError = null
-                        app.jxfw.loadEvaluations()
-                    } else {
-                        captchaVisible = true
-                    }
-                }.onFailure { err ->
-                    captchaLoading = false
-                    captchaError = err.message
-                    captchaVisible = true
-                }
-        }
-    }
-
-    val onStartCaptcha: () -> Unit = {
-        captchaChallenge = null
-        captchaError = null
-        captchaLoading = true
-        captchaVisible = true
-        prepareCaptcha(false)
-    }
-
-    val onCaptchaSubmit: (Int, Int, List<JxfwSliderTrack>) -> Unit = { canvasLength, moveLength, tracks ->
-        scope.launch {
-            captchaVerifying = true
-            app.jxfw
-                .verifyLoginCaptcha(canvasLength, moveLength, tracks)
-                .onSuccess { passed ->
-                    captchaVerifying = false
-                    if (passed) {
-                        captchaVisible = false
-                        captchaChallenge = null
-                        captchaError = null
-                        app.jxfw.loadEvaluations()
-                    } else {
-                        // 一次挑战只能校验一次，换一张新图再试。
-                        captchaError = captchaFailedText
-                        prepareCaptcha(true)
-                    }
-                }.onFailure { err ->
-                    captchaVerifying = false
-                    captchaError = err.message
-                    prepareCaptcha(true)
-                }
-        }
-    }
-
-    val onCaptchaDismiss: () -> Unit = {
-        captchaVisible = false
-        captchaChallenge = null
-        captchaLoading = false
-        captchaVerifying = false
-        captchaError = null
-    }
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = jxfwState.username.orEmpty(),
+            onRetry = onRefresh,
+        )
 
     LaunchedEffect(jxfwState.loggedIn) {
         if (jxfwState.loggedIn && evalState.fetchedAt == null && !evalState.loading) {
@@ -254,7 +182,7 @@ fun EvaluationScreen(
         onRefresh = onRefresh,
         onRequestBatch = { showBatchConfirm = true },
         onOpenItem = onOpenItem,
-        onStartCaptcha = onStartCaptcha,
+        onStartCaptcha = captchaRecovery::start,
     )
 
     if (showBatchConfirm) {
@@ -284,17 +212,7 @@ fun EvaluationScreen(
         )
     }
 
-    if (captchaVisible) {
-        SliderCaptchaSheet(
-            challenge = captchaChallenge,
-            loading = captchaLoading,
-            verifying = captchaVerifying,
-            error = captchaError,
-            onSubmit = onCaptchaSubmit,
-            onRefresh = { prepareCaptcha(false) },
-            onDismiss = onCaptchaDismiss,
-        )
-    }
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 
     val submitNow: (EvalForm, EvalSubmission) -> Unit = { form, submission ->
         scope.launch {
@@ -612,7 +530,11 @@ private fun EvalErrorBanner(
             )
             Spacer(Modifier.height(6.dp))
         }
-        JxfwErrorGuidance(evalState.lastErrorKind, evalState.lastError)
+        JxfwErrorGuidance(
+            kind = evalState.lastErrorKind,
+            raw = evalState.lastError,
+            onStartCaptcha = onStartCaptcha,
+        )
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
@@ -623,14 +545,6 @@ private fun EvalErrorBanner(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.eval_relogin_jxfw))
-                }
-            }
-            if (evalState.lastErrorKind == JxfwException.Kind.CAPTCHA) {
-                TextButton(
-                    onClick = onStartCaptcha,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.jxfw_captcha_action))
                 }
             }
             TextButton(
