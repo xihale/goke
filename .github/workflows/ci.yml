@@ -32,6 +32,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # 防抖：同一 ref 短时间连续 push / 更新 PR 时，先等待再检出和编译，
+      # 期间的新运行会通过 concurrency.cancel-in-progress 取消本轮，避免堆叠重复构建。
+      # 可通过仓库 Variable CI_DEBOUNCE_SECONDS 覆盖（设为 0 可关闭）；手动触发跳过防抖。
+      - name: Debounce rapid updates
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DEBOUNCE_SECONDS: ${{ vars.CI_DEBOUNCE_SECONDS || '90' }}
+        run: |
+          set -euo pipefail
+          case "$DEBOUNCE_SECONDS" in
+            ''|*[!0-9]*)
+              echo "Invalid CI_DEBOUNCE_SECONDS='$DEBOUNCE_SECONDS', falling back to 90s"
+              DEBOUNCE_SECONDS=90
+              ;;
+          esac
+          if [ "$DEBOUNCE_SECONDS" -gt 0 ]; then
+            echo "Debouncing $EVENT_NAME run for ${DEBOUNCE_SECONDS}s (newer commits on this ref will cancel this run)..."
+            sleep "$DEBOUNCE_SECONDS"
+          fi
+
       # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号并供 diff 判断
       - uses: actions/checkout@v7
         with:
