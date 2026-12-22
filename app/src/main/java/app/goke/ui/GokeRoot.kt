@@ -116,6 +116,7 @@ import app.goke.ui.screens.HistoryScreen
 import app.goke.ui.screens.HotWaterBillsScreen
 import app.goke.ui.screens.HotWaterScreen
 import app.goke.ui.screens.ImportScreen
+import app.goke.ui.screens.ImportShareScreen
 import app.goke.ui.screens.JxfwNoticesScreen
 import app.goke.ui.screens.JxfwScreen
 import app.goke.ui.screens.LanWebScreen
@@ -273,6 +274,12 @@ fun GokeRoot(
 
             DeepLink.Grades -> {
                 nav.push(Route.Grades)
+            }
+
+            is DeepLink.ShareImport -> {
+                if (!BuildConfig.STORE_BUILD) {
+                    nav.push(Route.ShareImport(l.input))
+                }
             }
 
             is DeepLink.Add -> {
@@ -1105,6 +1112,14 @@ private fun RouteContent(
 
         is Route.Import -> {
             ImportScreen(route.uri, onBack)
+        }
+
+        is Route.ShareImport -> {
+            if (BuildConfig.STORE_BUILD) {
+                onBack()
+            } else {
+                ImportShareScreen(route.initialInput, onBack)
+            }
         }
 
         is Route.CourseEdit -> {

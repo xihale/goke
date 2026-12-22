@@ -105,6 +105,11 @@ sealed interface Route {
         val uri: String?,
     ) : Route
 
+    /** 从同学分享的课表链接或分享码导入；[initialInput] 非空时自动填入并拉取。 */
+    @Serializable data class ShareImport(
+        val initialInput: String? = null,
+    ) : Route
+
     @Serializable data class CourseEdit(
         val id: String? = null,
         val initialDow: Int? = null,

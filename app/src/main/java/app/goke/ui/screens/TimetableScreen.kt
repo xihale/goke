@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -1239,6 +1240,10 @@ fun TimetableScreen() {
             onImportFile = {
                 showImportSheet = false
                 nav.push(Route.Import(null))
+            },
+            onImportShare = {
+                showImportSheet = false
+                nav.push(Route.ShareImport())
             },
             onImportShift = {
                 showImportSheet = false
@@ -4256,6 +4261,7 @@ private fun TimetableImportSheet(
     onDismiss: () -> Unit,
     onImportJxfw: () -> Unit,
     onImportFile: () -> Unit,
+    onImportShare: () -> Unit,
     onImportShift: () -> Unit,
 ) {
     if (!visible) return
@@ -4283,6 +4289,13 @@ private fun TimetableImportSheet(
                 icon = Icons.Rounded.UploadFile,
                 onClick = onImportFile,
             )
+            if (!BuildConfig.STORE_BUILD) {
+                NavRow(
+                    title = stringResource(R.string.timetable_import_share),
+                    icon = Icons.Rounded.Share,
+                    onClick = onImportShare,
+                )
+            }
             NavRow(
                 title = stringResource(R.string.timetable_import_shift),
                 icon = Icons.Rounded.Schedule,
