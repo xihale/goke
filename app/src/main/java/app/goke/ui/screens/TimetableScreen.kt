@@ -159,6 +159,7 @@ import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.recurrence.CourseOccurrenceIndex
 import app.goke.core.time.CourseProgress
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.TimePhase
@@ -3792,9 +3793,13 @@ private fun CourseSheet(
         ) { editing ->
             if (!editing && activeCell != null) {
                 val courseById = remember(snap.courses) { snap.courses.filter { it.deletedAt == null }.associateBy { it.id } }
+                val courseIndex =
+                    remember(sem, snap.courses, snap.exceptions) {
+                        sem?.let { CourseOccurrenceIndex(it, snap.courses, snap.exceptions) }
+                    }
                 val relatedTodos =
-                    remember(snap.tasks, snap.courses, snap.exceptions, sem, o, now) {
-                        TaskLogic.forOccurrence(snap.tasks, sem, snap.courses, snap.exceptions, o, now)
+                    remember(snap.tasks, courseIndex, o, now) {
+                        TaskLogic.forOccurrence(snap.tasks, courseIndex, o, now)
                     }
                 val todoIndex = remember(snap, now) { todoIndexOf(snap, now) }
 
@@ -3845,7 +3850,7 @@ private fun CourseSheet(
                                             compareBy<Task>(
                                                 {
                                                     when {
-                                                        TaskLogic.matchesOccurrence(it, o, sem, snap.courses, snap.exceptions, now) -> 0
+                                                        TaskLogic.matchesOccurrence(it, o, courseIndex, now) -> 0
                                                         it.courseId == null -> 1
                                                         else -> 2
                                                     }
@@ -3932,11 +3937,11 @@ private fun CourseSheet(
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     filtered.forEach { t ->
-                                        val isBound = TaskLogic.matchesOccurrence(t, o, sem, snap.courses, snap.exceptions, now)
+                                        val isBound = TaskLogic.matchesOccurrence(t, o, courseIndex, now)
                                         val otherCourse = if (!isBound) courseById[t.courseId] else null
                                         val otherOcc =
                                             if (!isBound && otherCourse != null && t.courseWeek != null) {
-                                                TaskLogic.targetOccurrence(t, sem, snap.courses, snap.exceptions, now)
+                                                TaskLogic.targetOccurrence(t, courseIndex, now)
                                             } else {
                                                 null
                                             }

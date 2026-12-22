@@ -2060,6 +2060,12 @@
     <string name="repair_need_login_title">请先绑定广工教务</string>
     <string name="repair_need_login_hint">总务报修复用统一身份认证账号，仅在打开本页时连接后勤系统</string>
     <string name="repair_http_notice">提示：学校后勤系统仅支持 HTTP，建议在校园网或可信网络下使用</string>
+    <string name="repair_cleartext_offline_hint">为避免静默明文传输统一认证密码，打开本页仅显示本地缓存；如需同步或提交，请先确认后登录，或在浏览器中打开。</string>
+    <string name="repair_connect_action">确认并同步</string>
+    <string name="repair_open_portal_action">浏览器打开</string>
+    <string name="repair_cleartext_consent_title">确认使用明文 HTTP 登录？</string>
+    <string name="repair_cleartext_consent_body">学校后勤报修系统（hqgl.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输统一身份认证密码。请仅在校园网或可信网络下继续，也可改在浏览器中访问。</string>
+    <string name="repair_cleartext_consent_confirm">继续登录</string>
     <string name="repair_empty_title">暂无报修记录</string>
     <string name="repair_empty_hint">点右下角快速提交，地点与电话将自动记住</string>
     <string name="repair_new_action">新建报修</string>
