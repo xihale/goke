@@ -20,6 +20,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
+import app.goke.core.recurrence.CourseOccurrenceIndex
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
@@ -441,6 +442,8 @@ class ReminderScheduler(
             now: LocalDateTime,
         ): List<Reminder> {
             val out = mutableListOf<Reminder>()
+            val semById = snap.semesters.associateBy { it.id }
+            val tasksByOccBySem = HashMap<String, Map<Pair<String, Int>, List<Task>>>()
             for ((date, items) in days) {
                 if (st.dailyDigest) {
                     val courses = items.count { it is CourseItem }
@@ -503,10 +506,22 @@ class ReminderScheduler(
                                         null
                                     }
                                 // 「课前要交」的待办一并写进提醒：只附带属于这一节具体课次的待办
-                                val sem = snap.semesters.firstOrNull { it.id == c.semesterId } ?: snap.currentSemester
+                                val sem = semById[c.semesterId] ?: snap.currentSemester
+                                val tasksByOcc =
+                                    if (sem != null) {
+                                        tasksByOccBySem.getOrPut(sem.id) {
+                                            TaskLogic.tasksByOccurrence(
+                                                snap.tasks,
+                                                CourseOccurrenceIndex(sem, snap.courses, snap.exceptions),
+                                                now,
+                                            )
+                                        }
+                                    } else {
+                                        emptyMap()
+                                    }
                                 val due =
-                                    TaskLogic
-                                        .forOccurrence(snap.tasks, sem, snap.courses, snap.exceptions, item.occ, now)
+                                    tasksByOcc[item.occ.course.id to item.occ.originalWeek]
+                                        .orEmpty()
                                         .filter { it.dueBeforeNextClass }
                                         .map { it.title }
                                 val dueText = if (due.isEmpty()) null else ctx.getString(R.string.remind_course_tasks, due.take(3).joinToString("、"))

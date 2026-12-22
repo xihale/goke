@@ -7,6 +7,7 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.recurrence.CourseOccurrenceIndex
 import app.goke.core.recurrence.RecurrenceEngine
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
@@ -160,17 +161,30 @@ object TaskLogic {
         now: LocalDateTime,
         dueOf: (Task) -> LocalDateTime? = { it.due },
     ): List<TimelineSection> {
-        val groups = topLevel(tasks).groupBy { bucketOf(it, dueOf(it), now) }
+        val groups = HashMap<Bucket, MutableList<Pair<Task, LocalDateTime?>>>()
+        for (task in topLevel(tasks)) {
+            val resolvedDue = dueOf(task)
+            val bucket = bucketOf(task, resolvedDue, now)
+            groups.getOrPut(bucket) { mutableListOf() }.add(task to resolvedDue)
+        }
         return Bucket.entries.mapNotNull { b ->
-            val list = groups[b].orEmpty()
-            if (list.isEmpty()) {
+            val list = groups[b]
+            if (list.isNullOrEmpty()) {
                 null
             } else {
                 val sorted =
                     if (b == Bucket.DONE) {
-                        list.sortedByDescending { it.doneAt ?: 0L }
+                        list.sortedByDescending { it.first.doneAt ?: 0L }.map { it.first }
                     } else {
-                        list.sortedWith(compareBy<Task>({ dueOf(it) == null }, { dueOf(it) }, { -it.priority }, { it.sortOrder }))
+                        list
+                            .sortedWith(
+                                compareBy<Pair<Task, LocalDateTime?>>(
+                                    { it.second == null },
+                                    { it.second },
+                                    { -it.first.priority },
+                                    { it.first.sortOrder },
+                                ),
+                            ).map { it.first }
                     }
                 TimelineSection(b, sorted)
             }
@@ -258,6 +272,31 @@ object TaskLogic {
         }
     }
 
+    /** 使用预构建 [CourseOccurrenceIndex] 解析任务 [task] 对应的单一具体课次；无关联或已取消/找不到时返回 null。 */
+    fun targetOccurrence(
+        task: Task,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime,
+    ): CourseOccurrence? {
+        val cid = task.courseId ?: return null
+        val idx = index ?: return null
+        val cw = task.courseWeek
+        if (cw != null) {
+            return idx.occurrence(cid, cw)
+        }
+        if (task.dueBeforeNextClass || (task.due == null && task.blockStart == null)) {
+            return idx.nextOccurrence(cid, now)
+        }
+        val anchor = task.blockStart ?: task.due ?: return null
+        val onDate = idx.occurrencesOnDate(cid, anchor.toLocalDate())
+        if (onDate.isNotEmpty()) {
+            val sameSlot = onDate.filter { it.course.id == cid }
+            val pool = sameSlot.ifEmpty { onDate }
+            return pool.firstOrNull { !it.end.isBefore(anchor) } ?: pool.first()
+        }
+        return idx.nextOccurrence(cid, anchor.minusSeconds(1))
+    }
+
     /** 解析任务 [task] 对应的单一具体课次；无关联或已取消/找不到时返回 null。 */
     fun targetOccurrence(
         task: Task,
@@ -295,6 +334,22 @@ object TaskLogic {
         return CourseExpander.nextOccurrence(sem, courses, exceptions, cid, anchor.minusSeconds(1))
     }
 
+    /** 使用预构建 [CourseOccurrenceIndex] 判断任务 [task] 是否属于具体课次 [occ]。 */
+    fun matchesOccurrence(
+        task: Task,
+        occ: CourseOccurrence,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime,
+    ): Boolean {
+        val cid = task.courseId ?: return false
+        val cw = task.courseWeek
+        if (cw != null) {
+            return cid == occ.course.id && cw == occ.originalWeek
+        }
+        val target = targetOccurrence(task, index, now) ?: return false
+        return target.course.id == occ.course.id && target.originalWeek == occ.originalWeek
+    }
+
     /** 判断任务 [task] 是否属于具体课次 [occ]。 */
     fun matchesOccurrence(
         task: Task,
@@ -313,6 +368,21 @@ object TaskLogic {
         return target.course.id == occ.course.id && target.originalWeek == occ.originalWeek
     }
 
+    /** 使用预构建 [CourseOccurrenceIndex] 列出属于具体课次 [occ] 的顶层任务（默认仅未完成）。 */
+    fun forOccurrence(
+        tasks: List<Task>,
+        index: CourseOccurrenceIndex?,
+        occ: CourseOccurrence,
+        now: LocalDateTime,
+        includeDone: Boolean = false,
+    ): List<Task> =
+        tasks.filter { t ->
+            t.deletedAt == null &&
+                t.parentId == null &&
+                (includeDone || !t.done) &&
+                matchesOccurrence(t, occ, index, now)
+        }
+
     /** 列出属于具体课次 [occ] 的顶层任务（默认仅未完成）。 */
     fun forOccurrence(
         tasks: List<Task>,
@@ -322,13 +392,58 @@ object TaskLogic {
         occ: CourseOccurrence,
         now: LocalDateTime,
         includeDone: Boolean = false,
-    ): List<Task> =
-        tasks.filter { t ->
-            t.deletedAt == null &&
-                t.parentId == null &&
-                (includeDone || !t.done) &&
-                matchesOccurrence(t, occ, semester, courses, exceptions, now)
+    ): List<Task> {
+        var index: CourseOccurrenceIndex? = null
+        return tasks.filter { t ->
+            if (t.deletedAt != null || t.parentId != null || (!includeDone && t.done)) return@filter false
+            val cid = t.courseId ?: return@filter false
+            val cw = t.courseWeek
+            if (cw != null) {
+                cid == occ.course.id && cw == occ.originalWeek
+            } else {
+                val sem = semester ?: return@filter false
+                val idx = index ?: CourseOccurrenceIndex(sem, courses, exceptions).also { index = it }
+                matchesOccurrence(t, occ, idx, now)
+            }
         }
+    }
+
+    /** 批量按目标课次 `(courseId, originalWeek)` 分组顶层课程待办（共享单次 [CourseOccurrenceIndex]）。 */
+    fun tasksByOccurrence(
+        tasks: List<Task>,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime,
+        includeDone: Boolean = false,
+    ): Map<Pair<String, Int>, List<Task>> {
+        val idx = index ?: return emptyMap()
+        val result = HashMap<Pair<String, Int>, MutableList<Task>>()
+        for (t in tasks) {
+            if (t.deletedAt != null || t.parentId != null) continue
+            if (!includeDone && t.done) continue
+            if (t.courseId == null) continue
+            val occ = targetOccurrence(t, idx, now) ?: continue
+            result.getOrPut(occ.course.id to occ.originalWeek) { mutableListOf() }.add(t)
+        }
+        return result
+    }
+
+    /** 统计每个具体课次 `(courseId, originalWeek)` 上的未完成顶层课程待办数（复用预构建 [CourseOccurrenceIndex]）。 */
+    fun occurrenceCounts(
+        tasks: List<Task>,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime,
+    ): Map<Pair<String, Int>, Int> {
+        val idx = index ?: return emptyMap()
+        val counts = HashMap<Pair<String, Int>, Int>()
+        for (t in tasks) {
+            if (t.deletedAt != null || t.parentId != null || t.done) continue
+            if (t.courseId == null) continue
+            val occ = targetOccurrence(t, idx, now) ?: continue
+            val occKey = occ.course.id to occ.originalWeek
+            counts[occKey] = (counts[occKey] ?: 0) + 1
+        }
+        return counts
+    }
 
     /** 统计每个具体课次 `(courseId, originalWeek)` 上的未完成顶层课程待办数。 */
     fun occurrenceCounts(
@@ -339,32 +454,23 @@ object TaskLogic {
         now: LocalDateTime,
     ): Map<Pair<String, Int>, Int> {
         val sem = semester ?: return emptyMap()
-        val byId = courses.filter { it.deletedAt == null }.associateBy { it.id }
-        val nextCache = HashMap<Any, CourseOccurrence?>()
-        val counts = HashMap<Pair<String, Int>, Int>()
-        for (t in tasks) {
-            if (t.deletedAt != null || t.parentId != null || t.done) continue
-            val cid = t.courseId ?: continue
-            val cw = t.courseWeek
-            val occ =
-                if (cw != null) {
-                    CourseExpander.occurrence(sem, courses, exceptions, cid, cw)
-                } else if (t.dueBeforeNextClass || (t.due == null && t.blockStart == null)) {
-                    val key: Any = byId[cid]?.let { it.semesterId to it.name.trim() } ?: cid
-                    if (nextCache.containsKey(key)) {
-                        nextCache[key]
-                    } else {
-                        CourseExpander.nextOccurrence(sem, courses, exceptions, cid, now).also { nextCache[key] = it }
-                    }
-                } else {
-                    targetOccurrence(t, sem, courses, exceptions, now)
-                }
-            if (occ != null) {
-                val occKey = occ.course.id to occ.originalWeek
-                counts[occKey] = (counts[occKey] ?: 0) + 1
+        return occurrenceCounts(tasks, CourseOccurrenceIndex(sem, courses, exceptions), now)
+    }
+
+    /** 使用预构建 [CourseOccurrenceIndex] 计算「下节课前」任务的生效截止时间。 */
+    fun effectiveDue(
+        task: Task,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime,
+    ): LocalDateTime? {
+        if (task.dueBeforeNextClass && task.courseId != null && index != null) {
+            val cw = task.courseWeek
+            if (cw != null) {
+                return index.occurrence(task.courseId, cw)?.start ?: task.due
             }
+            index.nextOccurrence(task.courseId, now)?.let { return it.start }
         }
-        return counts
+        return task.due
     }
 
     /** 关联课程且「下节课前」的任务，截止为该课程指定课次或下一次上课的开始时间。 */
