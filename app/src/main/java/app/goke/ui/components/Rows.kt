@@ -80,6 +80,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
+import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.CourseProgress
 import app.goke.core.time.TimePhase
 import app.goke.core.util.HtmlEntities
@@ -107,7 +108,7 @@ fun AgendaRow(
     item: AgendaItem,
     now: LocalDateTime,
     showTeacher: Boolean,
-    onOpenCourse: (String) -> Unit,
+    onOpenCourse: (CourseOccurrence) -> Unit,
     onOpenEvent: (String) -> Unit,
     onOpenTask: (String) -> Unit,
     onToggleTask: (Task, Boolean) -> Unit,
@@ -155,7 +156,7 @@ fun AgendaRow(
                 subtitle = listOf(roomText, if (showTeacher) o.course.teacher else "").filter { it.isNotBlank() }.joinToString(" · "),
                 phase = phase,
                 progress = progress,
-                onClick = { onOpenCourse(o.course.id) },
+                onClick = { onOpenCourse(o) },
                 tag = tag,
                 emphasizedBorder = o.course.isExam,
                 shape = shape,

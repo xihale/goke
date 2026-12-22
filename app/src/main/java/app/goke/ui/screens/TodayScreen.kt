@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,16 +75,19 @@ import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
+import app.goke.core.agenda.CellKind
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
 import app.goke.core.agenda.NextUp
 import app.goke.core.agenda.NextUps
 import app.goke.core.agenda.TaskItem
+import app.goke.core.agenda.TimetableCell
 import app.goke.core.change.Edits
 import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.todo.Bucket
 import app.goke.core.todo.SmartList
@@ -95,6 +99,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.AgendaRow
+import app.goke.ui.components.CourseSheet
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.EventDetailSheet
 import app.goke.ui.components.ExpressiveGroupItem
@@ -198,7 +203,13 @@ fun TodayScreen() {
 
     var quickAddOpen by rememberSaveable { mutableStateOf(false) }
     var selectedEventId by remember { mutableStateOf<String?>(null) }
+    var selectedCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
     var scrollToTopSignal by remember { mutableIntStateOf(0) }
+    val courseSheetOpen = selectedCourse != null
+    DisposableEffect(courseSheetOpen) {
+        if (courseSheetOpen) nav.composerOpen = true
+        onDispose { if (courseSheetOpen) nav.composerOpen = false }
+    }
 
     fun gotoToday() {
         val target = pageOf(today)
@@ -340,12 +351,13 @@ fun TodayScreen() {
                     scrollToTopSignal = scrollToTopSignal,
                     reduce = reduce,
                     onOpenQuickAdd = { quickAddOpen = true },
+                    onSelectCourse = { selectedCourse = it },
                     onSelectEvent = { selectedEventId = it },
                 )
             }
         }
         MintFab(
-            visible = !quickAddOpen && !currentDayEmpty,
+            visible = !quickAddOpen && !currentDayEmpty && selectedCourse == null,
             onClick = { quickAddOpen = true },
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = NavClearance),
         )
@@ -366,6 +378,22 @@ fun TodayScreen() {
             snap = snap,
             onDismiss = { selectedEventId = null },
         )
+        val courseSheetSem =
+            remember(selectedCourse, snap.semesters, sem) {
+                selectedCourse?.let { occ -> snap.semesters.firstOrNull { it.id == occ.course.semesterId } } ?: sem
+            }
+        if (courseSheetSem != null) {
+            val courseSheetCal = remember(courseSheetSem) { SemesterCalendar(courseSheetSem) }
+            CourseSheet(
+                cell = selectedCourse?.let { TimetableCell(it, CellKind.NORMAL) },
+                sem = courseSheetSem,
+                snap = snap,
+                cal = courseSheetCal,
+                now = now,
+                today = today,
+                onDismiss = { selectedCourse = null },
+            )
+        }
     }
 }
 
@@ -386,6 +414,7 @@ private fun TodayDayPage(
     scrollToTopSignal: Int,
     reduce: Boolean,
     onOpenQuickAdd: () -> Unit,
+    onSelectCourse: (CourseOccurrence) -> Unit,
     onSelectEvent: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -735,7 +764,7 @@ private fun TodayDayPage(
                 item,
                 now,
                 showTeacher,
-                onOpenCourse = { nav.push(Route.CourseEdit(it)) },
+                onOpenCourse = onSelectCourse,
                 onOpenEvent = onSelectEvent,
                 onOpenTask = { nav.openTask(it) },
                 onToggleTask = { task, done -> toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title)) },

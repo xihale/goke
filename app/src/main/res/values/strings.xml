@@ -912,7 +912,9 @@
     <string name="mcp_lan_http_warning">局域网模式使用明文 HTTP 传输，请仅在可信 Wi‑Fi 下开启。</string>
     <string name="mcp_keepalive_hint">本地 MCP 仅在应用前台或后台存活期间可用；如需跨设备连接，可开启局域网访问。</string>
     <string name="timetable_over_3h_hint">超过 3 小时的时间块仅在「今日」和「日历」显示，不会拉长课表网格。</string>
-    <string name="timetable_empty_gesture_hint">点按空白格新建课程，长按并拖动可框选时段建待办。</string>
+    <string name="timetable_empty_gesture_hint">点按空白格新建课程或待办，长按空白格框选时段，长按课程卡片可拖动调课或拉边改节次。</string>
+    <string name="timetable_slot_add_course">+ 课程</string>
+    <string name="timetable_slot_add_todo">+ 待办</string>
     <string name="parcel_notif_captured_title">已识别取件待办</string>
     <string name="parcel_notif_captured_text">%1$s · %2$s</string>
     <string name="parcel_restricted_settings_hint">息屏隐藏通知或 Android 15+ 脱敏时，需授予「短信权限」才能直接读取取件短信；若系统开关无法开启，可前往应用详情允许受限设置。</string>
