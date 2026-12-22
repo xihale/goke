@@ -16,7 +16,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.net.NoRouteToHostException
 import java.net.URI
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -134,6 +136,7 @@ class ErrorReporter(
             ) {
                 return
             }
+            val suppressModal = !fatal && isTransientNetworkFailure(throwable)
             val entry =
                 ErrorReport(
                     id = UUID.randomUUID().toString(),
@@ -142,11 +145,13 @@ class ErrorReporter(
                     summary = summary,
                     detail = detail,
                     fatal = fatal,
-                    acknowledged = false,
+                    acknowledged = suppressModal,
                 )
             val updated = (listOf(entry) + current).take(MAX_REPORTS)
             _reports.value = updated
-            _pendingModal.value = entry
+            if (!suppressModal) {
+                _pendingModal.value = entry
+            }
             writeLocked(reportFile, updated)
         }
     }
@@ -343,6 +348,18 @@ class ErrorReporter(
             var depth = 0
             while (current != null && depth < MAX_CAUSE_DEPTH) {
                 if (current is DeadSystemException) return true
+                current = current.cause
+                depth++
+            }
+            return false
+        }
+
+        /** 识别纯 DNS 解析失败 / 无路由等外部网络故障，非 fatal 时仅留存本地历史不弹一键报障窗。 */
+        internal fun isTransientNetworkFailure(throwable: Throwable): Boolean {
+            var current: Throwable? = throwable
+            var depth = 0
+            while (current != null && depth < MAX_CAUSE_DEPTH) {
+                if (current is UnknownHostException || current is NoRouteToHostException) return true
                 current = current.cause
                 depth++
             }

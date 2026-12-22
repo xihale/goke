@@ -36,6 +36,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
@@ -369,5 +371,34 @@ class ErrorReporterTest {
                 .detail
                 .contains("IllegalStateException: app bug"),
         )
+    }
+
+    @Test
+    fun `非 fatal 的 DNS 或无路由异常仅留存历史不弹一键报障窗`() {
+        val reporter = ErrorReporter { 1_700_000_007_000L }
+        reporter.attach(ctx)
+
+        val dnsError = UnknownHostException("Unable to resolve host \"authserver.gdut.edu.cn\"")
+        reporter.record("Jxfw.refreshGrades", dnsError, fatal = false)
+        assertEquals(1, reporter.reports.value.size)
+        assertTrue(reporter.reports.value.first().acknowledged)
+        assertNull(reporter.pendingModal.value)
+
+        val wrapped = RuntimeException("无法连接教务系统", NoRouteToHostException("No route to host"))
+        reporter.record("Jxfw.runWeekly", wrapped, fatal = false)
+        assertEquals(2, reporter.reports.value.size)
+        assertTrue(reporter.reports.value.all { it.acknowledged })
+        assertNull(reporter.pendingModal.value)
+
+        // 模拟重启恢复磁盘历史：不应补弹瞬态网络故障窗
+        val restarted = ErrorReporter { 1_700_000_008_000L }
+        restarted.attach(ctx)
+        assertEquals(2, restarted.reports.value.size)
+        assertNull(restarted.pendingModal.value)
+
+        // fatal 场景仍正常弹窗，避免掩盖真实崩溃
+        restarted.record("UncaughtException", dnsError, fatal = true)
+        assertNotNull(restarted.pendingModal.value)
+        assertTrue(restarted.pendingModal.value!!.fatal)
     }
 }
