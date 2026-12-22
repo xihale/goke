@@ -1,6 +1,7 @@
 package app.goke.mcp
 
 import app.goke.BuildConfig
+import app.goke.http.BadRequestException
 import app.goke.http.PayloadTooLargeException
 import app.goke.http.readHttpRequest
 import app.goke.http.writeResponse
@@ -118,6 +119,9 @@ internal class LocalMcpServer(
                     readHttpRequest(input, output)
                 } catch (_: PayloadTooLargeException) {
                     writeResponse(output, 413, "Payload Too Large", contentType = "text/plain; charset=utf-8", body = "Payload Too Large".toByteArray())
+                    return
+                } catch (_: BadRequestException) {
+                    writeResponse(output, 400, "Bad Request", contentType = "text/plain; charset=utf-8", body = "Bad Request".toByteArray())
                     return
                 } catch (e: Throwable) {
                     android.util.Log.w("LocalMcpServer", "handleClient failed", e)

@@ -184,7 +184,7 @@ class HttpFramingTest {
         assertThrows(EOFException::class.java) {
             readHttpRequest(ByteArrayInputStream("GET / HTTP/1.1\r\nHost: a".toByteArray(Charsets.US_ASCII)), ByteArrayOutputStream())
         }
-        assertThrows(EOFException::class.java) {
+        assertThrows(BadRequestException::class.java) {
             readChunkedBody(ByteArrayInputStream("not-hex\r\n".toByteArray(Charsets.US_ASCII)))
         }
     }

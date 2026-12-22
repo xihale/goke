@@ -74,9 +74,7 @@ class WidgetActionActivity : Activity() {
             }
         }
 
-        finish()
-        @Suppress("DEPRECATION")
-        overridePendingTransition(0, 0)
+        finishWithoutTransition()
     }
 
     companion object {

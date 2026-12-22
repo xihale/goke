@@ -20,6 +20,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
+import app.goke.core.recurrence.CourseOccurrenceIndex
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
@@ -94,6 +95,9 @@ class ReminderScheduler(
 
     @Volatile
     private var lastStoppedCourseNotifIds: Set<Int> = emptySet()
+
+    @Volatile
+    private var hasReconciledLingering: Boolean = false
 
     /**
      * 数据 / 设置变化后重新排期。挂起：整个函数跑在 [Dispatchers.Default]，
@@ -210,6 +214,21 @@ class ReminderScheduler(
         now: LocalDateTime,
     ) {
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        val isColdStart = !hasReconciledLingering
+        val activeNotifIds: Set<Int>? =
+            if (isColdStart && nm != null) {
+                runCatching { nm.activeNotifications.mapTo(HashSet()) { it.id } }.getOrNull()
+            } else if (isColdStart) {
+                emptySet()
+            } else {
+                null
+            }
+        val activeSnoozeIds: Set<String> =
+            if (isColdStart) {
+                SnoozePlanner.activeSnoozeTaskIds(ctx)
+            } else {
+                emptySet()
+            }
         val closedNow = HashSet<String>()
         val nagStopNow = HashSet<String>()
         val prevClosed = lastClosedTaskIds
@@ -219,7 +238,13 @@ class ReminderScheduler(
             val closed = t.done || t.dropped || t.deletedAt != null
             if (closed) {
                 closedNow += t.id
-                if (t.id !in prevClosed) {
+                val shouldCancelSnooze =
+                    if (isColdStart) {
+                        t.id in activeSnoozeIds
+                    } else {
+                        t.id !in prevClosed
+                    }
+                if (shouldCancelSnooze) {
                     SnoozePlanner.cancelSnooze(ctx, t.id)
                 }
             }
@@ -227,25 +252,36 @@ class ReminderScheduler(
                 nagStopNow += t.id
                 val id0 = persistentNotifId(t.id, false)
                 val id1 = persistentNotifId(t.id, true)
-                if (t.id !in prevNagStopped || activeId == id0 || activeId == id1) {
+                if (isColdStart) {
+                    if (activeId == id0 || activeNotifIds == null || id0 in activeNotifIds) {
+                        ReminderAlertService.stop(ctx, id0)
+                    }
+                    if (activeId == id1 || activeNotifIds == null || id1 in activeNotifIds) {
+                        ReminderAlertService.stop(ctx, id1)
+                    }
+                } else if (t.id !in prevNagStopped || activeId == id0 || activeId == id1) {
                     ReminderAlertService.stop(ctx, id0)
                     ReminderAlertService.stop(ctx, id1)
-                    nm.cancel(id0)
-                    nm.cancel(id1)
                 }
             }
         }
         val cancelledCourseIds = cancelledCourseReminderIds(snap, st, now)
         val prevStoppedCourseIds = lastStoppedCourseNotifIds
         for (notifId in cancelledCourseIds) {
-            if (notifId !in prevStoppedCourseIds || activeId == notifId) {
+            val shouldStop =
+                if (isColdStart) {
+                    activeId == notifId || activeNotifIds == null || notifId in activeNotifIds
+                } else {
+                    notifId !in prevStoppedCourseIds || activeId == notifId
+                }
+            if (shouldStop) {
                 ReminderAlertService.stop(ctx, notifId)
-                nm.cancel(notifId)
             }
         }
         lastClosedTaskIds = closedNow
         lastNagStoppedTaskIds = nagStopNow
         lastStoppedCourseNotifIds = cancelledCourseIds
+        hasReconciledLingering = true
     }
 
     private fun cancelMutes() {
@@ -406,6 +442,8 @@ class ReminderScheduler(
             now: LocalDateTime,
         ): List<Reminder> {
             val out = mutableListOf<Reminder>()
+            val semById = snap.semesters.associateBy { it.id }
+            val tasksByOccBySem = HashMap<String, Map<Pair<String, Int>, List<Task>>>()
             for ((date, items) in days) {
                 if (st.dailyDigest) {
                     val courses = items.count { it is CourseItem }
@@ -468,10 +506,22 @@ class ReminderScheduler(
                                         null
                                     }
                                 // 「课前要交」的待办一并写进提醒：只附带属于这一节具体课次的待办
-                                val sem = snap.semesters.firstOrNull { it.id == c.semesterId } ?: snap.currentSemester
+                                val sem = semById[c.semesterId] ?: snap.currentSemester
+                                val tasksByOcc =
+                                    if (sem != null) {
+                                        tasksByOccBySem.getOrPut(sem.id) {
+                                            TaskLogic.tasksByOccurrence(
+                                                snap.tasks,
+                                                CourseOccurrenceIndex(sem, snap.courses, snap.exceptions),
+                                                now,
+                                            )
+                                        }
+                                    } else {
+                                        emptyMap()
+                                    }
                                 val due =
-                                    TaskLogic
-                                        .forOccurrence(snap.tasks, sem, snap.courses, snap.exceptions, item.occ, now)
+                                    tasksByOcc[item.occ.course.id to item.occ.originalWeek]
+                                        .orEmpty()
                                         .filter { it.dueBeforeNextClass }
                                         .map { it.title }
                                 val dueText = if (due.isEmpty()) null else ctx.getString(R.string.remind_course_tasks, due.take(3).joinToString("、"))

@@ -1,6 +1,5 @@
 package app.goke.widget
 
-import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -30,7 +29,6 @@ import app.goke.ui.monthDay
 import app.goke.ui.monthDayWeekday
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.ZoneId
 
 /** 「今日安排」小组件：统一可滚动时间线（课程 + 时间块 + 今日待办 + 待取快递），支持桌面直接打勾。 */
 @Suppress("DEPRECATION")
@@ -140,48 +138,8 @@ class TodayWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime = LocalDateTime.now(),
         ) {
-            val dayItems = Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
-            val hasOngoing =
-                dayItems.any { item ->
-                    when (item) {
-                        is CourseItem -> WidgetKit.timePhase(item.occ.start, item.occ.end, now) == WidgetKit.TimePhase.ONGOING
-                        is EventItem -> !item.allDay && WidgetKit.timePhase(item.start, item.end, now) == WidgetKit.TimePhase.ONGOING
-                        is BlockItem -> !item.task.done && WidgetKit.timePhase(item.start, item.end, now) == WidgetKit.TimePhase.ONGOING
-                        else -> false
-                    }
-                }
-            val transitions =
-                dayItems
-                    .flatMap { item ->
-                        when (item) {
-                            is CourseItem -> listOf(item.occ.start, item.occ.end)
-                            is EventItem -> if (!item.allDay) listOf(item.start, item.end) else emptyList()
-                            is BlockItem -> if (!item.task.done) listOf(item.start, item.end) else emptyList()
-                            else -> emptyList()
-                        }
-                    }.filter { it.isAfter(now) }
-            val nextTransition =
-                transitions.minOrNull()
-                    ?: now
-                        .toLocalDate()
-                        .plusDays(1)
-                        .atStartOfDay()
-                        .plusMinutes(1)
-            val next =
-                if (hasOngoing) {
-                    minOf(nextTransition, now.plusMinutes(WidgetKit.ONGOING_TICK_MINUTES))
-                } else {
-                    nextTransition
-                }
-            val pi =
-                PendingIntent.getBroadcast(
-                    ctx,
-                    17,
-                    Intent(ctx, TodayWidgetProvider::class.java).setAction(ACTION_TICK),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            am.set(AlarmManager.RTC, next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
+            val intervals = WidgetKit.timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes))
+            WidgetKit.scheduleTick(ctx, TodayWidgetProvider::class.java, ACTION_TICK, 17, intervals, now)
         }
 
         fun rows(
@@ -369,26 +327,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 }
             val first = activeRows.firstOrNull()
             if (first == null) {
-                val padStart =
-                    WidgetKit.dp(
-                        ctx,
-                        when {
-                            size.ultraCompactWidth -> 8
-                            size.isTallSingleRow -> 18
-                            else -> 14
-                        },
-                    )
-                val padEnd =
-                    WidgetKit.dp(
-                        ctx,
-                        when {
-                            size.ultraCompactWidth -> 8
-                            size.isTallSingleRow -> 16
-                            else -> 12
-                        },
-                    )
-                val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
-                views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+                WidgetKit.applyMiniPadding(ctx, views, size)
                 views.setViewVisibility(R.id.today_mini_check, View.GONE)
                 views.setViewVisibility(R.id.today_mini_bar, View.GONE)
                 views.setViewVisibility(R.id.today_mini_time_col, View.GONE)
@@ -414,52 +353,15 @@ class TodayWidgetProvider : AppWidgetProvider() {
             }
 
             val isCheckableTask = first.taskId != null && first.colorIndex < 0
-            val padStart =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> {
-                            8
-                        }
-
-                        isCheckableTask -> {
-                            if (size.compactWidth) {
-                                8
-                            } else if (size.isTallSingleRow) {
-                                14
-                            } else {
-                                10
-                            }
-                        }
-
-                        size.isTallSingleRow -> {
-                            18
-                        }
-
-                        else -> {
-                            14
-                        }
-                    },
-                )
-            val padEnd =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.isTallSingleRow -> 16
-                        else -> 12
-                    },
-                )
-            val padV =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 6
-                        size.isTallSingleRow -> 14
-                        else -> 8
-                    },
-                )
-            views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+            WidgetKit.applyMiniPadding(
+                ctx = ctx,
+                views = views,
+                size = size,
+                compactStartDp = if (isCheckableTask) 8 else null,
+                tallSingleRowStartDp = if (isCheckableTask) 14 else 18,
+                defaultStartDp = if (isCheckableTask) 10 else 14,
+                ultraCompactVerticalDp = 6,
+            )
             views.setViewVisibility(R.id.today_mini_empty, View.GONE)
             views.setViewVisibility(R.id.today_mini_body, View.VISIBLE)
 

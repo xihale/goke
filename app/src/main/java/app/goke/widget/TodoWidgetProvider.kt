@@ -222,26 +222,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_root, openTodo)
 
             if (first == null) {
-                val padStart =
-                    WidgetKit.dp(
-                        ctx,
-                        when {
-                            size.ultraCompactWidth -> 8
-                            size.isTallSingleRow -> 18
-                            else -> 14
-                        },
-                    )
-                val padEnd =
-                    WidgetKit.dp(
-                        ctx,
-                        when {
-                            size.ultraCompactWidth -> 8
-                            size.isTallSingleRow -> 16
-                            else -> 12
-                        },
-                    )
-                val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
-                views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+                WidgetKit.applyMiniPadding(ctx, views, size)
                 views.setViewVisibility(R.id.todo_mini_check, View.GONE)
                 views.setViewVisibility(R.id.todo_mini_body, View.GONE)
                 views.setViewVisibility(R.id.todo_mini_more, View.GONE)
@@ -264,35 +245,15 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 return views
             }
 
-            val padStart =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.compactWidth -> 8
-                        size.isTallSingleRow -> 14
-                        else -> 10
-                    },
-                )
-            val padEnd =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.isTallSingleRow -> 16
-                        else -> 12
-                    },
-                )
-            val padV =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 6
-                        size.isTallSingleRow -> 14
-                        else -> 8
-                    },
-                )
-            views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+            WidgetKit.applyMiniPadding(
+                ctx = ctx,
+                views = views,
+                size = size,
+                compactStartDp = 8,
+                tallSingleRowStartDp = 14,
+                defaultStartDp = 10,
+                ultraCompactVerticalDp = 6,
+            )
             views.setViewVisibility(R.id.todo_mini_empty, View.GONE)
             views.setViewVisibility(R.id.todo_mini_body, View.VISIBLE)
             views.setViewVisibility(R.id.todo_mini_check, if (size.ultraCompactWidth) View.GONE else View.VISIBLE)

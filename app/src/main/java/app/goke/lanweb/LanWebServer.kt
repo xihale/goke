@@ -15,6 +15,7 @@ import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Repository
 import app.goke.data.Settings
 import app.goke.http.HttpRequest
+import app.goke.http.BadRequestException
 import app.goke.http.PayloadTooLargeException
 import app.goke.http.readHttpRequest
 import app.goke.http.writeHeadResponse
@@ -180,6 +181,9 @@ internal class LanWebServer(
                     readHttpRequest(input, output)
                 } catch (_: PayloadTooLargeException) {
                     writeApiError(output, 413, "Payload Too Large", "too_large", "请求体太大")
+                    return
+                } catch (_: BadRequestException) {
+                    writeApiError(output, 400, "Bad Request", "bad_request", "Bad Request")
                     return
                 } catch (_: Throwable) {
                     return
