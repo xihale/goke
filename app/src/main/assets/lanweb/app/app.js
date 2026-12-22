@@ -91,7 +91,12 @@
     onePeriodOneHour: localStorage.getItem(STORAGE.onePeriodOneHour) === 'true',
 
     // Inspector state
-    inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object }
+    inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object, baseline: string, remoteBaseline: string|null, pendingAction: object|null, remoteNotice: string|null, subtaskDraftText: string }
+
+    // IME & deferred background render state
+    isComposing: false,
+    pendingTopbarRefresh: false,
+    pendingMainStageRefresh: false,
 
     // MCP Hub state
     mcpStatus: null,
@@ -598,7 +603,7 @@
   }
 
   function applyWireRecord(w) {
-    if (!w || !w.id || !w.data) return;
+    if (!w || !w.id || !w.data) return null;
     const kind = (w.data._t || w.kind || '').toLowerCase();
     const map =
       kind === 'semester' ? state.semesters :
@@ -608,13 +613,15 @@
       kind === 'task' ? state.tasks :
       kind === 'tasklist' ? state.taskLists :
       null;
-    if (!map) return;
+    if (!map) return null;
 
-    if (w.deletedAt != null || w.data.deletedAt != null) {
+    const deleted = w.deletedAt != null || w.data.deletedAt != null;
+    if (deleted) {
       map.delete(w.id);
     } else {
       map.set(w.id, Object.assign({}, w.data, { id: w.id, updatedAt: w.updatedAt, deletedAt: null }));
     }
+    return { kind, id: w.id, deleted };
   }
 
   function buildWireRecord(typeTag, kindName, record, deletedAt = null) {
@@ -635,6 +642,72 @@
     };
   }
 
+  function isEditableElement(node) {
+    if (!node || node.nodeType !== 1) return false;
+    const tag = node.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(node.isContentEditable);
+  }
+
+  function hasParcelHighlightsDiff(current, incoming) {
+    if (!incoming || typeof incoming !== 'object') return false;
+    for (const [k, v] of Object.entries(incoming)) {
+      if (current[k] !== v) return true;
+    }
+    return false;
+  }
+
+  function hasWorkStudyDiff(current, incoming) {
+    if (!incoming || typeof incoming !== 'object') return false;
+    return JSON.stringify(current || null) !== JSON.stringify(incoming);
+  }
+
+  function applyBackgroundSyncRender(syncSummary) {
+    const { changedKinds, changedRecords, parcelHighlightsChanged, workStudyChanged } = syncSummary;
+    const topbarEl = document.querySelector('.topbar');
+    const mainStageEl = document.getElementById('main-stage');
+    const activeEl = document.activeElement;
+
+    // 1. Topbar: only rebuild when semesters changed on timetable/today and no editable control is active
+    const needsTopbar =
+      changedKinds.has('semester') &&
+      (state.view === 'timetable' || state.view === 'today');
+    if (needsTopbar) {
+      const topbarFocused = topbarEl && topbarEl.contains(activeEl) && isEditableElement(activeEl);
+      if (topbarFocused || state.isComposing) {
+        state.pendingTopbarRefresh = true;
+      } else {
+        state.pendingTopbarRefresh = false;
+        renderTopbar();
+      }
+    }
+
+    // 2. Main stage: update only affected views, preserving focused inputs & IME composition
+    const needsMainStage =
+      changedRecords.size > 0 ||
+      (parcelHighlightsChanged && (state.view === 'tasks' || state.view === 'today')) ||
+      (workStudyChanged && (state.view === 'workstudy' || state.view === 'tasks'));
+
+    if (needsMainStage) {
+      const quickAddEl = document.getElementById('quick-add-input');
+      if (quickAddEl && (state.view === 'tasks' || state.view === 'today')) {
+        refreshMainStagePreservingQuickAdd();
+      } else {
+        const mainFocused = mainStageEl && mainStageEl.contains(activeEl) && isEditableElement(activeEl);
+        if (mainFocused || state.isComposing) {
+          state.pendingMainStageRefresh = true;
+        } else {
+          state.pendingMainStageRefresh = false;
+          renderMainStage();
+        }
+      }
+    }
+
+    // 3. Inspector: never tear down #inspector-body/#inspector-footer; reconcile remote updates in place
+    if (state.inspector) {
+      reconcileInspectorWithChanges(changedRecords);
+    }
+  }
+
   async function pullSync(fullReset = false) {
     if (!state.token) return;
     setSyncIndicator('syncing', '同步中…');
@@ -650,6 +723,12 @@
         state.parcelHighlights = {};
         state.serverWorkStudy = null;
       }
+      let hasDataChanged = false;
+      const changedKinds = new Set();
+      const changedRecords = new Map();
+      let parcelHighlightsChanged = false;
+      let workStudyChanged = false;
+
       let more = true;
       let guard = 0;
       while (more && guard < 40) {
@@ -657,17 +736,33 @@
         const res = await apiFetch(`/api/v1/sync/pull?since=${state.cursor}&limit=500`);
         if (!res.ok) throw new Error(`同步失败 (${res.status})`);
         const payload = await res.json();
-        for (const rec of payload.records || []) {
-          applyWireRecord(rec);
+        const records = payload.records || [];
+        if (records.length > 0) {
+          hasDataChanged = true;
+        }
+        for (const rec of records) {
+          const applied = applyWireRecord(rec);
+          if (applied) {
+            changedKinds.add(applied.kind);
+            changedRecords.set(`${applied.kind}:${applied.id}`, applied);
+          }
         }
         if (typeof payload.cursor === 'number') {
           state.cursor = payload.cursor;
         }
         if (payload.parcelHighlights && typeof payload.parcelHighlights === 'object') {
-          state.parcelHighlights = Object.assign({}, state.parcelHighlights, payload.parcelHighlights);
+          if (hasParcelHighlightsDiff(state.parcelHighlights, payload.parcelHighlights)) {
+            state.parcelHighlights = Object.assign({}, state.parcelHighlights, payload.parcelHighlights);
+            parcelHighlightsChanged = true;
+            hasDataChanged = true;
+          }
         }
         if (payload.workStudy && typeof payload.workStudy === 'object') {
-          state.serverWorkStudy = payload.workStudy;
+          if (hasWorkStudyDiff(state.serverWorkStudy, payload.workStudy)) {
+            state.serverWorkStudy = payload.workStudy;
+            workStudyChanged = true;
+            hasDataChanged = true;
+          }
           if (!state.wsPrefsTouched) {
             if (typeof payload.workStudy.hourlyWage === 'number' && payload.workStudy.hourlyWage > 0) {
               state.hourlyWage = payload.workStudy.hourlyWage;
@@ -685,14 +780,32 @@
         state.currentWeek = computeCurrentWeek(sem);
       }
       setSyncIndicator('idle', '已同步');
-      renderAll();
+
+      if (!fullReset && !hasDataChanged) {
+        return;
+      }
+
+      if (fullReset) {
+        renderTopbar();
+        renderMainStage();
+        if (state.inspector) {
+          reconcileInspectorAfterFullSync();
+        }
+      } else {
+        applyBackgroundSyncRender({
+          changedKinds,
+          changedRecords,
+          parcelHighlightsChanged,
+          workStudyChanged,
+        });
+      }
     } catch (err) {
       setSyncIndicator('error', '同步异常');
       if (state.token) toast(err.message || '拉取同步失败', true);
     }
   }
 
-  async function pushWireRecords(wireRecords, successToast = '已同步到手机（可撤销）') {
+  async function pushWireRecords(wireRecords, successToast = '已同步到手机（可撤销）', options = {}) {
     if (!state.token || wireRecords.length === 0) return false;
     setSyncIndicator('syncing', '正在推送…');
     try {
@@ -715,11 +828,26 @@
         await pullSync(false);
         return false;
       }
-      for (const w of wireRecords) applyWireRecord(w);
+      let touchedSemester = false;
+      for (const w of wireRecords) {
+        const applied = applyWireRecord(w);
+        if (applied && applied.kind === 'semester') touchedSemester = true;
+      }
       state.lastSyncAt = new Date();
       setSyncIndicator('idle', '已同步');
       if (successToast) toast(successToast);
-      renderAll();
+
+      if (!options.preserveTopbar && touchedSemester) {
+        renderTopbar();
+      }
+      if ((state.view === 'tasks' || state.view === 'today') && document.getElementById('quick-add-input')) {
+        refreshMainStagePreservingQuickAdd();
+      } else {
+        renderMainStage();
+      }
+      if (state.inspector && !options.preserveInspector) {
+        renderInspector();
+      }
       return true;
     } catch (err) {
       setSyncIndicator('error', '推送失败');
@@ -779,8 +907,8 @@
   /* ==================== Gate & Auth UI ==================== */
   function showGate(errorMsg = '') {
     document.getElementById('app-shell').classList.add('hidden');
+    document.getElementById('drawer-scrim').classList.add('hidden');
     document.getElementById('gate-view').classList.remove('hidden');
-    closeInspector(false);
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
       errEl.textContent = errorMsg;
@@ -937,12 +1065,20 @@
     state.user = null;
     sessionStorage.removeItem(STORAGE.token);
     stopPolling();
+    closeInspector(false, true);
     showGate();
     toast('已断开局域网会话');
   }
 
   /* ==================== Navigation & Topbar ==================== */
-  function switchView(view) {
+  function switchView(view, options = {}) {
+    if (view === 'mcp' && state.inspector && !options.force && isInspectorDirty()) {
+      requestInspectorAction({
+        label: '切换到「连接与 MCP」',
+        run: () => switchView('mcp', { force: true }),
+      });
+      return;
+    }
     state.view = view;
     document.querySelectorAll('#nav-list .nav-item').forEach((btn) => {
       const active = btn.dataset.view === view;
@@ -951,7 +1087,7 @@
       else btn.removeAttribute('aria-current');
     });
     if (view === 'mcp') {
-      closeInspector(false);
+      closeInspector(false, true);
       fetchMcpStatus(false);
     }
     renderAll();
@@ -1353,8 +1489,7 @@
   }
 
   /* ==================== View 2: Today Agenda ==================== */
-  function renderTodayView(stage) {
-    const wrap = el('div', { className: 'page-center' });
+  function fillTodaySlots(timelineSlot, parcelSlot, todoCountEl, todoListSlot) {
     const today = new Date();
     const todayStr = formatDate(today);
     const nowMin = today.getHours() * 60 + today.getMinutes();
@@ -1408,9 +1543,7 @@
     }
     timelineItems.sort((a, b) => a.sortMin - b.sortMin);
 
-    const leftCol = el(
-      'section',
-      { className: 'section-block' },
+    timelineSlot.replaceChildren(
       el(
         'div',
         { className: 'section-head' },
@@ -1420,7 +1553,7 @@
     );
 
     if (timelineItems.length === 0) {
-      leftCol.appendChild(
+      timelineSlot.appendChild(
         el(
           'div',
           { className: 'surface-card empty-state' },
@@ -1468,7 +1601,7 @@
           ),
         );
       }
-      leftCol.appendChild(list);
+      timelineSlot.appendChild(list);
     }
 
     // Right column: Pending Parcels + Actionable Todos (excluding timed tasks already in timeline)
@@ -1481,25 +1614,15 @@
       return dt && diffDays(dt, today) <= 1;
     });
 
-    const rightCol = el('div', { className: 'section-block' });
+    parcelSlot.replaceChildren();
     if (pendingParcels.length > 0) {
-      rightCol.appendChild(renderParcelSection(pendingParcels, '待取快递'));
+      parcelSlot.appendChild(renderParcelSection(pendingParcels, '待取快递'));
     }
 
-    const todoBlock = el(
-      'section',
-      { className: 'section-block' },
-      el(
-        'div',
-        { className: 'section-head' },
-        el('h2', { className: 'title-md', text: '今日待办' }),
-        el('span', { className: 'label-md text-muted tabular', text: `${actionableTodos.length} 项` }),
-      ),
-      renderQuickAddBar(),
-    );
-
+    todoCountEl.textContent = `${actionableTodos.length} 项`;
+    todoListSlot.replaceChildren();
     if (actionableTodos.length === 0) {
-      todoBlock.appendChild(
+      todoListSlot.appendChild(
         el(
           'div',
           { className: 'empty-state' },
@@ -1510,9 +1633,32 @@
     } else {
       const tList = el('div', { className: 'todo-list' });
       for (const task of actionableTodos) tList.appendChild(renderTaskRow(task));
-      todoBlock.appendChild(tList);
+      todoListSlot.appendChild(tList);
     }
-    rightCol.appendChild(todoBlock);
+  }
+
+  function renderTodayView(stage) {
+    const wrap = el('div', { className: 'page-center' });
+    const leftCol = el('section', { id: 'today-timeline-slot', className: 'section-block' });
+    const parcelSlot = el('div', { id: 'today-parcel-slot' });
+    const todoCountEl = el('span', { id: 'today-todo-count', className: 'label-md text-muted tabular' });
+    const todoListSlot = el('div', { id: 'today-todo-list-slot' });
+
+    const todoBlock = el(
+      'section',
+      { className: 'section-block' },
+      el(
+        'div',
+        { className: 'section-head' },
+        el('h2', { className: 'title-md', text: '今日待办' }),
+        todoCountEl,
+      ),
+      renderQuickAddBar(),
+      todoListSlot,
+    );
+
+    const rightCol = el('div', { className: 'section-block' }, parcelSlot, todoBlock);
+    fillTodaySlots(leftCol, parcelSlot, todoCountEl, todoListSlot);
 
     wrap.appendChild(el('div', { className: 'today-grid' }, leftCol, rightCol));
     stage.appendChild(wrap);
@@ -1596,21 +1742,43 @@
   }
 
   function renderQuickAddBar() {
+    let submitting = false;
     const input = el('input', {
       id: 'quick-add-input',
       type: 'text',
       placeholder: '输入待办标题，回车新建…',
       onKeydown: async (e) => {
-        if (e.key === 'Enter' && input.value.trim()) {
-          const title = input.value.trim();
-          input.value = '';
+        if (e.key !== 'Enter') return;
+        if (e.isComposing || e.keyCode === 229 || state.isComposing) return;
+        if (submitting) return;
+        const title = input.value.trim();
+        if (!title) return;
+        e.preventDefault();
+        submitting = true;
+        input.disabled = true;
+        wrap.classList.add('is-submitting');
+        try {
           const newTask = createBlankTask({ title });
           const wire = buildWireRecord('task', 'Task', newTask);
-          await pushWireRecords([wire], `已新建「${title}」`);
+          const ok = await pushWireRecords([wire], `已新建「${title}」`, {
+            preserveInspector: true,
+            preserveTopbar: true,
+            preserveQuickAdd: true,
+          });
+          if (ok) {
+            input.value = '';
+          }
+        } finally {
+          submitting = false;
+          input.disabled = false;
+          wrap.classList.remove('is-submitting');
+          const activeQuickAdd = document.getElementById('quick-add-input');
+          if (activeQuickAdd) activeQuickAdd.focus();
         }
       },
     });
-    return el('div', { className: 'quick-add' }, icon('plus', 'ic-18'), input);
+    const wrap = el('div', { className: 'quick-add' }, icon('plus', 'ic-18'), input);
+    return wrap;
   }
 
   function renderTaskRow(task) {
@@ -1689,8 +1857,7 @@
     );
   }
 
-  function renderTasksView(stage) {
-    const wrap = el('div', { className: 'page-center' });
+  function fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot) {
     const q = state.taskSearch.trim().toLowerCase();
     const todayStr = formatDate(new Date());
 
@@ -1708,11 +1875,12 @@
     const regular = filtered.filter((t) => !isParcelTask(t));
 
     // Compact Work-Study preview strip on "all" filter if shifts exist
+    wsSlot.replaceChildren();
     if (state.taskFilter === 'all' && !q) {
       const ws = summarizeWorkStudyMonth(state.workStudyMonth);
       if (ws.shifts.length > 0) {
         const [, m] = state.workStudyMonth.split('-').map(Number);
-        wrap.appendChild(
+        wsSlot.appendChild(
           el(
             'div',
             { className: 'ws-summary-card' },
@@ -1736,6 +1904,7 @@
     }
 
     // Parcel section
+    parcelSlot.replaceChildren();
     const showParcels = state.taskFilter === 'all' || state.taskFilter === 'parcel' || state.taskFilter === 'today';
     const visibleParcels = parcels
       .filter((p) => {
@@ -1747,9 +1916,9 @@
 
     if (showParcels && (visibleParcels.length > 0 || state.taskFilter === 'parcel')) {
       if (visibleParcels.length > 0) {
-        wrap.appendChild(renderParcelSection(visibleParcels));
+        parcelSlot.appendChild(renderParcelSection(visibleParcels));
       } else {
-        wrap.appendChild(
+        parcelSlot.appendChild(
           el(
             'div',
             { className: 'surface-card empty-state' },
@@ -1767,7 +1936,7 @@
     }
 
     // Todos section
-    if (state.taskFilter !== 'parcel') {
+    if (todoCountEl && todoListSlot && state.taskFilter !== 'parcel') {
       const visibleTodos = regular
         .filter((t) => {
           if (state.taskFilter === 'dropped') return Boolean(t.dropped);
@@ -1790,20 +1959,11 @@
         });
 
       const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length;
-      const todoSec = el(
-        'section',
-        { className: 'section-block' },
-        el(
-          'div',
-          { className: 'section-head' },
-          el('h2', { className: 'title-md', text: state.taskFilter === 'dropped' ? '不做了的任务' : '待办与提醒' }),
-          el('span', { className: 'label-md text-muted tabular', text: `${state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项` }),
-        ),
-        renderQuickAddBar(),
-      );
+      todoCountEl.textContent = `${state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项`;
+      todoListSlot.replaceChildren();
 
       if (visibleTodos.length === 0) {
-        todoSec.appendChild(
+        todoListSlot.appendChild(
           el(
             'div',
             { className: 'empty-state' },
@@ -1814,12 +1974,63 @@
       } else {
         const list = el('div', { className: 'todo-list' });
         for (const t of visibleTodos) list.appendChild(renderTaskRow(t));
-        todoSec.appendChild(list);
+        todoListSlot.appendChild(list);
       }
+    }
+  }
+
+  function renderTasksView(stage) {
+    const wrap = el('div', { className: 'page-center' });
+    const wsSlot = el('div', { id: 'tasks-ws-slot' });
+    const parcelSlot = el('div', { id: 'tasks-parcel-slot' });
+    wrap.appendChild(wsSlot);
+    wrap.appendChild(parcelSlot);
+
+    let todoCountEl = null;
+    let todoListSlot = null;
+    if (state.taskFilter !== 'parcel') {
+      todoCountEl = el('span', { id: 'tasks-todo-count', className: 'label-md text-muted tabular' });
+      todoListSlot = el('div', { id: 'tasks-todo-list-slot' });
+      const todoSec = el(
+        'section',
+        { className: 'section-block' },
+        el(
+          'div',
+          { className: 'section-head' },
+          el('h2', { className: 'title-md', text: state.taskFilter === 'dropped' ? '不做了的任务' : '待办与提醒' }),
+          todoCountEl,
+        ),
+        renderQuickAddBar(),
+        todoListSlot,
+      );
       wrap.appendChild(todoSec);
     }
 
+    fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot);
     stage.appendChild(wrap);
+  }
+
+  function refreshMainStagePreservingQuickAdd() {
+    if (state.view === 'tasks') {
+      const wsSlot = document.getElementById('tasks-ws-slot');
+      const parcelSlot = document.getElementById('tasks-parcel-slot');
+      const todoCountEl = document.getElementById('tasks-todo-count');
+      const todoListSlot = document.getElementById('tasks-todo-list-slot');
+      if (wsSlot && parcelSlot) {
+        fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot);
+        return;
+      }
+    } else if (state.view === 'today') {
+      const timelineSlot = document.getElementById('today-timeline-slot');
+      const parcelSlot = document.getElementById('today-parcel-slot');
+      const todoCountEl = document.getElementById('today-todo-count');
+      const todoListSlot = document.getElementById('today-todo-list-slot');
+      if (timelineSlot && parcelSlot && todoCountEl && todoListSlot) {
+        fillTodaySlots(timelineSlot, parcelSlot, todoCountEl, todoListSlot);
+        return;
+      }
+    }
+    renderMainStage();
   }
 
   /* ==================== View 4: Work-Study Shifts & Ledger ==================== */
@@ -2140,7 +2351,273 @@
   }
 
   /* ==================== Right Inspector (Course & Task Editors) ==================== */
-  function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = 'NORMAL') {
+  function normalizeRemindList(record) {
+    return Array.from(
+      new Set([...(record.remindMinutesList || []), ...(record.remindMinutes != null ? [record.remindMinutes] : [])].filter((x) => x >= 0)),
+    ).sort((a, b) => a - b);
+  }
+
+  function normalizeExtraForCompare(extra) {
+    if (!extra || typeof extra !== 'object') return {};
+    const out = {};
+    for (const key of Object.keys(extra).sort()) {
+      const val = extra[key];
+      if (val === undefined || val === null || val === '') continue;
+      out[key] = String(val);
+    }
+    return out;
+  }
+
+  function normalizeDraftForCompare(kind, draft) {
+    if (!draft) return {};
+    if (kind === 'course') {
+      return {
+        name: String(draft.name || ''),
+        teacher: String(draft.teacher || ''),
+        room: String(draft.room || ''),
+        dayOfWeek: Number(draft.dayOfWeek || 1),
+        startPeriod: Number(draft.startPeriod || 1),
+        endPeriod: Number(draft.endPeriod || 1),
+        weeks: Array.from(new Set((draft.weeks || []).map(Number))).sort((a, b) => a - b),
+        colorIndex: Number(draft.colorIndex || 0),
+        remindMinutesList: normalizeRemindList(draft),
+        remindPersistent: Boolean(draft.remindPersistent),
+        kind: String(draft.kind || 'NORMAL'),
+        startTime: draft.startTime ? String(draft.startTime).slice(0, 5) : null,
+        endTime: draft.endTime ? String(draft.endTime).slice(0, 5) : null,
+        note: String(draft.note || ''),
+      };
+    }
+    return {
+      title: String(draft.title || ''),
+      note: String(draft.note || ''),
+      listId: draft.listId || null,
+      priority: Number(draft.priority || 0),
+      due: draft.due || null,
+      dueHasTime: Boolean(draft.dueHasTime),
+      done: Boolean(draft.done),
+      dropped: Boolean(draft.dropped),
+      remindMinutesList: normalizeRemindList(draft),
+      remindPersistent: Boolean(draft.remindPersistent),
+      courseId: draft.courseId || null,
+      dueBeforeNextClass: Boolean(draft.dueBeforeNextClass),
+      source: String(draft.source || 'MANUAL'),
+      extra: normalizeExtraForCompare(draft.extra),
+    };
+  }
+
+  function isInspectorDirty() {
+    if (!state.inspector) return false;
+    if ((state.inspector.subtaskDraftText || '').trim().length > 0) return true;
+    const current = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, state.inspector.draft));
+    return current !== state.inspector.baseline;
+  }
+
+  function renderInspectorBanners() {
+    const container = document.getElementById('inspector-banners');
+    if (!container) return;
+    container.replaceChildren();
+
+    if (!state.inspector) {
+      container.classList.add('hidden');
+      return;
+    }
+
+    const { pendingAction, remoteNotice } = state.inspector;
+    if (!pendingAction && !remoteNotice) {
+      container.classList.add('hidden');
+      return;
+    }
+
+    container.classList.remove('hidden');
+
+    if (pendingAction) {
+      const keepBtn = el('button', {
+        id: 'inspector-keep-editing-btn',
+        type: 'button',
+        className: 'btn btn-soft btn-pill btn-sm',
+        text: '继续编辑',
+        onClick: () => {
+          if (!state.inspector) return;
+          state.inspector.pendingAction = null;
+          renderInspectorBanners();
+        },
+      });
+      const discardBtn = el('button', {
+        id: 'inspector-discard-draft-btn',
+        type: 'button',
+        className: 'btn btn-danger btn-pill btn-sm',
+        text: '放弃修改',
+        onClick: () => {
+          const action = state.inspector && state.inspector.pendingAction;
+          if (state.inspector) state.inspector.pendingAction = null;
+          if (action && typeof action.run === 'function') action.run();
+        },
+      });
+      container.appendChild(
+        el(
+          'div',
+          { className: 'inspector-banner is-warning', role: 'alert' },
+          el('div', { className: 'inspector-banner-text', text: '有未保存的修改，确定放弃吗？' }),
+          el('div', { className: 'inspector-banner-actions' }, keepBtn, discardBtn),
+        ),
+      );
+    }
+
+    if (remoteNotice === 'updated') {
+      const reloadBtn = el('button', {
+        id: 'inspector-reload-remote-btn',
+        type: 'button',
+        className: 'btn btn-primary btn-pill btn-sm',
+        text: '加载最新',
+        onClick: () => {
+          if (!state.inspector || !state.inspector.id) return;
+          if (state.inspector.kind === 'course') {
+            const remote = state.courses.get(state.inspector.id);
+            if (remote) openCourseInspector(remote, state.inspector.contextWeek, 'NORMAL', { force: true });
+          } else {
+            const remote = state.tasks.get(state.inspector.id);
+            if (remote) openTaskInspector(remote, false, { force: true });
+          }
+        },
+      });
+      const dismissBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-soft btn-pill btn-sm',
+        text: '忽略',
+        onClick: () => {
+          if (!state.inspector) return;
+          state.inspector.remoteNotice = null;
+          renderInspectorBanners();
+        },
+      });
+      container.appendChild(
+        el(
+          'div',
+          { className: 'inspector-banner is-info', role: 'status' },
+          el('div', { className: 'inspector-banner-text', text: '手机端已更新此内容，当前草稿已保留' }),
+          el('div', { className: 'inspector-banner-actions' }, dismissBtn, reloadBtn),
+        ),
+      );
+    } else if (remoteNotice === 'deleted') {
+      const keepBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-soft btn-pill btn-sm',
+        text: '保留草稿',
+        onClick: () => {
+          if (!state.inspector) return;
+          state.inspector.remoteNotice = null;
+          renderInspectorBanners();
+        },
+      });
+      const closeBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-danger btn-pill btn-sm',
+        text: '关闭草稿',
+        onClick: () => closeInspector(true, true),
+      });
+      container.appendChild(
+        el(
+          'div',
+          { className: 'inspector-banner is-info', role: 'status' },
+          el('div', { className: 'inspector-banner-text', text: '手机端已删除此内容，保存可重新同步' }),
+          el('div', { className: 'inspector-banner-actions' }, keepBtn, closeBtn),
+        ),
+      );
+    }
+  }
+
+  function requestInspectorAction(pendingAction) {
+    if (!state.inspector) return;
+    state.inspector.pendingAction = pendingAction;
+    renderInspectorBanners();
+    const keepBtn = document.getElementById('inspector-keep-editing-btn');
+    if (keepBtn) keepBtn.focus();
+  }
+
+  function reconcileInspectorWithChanges(changedRecords) {
+    if (!state.inspector) return;
+    if (state.inspector.kind === 'task' && state.inspector.id) {
+      let anyTaskChanged = false;
+      for (const rec of changedRecords.values()) {
+        if (rec.kind === 'task') {
+          anyTaskChanged = true;
+          break;
+        }
+      }
+      if (anyTaskChanged) refreshInspectorSubtasks();
+    }
+
+    if (!state.inspector.id) return;
+    const key = `${state.inspector.kind}:${state.inspector.id}`;
+    const rec = changedRecords.get(key);
+    if (!rec) return;
+
+    if (rec.deleted) {
+      state.inspector.remoteNotice = 'deleted';
+      renderInspectorBanners();
+      return;
+    }
+
+    const remote = state.inspector.kind === 'course'
+      ? state.courses.get(state.inspector.id)
+      : state.tasks.get(state.inspector.id);
+    if (!remote) return;
+
+    const remoteNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, remote));
+    const draftNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, state.inspector.draft));
+    if (remoteNorm === draftNorm) {
+      state.inspector.baseline = remoteNorm;
+      state.inspector.remoteBaseline = remoteNorm;
+      if (state.inspector.remoteNotice) {
+        state.inspector.remoteNotice = null;
+        renderInspectorBanners();
+      }
+      return;
+    }
+
+    if (remoteNorm !== state.inspector.remoteBaseline) {
+      state.inspector.remoteBaseline = remoteNorm;
+      state.inspector.remoteNotice = 'updated';
+      renderInspectorBanners();
+    }
+  }
+
+  function reconcileInspectorAfterFullSync() {
+    if (!state.inspector) return;
+    if (state.inspector.kind === 'task' && state.inspector.id) {
+      refreshInspectorSubtasks();
+    }
+    if (!state.inspector.id) return;
+    const remote = state.inspector.kind === 'course'
+      ? state.courses.get(state.inspector.id)
+      : state.tasks.get(state.inspector.id);
+    if (!remote) {
+      state.inspector.remoteNotice = 'deleted';
+      renderInspectorBanners();
+      return;
+    }
+    const remoteNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, remote));
+    const draftNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, state.inspector.draft));
+    if (remoteNorm !== draftNorm && state.inspector.remoteBaseline && remoteNorm !== state.inspector.remoteBaseline) {
+      state.inspector.remoteBaseline = remoteNorm;
+      state.inspector.remoteNotice = 'updated';
+      renderInspectorBanners();
+    }
+  }
+
+  function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = 'NORMAL', options = {}) {
+    if (!options.force && state.inspector && state.inspector.kind === 'course' && course && state.inspector.id === course.id) {
+      return;
+    }
+    if (!options.force && isInspectorDirty()) {
+      requestInspectorAction({
+        label: '切换课程',
+        run: () => openCourseInspector(course, contextWeek, defaultKind, { force: true }),
+      });
+      return;
+    }
+
     const sem = getActiveSemester();
     const totalWeeks = (sem && sem.totalWeeks) || 20;
     const base = course
@@ -2167,16 +2644,19 @@
           updatedAt: 0,
         };
 
-    const normalizedReminds = Array.from(
-      new Set([...(base.remindMinutesList || []), ...(base.remindMinutes != null ? [base.remindMinutes] : [])].filter((x) => x >= 0)),
-    ).sort((a, b) => a - b);
-    base.remindMinutesList = normalizedReminds;
+    base.remindMinutesList = normalizeRemindList(base);
+    const baseline = JSON.stringify(normalizeDraftForCompare('course', base));
 
     state.inspector = {
       kind: 'course',
       id: course ? course.id : null,
       contextWeek,
       draft: base,
+      baseline,
+      remoteBaseline: course ? baseline : null,
+      pendingAction: null,
+      remoteNotice: null,
+      subtaskDraftText: '',
     };
     renderInspector();
     renderMainStage();
@@ -2217,7 +2697,18 @@
     );
   }
 
-  function openTaskInspector(task, asParcel = false) {
+  function openTaskInspector(task, asParcel = false, options = {}) {
+    if (!options.force && state.inspector && state.inspector.kind === 'task' && task && state.inspector.id === task.id) {
+      return;
+    }
+    if (!options.force && isInspectorDirty()) {
+      requestInspectorAction({
+        label: '切换任务',
+        run: () => openTaskInspector(task, asParcel, { force: true }),
+      });
+      return;
+    }
+
     const base = task
       ? JSON.parse(JSON.stringify(task))
       : createBlankTask(
@@ -2225,25 +2716,42 @@
             ? { source: 'PARCEL', extra: { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' } }
             : {},
         );
-    const normalizedReminds = Array.from(
-      new Set([...(base.remindMinutesList || []), ...(base.remindMinutes != null ? [base.remindMinutes] : [])].filter((x) => x >= 0)),
-    ).sort((a, b) => a - b);
-    base.remindMinutesList = normalizedReminds;
+    base.remindMinutesList = normalizeRemindList(base);
     if (!base.extra) base.extra = {};
+    const baseline = JSON.stringify(normalizeDraftForCompare('task', base));
 
     state.inspector = {
       kind: 'task',
       id: task ? task.id : null,
       draft: base,
+      baseline,
+      remoteBaseline: task ? baseline : null,
+      pendingAction: null,
+      remoteNotice: null,
+      subtaskDraftText: '',
     };
     renderInspector();
     renderMainStage();
   }
 
-  function closeInspector(rerender = true) {
+  function closeInspector(rerender = true, force = false) {
+    if (!state.inspector) {
+      document.getElementById('inspector').classList.add('hidden');
+      document.getElementById('drawer-scrim').classList.add('hidden');
+      renderInspectorBanners();
+      return;
+    }
+    if (!force && isInspectorDirty()) {
+      requestInspectorAction({
+        label: '关闭检查器',
+        run: () => closeInspector(rerender, true),
+      });
+      return;
+    }
     state.inspector = null;
     document.getElementById('inspector').classList.add('hidden');
     document.getElementById('drawer-scrim').classList.add('hidden');
+    renderInspectorBanners();
     if (rerender) renderMainStage();
   }
 
@@ -2257,11 +2765,13 @@
     if (!state.inspector) {
       panel.classList.add('hidden');
       scrim.classList.add('hidden');
+      renderInspectorBanners();
       return;
     }
 
     panel.classList.remove('hidden');
     if (window.innerWidth < 1024) scrim.classList.remove('hidden');
+    renderInspectorBanners();
     bodyEl.replaceChildren();
     footerEl.replaceChildren();
 
@@ -2598,8 +3108,8 @@
                 type: 'CANCEL',
                 updatedAt: 0,
               };
-              const ok = await pushWireRecords([buildWireRecord('courseException', 'CourseException', ex)], `已添加第 ${state.inspector.contextWeek} 周停课例外`);
-              if (ok) closeInspector();
+              const ok = await pushWireRecords([buildWireRecord('courseException', 'CourseException', ex)], `已添加第 ${state.inspector.contextWeek} 周停课例外`, { preserveInspector: true });
+              if (ok) closeInspector(true, true);
             },
           },
         ),
@@ -2624,8 +3134,8 @@
             }
             d.name = d.name.trim();
             d.remindMinutes = d.remindMinutesList[0] ?? null;
-            const ok = await pushWireRecords([buildWireRecord('course', 'Course', d)]);
-            if (ok) closeInspector();
+            const ok = await pushWireRecords([buildWireRecord('course', 'Course', d)], '已同步到手机（可撤销）', { preserveInspector: true });
+            if (ok) closeInspector(true, true);
           },
         },
         icon('sync', 'ic-16'),
@@ -2641,8 +3151,8 @@
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
             onClick: async () => {
-              const ok = await pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机');
-              if (ok) closeInspector();
+              const ok = await pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机', { preserveInspector: true });
+              if (ok) closeInspector(true, true);
             },
           },
           icon('trash', 'ic-16'),
@@ -2992,56 +3502,54 @@
 
     // Subtasks (for existing tasks)
     if (!isNew) {
-      const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === d.id);
-      const subWrap = el('div', { className: 'field' }, el('span', { className: 'label-md text-muted', text: `子任务 (${subtasks.length})` }));
-      const subList = el('div', { className: 'subtask-list' });
-      for (const st of subtasks) {
-        subList.appendChild(
-          el(
-            'div',
-            { className: 'subtask-row' },
-            el(
-              'button',
-              {
-                type: 'button',
-                className: `mint-check${st.done ? ' is-checked' : ''}`,
-                'aria-label': '切换子任务完成',
-                onClick: () => toggleTaskDone(st),
-              },
-              st.done ? icon('check', 'ic-14') : null,
-            ),
-            el('span', { className: `subtask-title truncate${st.done ? ' is-done' : ''}`, text: st.title }),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'icon-btn',
-                'aria-label': '删除子任务',
-                onClick: async () => {
-                  await pushWireRecords([buildWireRecord('task', 'Task', st, Date.now())], '已删除子任务');
-                  renderInspector();
-                },
-              },
-              icon('close', 'ic-14'),
-            ),
-          ),
-        );
-      }
+      const subCountEl = el('span', { id: 'inspector-subtask-count', className: 'label-md text-muted' });
+      const subWrap = el('div', { className: 'field' }, subCountEl);
+      const subList = el('div', { id: 'inspector-subtask-list', className: 'subtask-list' });
+      fillInspectorSubtaskList(subList, subCountEl, d.id);
+
+      let subSubmitting = false;
       const subInput = el('input', {
+        id: 'inspector-subtask-input',
         className: 'tonal-input tonal-input-flat',
         type: 'text',
         placeholder: '添加子任务，回车提交…',
+        value: state.inspector.subtaskDraftText || '',
+        onInput: (e) => {
+          if (state.inspector) state.inspector.subtaskDraftText = e.target.value;
+        },
         onKeydown: async (e) => {
-          if (e.key === 'Enter' && subInput.value.trim()) {
-            const child = createBlankTask({ title: subInput.value.trim(), parentId: d.id });
-            subInput.value = '';
-            await pushWireRecords([buildWireRecord('task', 'Task', child)], '已添加子任务');
-            renderInspector();
+          if (e.key !== 'Enter') return;
+          if (e.isComposing || e.keyCode === 229 || state.isComposing) return;
+          if (subSubmitting) return;
+          const title = subInput.value.trim();
+          if (!title) return;
+          e.preventDefault();
+          subSubmitting = true;
+          subInput.disabled = true;
+          subAddRow.classList.add('is-submitting');
+          try {
+            const child = createBlankTask({ title, parentId: d.id });
+            const ok = await pushWireRecords([buildWireRecord('task', 'Task', child)], '已添加子任务', {
+              preserveInspector: true,
+              preserveTopbar: true,
+            });
+            if (ok) {
+              subInput.value = '';
+              if (state.inspector) state.inspector.subtaskDraftText = '';
+              refreshInspectorSubtasks();
+            }
+          } finally {
+            subSubmitting = false;
+            subInput.disabled = false;
+            subAddRow.classList.remove('is-submitting');
+            const activeSubInput = document.getElementById('inspector-subtask-input');
+            if (activeSubInput) activeSubInput.focus();
           }
         },
       });
+      const subAddRow = el('div', { className: 'subtask-add-row' }, subInput);
       subWrap.appendChild(subList);
-      subWrap.appendChild(el('div', { className: 'subtask-add-row' }, subInput));
+      subWrap.appendChild(subAddRow);
       bodyEl.appendChild(subWrap);
     }
 
@@ -3077,8 +3585,8 @@
             }
             d.title = d.title.trim();
             d.remindMinutes = d.remindMinutesList[0] ?? null;
-            const ok = await pushWireRecords([buildWireRecord('task', 'Task', d)]);
-            if (ok) closeInspector();
+            const ok = await pushWireRecords([buildWireRecord('task', 'Task', d)], '已同步到手机（可撤销）', { preserveInspector: true });
+            if (ok) closeInspector(true, true);
           },
         },
         icon('sync', 'ic-16'),
@@ -3094,8 +3602,8 @@
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
             onClick: async () => {
-              const ok = await pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机');
-              if (ok) closeInspector();
+              const ok = await pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机', { preserveInspector: true });
+              if (ok) closeInspector(true, true);
             },
           },
           icon('trash', 'ic-16'),
@@ -3131,6 +3639,56 @@
     );
   }
 
+  function fillInspectorSubtaskList(subList, subCountEl, parentId) {
+    const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === parentId);
+    if (subCountEl) subCountEl.textContent = `子任务 (${subtasks.length})`;
+    subList.replaceChildren();
+    for (const st of subtasks) {
+      subList.appendChild(
+        el(
+          'div',
+          { className: 'subtask-row' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: `mint-check${st.done ? ' is-checked' : ''}`,
+              'aria-label': '切换子任务完成',
+              onClick: () => toggleTaskDone(st),
+            },
+            st.done ? icon('check', 'ic-14') : null,
+          ),
+          el('span', { className: `subtask-title truncate${st.done ? ' is-done' : ''}`, text: st.title }),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              'aria-label': '删除子任务',
+              onClick: async () => {
+                const ok = await pushWireRecords([buildWireRecord('task', 'Task', st, Date.now())], '已删除子任务', {
+                  preserveInspector: true,
+                  preserveTopbar: true,
+                });
+                if (ok) refreshInspectorSubtasks();
+              },
+            },
+            icon('close', 'ic-14'),
+          ),
+        ),
+      );
+    }
+  }
+
+  function refreshInspectorSubtasks() {
+    if (!state.inspector || state.inspector.kind !== 'task' || !state.inspector.id) return;
+    const subList = document.getElementById('inspector-subtask-list');
+    const subCountEl = document.getElementById('inspector-subtask-count');
+    if (subList) {
+      fillInspectorSubtaskList(subList, subCountEl, state.inspector.id);
+    }
+  }
+
   async function toggleTaskDone(task) {
     const nextDone = task.dropped ? false : !task.done;
     const updated = Object.assign({}, task, {
@@ -3138,18 +3696,52 @@
       dropped: false,
       doneAt: nextDone ? Date.now() : null,
     });
-    await pushWireRecords([buildWireRecord('task', 'Task', updated)], nextDone ? '已标记完成' : '已恢复未完成');
+    const ok = await pushWireRecords([buildWireRecord('task', 'Task', updated)], nextDone ? '已标记完成' : '已恢复未完成', {
+      preserveInspector: true,
+      preserveTopbar: true,
+    });
+    if (ok && state.inspector && state.inspector.kind === 'task') {
+      if (task.parentId && task.parentId === state.inspector.id) {
+        refreshInspectorSubtasks();
+      } else if (state.inspector.id === task.id && !isInspectorDirty()) {
+        const fresh = state.tasks.get(task.id);
+        if (fresh) openTaskInspector(fresh, false, { force: true });
+      }
+    }
   }
 
   /* ==================== Master Render ==================== */
   function renderMainStage() {
     const stage = document.getElementById('main-stage');
+    const prevTop = stage.scrollTop;
+    const prevLeft = stage.scrollLeft;
     stage.replaceChildren();
     if (state.view === 'timetable') renderTimetableView(stage);
     else if (state.view === 'today') renderTodayView(stage);
     else if (state.view === 'tasks') renderTasksView(stage);
     else if (state.view === 'workstudy') renderWorkStudyView(stage);
     else if (state.view === 'mcp') renderMcpView(stage);
+    stage.scrollTop = prevTop;
+    stage.scrollLeft = prevLeft;
+  }
+
+  function flushDeferredBackgroundRefreshes() {
+    if (state.isComposing) return;
+    const activeEl = document.activeElement;
+    if (state.pendingTopbarRefresh) {
+      const topbarEl = document.querySelector('.topbar');
+      if (!topbarEl || !topbarEl.contains(activeEl) || !isEditableElement(activeEl)) {
+        state.pendingTopbarRefresh = false;
+        renderTopbar();
+      }
+    }
+    if (state.pendingMainStageRefresh) {
+      const mainStageEl = document.getElementById('main-stage');
+      if (!mainStageEl || !mainStageEl.contains(activeEl) || !isEditableElement(activeEl)) {
+        state.pendingMainStageRefresh = false;
+        renderMainStage();
+      }
+    }
   }
 
   function renderAll() {
@@ -3188,9 +3780,22 @@
       else openTaskInspector(null, state.taskFilter === 'parcel');
     });
 
+    // Track CJK IME composition & flush deferred background refreshes safely
+    document.addEventListener('compositionstart', () => {
+      state.isComposing = true;
+    });
+    document.addEventListener('compositionend', () => {
+      state.isComposing = false;
+      setTimeout(flushDeferredBackgroundRefreshes, 0);
+    });
+    document.addEventListener('focusout', () => {
+      setTimeout(flushDeferredBackgroundRefreshes, 0);
+    });
+
     // Desktop keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (!state.token) return;
+      if (e.isComposing || e.keyCode === 229 || state.isComposing) return;
       const tag = (e.target && e.target.tagName) || '';
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.key === 'Escape') {
