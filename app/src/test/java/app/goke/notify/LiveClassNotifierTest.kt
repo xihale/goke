@@ -1,5 +1,6 @@
 package app.goke.notify
 
+import app.goke.core.agenda.NextUps
 import app.goke.core.model.Course
 import app.goke.core.model.EventKind
 import app.goke.core.model.PeriodTime
@@ -194,5 +195,107 @@ class LiveClassNotifierTest {
                 LocalDateTime.of(monday, LocalTime.of(8, 0, 0)),
             ),
         )
+    }
+
+    @Test
+    fun evaluateMatchesResolveAndNextRefreshAtAcrossPhases() {
+        val snap =
+            baseSnapshot(
+                courses =
+                    listOf(
+                        course("c1", "Calculus", dayOfWeek = 1, startPeriod = 1, endPeriod = 2, room = "A101"),
+                        course("c2", "Linear Algebra", dayOfWeek = 1, startPeriod = 3, endPeriod = 4, room = "B202"),
+                        course("c3", "Physics", dayOfWeek = 2, startPeriod = 1, endPeriod = 2, room = "C303"),
+                    ),
+                tasks =
+                    listOf(
+                        Task(id = "t1", title = "Homework 1", courseId = "c1"),
+                    ),
+            )
+        val checkpoints =
+            listOf(
+                LocalDateTime.of(monday, LocalTime.of(7, 0, 0)),
+                LocalDateTime.of(monday, LocalTime.of(7, 45, 0)),
+                LocalDateTime.of(monday, LocalTime.of(8, 30, 0)),
+                LocalDateTime.of(monday, LocalTime.of(9, 40, 0)),
+                LocalDateTime.of(monday, LocalTime.of(10, 30, 0)),
+                LocalDateTime.of(monday, LocalTime.of(12, 0, 0)),
+            )
+
+        for (now in checkpoints) {
+            val evaluation = LiveClassNotifier.evaluate(snap, now)
+            assertEquals(LiveClassNotifier.resolve(snap, now), evaluation.state)
+            assertEquals(LiveClassNotifier.nextRefreshAt(snap, now), evaluation.nextRefreshAt)
+        }
+
+        // After Monday's last class ends, state is null while nextRefreshAt points to Tuesday's lead window
+        val afterMonday = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(12, 0, 0)))
+        assertNull(afterMonday.state)
+        assertEquals(LocalDateTime.of(monday.plusDays(1), LocalTime.of(7, 30, 0)), afterMonday.nextRefreshAt)
+
+        // Empty snapshot returns nulls for both fields
+        val emptyEval = LiveClassNotifier.evaluate(baseSnapshot(emptyList()), LocalDateTime.of(monday, LocalTime.of(8, 0, 0)))
+        assertNull(emptyEval.state)
+        assertNull(emptyEval.nextRefreshAt)
+    }
+
+    @Test
+    fun singlePassEvaluateMatchesThreePassNextUpsOnMultiCourseSemester() {
+        val semester =
+            Semester(
+                id = "sem-full",
+                name = "2026 Spring",
+                week1Monday = monday,
+                totalWeeks = 18,
+                periods =
+                    listOf(
+                        PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+                        PeriodTime(2, LocalTime.of(8, 55), LocalTime.of(9, 40)),
+                        PeriodTime(3, LocalTime.of(10, 0), LocalTime.of(10, 45)),
+                        PeriodTime(4, LocalTime.of(10, 55), LocalTime.of(11, 40)),
+                        PeriodTime(5, LocalTime.of(14, 0), LocalTime.of(14, 45)),
+                        PeriodTime(6, LocalTime.of(14, 55), LocalTime.of(15, 40)),
+                        PeriodTime(7, LocalTime.of(16, 0), LocalTime.of(16, 45)),
+                        PeriodTime(8, LocalTime.of(16, 55), LocalTime.of(17, 40)),
+                    ),
+                isCurrent = true,
+            )
+        val courses =
+            (0 until 20).map { idx ->
+                val slot = idx % 4
+                Course(
+                    id = "course-$idx",
+                    semesterId = "sem-full",
+                    name = "Course $idx",
+                    teacher = "Teacher $idx",
+                    room = "R${100 + idx}",
+                    dayOfWeek = (idx / 4) + 1,
+                    startPeriod = slot * 2 + 1,
+                    endPeriod = slot * 2 + 2,
+                    weeks = (1..16).toSet(),
+                )
+            }
+        val tasks =
+            (0 until 40).map { idx ->
+                Task(
+                    id = "task-$idx",
+                    title = "Task $idx",
+                    courseId = "course-${idx % 20}",
+                )
+            }
+        val snap = Snapshot(semesters = listOf(semester), courses = courses, tasks = tasks)
+        val now = LocalDateTime.of(monday, LocalTime.of(8, 15, 0))
+
+        val singlePass = LiveClassNotifier.evaluate(snap, now)
+        val legacyFirst = NextUps.find(snap, now, horizonDays = 1)!!
+        val legacyFollowing = NextUps.find(snap, legacyFirst.occurrence.end, horizonDays = 1)?.occurrence?.takeIf { it.date == legacyFirst.occurrence.date }
+        val legacyNextRefresh = NextUps.find(snap, now, horizonDays = 7)!!.occurrence.end
+
+        assertNotNull(singlePass.state)
+        assertEquals(legacyFirst.occurrence.course.id, singlePass.state!!.courseId)
+        assertEquals(legacyFirst.tasks.size, singlePass.state!!.pendingTaskCount)
+        assertEquals(legacyFollowing?.course?.name, singlePass.state!!.nextCourseName)
+        assertEquals(legacyFollowing?.room, singlePass.state!!.nextCourseRoom)
+        assertEquals(legacyNextRefresh, singlePass.nextRefreshAt)
     }
 }
