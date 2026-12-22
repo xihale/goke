@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.jxfw.JxfwException
 import app.goke.ui.GokeRoot
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.theme.GokeTheme
@@ -36,6 +37,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
@@ -368,6 +372,39 @@ class ErrorReporterTest {
             reporter.pendingModal.value!!
                 .detail
                 .contains("IllegalStateException: app bug"),
+        )
+    }
+
+    @Test
+    fun `预期内网络故障仅记录面包屑不触发阻断弹窗 协议异常仍正常上报`() {
+        val reporter = ErrorReporter { 1_700_000_007_000L }
+        reporter.attach(ctx)
+
+        reporter.record("Jxfw.refreshGrades", UnknownHostException("Unable to resolve host \"authserver.gdut.edu.cn\""))
+        reporter.record("Jxfw.runWeekly", SocketTimeoutException("timeout"))
+        reporter.record("Jxfw.runFull", ConnectException("Failed to connect"))
+        reporter.record("Jxfw.refreshGrades", JxfwException("network down", JxfwException.Kind.NETWORK))
+
+        assertTrue(reporter.reports.value.isEmpty())
+        assertNull(reporter.pendingModal.value)
+        assertTrue(reporter.recentBreadcrumbs().any { it.contains("UnknownHostException") })
+
+        // 校园错误入口也应拦截 DNS / 超时异常
+        app.recordCampusError("Jxfw.refreshGrades", UnknownHostException("Unable to resolve host \"jxfw.gdut.edu.cn\""))
+        assertTrue(
+            app.errors.reports.value
+                .isEmpty(),
+        )
+        assertNull(app.errors.pendingModal.value)
+
+        // 协议变更与未知异常仍应记录并弹出诊断弹窗
+        reporter.record("Jxfw.refreshGrades", JxfwException("HTML schema changed", JxfwException.Kind.PROTOCOL))
+        assertEquals(1, reporter.reports.value.size)
+        assertNotNull(reporter.pendingModal.value)
+        assertTrue(
+            reporter.pendingModal.value!!
+                .detail
+                .contains("HTML schema changed"),
         )
     }
 }

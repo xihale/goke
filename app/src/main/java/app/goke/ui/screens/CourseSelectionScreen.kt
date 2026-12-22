@@ -611,14 +611,12 @@ private fun XkErrorBanner(
 ) {
     MintCard(color = MaterialTheme.colorScheme.errorContainer) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            JxfwErrorGuidance(xkState.lastErrorKind, xkState.lastError)
+            JxfwErrorGuidance(
+                kind = xkState.lastErrorKind,
+                raw = xkState.lastError,
+                onRetry = onRetry,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.xk_retry), color = MaterialTheme.colorScheme.error)
-                }
                 TextButton(
                     onClick = onOpenJxfw,
                     modifier = Modifier.heightIn(min = 48.dp),

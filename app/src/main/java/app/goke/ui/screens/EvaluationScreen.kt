@@ -612,32 +612,32 @@ private fun EvalErrorBanner(
             )
             Spacer(Modifier.height(6.dp))
         }
-        JxfwErrorGuidance(evalState.lastErrorKind, evalState.lastError)
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
-        ) {
-            if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
-                TextButton(
-                    onClick = onOpenJxfw,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.eval_relogin_jxfw))
-                }
-            }
-            if (evalState.lastErrorKind == JxfwException.Kind.CAPTCHA) {
-                TextButton(
-                    onClick = onStartCaptcha,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.jxfw_captcha_action))
-                }
-            }
-            TextButton(
-                onClick = onRefresh,
-                modifier = Modifier.heightIn(min = 48.dp),
+        JxfwErrorGuidance(
+            kind = evalState.lastErrorKind,
+            raw = evalState.lastError,
+            onRetry = onRefresh,
+        )
+        if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS || evalState.lastErrorKind == JxfwException.Kind.CAPTCHA) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
             ) {
-                Text(stringResource(R.string.xk_retry))
+                if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
+                    TextButton(
+                        onClick = onOpenJxfw,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.eval_relogin_jxfw))
+                    }
+                }
+                if (evalState.lastErrorKind == JxfwException.Kind.CAPTCHA) {
+                    TextButton(
+                        onClick = onStartCaptcha,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.jxfw_captcha_action))
+                    }
+                }
             }
         }
     }

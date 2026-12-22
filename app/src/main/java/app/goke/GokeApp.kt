@@ -551,6 +551,15 @@ open class GokeApp : Application() {
         tag: String,
         throwable: Throwable,
     ) {
+        if (ErrorReporter.isExpectedNetworkFailure(throwable)) {
+            val detail =
+                listOfNotNull(
+                    throwable.javaClass.simpleName.takeIf { it.isNotBlank() },
+                    throwable.message?.takeIf { it.isNotBlank() },
+                ).joinToString(": ")
+            errors.breadcrumb(tag, "campus network failure: $detail")
+            return
+        }
         val notice = campusExpectedNotice(tag, throwable)
         if (notice != null) {
             workStudyNotice.value = notice

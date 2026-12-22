@@ -534,25 +534,30 @@ private fun JxfwSyncCard(sem: Semester) {
                     Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            val runFullSync: () -> Unit = {
+                scope.launch {
+                    try {
+                        app.jxfw.fullSync()
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.toast(ctx.getString(R.string.jxfw_done_toast))
+                    } catch (_: JxfwException) {
+                        // 错误已写入 state.lastError / lastErrorKind 并在卡片内联展示
+                    }
+                }
+            }
             if (!state.lastError.isNullOrBlank() || state.lastErrorKind != null) {
                 Spacer(Modifier.height(6.dp))
-                JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+                JxfwErrorGuidance(
+                    kind = state.lastErrorKind,
+                    raw = state.lastError,
+                    onRetry = if (!state.busy) runFullSync else null,
+                )
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(
                     enabled = !state.busy,
-                    onClick = {
-                        scope.launch {
-                            try {
-                                app.jxfw.fullSync()
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(ctx.getString(R.string.jxfw_done_toast))
-                            } catch (_: JxfwException) {
-                                // 错误已写入 state.lastError / lastErrorKind 并在卡片内联展示
-                            }
-                        }
-                    },
+                    onClick = runFullSync,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.jxfw_card_sync_now))

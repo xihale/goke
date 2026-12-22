@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.DeadSystemException
 import android.util.Log
 import app.goke.BuildConfig
+import app.goke.jxfw.JxfwException
+import app.goke.jxfw.TzcsException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,11 +18,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.PortUnreachableException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import javax.net.ssl.SSLException
 
 @Serializable
 data class ErrorReport(
@@ -120,6 +129,10 @@ class ErrorReporter(
         threadName: String = Thread.currentThread().name,
     ) {
         if (throwable is CancellationException || isSystemProcessDeath(throwable)) return
+        if (!fatal && isExpectedNetworkFailure(throwable)) {
+            breadcrumb(source, "network failure: ${buildSummary(throwable)}")
+            return
+        }
         val now = clock()
         val summary = buildSummary(throwable)
         val detail = formatDetail(source = source, throwable = throwable, fatal = fatal, timestampMs = now, threadName = threadName)
@@ -539,6 +552,30 @@ class ErrorReporter(
             }
             return detail.contains("$key=$value") || detail.contains("$key: $value", ignoreCase = true)
         }
+
+        /**
+         * 判定异常是否属于预期内的网络不可达 / DNS / 超时 / 连接中断故障（含校园适配器 `Kind.NETWORK`）。
+         * 命中时仅记录面包屑，不触发阻断式 [ErrorReportDialog] 弹窗或错误遥测上报。
+         */
+        fun isExpectedNetworkFailure(throwable: Throwable): Boolean =
+            generateSequence(throwable) { it.cause }.any { cause ->
+                when (cause) {
+                    is UnknownHostException,
+                    is ConnectException,
+                    is SocketTimeoutException,
+                    is NoRouteToHostException,
+                    is PortUnreachableException,
+                    is SocketException,
+                    is SSLException,
+                    -> true
+
+                    is JxfwException -> cause.kind == JxfwException.Kind.NETWORK
+
+                    is TzcsException -> cause.kind == TzcsException.Kind.NETWORK
+
+                    else -> false
+                }
+            }
 
         private fun extractNormalizedCandidates(text: String): List<String> =
             buildList {

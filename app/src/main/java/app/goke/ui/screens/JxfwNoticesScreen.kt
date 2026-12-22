@@ -199,7 +199,11 @@ internal fun JxfwNoticesContent(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+                    JxfwErrorGuidance(
+                        kind = state.lastErrorKind,
+                        raw = state.lastError,
+                        onRetry = if (!state.busy && (state.publicEnabled || state.internalEnabled)) onRefresh else null,
+                    )
                     EmptyState(
                         title = emptyTitle,
                         hint = emptyHint,
@@ -228,7 +232,11 @@ internal fun JxfwNoticesContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+                            JxfwErrorGuidance(
+                                kind = state.lastErrorKind,
+                                raw = state.lastError,
+                                onRetry = if (!state.busy && (state.publicEnabled || state.internalEnabled)) onRefresh else null,
+                            )
                         }
                     }
                 }

@@ -598,7 +598,7 @@
     <string name="jxfw_result_semester_over">本学期已没有下一周</string>
     <string name="jxfw_notify_title">教务课表有更新</string>
     <string name="jxfw_err_no_credentials">教务账号信息丢失，请重新登录</string>
-    <string name="jxfw_err_network">网络不可用，稍后再试</string>
+    <string name="jxfw_err_network">网络连接失败，请检查校园网或 VPN 后重试</string>
     <string name="jxfw_err_credentials">学号或密码不对，请检查后重试</string>
     <string name="jxfw_err_captcha">教务系统要求完成安全验证</string>
     <string name="jxfw_err_sms">教务系统要求短信验证：请先在浏览器登录一次并完成验证，再回来重试</string>
