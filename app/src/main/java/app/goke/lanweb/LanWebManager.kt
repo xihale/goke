@@ -1,6 +1,11 @@
 package app.goke.lanweb
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.ErrorReporter
 import app.goke.data.Repository
@@ -51,6 +56,7 @@ class LanWebManager internal constructor(
     private val mcp: LocalMcpManager? = null,
     private val settingsProvider: () -> Settings = { Settings() },
     private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
+    private val lanIpProvider: () -> String? = Companion::detectLanIpv4,
 ) {
     constructor(
         context: Context,
@@ -81,6 +87,7 @@ class LanWebManager internal constructor(
     private val mcpToolCount: Int by lazy { LocalMcpTools(repo).definitions.size }
     private var server: LanWebServer? = null
     private var watchdogJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val _state = MutableStateFlow(LanWebUiState())
     val state: StateFlow<LanWebUiState> = _state.asStateFlow()
@@ -119,7 +126,7 @@ class LanWebManager internal constructor(
     }
 
     fun refreshNetwork() {
-        val ip = detectLanIpv4()
+        val ip = lanIpProvider()
         var activeState: LanWebUiState? = null
         _state.update { s ->
             val updated = s.copy(lanIp = ip)
@@ -133,7 +140,7 @@ class LanWebManager internal constructor(
         if (server?.isRunning == true) return
         stopServerOnly()
 
-        val lanIp = detectLanIpv4()
+        val lanIp = lanIpProvider()
         val pin = generatePin()
         var started: LanWebServer? = null
         var lastErr: Throwable? = null
@@ -191,10 +198,12 @@ class LanWebManager internal constructor(
                 lastError = null,
             )
         startWatchdog()
+        registerNetworkCallback()
         LanWebService.start(context)
     }
 
     private fun stopInternal() {
+        unregisterNetworkCallback()
         stopServerOnly()
         _state.update {
             it.copy(
@@ -206,6 +215,54 @@ class LanWebManager internal constructor(
         }
         LanWebService.stop(context)
         Notifications.cancelLanWebNotification(context)
+    }
+
+    private fun registerNetworkCallback() {
+        unregisterNetworkCallback()
+        val cm = runCatching { context.getSystemService(ConnectivityManager::class.java) }.getOrNull() ?: return
+        val callback =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scheduleNetworkRefresh()
+                }
+
+                override fun onLost(network: Network) {
+                    scheduleNetworkRefresh()
+                }
+
+                override fun onLinkPropertiesChanged(
+                    network: Network,
+                    linkProperties: LinkProperties,
+                ) {
+                    scheduleNetworkRefresh()
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities,
+                ) {
+                    scheduleNetworkRefresh()
+                }
+            }
+        val registered =
+            runCatching {
+                cm.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
+            }.isSuccess
+        if (registered) {
+            networkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val cm = runCatching { context.getSystemService(ConnectivityManager::class.java) }.getOrNull() ?: return
+        runCatching { cm.unregisterNetworkCallback(callback) }
+    }
+
+    private fun scheduleNetworkRefresh() {
+        if (!_state.value.running) return
+        scope.launch { refreshNetwork() }
     }
 
     private fun stopServerOnly() {
