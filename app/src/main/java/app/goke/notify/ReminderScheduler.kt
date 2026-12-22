@@ -95,6 +95,9 @@ class ReminderScheduler(
     @Volatile
     private var lastStoppedCourseNotifIds: Set<Int> = emptySet()
 
+    @Volatile
+    private var hasReconciledLingering: Boolean = false
+
     /**
      * 数据 / 设置变化后重新排期。挂起：整个函数跑在 [Dispatchers.Default]，
      * Agenda 展开（每门课 × 每周 occurrences）与约 200+ 次 Binder 调用不再挤主线程。
@@ -210,6 +213,21 @@ class ReminderScheduler(
         now: LocalDateTime,
     ) {
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        val isColdStart = !hasReconciledLingering
+        val activeNotifIds: Set<Int>? =
+            if (isColdStart && nm != null) {
+                runCatching { nm.activeNotifications.mapTo(HashSet()) { it.id } }.getOrNull()
+            } else if (isColdStart) {
+                emptySet()
+            } else {
+                null
+            }
+        val activeSnoozeIds: Set<String> =
+            if (isColdStart) {
+                SnoozePlanner.activeSnoozeTaskIds(ctx)
+            } else {
+                emptySet()
+            }
         val closedNow = HashSet<String>()
         val nagStopNow = HashSet<String>()
         val prevClosed = lastClosedTaskIds
@@ -219,7 +237,13 @@ class ReminderScheduler(
             val closed = t.done || t.dropped || t.deletedAt != null
             if (closed) {
                 closedNow += t.id
-                if (t.id !in prevClosed) {
+                val shouldCancelSnooze =
+                    if (isColdStart) {
+                        t.id in activeSnoozeIds
+                    } else {
+                        t.id !in prevClosed
+                    }
+                if (shouldCancelSnooze) {
                     SnoozePlanner.cancelSnooze(ctx, t.id)
                 }
             }
@@ -227,25 +251,36 @@ class ReminderScheduler(
                 nagStopNow += t.id
                 val id0 = persistentNotifId(t.id, false)
                 val id1 = persistentNotifId(t.id, true)
-                if (t.id !in prevNagStopped || activeId == id0 || activeId == id1) {
+                if (isColdStart) {
+                    if (activeId == id0 || activeNotifIds == null || id0 in activeNotifIds) {
+                        ReminderAlertService.stop(ctx, id0)
+                    }
+                    if (activeId == id1 || activeNotifIds == null || id1 in activeNotifIds) {
+                        ReminderAlertService.stop(ctx, id1)
+                    }
+                } else if (t.id !in prevNagStopped || activeId == id0 || activeId == id1) {
                     ReminderAlertService.stop(ctx, id0)
                     ReminderAlertService.stop(ctx, id1)
-                    nm.cancel(id0)
-                    nm.cancel(id1)
                 }
             }
         }
         val cancelledCourseIds = cancelledCourseReminderIds(snap, st, now)
         val prevStoppedCourseIds = lastStoppedCourseNotifIds
         for (notifId in cancelledCourseIds) {
-            if (notifId !in prevStoppedCourseIds || activeId == notifId) {
+            val shouldStop =
+                if (isColdStart) {
+                    activeId == notifId || activeNotifIds == null || notifId in activeNotifIds
+                } else {
+                    notifId !in prevStoppedCourseIds || activeId == notifId
+                }
+            if (shouldStop) {
                 ReminderAlertService.stop(ctx, notifId)
-                nm.cancel(notifId)
             }
         }
         lastClosedTaskIds = closedNow
         lastNagStoppedTaskIds = nagStopNow
         lastStoppedCourseNotifIds = cancelledCourseIds
+        hasReconciledLingering = true
     }
 
     private fun cancelMutes() {
