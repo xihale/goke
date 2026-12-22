@@ -162,7 +162,7 @@
     onePeriodOneHour: savedOnePeriodOneHour !== null ? savedOnePeriodOneHour : false,
 
     // Inspector & Overlay state
-    inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object, baseline: string, remoteBaseline: string|null, pendingAction: object|null, remoteNotice: string|null, subtaskDraftText: string }
+    inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object, baseline: string, remoteBaseline: string|null, pendingAction: object|null, remoteNotice: string|null, subtaskDraftText: string, confirmDelete?: boolean }
     weekPopoverOpen: false,
     shortcutHelpOpen: false,
 
@@ -170,6 +170,10 @@
     isComposing: false,
     pendingTopbarRefresh: false,
     pendingMainStageRefresh: false,
+
+    // In-memory desktop undo stack (session-only)
+    undoStack: [],
+    undoInFlight: false,
 
     // MCP Hub state
     mcpStatus: null,
@@ -264,13 +268,47 @@
     return svg;
   }
 
-  function toast(message, isError = false) {
+  function toast(message, isErrorOrOpts = false) {
+    const opts =
+      typeof isErrorOrOpts === 'object' && isErrorOrOpts !== null
+        ? isErrorOrOpts
+        : { isError: Boolean(isErrorOrOpts) };
+    const isError = Boolean(opts.isError);
+    const hasAction = Boolean(opts.actionLabel && typeof opts.onAction === 'function');
+    const duration = typeof opts.duration === 'number' ? opts.duration : hasAction ? 8000 : 3200;
+
     const root = document.getElementById('toast-root');
-    const item = el('div', { className: `toast${isError ? ' is-error' : ''}`, text: message });
-    root.appendChild(item);
-    setTimeout(() => {
+    let timer = null;
+    let dismissed = false;
+    const item = el('div', { className: `toast${isError ? ' is-error' : ''}${hasAction ? ' has-action' : ''}` });
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       item.remove();
-    }, 3200);
+    };
+
+    item.appendChild(el('span', { className: 'toast-msg', text: message }));
+    if (hasAction) {
+      item.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'toast-action',
+          text: opts.actionLabel,
+          onClick: () => {
+            dismiss();
+            opts.onAction();
+          },
+        }),
+      );
+    }
+
+    root.appendChild(item);
+    timer = setTimeout(dismiss, duration);
+    return { dismiss };
   }
 
   async function copyText(text, successMsg = '已复制到剪贴板') {
@@ -761,6 +799,7 @@
   function handleUnauthorized() {
     state.token = '';
     state.user = null;
+    state.undoStack = [];
     state.connectionState = 'expired';
     state.connectionError = '';
     state.consecutivePollFailures = 0;
@@ -1070,7 +1109,7 @@
       const rejected = data.rejected || [];
       if (rejected.length > 0) {
         for (const r of rejected) applyWireRecord(r);
-        toast('存在更新冲突，已从手机端刷新最新数据', true);
+        toast(options.conflictToast || '存在更新冲突，已从手机端刷新最新数据', true);
         await pullSync(false);
         return false;
       }
@@ -1081,6 +1120,7 @@
       }
       state.lastSyncAt = new Date();
       setConnectionState('online');
+      setSyncIndicator('idle', '已同步');
       if (successToast) toast(successToast);
 
       if (!options.preserveTopbar && touchedSemester) {
@@ -1109,6 +1149,73 @@
       }
       toast((err && err.message) || '推送失败，请稍后重试', true);
       return false;
+    }
+  }
+
+  function cloneRecord(rec) {
+    return JSON.parse(JSON.stringify(rec));
+  }
+
+  function collectDescendantTasks(parentId) {
+    const collected = [];
+    const seen = new Set([parentId]);
+    let frontier = [parentId];
+    while (frontier.length > 0) {
+      const next = [];
+      for (const t of state.tasks.values()) {
+        if (t.parentId && frontier.includes(t.parentId) && !seen.has(t.id)) {
+          seen.add(t.id);
+          collected.push(t);
+          next.push(t.id);
+        }
+      }
+      frontier = next;
+    }
+    return collected;
+  }
+
+  function pushUndoableEntry({ message, undoMessage, items }) {
+    const entry = {
+      id: uuid(),
+      undoMessage: undoMessage || '已撤销更改',
+      items,
+      toastHandle: null,
+    };
+    state.undoStack.push(entry);
+    if (state.undoStack.length > 20) {
+      state.undoStack.shift();
+    }
+    entry.toastHandle = toast(message, {
+      actionLabel: '撤销',
+      duration: 8000,
+      onAction: () => {
+        performUndo(entry.id);
+      },
+    });
+    return entry;
+  }
+
+  async function performUndo(entryId = null) {
+    if (!state.token || state.undoInFlight || state.undoStack.length === 0) return;
+    let idx = state.undoStack.length - 1;
+    if (entryId) {
+      idx = state.undoStack.findIndex((item) => item.id === entryId);
+      if (idx === -1) return;
+    }
+    const [entry] = state.undoStack.splice(idx, 1);
+    if (entry.toastHandle) entry.toastHandle.dismiss();
+
+    state.undoInFlight = true;
+    try {
+      const now = Date.now();
+      const wireRecords = entry.items.map((item) =>
+        buildWireRecord(item.typeTag, item.kindName, item.record, item.tombstone ? now : null),
+      );
+      await pushWireRecords(wireRecords, entry.undoMessage, {
+        conflictToast: '手机端已有较新修改，无法撤销，已刷新最新数据',
+      });
+    } finally {
+      state.undoInFlight = false;
     }
   }
 
@@ -1438,6 +1545,7 @@
     }
     state.token = '';
     state.user = null;
+    state.undoStack = [];
     state.connectionState = 'online';
     state.connectionError = '';
     state.consecutivePollFailures = 0;
@@ -3627,6 +3735,7 @@
       showRescheduleForm: false,
       rescheduleDraft: null,
       submitting: false,
+      confirmDelete: false,
     };
     renderInspector({ focusInitial: true });
     renderMainStage();
@@ -3703,6 +3812,7 @@
       shouldFocusPrimary: true,
       errors: {},
       submitting: false,
+      confirmDelete: false,
     };
     renderInspector({ focusInitial: true });
     renderMainStage();
@@ -4332,11 +4442,26 @@
                 className: 'btn btn-soft btn-sm',
                 text: '恢复',
                 onClick: async () => {
-                  await pushWireRecords(
-                    [buildWireRecord('courseException', 'CourseException', ex, Date.now())],
+                  const wire = buildWireRecord('courseException', 'CourseException', ex, Date.now());
+                  const ok = await pushWireRecords(
+                    [wire],
                     `已恢复第 ${ex.week} 周原排课`,
                     { preserveInspector: true },
                   );
+                  if (ok) {
+                    pushUndoableEntry({
+                      message: `已恢复第 ${ex.week} 周原排课`,
+                      undoMessage: `已撤销第 ${ex.week} 周恢复`,
+                      items: [
+                        {
+                          typeTag: 'courseException',
+                          kindName: 'CourseException',
+                          record: Object.assign({}, ex, { updatedAt: wire.updatedAt }),
+                          tombstone: true,
+                        },
+                      ],
+                    });
+                  }
                 },
               }),
             ),
@@ -4368,12 +4493,25 @@
                 newRoom: null,
                 updatedAt: existingCtxEx ? existingCtxEx.updatedAt || 0 : 0,
               };
+              const wire = buildWireRecord('courseException', 'CourseException', ex);
               const ok = await pushWireRecords(
-                [buildWireRecord('courseException', 'CourseException', ex)],
+                [wire],
                 `已添加第 ${ctxWeek} 周停课例外`,
                 { preserveInspector: true },
               );
               if (ok) {
+                pushUndoableEntry({
+                  message: `已添加第 ${ctxWeek} 周停课例外`,
+                  undoMessage: `已撤销第 ${ctxWeek} 周停课例外`,
+                  items: [
+                    {
+                      typeTag: 'courseException',
+                      kindName: 'CourseException',
+                      record: Object.assign({}, ex, { updatedAt: wire.updatedAt }),
+                      tombstone: true,
+                    },
+                  ],
+                });
                 state.inspector.showRescheduleForm = false;
                 state.inspector.rescheduleDraft = null;
                 renderInspector();
@@ -4627,25 +4765,37 @@
 
     if (!isNew) {
       footerEl.appendChild(
-        el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-danger btn-pill btn-block',
-            disabled: Boolean(state.inspector.submitting),
-            dataset: { inspectorAction: '1' },
-            onClick: () =>
-              runInspectorSubmit(() =>
-                pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机', { preserveInspector: true }),
-              ),
-          },
-          icon('trash', 'ic-16'),
-          '删除课程',
-        ),
+        renderInspectorDeleteZone({
+          triggerLabel: '删除课程',
+          confirmText: `确认删除课程「${d.name || '未命名'}」？`,
+          onConfirm: () =>
+            runInspectorSubmit(async () => {
+              const snap = cloneRecord(state.courses.get(d.id) || d);
+              const wire = buildWireRecord('course', 'Course', snap, Date.now());
+              const ok = await pushWireRecords([wire], null);
+              if (ok) {
+                pushUndoableEntry({
+                  message: `已删除课程「${snap.name || '未命名'}」`,
+                  undoMessage: `已恢复课程「${snap.name || '未命名'}」`,
+                  items: [
+                    {
+                      typeTag: 'course',
+                      kindName: 'Course',
+                      record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
+                      tombstone: false,
+                    },
+                  ],
+                });
+              }
+              return ok;
+            }),
+        }),
       );
     }
 
-    footerEl.appendChild(el('span', { className: 'label-md text-muted gate-hint', text: '手机端可一键撤销本次修改' }));
+    footerEl.appendChild(
+      el('span', { className: 'label-md text-muted gate-hint', text: '桌面端支持撤销（Ctrl+Z），手机端也可一键撤销' }),
+    );
   }
 
   function renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl) {
@@ -5201,7 +5351,99 @@
     );
 
     if (!isNew) {
+      const descendants = collectDescendantTasks(d.id);
+      const confirmText =
+        descendants.length > 0
+          ? `将同时删除 ${descendants.length} 个子任务，确认删除？`
+          : `确认删除任务「${d.title || '未命名'}」？`;
+
       footerEl.appendChild(
+        renderInspectorDeleteZone({
+          triggerLabel: '删除任务',
+          confirmText,
+          onConfirm: () =>
+            runInspectorSubmit(async () => {
+              const parentSnap = cloneRecord(state.tasks.get(d.id) || d);
+              const childSnaps = collectDescendantTasks(d.id).map(cloneRecord);
+              const deletedAt = Date.now();
+              const allSnaps = [parentSnap, ...childSnaps];
+              const wireRecords = allSnaps.map((rec) => buildWireRecord('task', 'Task', rec, deletedAt));
+              const ok = await pushWireRecords(wireRecords, null);
+              if (ok) {
+                const msg =
+                  childSnaps.length > 0
+                    ? `已删除任务及 ${childSnaps.length} 个子任务`
+                    : `已删除任务「${parentSnap.title || '未命名'}」`;
+                const undoMsg =
+                  childSnaps.length > 0
+                    ? `已恢复任务及 ${childSnaps.length} 个子任务`
+                    : `已恢复任务「${parentSnap.title || '未命名'}」`;
+                pushUndoableEntry({
+                  message: msg,
+                  undoMessage: undoMsg,
+                  items: allSnaps.map((rec, i) => ({
+                    typeTag: 'task',
+                    kindName: 'Task',
+                    record: Object.assign({}, rec, { updatedAt: wireRecords[i].updatedAt, deletedAt: null }),
+                    tombstone: false,
+                  })),
+                });
+              }
+              return ok;
+            }),
+        }),
+      );
+    }
+
+    footerEl.appendChild(
+      el('span', { className: 'label-md text-muted gate-hint', text: '桌面端支持撤销（Ctrl+Z），手机端也可一键撤销' }),
+    );
+  }
+
+  function renderInspectorDeleteZone({ triggerLabel, confirmText, onConfirm }) {
+    const zone = el('div', { className: 'inspector-danger-zone' });
+    if (state.inspector && state.inspector.confirmDelete) {
+      const confirmBtn = el(
+        'button',
+        {
+          type: 'button',
+          className: 'btn btn-danger-solid btn-pill',
+          text: '确认删除',
+          onClick: async () => {
+            confirmBtn.disabled = true;
+            try {
+              await onConfirm();
+            } finally {
+              confirmBtn.disabled = false;
+            }
+          },
+        },
+      );
+      zone.appendChild(
+        el(
+          'div',
+          { className: 'delete-confirm-box', role: 'alert' },
+          el('span', { className: 'delete-confirm-text', text: confirmText }),
+          el(
+            'div',
+            { className: 'delete-confirm-actions' },
+            el('button', {
+              type: 'button',
+              className: 'btn btn-soft btn-pill',
+              text: '取消',
+              onClick: () => {
+                if (state.inspector) {
+                  state.inspector.confirmDelete = false;
+                  renderInspector();
+                }
+              },
+            }),
+            confirmBtn,
+          ),
+        ),
+      );
+    } else {
+      zone.appendChild(
         el(
           'button',
           {
@@ -5209,18 +5451,19 @@
             className: 'btn btn-danger btn-pill btn-block',
             disabled: Boolean(state.inspector.submitting),
             dataset: { inspectorAction: '1' },
-            onClick: () =>
-              runInspectorSubmit(() =>
-                pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机', { preserveInspector: true }),
-              ),
+            onClick: () => {
+              if (state.inspector) {
+                state.inspector.confirmDelete = true;
+                renderInspector();
+              }
+            },
           },
           icon('trash', 'ic-16'),
-          '删除任务',
+          triggerLabel,
         ),
       );
     }
-
-    footerEl.appendChild(el('span', { className: 'label-md text-muted gate-hint', text: '手机端可一键撤销本次修改' }));
+    return zone;
   }
 
   function renderSwitchRow(title, subtitle, checked, onChange, id) {
@@ -5279,11 +5522,27 @@
               className: 'icon-btn',
               'aria-label': '删除子任务',
               onClick: async () => {
-                const ok = await pushWireRecords([buildWireRecord('task', 'Task', st, Date.now())], '已删除子任务', {
+                const snap = cloneRecord(st);
+                const wire = buildWireRecord('task', 'Task', snap, Date.now());
+                const ok = await pushWireRecords([wire], '已删除子任务', {
                   preserveInspector: true,
                   preserveTopbar: true,
                 });
-                if (ok) refreshInspectorSubtasks();
+                if (ok) {
+                  pushUndoableEntry({
+                    message: `已删除子任务「${snap.title || '未命名'}」`,
+                    undoMessage: `已恢复子任务「${snap.title || '未命名'}」`,
+                    items: [
+                      {
+                        typeTag: 'task',
+                        kindName: 'Task',
+                        record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
+                        tombstone: false,
+                      },
+                    ],
+                  });
+                  refreshInspectorSubtasks();
+                }
               },
             },
             icon('close', 'ic-14'),
@@ -5538,6 +5797,13 @@
         return;
       }
       if (inspectorFocus.isModalOpen()) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+        if (!inEditable && state.undoStack.length > 0) {
+          e.preventDefault();
+          performUndo();
+        }
+        return;
+      }
       if (!state.shortcutsEnabled || inEditable || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
 
       if (VIEW_SHORTCUT_MAP[e.key]) {

@@ -349,6 +349,12 @@ textarea:focus-visible {
 }
 .btn-danger:hover:not(:disabled) { filter: brightness(0.96); }
 
+.btn-danger-solid {
+  background: var(--error);
+  color: var(--on-primary);
+}
+.btn-danger-solid:hover:not(:disabled) { filter: brightness(0.94); }
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -1003,6 +1009,38 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.inspector-danger-zone {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--outline-variant);
+}
+
+.delete-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--error-container);
+}
+
+.delete-confirm-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--error);
+  line-height: 1.45;
+}
+
+.delete-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.delete-confirm-actions .btn {
+  flex: 1;
 }
 
 /* ==================== Forms (TonalField) ==================== */
@@ -2117,6 +2155,30 @@ textarea:focus-visible {
   gap: 6px;
 }
 
+/* Course Exceptions in Inspector */
+.exception-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exception-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface-high);
+}
+
+.exception-info {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--on-surface);
+}
+
 /* ==================== Connection & MCP Hub ==================== */
 .mcp-grid {
   display: grid;
@@ -2214,12 +2276,36 @@ textarea:focus-visible {
 }
 
 .toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 10px 16px;
   border-radius: var(--r-sm);
   background: var(--on-surface);
   color: var(--surface);
   font-size: 13px;
   font-weight: 500;
+}
+
+.toast-msg {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-action {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 12px;
+  font-weight: 600;
+  transition: filter 0.15s ease;
+}
+
+.toast-action:hover {
+  filter: brightness(0.95);
 }
 
 .toast.is-error {
