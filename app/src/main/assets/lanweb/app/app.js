@@ -80,6 +80,24 @@
     trash: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12ZM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4Z',
     attach: 'M16.5 6v11.5a4 4 0 0 1-8 0V5a2.5 2.5 0 0 1 5 0v10.5a1 1 0 0 1-2 0V6H10v9.5a2.5 2.5 0 0 0 5 0V5a4 4 0 0 0-8 0v12.5a5.5 5.5 0 0 0 11 0V6h-1.5Z',
     exam: 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm-7 14H7v-2h5v2Zm5-4H7v-2h10v2Zm0-4H7V7h10v2Z',
+    help: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm-1-5h2v2h-2v-2Zm1-9a3 3 0 0 0-3 3h2a1 1 0 1 1 2 0c0 1-1.5 1.25-1.5 3h2c0-1.1 1.5-1.5 1.5-3a3 3 0 0 0-3-3Z',
+  };
+
+  const SHORTCUT_ITEMS = [
+    ['切换视图（今日 / 课表 / 任务 / 勤工 / MCP）', '1 – 5', 'nav'],
+    ['新建课程 / 待办 / 排班', 'N', 'char'],
+    ['搜索任务与快递', '/', 'char'],
+    ['切换上一周 / 下一周，或上一月 / 下一月', '[ / ]', 'char'],
+    ['打开 / 关闭快捷键帮助', '?', 'help'],
+    ['关闭浮层或右侧检查器', 'Esc', 'escape'],
+  ];
+
+  const VIEW_SHORTCUT_MAP = {
+    1: 'today',
+    2: 'timetable',
+    3: 'tasks',
+    4: 'workstudy',
+    5: 'mcp',
   };
 
   function readSavedHourlyWage() {
@@ -132,8 +150,10 @@
     hourlyWage: savedHourlyWage !== null ? savedHourlyWage : 25,
     onePeriodOneHour: savedOnePeriodOneHour !== null ? savedOnePeriodOneHour : false,
 
-    // Inspector state
+    // Inspector & Overlay state
     inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object }
+    weekPopoverOpen: false,
+    shortcutHelpOpen: false,
 
     // MCP Hub state
     mcpStatus: null,
@@ -653,7 +673,8 @@
     document.querySelectorAll('[data-shortcuts-toggle]').forEach((btn) => {
       btn.setAttribute('aria-checked', String(state.shortcutsEnabled));
     });
-    document.querySelectorAll('[data-shortcut-kind="char"]').forEach((row) => {
+    document.querySelectorAll('[data-shortcut-kind]').forEach((row) => {
+      if (row.dataset.shortcutKind === 'escape') return;
       row.classList.toggle('is-disabled', !state.shortcutsEnabled);
     });
   }
@@ -884,6 +905,8 @@
     shell.hidden = true;
     gate.classList.remove('hidden');
     gate.hidden = false;
+    state.weekPopoverOpen = false;
+    closeShortcutHelp();
     closeInspector(false);
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
@@ -1062,16 +1085,129 @@
   }
 
   /* ==================== Navigation & Topbar ==================== */
+  function isInspectorCompatible(kind, view) {
+    if (kind === 'course') {
+      return view === 'timetable' || view === 'today' || view === 'workstudy';
+    }
+    if (kind === 'task') {
+      return view === 'tasks' || view === 'today';
+    }
+    return false;
+  }
+
+  function closeWeekPopover(rerender = true) {
+    if (!state.weekPopoverOpen) return;
+    state.weekPopoverOpen = false;
+    if (rerender) renderTopbar();
+  }
+
+  function openShortcutHelp() {
+    state.weekPopoverOpen = false;
+    state.shortcutHelpOpen = true;
+    renderShortcutHelp();
+  }
+
+  function closeShortcutHelp() {
+    state.shortcutHelpOpen = false;
+    const modal = document.getElementById('shortcut-help-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+  }
+
+  function toggleShortcutHelp() {
+    if (state.shortcutHelpOpen) closeShortcutHelp();
+    else openShortcutHelp();
+  }
+
+  function renderShortcutHelp() {
+    const modal = document.getElementById('shortcut-help-modal');
+    if (!modal) return;
+    if (!state.shortcutHelpOpen) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      return;
+    }
+    modal.replaceChildren(
+      el(
+        'section',
+        { className: 'shortcut-modal surface-card' },
+        el(
+          'div',
+          { className: 'section-head' },
+          el(
+            'div',
+            null,
+            el('h2', { id: 'shortcut-help-title', className: 'title-md', text: '键盘快捷键' }),
+            el('span', { className: 'label-md text-muted', text: '在非输入状态下随时可用' }),
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              'aria-label': '关闭快捷键帮助',
+              onClick: closeShortcutHelp,
+            },
+            icon('close', 'ic-18'),
+          ),
+        ),
+        el(
+          'div',
+          { className: 'kv-list' },
+          SHORTCUT_ITEMS.map(([desc, keyText]) =>
+            el(
+              'div',
+              { className: 'kv-row' },
+              el('span', { className: 'label-md text-muted', text: desc }),
+              el('span', { className: 'kbd', text: keyText }),
+            ),
+          ),
+        ),
+      ),
+    );
+    modal.classList.remove('hidden');
+  }
+
+  function renderSemesterControl(sem) {
+    const sems = Array.from(state.semesters.values());
+    if (sems.length > 1) {
+      return el(
+        'select',
+        {
+          className: 'semester-select',
+          'aria-label': '选择学期',
+          onChange: (e) => {
+            state.selectedSemesterId = e.target.value;
+            const nextSem = getActiveSemester();
+            if (nextSem) state.currentWeek = computeCurrentWeek(nextSem);
+            state.weekPopoverOpen = false;
+            renderAll();
+          },
+        },
+        sems.map((s) => el('option', { value: s.id, selected: sem && s.id === sem.id, text: s.name })),
+      );
+    }
+    if (sem) {
+      return el('span', { className: 'meta-pill semester-pill truncate', text: sem.name, title: sem.name });
+    }
+    return null;
+  }
+
   function switchView(view) {
     state.view = view;
+    state.weekPopoverOpen = false;
     document.querySelectorAll('#nav-list .nav-item').forEach((btn) => {
       const active = btn.dataset.view === view;
       btn.classList.toggle('is-active', active);
       if (active) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     });
-    if (view === 'mcp') {
+    if (state.inspector && !isInspectorCompatible(state.inspector.kind, view)) {
       closeInspector(false);
+    }
+    if (view === 'mcp') {
       fetchMcpStatus(false);
     }
     renderAll();
@@ -1104,66 +1240,102 @@
 
     if (state.view === 'timetable') {
       const sem = getActiveSemester();
-      const sems = Array.from(state.semesters.values());
-      if (sems.length > 1) {
-        left.appendChild(el('h1', { className: 'title-md', text: '周课表' }));
-        const sel = el(
-          'select',
-          {
-            className: 'semester-select',
-            'aria-label': '选择学期',
-            onChange: (e) => {
-              state.selectedSemesterId = e.target.value;
-              const nextSem = getActiveSemester();
-              if (nextSem) state.currentWeek = computeCurrentWeek(nextSem);
-              renderAll();
-            },
-          },
-          sems.map((s) => el('option', { value: s.id, selected: sem && s.id === sem.id, text: s.name })),
-        );
-        left.appendChild(sel);
+      const semCtrl = renderSemesterControl(sem);
+      if (semCtrl) {
+        left.appendChild(semCtrl);
       } else {
-        left.appendChild(el('h1', { className: 'title-md', text: sem ? sem.name : '周课表' }));
+        left.appendChild(el('span', { className: 'title-md', text: '周课表' }));
       }
 
       const maxW = (sem && sem.totalWeeks) || 20;
-      left.appendChild(
+      const realCurrentWeek = computeCurrentWeek(sem);
+      const weekSwitcher = el(
+        'div',
+        { className: 'week-switcher' },
         el(
-          'div',
-          { className: 'week-switcher' },
-          el(
-            'button',
-            {
-              className: 'icon-btn',
-              type: 'button',
-              'aria-label': '上一周',
-              onClick: () => {
-                if (state.currentWeek > 1) {
-                  state.currentWeek -= 1;
-                  renderAll();
-                }
-              },
+          'button',
+          {
+            className: 'icon-btn',
+            type: 'button',
+            'aria-label': '上一周',
+            onClick: () => {
+              if (state.currentWeek > 1) {
+                state.currentWeek -= 1;
+                state.weekPopoverOpen = false;
+                renderAll();
+              }
             },
-            icon('left', 'ic-18'),
-          ),
-          el('span', { className: 'week-label tabular', text: `第 ${state.currentWeek} 周` }),
-          el(
-            'button',
-            {
-              className: 'icon-btn',
-              type: 'button',
-              'aria-label': '下一周',
-              onClick: () => {
-                if (state.currentWeek < maxW) {
-                  state.currentWeek += 1;
-                  renderAll();
-                }
-              },
+          },
+          icon('left', 'ic-18'),
+        ),
+        el('button', {
+          className: `week-label week-label-btn tabular${state.weekPopoverOpen ? ' is-open' : ''}`,
+          type: 'button',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': String(state.weekPopoverOpen),
+          title: '点击快速跳转周次',
+          text: `第 ${state.currentWeek} 周`,
+          onClick: () => {
+            state.weekPopoverOpen = !state.weekPopoverOpen;
+            renderTopbar();
+          },
+        }),
+        el(
+          'button',
+          {
+            className: 'icon-btn',
+            type: 'button',
+            'aria-label': '下一周',
+            onClick: () => {
+              if (state.currentWeek < maxW) {
+                state.currentWeek += 1;
+                state.weekPopoverOpen = false;
+                renderAll();
+              }
             },
-            icon('right', 'ic-18'),
-          ),
+          },
+          icon('right', 'ic-18'),
         ),
       );
+
+      if (state.weekPopoverOpen) {
+        const weekButtons = [];
+        for (let w = 1; w <= maxW; w += 1) {
+          const isSelected = w === state.currentWeek;
+          const isCurrent = w === realCurrentWeek;
+          weekButtons.push(
+            el(
+              'button',
+              {
+                type: 'button',
+                className: `week-jump-btn tabular${isSelected ? ' is-active' : ''}${isCurrent ? ' is-current' : ''}`,
+                'aria-current': isSelected ? 'true' : null,
+                onClick: () => {
+                  state.currentWeek = w;
+                  state.weekPopoverOpen = false;
+                  renderAll();
+                },
+              },
+              el('span', { className: 'week-jump-num', text: String(w) }),
+              isCurrent ? el('span', { className: 'week-jump-badge', text: '本周' }) : null,
+            ),
+          );
+        }
+        weekSwitcher.appendChild(
+          el(
+            'div',
+            { className: 'week-jump-popover', role: 'dialog', 'aria-label': '快速选择周次' },
+            el(
+              'div',
+              { className: 'week-jump-head' },
+              el('span', { className: 'label-md text-muted', text: `跳转周次（共 ${maxW} 周）` }),
+            ),
+            el('div', { className: 'week-jump-grid' }, weekButtons),
+          ),
+        );
+      }
+
+      left.appendChild(weekSwitcher);
 
       left.appendChild(
         el('button', {
@@ -1172,6 +1344,7 @@
           text: '回到本周',
           onClick: () => {
             state.currentWeek = computeCurrentWeek(sem);
+            state.weekPopoverOpen = false;
             renderAll();
           },
         }),
@@ -1206,6 +1379,8 @@
       if (wk) {
         left.appendChild(el('span', { className: 'meta-pill tabular', text: `第 ${wk} 周` }));
       }
+      const semCtrl = renderSemesterControl(sem);
+      if (semCtrl) left.appendChild(semCtrl);
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新建待办';
     } else if (state.view === 'tasks') {
@@ -1253,8 +1428,11 @@
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新建待办';
     } else if (state.view === 'workstudy') {
+      const sem = getActiveSemester();
       const [y, m] = state.workStudyMonth.split('-').map(Number);
       left.appendChild(el('h1', { className: 'title-md', text: '勤工助学' }));
+      const semCtrl = renderSemesterControl(sem);
+      if (semCtrl) left.appendChild(semCtrl);
       left.appendChild(
         el(
           'div',
@@ -2214,7 +2392,7 @@
           'div',
           { className: 'brand-text' },
           el('span', { className: 'label-lg', text: '单键快捷键' }),
-          el('span', { className: 'label-md text-muted', text: '关闭后停用 N、/、[、]，Esc 保持可用' }),
+          el('span', { className: 'label-md text-muted', text: '关闭后停用 1–5、N、/、[、]、?，Esc 保持可用' }),
         ),
         el(
           'button',
@@ -2234,41 +2412,16 @@
       el(
         'div',
         { className: 'kv-list' },
-        el(
-          'div',
-          {
-            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
-            dataset: { shortcutKind: 'char' },
-          },
-          el('span', { className: 'label-md text-muted', text: '新建课程 / 待办' }),
-          el('span', { className: 'kbd', text: 'N' }),
-        ),
-        el(
-          'div',
-          {
-            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
-            dataset: { shortcutKind: 'char' },
-          },
-          el('span', { className: 'label-md text-muted', text: '搜索任务与快递' }),
-          el('span', { className: 'kbd', text: '/' }),
-        ),
-        el(
-          'div',
-          {
-            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
-            dataset: { shortcutKind: 'char' },
-          },
-          el('span', { className: 'label-md text-muted', text: '切换上一周 / 下一周' }),
-          el('span', { className: 'kbd', text: '[ / ]' }),
-        ),
-        el(
-          'div',
-          {
-            className: 'kv-row',
-            dataset: { shortcutKind: 'escape' },
-          },
-          el('span', { className: 'label-md text-muted', text: '关闭右侧检查器' }),
-          el('span', { className: 'kbd', text: 'Esc' }),
+        SHORTCUT_ITEMS.map(([desc, keyText, kind]) =>
+          el(
+            'div',
+            {
+              className: `kv-row${kind !== 'escape' && !state.shortcutsEnabled ? ' is-disabled' : ''}`,
+              dataset: { shortcutKind: kind },
+            },
+            el('span', { className: 'label-md text-muted', text: desc }),
+            el('span', { className: 'kbd', text: keyText }),
+          ),
         ),
       ),
     );
@@ -3427,9 +3580,55 @@
       ),
     );
 
-    // Course Link + courseWeek
+    // Course Link + courseWeek (grouped by semester, active semester first)
     const allCourses = Array.from(state.courses.values());
     if (allCourses.length > 0) {
+      const activeSem = getActiveSemester();
+      const coursesBySemId = new Map();
+      const ungroupedCourses = [];
+      for (const c of allCourses) {
+        if (c.semesterId && state.semesters.has(c.semesterId)) {
+          if (!coursesBySemId.has(c.semesterId)) coursesBySemId.set(c.semesterId, []);
+          coursesBySemId.get(c.semesterId).push(c);
+        } else {
+          ungroupedCourses.push(c);
+        }
+      }
+
+      const courseGroups = [];
+      if (activeSem && coursesBySemId.has(activeSem.id)) {
+        courseGroups.push(
+          el(
+            'optgroup',
+            { label: `${activeSem.name}（当前学期）` },
+            coursesBySemId.get(activeSem.id).map((c) =>
+              el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` }),
+            ),
+          ),
+        );
+      }
+      for (const sem of state.semesters.values()) {
+        if (activeSem && sem.id === activeSem.id) continue;
+        const list = coursesBySemId.get(sem.id);
+        if (!list || list.length === 0) continue;
+        courseGroups.push(
+          el(
+            'optgroup',
+            { label: sem.name },
+            list.map((c) => el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` })),
+          ),
+        );
+      }
+      if (ungroupedCourses.length > 0) {
+        courseGroups.push(
+          el(
+            'optgroup',
+            { label: '其他学期' },
+            ungroupedCourses.map((c) => el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` })),
+          ),
+        );
+      }
+
       bodyEl.appendChild(
         el(
           'div',
@@ -3454,7 +3653,7 @@
                   },
                 },
                 el('option', { value: '', selected: !d.courseId, text: '不关联课程' }),
-                allCourses.map((c) => el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` })),
+                courseGroups,
               ),
             ),
             renderLabeledField(
@@ -3729,7 +3928,8 @@
   function hydrateStaticIcons() {
     document.querySelectorAll('[data-icon-slot]').forEach((slot) => {
       const name = slot.dataset.iconSlot;
-      slot.replaceChildren(icon(name, 'ic-20'));
+      const size = slot.dataset.iconSize || 'ic-20';
+      slot.replaceChildren(icon(name, size));
     });
   }
 
@@ -3744,6 +3944,8 @@
 
     document.getElementById('sidebar-theme-btn').addEventListener('click', cycleTheme);
     document.getElementById('sidebar-logout-btn').addEventListener('click', doLogout);
+    const topbarShortcutsBtn = document.getElementById('topbar-shortcuts-btn');
+    if (topbarShortcutsBtn) topbarShortcutsBtn.addEventListener('click', toggleShortcutHelp);
     const topbarThemeBtn = document.getElementById('topbar-theme-btn');
     if (topbarThemeBtn) topbarThemeBtn.addEventListener('click', cycleTheme);
     const topbarLogoutBtn = document.getElementById('topbar-logout-btn');
@@ -3758,6 +3960,19 @@
     document.getElementById('sync-status-btn').addEventListener('click', () => pullSync(false));
     document.getElementById('inspector-close-btn').addEventListener('click', () => closeInspector());
     document.getElementById('drawer-scrim').addEventListener('click', () => closeInspector());
+
+    const shortcutModal = document.getElementById('shortcut-help-modal');
+    if (shortcutModal) {
+      shortcutModal.addEventListener('click', (e) => {
+        if (e.target === shortcutModal) closeShortcutHelp();
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (state.weekPopoverOpen && !(e.target && e.target.closest && e.target.closest('.week-switcher'))) {
+        closeWeekPopover(true);
+      }
+    });
 
     document.getElementById('primary-create-btn').addEventListener('click', () => {
       if (state.view === 'timetable') openCourseInspector(null);
@@ -3778,32 +3993,63 @@
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
         Boolean(target && target.isContentEditable);
+
       if (e.key === 'Escape') {
+        if (state.shortcutHelpOpen) {
+          closeShortcutHelp();
+          return;
+        }
+        if (state.weekPopoverOpen) {
+          closeWeekPopover(true);
+          return;
+        }
         if (state.inspector) closeInspector();
         return;
       }
       if (inspectorFocus.isModalOpen()) return;
-      if (!state.shortcutsEnabled || e.ctrlKey || e.metaKey || e.altKey || inEditable) return;
-      if (e.key === 'n' || e.key === 'N') {
+      if (!state.shortcutsEnabled || inEditable || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+
+      if (VIEW_SHORTCUT_MAP[e.key]) {
         e.preventDefault();
+        closeShortcutHelp();
+        switchView(VIEW_SHORTCUT_MAP[e.key]);
+      } else if (e.key === '?') {
+        e.preventDefault();
+        toggleShortcutHelp();
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        closeShortcutHelp();
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
         else openTaskInspector(null);
       } else if (e.key === '/') {
         e.preventDefault();
+        closeShortcutHelp();
         if (state.view !== 'tasks') switchView('tasks');
         const search = document.getElementById('task-search-input');
         if (search) search.focus();
-      } else if (e.key === '[' && state.view === 'timetable') {
-        if (state.currentWeek > 1) {
-          state.currentWeek -= 1;
+      } else if (e.key === '[') {
+        if (state.view === 'timetable') {
+          if (state.currentWeek > 1) {
+            state.currentWeek -= 1;
+            state.weekPopoverOpen = false;
+            renderAll();
+          }
+        } else if (state.view === 'workstudy') {
+          state.workStudyMonth = shiftYearMonth(state.workStudyMonth, -1);
           renderAll();
         }
-      } else if (e.key === ']' && state.view === 'timetable') {
-        const sem = getActiveSemester();
-        const maxW = (sem && sem.totalWeeks) || 20;
-        if (state.currentWeek < maxW) {
-          state.currentWeek += 1;
+      } else if (e.key === ']') {
+        if (state.view === 'timetable') {
+          const sem = getActiveSemester();
+          const maxW = (sem && sem.totalWeeks) || 20;
+          if (state.currentWeek < maxW) {
+            state.currentWeek += 1;
+            state.weekPopoverOpen = false;
+            renderAll();
+          }
+        } else if (state.view === 'workstudy') {
+          state.workStudyMonth = shiftYearMonth(state.workStudyMonth, 1);
           renderAll();
         }
       }
