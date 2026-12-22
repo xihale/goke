@@ -1382,6 +1382,8 @@ fun EmptyState(
     onAction: (() -> Unit)? = null,
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    tertiaryLabel: String? = null,
+    onTertiary: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
@@ -1399,6 +1401,9 @@ fun EmptyState(
                 // 用 primary 实心按钮：secondaryContainer 在本主题里偏棕，和整体强调色不是一家
                 Button(onClick = onAction) { Text(actionLabel) }
                 TextButton(onClick = onSecondary) { Text(secondaryLabel) }
+                if (tertiaryLabel != null && onTertiary != null) {
+                    TextButton(onClick = onTertiary) { Text(tertiaryLabel) }
+                }
             } else {
                 TextButton(onClick = onAction) { Text(actionLabel) }
             }
