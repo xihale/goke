@@ -21,9 +21,10 @@
 
   <header class="topbar">
     <div class="wrap topbar-in">
-      <a class="brand" href="#top" aria-label="Goke 首页">
+      <a class="brand" href="#top">
         <img src="./assets/logo.svg" alt="" width="28" height="28">
         <span>工课 Goke</span>
+        <span class="sr-only">首页</span>
       </a>
       <nav class="topnav" aria-label="页面导航">
         <a href="#widgets">小组件</a>
@@ -384,254 +385,275 @@
 
         <div class="shot-grid" id="shotGrid" role="tabpanel" aria-labelledby="screenFilterAll">
           <figure class="shot-card" data-cat="gdut" data-title="空教室" data-desc="按楼栋与节次筛选当前空位。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：空教室">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-classroom.webp" data-light="./assets/shot-classroom.webp" data-dark="./assets/shot-classroom-dark.webp" width="1233" height="2673" alt="空教室" loading="lazy">
+                <img src="./assets/shot-classroom.webp" data-light="./assets/shot-classroom.webp" data-dark="./assets/shot-classroom-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">空教室</span>
                 <span class="shot-desc">按楼栋与节次筛选空位</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="gdut" data-title="教室周课表" data-desc="叠加个人课表，空白处长按框选。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：教室周课表">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-classroom-grid.webp" data-light="./assets/shot-classroom-grid.webp" data-dark="./assets/shot-classroom-grid-dark.webp" width="1233" height="2673" alt="教室周课表" loading="lazy">
+                <img src="./assets/shot-classroom-grid.webp" data-light="./assets/shot-classroom-grid.webp" data-dark="./assets/shot-classroom-grid-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">教室周课表</span>
                 <span class="shot-desc">叠加课表长按框选</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="gdut" data-title="广工选课（EXP）" data-desc="查看选课窗口、学分钱包与个人课表冲突。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：广工选课（EXP）">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-course-selection.webp" data-light="./assets/shot-course-selection.webp" data-dark="./assets/shot-course-selection-dark.webp" width="1233" height="2673" alt="广工选课（EXP）" loading="lazy">
+                <img src="./assets/shot-course-selection.webp" data-light="./assets/shot-course-selection.webp" data-dark="./assets/shot-course-selection-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">广工选课</span>
                 <span class="shot-desc">学分钱包与冲突预览</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="gdut" data-title="成绩与均绩" data-desc="按类别筛选，点按单科重算 GPA。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：成绩与均绩">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-grades.webp" data-light="./assets/shot-grades.webp" data-dark="./assets/shot-grades-dark.webp" width="1233" height="2673" alt="成绩与均绩" loading="lazy">
+                <img src="./assets/shot-grades.webp" data-light="./assets/shot-grades.webp" data-dark="./assets/shot-grades-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">成绩与均绩</span>
                 <span class="shot-desc">点选单科即时重算 GPA</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="gdut" data-title="广工教务" data-desc="统一认证导入课表与增量更新。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：广工教务">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-jxfw.webp" data-light="./assets/shot-jxfw.webp" data-dark="./assets/shot-jxfw-dark.webp" width="1233" height="2673" alt="广工教务" loading="lazy">
+                <img src="./assets/shot-jxfw.webp" data-light="./assets/shot-jxfw.webp" data-dark="./assets/shot-jxfw-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">广工教务</span>
                 <span class="shot-desc">统一认证导入与增量更新</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="gdut" data-title="体测成绩" data-desc="历年体测总分与单项明细。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：体测成绩">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-physical-test.webp" data-light="./assets/shot-physical-test.webp" data-dark="./assets/shot-physical-test-dark.webp" width="1233" height="2673" alt="体测成绩" loading="lazy">
+                <img src="./assets/shot-physical-test.webp" data-light="./assets/shot-physical-test.webp" data-dark="./assets/shot-physical-test-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">体测成绩</span>
                 <span class="shot-desc">历年总分与单项明细</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="今日" data-desc="当天课程、考场、快递与待办。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：今日">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-today.webp" data-light="./assets/shot-today.webp" data-dark="./assets/shot-today-dark.webp" width="1233" height="2673" alt="今日" loading="lazy">
+                <img src="./assets/shot-today.webp" data-light="./assets/shot-today.webp" data-dark="./assets/shot-today-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">今日</span>
                 <span class="shot-desc">当天课程、考场与待办</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="课表" data-desc="周视图排课，多机房实验自动折叠。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：课表">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-timetable.webp" data-light="./assets/shot-timetable.webp" data-dark="./assets/shot-timetable-dark.webp" width="1233" height="2673" alt="课表" loading="lazy">
+                <img src="./assets/shot-timetable.webp" data-light="./assets/shot-timetable.webp" data-dark="./assets/shot-timetable-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">课表</span>
                 <span class="shot-desc">周视图与植物色块排课</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="课程详情" data-desc="按教学周高亮本周备注，直达编辑与调课。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：课程详情">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-course-detail.webp" data-light="./assets/shot-course-detail.webp" data-dark="./assets/shot-course-detail-dark.webp" width="1233" height="2673" alt="课程详情" loading="lazy">
+                <img src="./assets/shot-course-detail.webp" data-light="./assets/shot-course-detail.webp" data-dark="./assets/shot-course-detail-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">课程详情</span>
                 <span class="shot-desc">本周备注高亮与快捷调课</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="课表直接调课" data-desc="周视图内直接点选或拖动格子重排时段。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：课表直接调课">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-course-reschedule.webp" data-light="./assets/shot-course-reschedule.webp" data-dark="./assets/shot-course-reschedule-dark.webp" width="1233" height="2673" alt="课表直接调课" loading="lazy">
+                <img src="./assets/shot-course-reschedule.webp" data-light="./assets/shot-course-reschedule.webp" data-dark="./assets/shot-course-reschedule-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">课表调课</span>
                 <span class="shot-desc">点选或拖动格子重排时段</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="课程与考试编辑" data-desc="普通课程与考试切换，支持多时段与自定义提醒。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：课程与考试编辑">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-course-edit.webp" data-light="./assets/shot-course-edit.webp" data-dark="./assets/shot-course-edit-dark.webp" width="1233" height="2673" alt="课程与考试编辑" loading="lazy">
+                <img src="./assets/shot-course-edit.webp" data-light="./assets/shot-course-edit.webp" data-dark="./assets/shot-course-edit-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">课程与考试</span>
                 <span class="shot-desc">多时段编辑与自定义提醒</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="日历" data-desc="教学周对照与考试日期标记。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：日历">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-calendar.webp" data-light="./assets/shot-calendar.webp" data-dark="./assets/shot-calendar-dark.webp" width="1233" height="2673" alt="日历" loading="lazy">
+                <img src="./assets/shot-calendar.webp" data-light="./assets/shot-calendar.webp" data-dark="./assets/shot-calendar-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">日历</span>
                 <span class="shot-desc">教学周对照与考试标记</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="待办" data-desc="单行输入解析时间，支持优先级。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：待办">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-todo.webp" data-light="./assets/shot-todo.webp" data-dark="./assets/shot-todo-dark.webp" width="1233" height="2673" alt="待办" loading="lazy">
+                <img src="./assets/shot-todo.webp" data-light="./assets/shot-todo.webp" data-dark="./assets/shot-todo-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">待办</span>
                 <span class="shot-desc">自然语言解析与优先级</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="待办图片网格" data-desc="多列图片网格排版与文件附件，点按全屏预览。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：待办图片网格">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-todo-attachments.webp" data-light="./assets/shot-todo-attachments.webp" data-dark="./assets/shot-todo-attachments-dark.webp" width="1233" height="2673" alt="待办图片网格" loading="lazy">
+                <img src="./assets/shot-todo-attachments.webp" data-light="./assets/shot-todo-attachments.webp" data-dark="./assets/shot-todo-attachments-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">待办图片网格</span>
                 <span class="shot-desc">图片拖拽排版与附件预览</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="桌面小组件" data-desc="桌面微件样式预览，支持直接勾选。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：桌面小组件">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-widgets.webp" data-light="./assets/shot-widgets.webp" data-dark="./assets/shot-widgets-dark.webp" width="1233" height="2673" alt="桌面小组件" loading="lazy">
+                <img src="./assets/shot-widgets.webp" data-light="./assets/shot-widgets.webp" data-dark="./assets/shot-widgets-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">桌面小组件</span>
                 <span class="shot-desc">微件预览与直接勾选</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="快递取件" data-desc="本地提取取件码，点按复制。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：快递取件">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-parcel.webp" data-light="./assets/shot-parcel.webp" width="1233" height="2673" alt="快递取件" loading="lazy">
+                <img src="./assets/shot-parcel.webp" data-light="./assets/shot-parcel.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">快递取件</span>
                 <span class="shot-desc">本地提取取件码一键复制</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="外观与主题" data-desc="6 套植物配色、深色模式与壁纸取色。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：外观与主题">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-appearance.webp" data-light="./assets/shot-appearance.webp" data-dark="./assets/shot-appearance-dark.webp" width="1233" height="2673" alt="外观与主题" loading="lazy">
+                <img src="./assets/shot-appearance.webp" data-light="./assets/shot-appearance.webp" data-dark="./assets/shot-appearance-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">外观与主题</span>
                 <span class="shot-desc">6 套植物色与壁纸取色</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="daily" data-title="我的与设置" data-desc="学期、提醒、校园服务与偏好集中管理。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：我的与设置">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-settings.webp" data-light="./assets/shot-settings.webp" data-dark="./assets/shot-settings-dark.webp" width="1233" height="2673" alt="我的与设置" loading="lazy">
+                <img src="./assets/shot-settings.webp" data-light="./assets/shot-settings.webp" data-dark="./assets/shot-settings-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">我的与设置</span>
                 <span class="shot-desc">学期、提醒与偏好管理</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="geek" data-title="多端同步" data-desc="自建 Go + SQLite 增量同步与账号登录。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：多端同步">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-sync.webp" data-light="./assets/shot-sync.webp" data-dark="./assets/shot-sync-dark.webp" width="1233" height="2673" alt="多端同步" loading="lazy">
+                <img src="./assets/shot-sync.webp" data-light="./assets/shot-sync.webp" data-dark="./assets/shot-sync-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">多端同步</span>
                 <span class="shot-desc">自建服务端增量同步</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="geek" data-title="系统日历" data-desc="与系统日历及桌面账号双向同步。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：系统日历">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-calendar-sync.webp" data-light="./assets/shot-calendar-sync.webp" data-dark="./assets/shot-calendar-sync-dark.webp" width="1233" height="2673" alt="系统日历" loading="lazy">
+                <img src="./assets/shot-calendar-sync.webp" data-light="./assets/shot-calendar-sync.webp" data-dark="./assets/shot-calendar-sync-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">系统日历</span>
                 <span class="shot-desc">系统日历双向同步</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
 
           <figure class="shot-card" data-cat="geek" data-title="数据与备份" data-desc="自动 JSON 备份、ICS 导入与课表长图导出。" data-reveal>
-            <button type="button" class="shot-btn" aria-label="放大查看：数据与备份">
+            <button type="button" class="shot-btn">
               <div class="shot-frame">
-                <img src="./assets/shot-data.webp" data-light="./assets/shot-data.webp" data-dark="./assets/shot-data-dark.webp" width="1233" height="2673" alt="数据与备份" loading="lazy">
+                <img src="./assets/shot-data.webp" data-light="./assets/shot-data.webp" data-dark="./assets/shot-data-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">数据与备份</span>
                 <span class="shot-desc">自动备份、ICS 与长图导出</span>
               </figcaption>
+              <span class="sr-only">，放大查看</span>
             </button>
           </figure>
         </div>

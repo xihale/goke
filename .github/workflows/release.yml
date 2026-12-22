@@ -13,7 +13,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
@@ -175,6 +175,8 @@ jobs:
             exit 1
           fi
           cp "$src" "release-payload/Goke-${VERSION}-arm64-v8a.apk"
+          (cd release-payload && sha256sum "Goke-${VERSION}-arm64-v8a.apk" > SHA256SUMS.txt)
+          cat release-payload/SHA256SUMS.txt
           ls -lh "release-payload/Goke-${VERSION}-arm64-v8a.apk"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           if [[ "$VERSION" == *-* ]]; then
@@ -203,12 +205,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download release payload
         uses: actions/download-artifact@v8
         with:
           name: release-payload
           path: release-payload
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-payload/Goke-*.apk
 
       - name: Create GitHub Release
         env:
@@ -222,8 +233,8 @@ jobs:
             FLAGS+=(--prerelease)
           fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" release-payload/Goke-*.apk --clobber
+            gh release upload "$TAG_NAME" release-payload/Goke-*.apk release-payload/SHA256SUMS.txt --clobber
             gh release edit "$TAG_NAME" "${FLAGS[@]}"
           else
-            gh release create "$TAG_NAME" release-payload/Goke-*.apk "${FLAGS[@]}"
+            gh release create "$TAG_NAME" release-payload/Goke-*.apk release-payload/SHA256SUMS.txt "${FLAGS[@]}"
           fi

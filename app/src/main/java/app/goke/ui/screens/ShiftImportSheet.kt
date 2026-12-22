@@ -226,8 +226,11 @@ fun ShiftImportSheet(onDismiss: () -> Unit) {
                             withContext(Dispatchers.IO) {
                                 val name = queryDocumentDisplayName(ctx, u)
                                 val data =
-                                    runCatching { ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() } }
-                                        .getOrNull()
+                                    runCatching {
+                                        ctx.contentResolver.openInputStream(u)!!.use {
+                                            readBytesBounded(it, MAX_IMPORT_BYTES, ctx.getString(R.string.import_failed))
+                                        }
+                                    }.getOrNull()
                                 name to data
                             }
                         val schedule =

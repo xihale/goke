@@ -64,6 +64,7 @@
   --rail-w: 220px;
   --topbar-h: 56px;
   --inspector-w: 360px;
+  --target-min: 24px;
 
   --today-tint: rgba(43, 108, 176, 0.08);
   --scrim: rgba(17, 19, 23, 0.36);
@@ -215,6 +216,28 @@ textarea:focus-visible {
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
+}
+
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 8px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: var(--r-sm);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 8px;
+  outline: 2px solid var(--on-primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--primary);
 }
 
 .mono, .tabular {
@@ -421,6 +444,10 @@ textarea:focus-visible {
   background: var(--surface);
 }
 
+.pin-input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
 .gate-error {
   margin: 0;
   padding: 8px 12px;
@@ -582,6 +609,10 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.mobile-only-action {
+  display: none;
+}
+
 .sync-pill {
   display: inline-flex;
   align-items: center;
@@ -665,6 +696,7 @@ textarea:focus-visible {
   border: 0;
   background: transparent;
   width: 100%;
+  min-height: var(--target-min);
   outline: none;
   color: var(--on-surface);
   font-size: 13px;
@@ -682,6 +714,7 @@ textarea:focus-visible {
   min-width: 0;
   padding: 20px;
   overflow-y: auto;
+  scroll-margin-top: var(--topbar-h);
 }
 
 .inspector {
@@ -924,6 +957,19 @@ textarea:focus-visible {
 }
 
 /* ==================== Weekly Timetable Grid ==================== */
+.timetable-scroll-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: var(--r-md);
+}
+
+.timetable-scroll-wrap:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .timetable-card {
   background: var(--surface);
   border-radius: var(--r-md);
@@ -982,7 +1028,8 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  min-height: var(--target-min);
+  padding: 4px 8px;
   border-radius: var(--r-pill);
   font-size: 11px;
   font-weight: 500;
@@ -1298,6 +1345,7 @@ textarea:focus-visible {
 
 .wage-input {
   width: 56px;
+  min-height: var(--target-min);
   border: 0;
   background: transparent;
   text-align: right;
@@ -1411,6 +1459,7 @@ textarea:focus-visible {
 
 .quick-add input {
   flex: 1;
+  min-height: var(--target-min);
   border: 0;
   background: transparent;
   font-size: 15px;
@@ -1483,29 +1532,53 @@ textarea:focus-visible {
 
 /* 4px MintCheck */
 .mint-check {
-  width: 18px;
-  height: 18px;
+  position: relative;
+  width: var(--target-min);
+  height: var(--target-min);
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 0;
+  margin: -3px;
+  border: 0;
   border-radius: var(--r-xs);
-  border: 1.5px solid var(--outline);
-  background: var(--surface);
+  background: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   color: var(--on-primary);
+}
+
+.mint-check::before {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-xs);
+  border: 1.5px solid var(--outline);
+  background: var(--surface);
+  pointer-events: none;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.mint-check:hover { border-color: var(--primary); }
-.mint-check.is-checked {
+.mint-check .ic {
+  position: relative;
+  z-index: 1;
+}
+
+.mint-check:hover::before { border-color: var(--primary); }
+.mint-check.is-checked::before {
   background: var(--primary);
   border-color: var(--primary);
 }
 
 .mint-check.is-dropped {
+  color: var(--on-surface-variant);
+}
+
+.mint-check.is-dropped::before {
   background: var(--surface-highest);
   border-color: var(--control-border);
-  color: var(--on-surface-variant);
 }
 
 .course-chip {
@@ -1766,6 +1839,30 @@ textarea:focus-visible {
     height: auto;
     min-height: var(--topbar-h);
     padding: 8px 12px;
+    gap: 8px 10px;
+  }
+
+  .topbar-left,
+  .topbar-center,
+  .topbar-right {
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 6px;
+  }
+
+  .mobile-only-action {
+    display: inline-flex;
+  }
+
+  .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .search-box {
+    width: auto;
+    flex: 1 1 160px;
+    min-width: 0;
   }
 
   .main-stage {

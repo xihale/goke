@@ -607,8 +607,15 @@
       root.removeAttribute('data-theme');
     }
     const labelMap = { light: '浅色主题', dark: '深色主题', system: '跟随系统' };
+    const themeLabel = labelMap[choice] || '跟随系统';
     const sidebarLabel = document.getElementById('sidebar-theme-label');
-    if (sidebarLabel) sidebarLabel.textContent = labelMap[choice] || '跟随系统';
+    if (sidebarLabel) sidebarLabel.textContent = themeLabel;
+    const topbarThemeBtn = document.getElementById('topbar-theme-btn');
+    if (topbarThemeBtn) {
+      const ariaLabel = `切换主题（当前：${themeLabel}）`;
+      topbarThemeBtn.setAttribute('aria-label', ariaLabel);
+      topbarThemeBtn.setAttribute('title', ariaLabel);
+    }
     document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
       const isActive = btn.dataset.themeChoice === choice;
       btn.classList.toggle('is-active', isActive);
@@ -847,25 +854,42 @@
   }
 
   /* ==================== Gate & Auth UI ==================== */
+  function setPinInvalid(invalid) {
+    document.querySelectorAll('.pin-input').forEach((input) => {
+      if (invalid) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    });
+  }
+
   function showGate(errorMsg = '') {
-    document.getElementById('app-shell').classList.add('hidden');
-    document.getElementById('gate-view').classList.remove('hidden');
+    const shell = document.getElementById('app-shell');
+    const gate = document.getElementById('gate-view');
+    shell.classList.add('hidden');
+    shell.hidden = true;
+    gate.classList.remove('hidden');
+    gate.hidden = false;
     closeInspector(false);
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
       errEl.textContent = errorMsg;
       errEl.classList.remove('hidden');
+      setPinInvalid(true);
     } else {
       errEl.textContent = '';
       errEl.classList.add('hidden');
+      setPinInvalid(false);
     }
     const firstPin = document.getElementById('pin-0');
     if (firstPin) firstPin.focus();
   }
 
   function showWorkbench() {
-    document.getElementById('gate-view').classList.add('hidden');
-    document.getElementById('app-shell').classList.remove('hidden');
+    const gate = document.getElementById('gate-view');
+    const shell = document.getElementById('app-shell');
+    gate.classList.add('hidden');
+    gate.hidden = true;
+    shell.classList.remove('hidden');
+    shell.hidden = false;
     renderAll();
     startPolling();
   }
@@ -886,11 +910,13 @@
         btn.disabled = false;
         label.textContent = '连接并解锁';
         errEl.classList.add('hidden');
+        setPinInvalid(false);
       } else {
         btn.disabled = true;
         label.textContent = `已锁定 (${rem}s)`;
         errEl.textContent = `尝试次数过多，请 ${rem} 秒后再试`;
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
       }
     };
     tick();
@@ -912,6 +938,7 @@
         const digits = input.value.replace(/\D/g, '');
         input.value = digits.slice(-1);
         errEl.classList.add('hidden');
+        setPinInvalid(false);
         if (input.value && idx < inputs.length - 1) {
           inputs[idx + 1].focus();
         }
@@ -930,6 +957,8 @@
       input.addEventListener('paste', (e) => {
         e.preventDefault();
         const pasted = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '').slice(0, 6);
+        errEl.classList.add('hidden');
+        setPinInvalid(false);
         pasted.split('').forEach((ch, i) => {
           if (inputs[i]) inputs[i].value = ch;
         });
@@ -948,6 +977,7 @@
       if (pin.length < 6) {
         errEl.textContent = '请输入完整的 6 位数字连接码';
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
         const empty = inputs.find((i) => !i.value);
         if (empty) empty.focus();
         return;
@@ -956,6 +986,7 @@
       btn.disabled = true;
       label.textContent = '正在验证连接…';
       errEl.classList.add('hidden');
+      setPinInvalid(false);
       try {
         const res = await apiFetch('/api/v1/login', {
           method: 'POST',
@@ -975,6 +1006,7 @@
         if (!res.ok) {
           errEl.textContent = data.message || '连接码不正确';
           errEl.classList.remove('hidden');
+          setPinInvalid(true);
           inputs.forEach((i) => { i.value = ''; });
           inputs[0].focus();
           return;
@@ -982,12 +1014,14 @@
         state.token = data.token || '';
         state.user = data.user || { username: '本机 (局域网)', mode: 'lan' };
         sessionStorage.setItem(STORAGE.token, state.token);
+        setPinInvalid(false);
         inputs.forEach((i) => { i.value = ''; });
         showWorkbench();
         await pullSync(true);
       } catch {
         errEl.textContent = '无法连接到手机端服务，请确认局域网服务已开启';
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
       } finally {
         if (Date.now() >= state.lockoutUntil) {
           btn.disabled = false;
@@ -1056,6 +1090,7 @@
       const sem = getActiveSemester();
       const sems = Array.from(state.semesters.values());
       if (sems.length > 1) {
+        left.appendChild(el('h1', { className: 'title-md', text: '周课表' }));
         const sel = el(
           'select',
           {
@@ -1072,7 +1107,7 @@
         );
         left.appendChild(sel);
       } else {
-        left.appendChild(el('span', { className: 'title-md', text: sem ? sem.name : '周课表' }));
+        left.appendChild(el('h1', { className: 'title-md', text: sem ? sem.name : '周课表' }));
       }
 
       const maxW = (sem && sem.totalWeeks) || 20;
@@ -1151,13 +1186,14 @@
       const sem = getActiveSemester();
       const wk = sem ? computeCurrentWeek(sem) : null;
       const title = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${DAY_NAMES[isoDayOfWeek(now)]}`;
-      left.appendChild(el('span', { className: 'title-md', text: title }));
+      left.appendChild(el('h1', { className: 'title-md', text: title }));
       if (wk) {
         left.appendChild(el('span', { className: 'meta-pill tabular', text: `第 ${wk} 周` }));
       }
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新建待办';
     } else if (state.view === 'tasks') {
+      left.appendChild(el('h1', { className: 'title-md', text: '任务与快递' }));
       const searchInput = el('input', {
         id: 'task-search-input',
         type: 'search',
@@ -1202,7 +1238,7 @@
       createLabel.textContent = '+ 新建待办';
     } else if (state.view === 'workstudy') {
       const [y, m] = state.workStudyMonth.split('-').map(Number);
-      left.appendChild(el('span', { className: 'title-md', text: '勤工助学' }));
+      left.appendChild(el('h1', { className: 'title-md', text: '勤工助学' }));
       left.appendChild(
         el(
           'div',
@@ -1250,7 +1286,7 @@
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新增排班';
     } else if (state.view === 'mcp') {
-      left.appendChild(el('span', { className: 'title-md', text: '连接与本地 MCP 中心' }));
+      left.appendChild(el('h1', { className: 'title-md', text: '连接与本地 MCP 中心' }));
       createBtn.classList.remove('hidden');
       createLabel.textContent = '刷新 MCP';
     }
@@ -1415,7 +1451,17 @@
     }
 
     card.appendChild(grid);
-    stage.appendChild(card);
+    const scrollWrap = el(
+      'div',
+      {
+        className: 'timetable-scroll-wrap',
+        role: 'region',
+        tabindex: '0',
+        'aria-label': `第 ${state.currentWeek} 周课表`,
+      },
+      card,
+    );
+    stage.appendChild(scrollWrap);
 
     if (occs.length === 0) {
       stage.appendChild(
@@ -3351,6 +3397,17 @@
 
     document.getElementById('sidebar-theme-btn').addEventListener('click', cycleTheme);
     document.getElementById('sidebar-logout-btn').addEventListener('click', doLogout);
+    const topbarThemeBtn = document.getElementById('topbar-theme-btn');
+    if (topbarThemeBtn) topbarThemeBtn.addEventListener('click', cycleTheme);
+    const topbarLogoutBtn = document.getElementById('topbar-logout-btn');
+    if (topbarLogoutBtn) topbarLogoutBtn.addEventListener('click', doLogout);
+    const skipLink = document.getElementById('skip-to-main');
+    if (skipLink) {
+      skipLink.addEventListener('click', () => {
+        const mainStage = document.getElementById('main-stage');
+        if (mainStage) mainStage.focus();
+      });
+    }
     document.getElementById('sync-status-btn').addEventListener('click', () => pullSync(false));
     document.getElementById('inspector-close-btn').addEventListener('click', () => closeInspector());
     document.getElementById('drawer-scrim').addEventListener('click', () => closeInspector());
