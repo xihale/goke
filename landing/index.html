@@ -96,7 +96,7 @@
 
         <div class="hero-stage" id="heroStage" data-reveal data-delay="1">
           <div class="phone-shell">
-            <div class="phone-frame" id="heroScreen">
+            <div class="phone-frame" id="heroScreen" role="tabpanel" aria-labelledby="heroTabTimetable">
               <div class="hero-layer hero-layer--light">
                 <img class="screen-img" data-tab="today" data-src="./assets/shot-today.webp" width="1233" height="2673" alt="今日视图" loading="lazy" decoding="async">
                 <img class="screen-img is-active" data-tab="timetable" src="./assets/shot-timetable.webp" width="1233" height="2673" alt="课表视图" fetchpriority="high">
@@ -125,11 +125,11 @@
 
           <div class="seg-pill" id="heroTabs" role="tablist" aria-label="五栏视图预览">
             <span class="seg-thumb" aria-hidden="true"></span>
-            <button type="button" role="tab" data-tab="today" aria-selected="false" tabindex="-1">今日</button>
-            <button type="button" role="tab" data-tab="timetable" aria-selected="true" class="is-active">课表</button>
-            <button type="button" role="tab" data-tab="calendar" aria-selected="false" tabindex="-1">日历</button>
-            <button type="button" role="tab" data-tab="todo" aria-selected="false" tabindex="-1">待办</button>
-            <button type="button" role="tab" data-tab="settings" aria-selected="false" tabindex="-1">我的</button>
+            <button type="button" role="tab" id="heroTabToday" data-tab="today" aria-controls="heroScreen" aria-selected="false" tabindex="-1">今日</button>
+            <button type="button" role="tab" id="heroTabTimetable" data-tab="timetable" aria-controls="heroScreen" aria-selected="true" tabindex="0" class="is-active">课表</button>
+            <button type="button" role="tab" id="heroTabCalendar" data-tab="calendar" aria-controls="heroScreen" aria-selected="false" tabindex="-1">日历</button>
+            <button type="button" role="tab" id="heroTabTodo" data-tab="todo" aria-controls="heroScreen" aria-selected="false" tabindex="-1">待办</button>
+            <button type="button" role="tab" id="heroTabSettings" data-tab="settings" aria-controls="heroScreen" aria-selected="false" tabindex="-1">我的</button>
           </div>
 
           <div class="hero-stage-meta">
@@ -191,7 +191,9 @@
                   <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                   <span>演示框选</span>
                 </button>
-                <span class="pg-status mono" id="pgStatus">拖动空白格，或点击演示</span>
+                <button type="button" class="btn btn-surface btn-sm pg-slot-btn" id="pgSelect1Btn" data-slots="1" aria-pressed="false">选第 6 节</button>
+                <button type="button" class="btn btn-surface btn-sm pg-slot-btn" id="pgSelect2Btn" data-slots="2" aria-pressed="false">选 6–7 节</button>
+                <span class="pg-status mono" id="pgStatus" role="status" aria-live="polite" aria-atomic="true">拖动空白格，或点击按钮选择</span>
               </div>
               <div class="pg-legend">
                 <span><i class="dot-personal" aria-hidden="true"></i> 个人已排课程</span>
@@ -200,7 +202,7 @@
             </div>
 
             <div class="pg-stage">
-              <div class="pg-loupe" id="pgLoupe" role="application" aria-label="教室周课表拖拽框选交互区">
+              <div class="pg-loupe" id="pgLoupe" role="region" aria-label="教室周课表拖拽框选交互区">
                 <div class="pg-loupe-canvas" id="pgCanvas">
                   <img src="./assets/shot-classroom-grid.webp" data-light="./assets/shot-classroom-grid.webp" data-dark="./assets/shot-classroom-grid-dark.webp" width="1233" height="2673" alt="教3-101 教室周课表放大区域" draggable="false" loading="lazy" decoding="async">
                   <div class="pg-ripple" id="pgRipple" aria-hidden="true"></div>
@@ -277,7 +279,7 @@
               <h3>整库备份与多端规划</h3>
               <p>当前版本已支持每日自动 JSON 备份、课表长图与 <code>.ics</code> 导出；自建 Go + SQLite 增量同步与大屏 Web 端持续演进中。</p>
             </div>
-            <div class="mini-grid" aria-label="植物色板周课表示意">
+            <div class="mini-grid" role="img" aria-label="植物色板周课表示意">
               <div class="mini-day">周一</div>
               <div class="mini-day">周二</div>
               <div class="mini-day">周三</div>
@@ -367,10 +369,10 @@
           <div class="gallery-controls">
             <div class="filter-pills" id="screenFilters" role="tablist" aria-label="界面分类筛选">
               <span class="seg-thumb seg-thumb--small" aria-hidden="true"></span>
-              <button type="button" role="tab" data-cat="all" aria-selected="true" class="is-active">全部</button>
-              <button type="button" role="tab" data-cat="gdut" aria-selected="false">教务</button>
-              <button type="button" role="tab" data-cat="daily" aria-selected="false">日常</button>
-              <button type="button" role="tab" data-cat="geek" aria-selected="false">多端</button>
+              <button type="button" role="tab" id="screenFilterAll" data-cat="all" aria-controls="shotGrid" aria-selected="true" tabindex="0" class="is-active">全部</button>
+              <button type="button" role="tab" id="screenFilterGdut" data-cat="gdut" aria-controls="shotGrid" aria-selected="false" tabindex="-1">教务</button>
+              <button type="button" role="tab" id="screenFilterDaily" data-cat="daily" aria-controls="shotGrid" aria-selected="false" tabindex="-1">日常</button>
+              <button type="button" role="tab" id="screenFilterGeek" data-cat="geek" aria-controls="shotGrid" aria-selected="false" tabindex="-1">多端</button>
             </div>
 
             <div class="mode-switch" id="galleryModeSwitch" role="group" aria-label="截图主题模式">
@@ -381,7 +383,7 @@
           </div>
         </div>
 
-        <div class="shot-grid" id="shotGrid">
+        <div class="shot-grid" id="shotGrid" role="tabpanel" aria-labelledby="screenFilterAll">
           <figure class="shot-card" data-cat="gdut" data-title="空教室" data-desc="按楼栋与节次筛选当前空位。" data-reveal>
             <button type="button" class="shot-btn">
               <div class="shot-frame">

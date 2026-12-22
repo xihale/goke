@@ -754,10 +754,15 @@ code {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px 12px;
   margin-top: 22px;
 }
+.pg-slot-btn[aria-pressed="true"] {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
 .pg-status {
+  flex: 1 0 100%;
   font-size: 12.5px;
   color: var(--primary);
   font-weight: 500;
