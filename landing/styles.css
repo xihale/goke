@@ -315,7 +315,7 @@ code {
 
 .btn-sm { min-height: 38px; padding: 0 16px; font-size: 14px; }
 .btn-lg { min-height: 48px; padding: 0 24px; font-size: 14.5px; font-weight: 500; }
-.btn-meta { font-size: 12.5px; opacity: 0.85; font-weight: 500; }
+.btn-meta { font-size: 12.5px; font-weight: 500; }
 .btn.is-copied {
   background: var(--primary-container);
   color: var(--on-primary-container);
@@ -898,6 +898,10 @@ code {
 .feat-card--tonal:hover {
   background: var(--primary-container);
 }
+.feat-card.feat-card--tonal:hover h3,
+.feat-card.feat-card--tonal:hover p {
+  color: var(--on-primary-container);
+}
 
 .feat-card--expressive {
   background: var(--primary-container);
@@ -906,11 +910,10 @@ code {
 .feat-card--expressive:hover {
   background: var(--course-mint-bg);
 }
-.feat-card--expressive h3,
-.feat-card--expressive p {
+.feat-card.feat-card--expressive h3,
+.feat-card.feat-card--expressive p {
   color: var(--on-primary-container);
 }
-.feat-card--expressive p { opacity: 0.88; }
 
 .feat-head {
   display: flex;
@@ -1003,7 +1006,7 @@ code {
   line-height: 1.25;
 }
 .mini-blk strong { font-weight: 600; }
-.mini-blk span { font-size: 10.5px; opacity: 0.85; }
+.mini-blk span { font-size: 10.5px; }
 .mini-cell {
   min-height: 50px;
   border-radius: var(--radius-sm);
@@ -1286,12 +1289,6 @@ code {
   font-size: 14px;
   color: var(--ink-muted);
 }
-.dl-info p a {
-  color: var(--primary);
-  text-decoration: none;
-  font-weight: 500;
-}
-.dl-info p a:hover { text-decoration: underline; }
 .dl-info .dl-meta {
   margin-top: 10px;
   padding: 8px 12px;
@@ -1380,12 +1377,6 @@ code {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.doc-chip a {
-  color: var(--primary);
-  text-decoration: none;
-  font-weight: 500;
-}
-.doc-chip a:hover { text-decoration: underline; }
 .doc-pillars {
   margin-top: 22px;
   display: grid;
@@ -1465,13 +1456,6 @@ code {
   font-size: 12.5px;
   color: var(--ink-muted);
 }
-.doc-toc-contact a {
-  color: var(--primary);
-  text-decoration: none;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.doc-toc-contact a:hover { text-decoration: underline; }
 
 .card {
   width: 100%;
@@ -1535,13 +1519,27 @@ code {
   color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
+/* Shared underlined inline links (WCAG 2.2 SC 1.4.1) */
+.dl-info p a,
+.doc-chip a,
+.doc-toc-contact a,
 .card a {
   color: var(--primary);
-  text-decoration: none;
   font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  text-decoration-thickness: 1.5px;
+}
+.dl-info p a:hover,
+.doc-chip a:hover,
+.doc-toc-contact a:hover,
+.card a:hover {
+  color: var(--primary-hover);
+}
+.doc-toc-contact a,
+.card a {
   overflow-wrap: anywhere;
 }
-.card a:hover { text-decoration: underline; }
 
 .doc-contact-list {
   margin: 16px 0 0;
@@ -1636,8 +1634,12 @@ code {
 }
 
 @media (max-width: 600px) {
+  html { scroll-padding-top: 16px; }
   .wrap { width: min(100% - 32px, 1120px); }
-  .topnav { display: none; }
+  .topbar { position: static; height: auto; }
+  .topbar-in { flex-wrap: wrap; padding-block: 10px; row-gap: 8px; }
+  .topnav { flex-basis: 100%; flex-wrap: wrap; gap: 4px; }
+  .topnav a { padding: 6px 10px; font-size: 13px; }
   .section { padding: 40px 0; }
   .tonal-stage { padding: 20px; border-radius: var(--radius-lg); }
   .phone-shell { width: min(272px, calc(100vw - 48px)); padding: 10px; border-radius: 34px; }
