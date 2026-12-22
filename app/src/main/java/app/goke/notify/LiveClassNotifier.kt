@@ -181,7 +181,6 @@ object LiveClassNotifier {
     }
 
     fun ensureChannel(ctx: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val channel =
             NotificationChannel(
