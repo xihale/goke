@@ -12,9 +12,27 @@
   const STORAGE = {
     token: 'goke_lan_token',
     theme: 'goke_lan_theme',
+    shortcutsEnabled: 'goke_lan_shortcuts',
     wage: 'goke_ws_wage',
     onePeriodOneHour: 'goke_ws_1p1h',
   };
+
+  function readLocalStorage(key, fallback = null) {
+    try {
+      const value = localStorage.getItem(key);
+      return value === null ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeLocalStorage(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Restricted browser storage mode: keep working with in-memory state
+    }
+  }
 
   const DAY_NAMES = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const COLOR_NAMES = ['天青', '薄荷', '鸢尾', '麦穗', '蜜桃', '鼠尾草', '蔷薇', '雾蓝'];
@@ -66,7 +84,8 @@
     cursor: 0,
     lastSyncAt: null,
     syncStatus: 'idle', // idle | syncing | error
-    theme: localStorage.getItem(STORAGE.theme) || 'system',
+    theme: readLocalStorage(STORAGE.theme, 'system') || 'system',
+    shortcutsEnabled: readLocalStorage(STORAGE.shortcutsEnabled) !== 'false',
 
     // Data maps keyed by record id
     semesters: new Map(),
@@ -87,8 +106,8 @@
     taskFilter: 'all', // all | today | parcel | exam | dropped | done
     taskSearch: '',
     workStudyMonth: currentYearMonth(),
-    hourlyWage: parseFloat(localStorage.getItem(STORAGE.wage) || '25') || 25,
-    onePeriodOneHour: localStorage.getItem(STORAGE.onePeriodOneHour) === 'true',
+    hourlyWage: parseFloat(readLocalStorage(STORAGE.wage, '25') || '25') || 25,
+    onePeriodOneHour: readLocalStorage(STORAGE.onePeriodOneHour) === 'true',
 
     // Inspector state
     inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object }
@@ -542,7 +561,7 @@
   /* ==================== Theme ==================== */
   function applyTheme(choice) {
     state.theme = choice;
-    localStorage.setItem(STORAGE.theme, choice);
+    writeLocalStorage(STORAGE.theme, choice);
     const root = document.documentElement;
     if (choice === 'light' || choice === 'dark') {
       root.setAttribute('data-theme', choice);
@@ -561,6 +580,17 @@
     const order = ['system', 'light', 'dark'];
     const next = order[(order.indexOf(state.theme) + 1) % order.length];
     applyTheme(next);
+  }
+
+  function setShortcutsEnabled(enabled) {
+    state.shortcutsEnabled = Boolean(enabled);
+    writeLocalStorage(STORAGE.shortcutsEnabled, String(state.shortcutsEnabled));
+    document.querySelectorAll('[data-shortcuts-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-checked', String(state.shortcutsEnabled));
+    });
+    document.querySelectorAll('[data-shortcut-kind="char"]').forEach((row) => {
+      row.classList.toggle('is-disabled', !state.shortcutsEnabled);
+    });
   }
 
   /* ==================== API & Sync ==================== */
@@ -1843,7 +1873,7 @@
         const v = Math.max(0, parseFloat(e.target.value) || 0);
         state.hourlyWage = v;
         state.wsPrefsTouched = true;
-        localStorage.setItem(STORAGE.wage, String(v));
+        writeLocalStorage(STORAGE.wage, String(v));
         renderMainStage();
       },
     });
@@ -1856,7 +1886,7 @@
         onClick: () => {
           state.onePeriodOneHour = !state.onePeriodOneHour;
           state.wsPrefsTouched = true;
-          localStorage.setItem(STORAGE.onePeriodOneHour, String(state.onePeriodOneHour));
+          writeLocalStorage(STORAGE.onePeriodOneHour, String(state.onePeriodOneHour));
           renderMainStage();
         },
       },
@@ -2018,11 +2048,67 @@
       ),
       el(
         'div',
+        { className: 'switch-row' },
+        el(
+          'div',
+          { className: 'brand-text' },
+          el('span', { className: 'label-lg', text: '单键快捷键' }),
+          el('span', { className: 'label-md text-muted', text: '关闭后停用 N、/、[、]，Esc 保持可用' }),
+        ),
+        el(
+          'button',
+          {
+            id: 'shortcuts-toggle-btn',
+            type: 'button',
+            role: 'switch',
+            'aria-label': '单键快捷键',
+            'aria-checked': String(state.shortcutsEnabled),
+            className: 'switch-btn',
+            dataset: { shortcutsToggle: 'true' },
+            onClick: () => setShortcutsEnabled(!state.shortcutsEnabled),
+          },
+          el('span', { className: 'switch-knob' }),
+        ),
+      ),
+      el(
+        'div',
         { className: 'kv-list' },
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '新建课程 / 待办' }), el('span', { className: 'kbd', text: 'N' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '搜索任务与快递' }), el('span', { className: 'kbd', text: '/' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '切换上一周 / 下一周' }), el('span', { className: 'kbd', text: '[ / ]' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '关闭右侧检查器' }), el('span', { className: 'kbd', text: 'Esc' })),
+        el(
+          'div',
+          {
+            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
+            dataset: { shortcutKind: 'char' },
+          },
+          el('span', { className: 'label-md text-muted', text: '新建课程 / 待办' }),
+          el('span', { className: 'kbd', text: 'N' }),
+        ),
+        el(
+          'div',
+          {
+            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
+            dataset: { shortcutKind: 'char' },
+          },
+          el('span', { className: 'label-md text-muted', text: '搜索任务与快递' }),
+          el('span', { className: 'kbd', text: '/' }),
+        ),
+        el(
+          'div',
+          {
+            className: `kv-row${state.shortcutsEnabled ? '' : ' is-disabled'}`,
+            dataset: { shortcutKind: 'char' },
+          },
+          el('span', { className: 'label-md text-muted', text: '切换上一周 / 下一周' }),
+          el('span', { className: 'kbd', text: '[ / ]' }),
+        ),
+        el(
+          'div',
+          {
+            className: 'kv-row',
+            dataset: { shortcutKind: 'escape' },
+          },
+          el('span', { className: 'label-md text-muted', text: '关闭右侧检查器' }),
+          el('span', { className: 'kbd', text: 'Esc' }),
+        ),
       ),
     );
 
@@ -3196,13 +3282,18 @@
     // Desktop keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (!state.token) return;
-      const tag = (e.target && e.target.tagName) || '';
-      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const target = e.target;
+      const tag = (target && target.tagName) || '';
+      const inEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target && target.isContentEditable);
       if (e.key === 'Escape') {
         if (state.inspector) closeInspector();
         return;
       }
-      if (inInput) return;
+      if (!state.shortcutsEnabled || e.ctrlKey || e.metaKey || e.altKey || inEditable) return;
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         if (state.view === 'timetable') openCourseInspector(null);
