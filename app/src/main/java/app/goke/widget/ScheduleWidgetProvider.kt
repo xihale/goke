@@ -1,6 +1,5 @@
 package app.goke.widget
 
-import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -25,7 +24,6 @@ import app.goke.ui.hm
 import app.goke.ui.monthDay
 import app.goke.ui.monthDayWeekday
 import java.time.LocalDateTime
-import java.time.ZoneId
 
 /**
  * 「今日课表」小组件：清爽日期 + 周次表头，可滚动列出今天未结束的课；
@@ -126,36 +124,12 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime = LocalDateTime.now(),
         ) {
-            val courses =
+            val intervals =
                 Agenda
                     .forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
                     .filterIsInstance<CourseItem>()
-            val hasOngoing = courses.any { WidgetKit.timePhase(it.occ.start, it.occ.end, now) == WidgetKit.TimePhase.ONGOING }
-            val nextTransition =
-                courses
-                    .flatMap { listOf(it.occ.start, it.occ.end) }
-                    .filter { it.isAfter(now) }
-                    .minOrNull()
-                    ?: now
-                        .toLocalDate()
-                        .plusDays(1)
-                        .atStartOfDay()
-                        .plusMinutes(1)
-            val next =
-                if (hasOngoing) {
-                    minOf(nextTransition, now.plusMinutes(WidgetKit.ONGOING_TICK_MINUTES))
-                } else {
-                    nextTransition
-                }
-            val pi =
-                PendingIntent.getBroadcast(
-                    ctx,
-                    7,
-                    Intent(ctx, ScheduleWidgetProvider::class.java).setAction(ACTION_TICK),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            am.set(AlarmManager.RTC, next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
+                    .map { it.occ.start to it.occ.end }
+            WidgetKit.scheduleTick(ctx, ScheduleWidgetProvider::class.java, ACTION_TICK, 7, intervals, now)
         }
 
         internal fun rows(
@@ -227,34 +201,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                     emptyList()
                 }
             val first = rows.firstOrNull()
-            val padStart =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.isTallSingleRow -> 18
-                        else -> 14
-                    },
-                )
-            val padEnd =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.isTallSingleRow -> 16
-                        else -> 12
-                    },
-                )
-            val padV =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 6
-                        size.isTallSingleRow -> 14
-                        else -> 8
-                    },
-                )
-            views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+            WidgetKit.applyMiniPadding(ctx, views, size, ultraCompactVerticalDp = 6)
 
             if (first == null) {
                 views.setViewVisibility(R.id.sched_mini_bar, View.GONE)

@@ -139,11 +139,40 @@ class GradesTranscriptTest {
         }
         rule.waitForIdle()
 
-        rule.onNodeWithText(ctx.getString(R.string.grades_retry)).performClick()
-        rule.onNodeWithText(ctx.getString(R.string.grades_relogin_jxfw)).performClick()
+        rule.onNodeWithText(ctx.getString(R.string.jxfw_retry)).performClick()
         rule.waitForIdle()
 
         assertEquals(1, retryCalls)
+        assertEquals(0, loginCalls)
+    }
+
+    @Test
+    fun `credentials error banner renders login action`() {
+        var loginCalls = 0
+
+        rule.setContent {
+            CompositionLocalProvider(LocalApp provides (ctx as GokeApp)) {
+                GokeTheme(Settings()) {
+                    GradesContent(
+                        loggedIn = true,
+                        gradesState =
+                            JxfwGradesState(
+                                lastError = "portal timeout",
+                                lastErrorKind = JxfwException.Kind.CREDENTIALS,
+                            ),
+                        onBack = {},
+                        onOpenJxfw = { loginCalls++ },
+                        onRefresh = {},
+                        onOpenEval = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.grades_relogin_jxfw)).performClick()
+        rule.waitForIdle()
+
         assertEquals(1, loginCalls)
     }
 }

@@ -16,13 +16,18 @@ val ktlintOverrides =
         "ktlint_standard_mixed-condition-operators" to "disabled",
     )
 
+val hasAdapters = file("adapters/build.gradle.kts").exists()
+
 // 格式化与静态检查：`./gradlew spotlessCheck` 检查，`./gradlew spotlessApply` 自动修复。规则见 .editorconfig。
 spotless {
     kotlin {
         target(
-            "app/src/**/*.kt",
-            "core/src/**/*.kt",
-            "benchmark/src/**/*.kt",
+            *buildList {
+                add("app/src/**/*.kt")
+                add("core/src/**/*.kt")
+                add("benchmark/src/**/*.kt")
+                if (hasAdapters) add("adapters/src/**/*.kt")
+            }.toTypedArray(),
         )
         ktlint(libs.versions.ktlint.get())
             .setEditorConfigPath("$rootDir/.editorconfig")
@@ -30,10 +35,13 @@ spotless {
     }
     kotlinGradle {
         target(
-            "*.gradle.kts",
-            "app/*.gradle.kts",
-            "core/*.gradle.kts",
-            "benchmark/*.gradle.kts",
+            *buildList {
+                add("*.gradle.kts")
+                add("app/*.gradle.kts")
+                add("core/*.gradle.kts")
+                add("benchmark/*.gradle.kts")
+                if (hasAdapters) add("adapters/*.gradle.kts")
+            }.toTypedArray(),
         )
         ktlint(libs.versions.ktlint.get())
             .setEditorConfigPath("$rootDir/.editorconfig")

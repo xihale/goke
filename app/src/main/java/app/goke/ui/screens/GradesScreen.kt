@@ -65,12 +65,14 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.Notes
 import app.goke.ui.icons.School
@@ -146,6 +148,11 @@ fun GradesScreen(onBack: () -> Unit) {
                 lastErrorKind = localError?.first,
             )
         }
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = jxfwState.username.orEmpty(),
+            onRetry = onRefresh,
+        )
 
     GradesContent(
         loggedIn = jxfwState.loggedIn,
@@ -163,7 +170,10 @@ fun GradesScreen(onBack: () -> Unit) {
             }
         },
         onOpenEval = { grade -> nav.push(Route.Evaluation(courseName = grade.name)) },
+        onStartCaptcha = captchaRecovery::start,
     )
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 @Composable
@@ -178,6 +188,7 @@ internal fun GradesContent(
     transcriptBusy: Boolean = false,
     onTranscriptLookup: () -> Unit = {},
     onRetryError: () -> Unit = onRefresh,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
@@ -359,6 +370,7 @@ internal fun GradesContent(
                         busy = isBusy,
                         onRetry = onRetryError,
                         onOpenJxfw = onOpenJxfw,
+                        onStartCaptcha = onStartCaptcha,
                     )
                 }
             }
@@ -686,25 +698,22 @@ private fun GradesSummaryCard(
 }
 
 @Composable
-private fun GradesErrorBanner(
+internal fun GradesErrorBanner(
     gradesState: JxfwGradesState,
-    busy: Boolean,
-    onRetry: () -> Unit,
+    busy: Boolean = gradesState.busy,
     onOpenJxfw: () -> Unit,
+    onRetry: () -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     MintCard(color = MintTheme.colors.conflictBg) {
-        JxfwErrorGuidance(gradesState.lastErrorKind, gradesState.lastError)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                enabled = !busy,
-                onClick = onRetry,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.grades_retry))
-            }
+        JxfwErrorGuidance(
+            kind = gradesState.lastErrorKind,
+            raw = gradesState.lastError,
+            onRetry = onRetry,
+            retryEnabled = !busy,
+            onStartCaptcha = onStartCaptcha,
+        )
+        if (gradesState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
             TextButton(
                 onClick = onOpenJxfw,
                 modifier = Modifier.heightIn(min = 48.dp),
