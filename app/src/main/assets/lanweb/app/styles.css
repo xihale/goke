@@ -955,10 +955,95 @@ textarea:focus-visible {
 
 .week-picker-head {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.week-picker-title-row {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+}
+
+.custom-time-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.exception-section {
+  gap: 10px;
+}
+
+.exception-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.exception-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exception-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.exception-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.exception-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.exception-empty {
+  margin: 0;
+}
+
+.exception-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reschedule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--outline-variant);
+}
+
+.meta-pill.is-cancel {
+  background: var(--error-container);
+  color: var(--error);
+}
+
+.meta-pill.is-reschedule {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
 }
 
 .chip-row {
@@ -1230,6 +1315,41 @@ textarea:focus-visible {
 [data-span="10"] { grid-row-end: span 10; }
 [data-span="11"] { grid-row-end: span 11; }
 [data-span="12"] { grid-row-end: span 12; }
+
+/* Interactive empty timetable slots (Strict CSP, sits beneath .course-block) */
+.tt-empty-slot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 50px;
+  border-radius: var(--r-sm);
+  border: 1px dashed transparent;
+  background: transparent;
+  color: var(--on-surface-variant);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.tt-empty-slot-plus {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.tt-empty-slot:hover,
+.tt-empty-slot:focus-visible {
+  background: var(--surface-high);
+  border-color: var(--outline-variant);
+  color: var(--primary);
+}
+
+.tt-empty-slot:hover .tt-empty-slot-plus,
+.tt-empty-slot:focus-visible .tt-empty-slot-plus {
+  opacity: 0.85;
+}
 
 /* Course Cards with 8 Botanical Palettes */
 .course-block {

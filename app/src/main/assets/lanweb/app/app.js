@@ -1592,6 +1592,40 @@
       return occ.course.kind === 'NORMAL' && !isShiftCourse(occ.course);
     });
 
+    const occupiedSlots = new Set();
+    for (const occ of occs) {
+      const startP = Math.min(Math.max(occ.startPeriod || 1, 1), 12);
+      const endP = Math.min(Math.max(occ.endPeriod || startP, startP), 12);
+      for (let p = startP; p <= endP; p += 1) {
+        occupiedSlots.add(`${occ.dayOfWeek}-${p}`);
+      }
+    }
+
+    for (let d = 1; d <= 7; d += 1) {
+      for (let p = 1; p <= 12; p += 1) {
+        if (occupiedSlots.has(`${d}-${p}`)) continue;
+        grid.appendChild(
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'tt-empty-slot',
+              dataset: { day: d, start: p, span: 1 },
+              'aria-label': `在${DAY_NAMES[d]}第 ${p} 节新建日程`,
+              title: `${DAY_NAMES[d]} 第 ${p} 节 · 点击新建`,
+              onClick: () =>
+                openCourseInspector(null, state.currentWeek, null, {
+                  dayOfWeek: d,
+                  startPeriod: p,
+                  endPeriod: p,
+                }),
+            },
+            el('span', { className: 'tt-empty-slot-plus', 'aria-hidden': 'true', text: '+' }),
+          ),
+        );
+      }
+    }
+
     for (const occ of occs) {
       const c = occ.course;
       const startP = Math.min(Math.max(occ.startPeriod || 1, 1), 12);
@@ -2545,6 +2579,14 @@
   }
 
   /* ==================== Right Inspector (Course & Task Editors) ==================== */
+  function defaultWeeksForKind(kind, contextWeek, totalWeeks) {
+    const clampedWeek = Math.min(Math.max(Number(contextWeek) || 1, 1), totalWeeks);
+    if (kind === 'EXAM' || kind === 'SHIFT') {
+      return [clampedWeek];
+    }
+    return Array.from({ length: Math.min(totalWeeks, 16) }, (_, i) => i + 1);
+  }
+
   const MOBILE_INSPECTOR_MQ = window.matchMedia('(max-width: 1023px)');
   const INSPECTOR_FOCUSABLE_SELECTOR = [
     'a[href]',
@@ -2772,29 +2814,51 @@
 
   const inspectorFocus = createInspectorFocusController();
 
-  function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = 'NORMAL') {
+  // direct grid creation entry uses defaultKind = null so the timetable filter decides the kind
+  function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = null, slotDefaults = null) {
     inspectorFocus.captureTrigger({ itemKind: 'course', itemId: course ? course.id : null });
     const sem = getActiveSemester();
     const totalWeeks = (sem && sem.totalWeeks) || 20;
+    const resolvedWeek = Math.min(Math.max(Number(contextWeek) || state.currentWeek || 1, 1), totalWeeks);
+    const resolvedKind =
+      defaultKind ||
+      (state.timetableFilter === 'NORMAL' || state.timetableFilter === 'EXAM' || state.timetableFilter === 'SHIFT'
+        ? state.timetableFilter
+        : 'NORMAL');
+    const slotDay =
+      slotDefaults && Number(slotDefaults.dayOfWeek) >= 1 && Number(slotDefaults.dayOfWeek) <= 7
+        ? Number(slotDefaults.dayOfWeek)
+        : isoDayOfWeek(new Date());
+    const slotStart =
+      slotDefaults && Number(slotDefaults.startPeriod) >= 1 && Number(slotDefaults.startPeriod) <= 12
+        ? Number(slotDefaults.startPeriod)
+        : 1;
+    const slotEnd =
+      slotDefaults && Number(slotDefaults.endPeriod) >= 1 && Number(slotDefaults.endPeriod) <= 12
+        ? Math.max(slotStart, Number(slotDefaults.endPeriod))
+        : slotDefaults && slotDefaults.startPeriod
+          ? slotStart
+          : 2;
+
     const base = course
       ? JSON.parse(JSON.stringify(course))
       : {
           id: uuid(),
           semesterId: sem ? sem.id : 'default',
-          name: defaultKind === 'SHIFT' ? '排班' : '',
+          name: resolvedKind === 'SHIFT' ? '排班' : '',
           teacher: '',
           room: '',
-          dayOfWeek: isoDayOfWeek(new Date()),
-          startPeriod: 1,
-          endPeriod: 2,
-          weeks: Array.from({ length: Math.min(totalWeeks, 16) }, (_, i) => i + 1),
-          colorIndex: defaultKind === 'SHIFT' ? 5 : defaultKind === 'EXAM' ? 6 : 1,
+          dayOfWeek: slotDay,
+          startPeriod: slotStart,
+          endPeriod: slotEnd,
+          weeks: defaultWeeksForKind(resolvedKind, resolvedWeek, totalWeeks),
+          colorIndex: resolvedKind === 'SHIFT' ? 5 : resolvedKind === 'EXAM' ? 6 : 1,
           remindMinutes: null,
           remindMinutesList: [15],
           remindPersistent: false,
-          kind: defaultKind,
-          startTime: defaultKind === 'SHIFT' ? '14:30' : null,
-          endTime: defaultKind === 'SHIFT' ? '17:30' : null,
+          kind: resolvedKind,
+          startTime: resolvedKind === 'SHIFT' && !slotDefaults ? '14:30' : null,
+          endTime: resolvedKind === 'SHIFT' && !slotDefaults ? '17:30' : null,
           note: '',
           source: 'MANUAL',
           updatedAt: 0,
@@ -2808,8 +2872,12 @@
     state.inspector = {
       kind: 'course',
       id: course ? course.id : null,
-      contextWeek,
+      contextWeek: resolvedWeek,
       draft: base,
+      weeksTouched: Boolean(course),
+      customTimeEnabled: Boolean(base.startTime || base.endTime || base.kind === 'SHIFT' || base.kind === 'EXAM'),
+      showRescheduleForm: false,
+      rescheduleDraft: null,
       submitting: false,
     };
     renderInspector({ focusInitial: true });
@@ -3014,6 +3082,12 @@
                 text: lbl,
                 onClick: () => {
                   d.kind = val;
+                  if (isNew && !state.inspector.weeksTouched) {
+                    d.weeks = defaultWeeksForKind(val, state.inspector.contextWeek || state.currentWeek, totalWeeks);
+                  }
+                  if (val === 'EXAM' || val === 'SHIFT') {
+                    state.inspector.customTimeEnabled = true;
+                  }
                   renderInspector();
                 },
               },
@@ -3025,101 +3099,165 @@
     );
 
     // Day & Periods
-    bodyEl.appendChild(
-      el(
-        'div',
-        { className: 'tonal-tray' },
-        el(
-          'div',
-          { className: 'field-row-3' },
-          renderLabeledField(
-            'inspector-course-day',
-            '星期',
-            el(
-              'select',
-              {
-                className: 'tonal-select',
-                onChange: (e) => { d.dayOfWeek = Number(e.target.value); },
-              },
-              [1, 2, 3, 4, 5, 6, 7].map((day) =>
-                el('option', { value: String(day), selected: d.dayOfWeek === day, text: DAY_NAMES[day] }),
-              ),
-            ),
-          ),
-          renderLabeledField(
-            'inspector-course-start-period',
-            '起始节',
-            el(
-              'select',
-              {
-                className: 'tonal-select tabular',
-                onChange: (e) => {
-                  d.startPeriod = Number(e.target.value);
-                  if (d.endPeriod < d.startPeriod) d.endPeriod = d.startPeriod;
-                  renderInspector();
-                },
-              },
-              Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
-                el('option', { value: String(p), selected: d.startPeriod === p, text: `第 ${p} 节` }),
-              ),
-            ),
-          ),
-          renderLabeledField(
-            'inspector-course-end-period',
-            '结束节',
-            el(
-              'select',
-              {
-                className: 'tonal-select tabular',
-                onChange: (e) => {
-                  d.endPeriod = Number(e.target.value);
-                  if (d.startPeriod > d.endPeriod) d.startPeriod = d.endPeriod;
-                  renderInspector();
-                },
-              },
-              Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
-                el('option', { value: String(p), selected: d.endPeriod === p, text: `第 ${p} 节` }),
-              ),
-            ),
-          ),
-        ),
-        d.kind === 'SHIFT' || d.startTime || d.endTime
-          ? el(
-              'div',
-              { className: 'field-row' },
-              renderLabeledField(
-                'inspector-course-start-time',
-                '自定义开始时间',
-                el('input', {
-                  className: 'tonal-input tabular',
-                  type: 'time',
-                  value: (d.startTime || '').slice(0, 5),
-                  onChange: (e) => { d.startTime = e.target.value || null; },
-                }),
-              ),
-              renderLabeledField(
-                'inspector-course-end-time',
-                '自定义结束时间',
-                el('input', {
-                  className: 'tonal-input tabular',
-                  type: 'time',
-                  value: (d.endTime || '').slice(0, 5),
-                  onChange: (e) => { d.endTime = e.target.value || null; },
-                }),
-              ),
-            )
-          : null,
+    let endSelect;
+    const startSelect = el(
+      'select',
+      {
+        className: 'tonal-select tabular',
+        onChange: (e) => {
+          d.startPeriod = Number(e.target.value);
+          if (d.endPeriod < d.startPeriod) {
+            d.endPeriod = d.startPeriod;
+            endSelect.value = String(d.endPeriod);
+          }
+        },
+      },
+      Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
+        el('option', { value: String(p), selected: d.startPeriod === p, text: `第 ${p} 节` }),
       ),
     );
 
-    // Weeks Grid
+    endSelect = el(
+      'select',
+      {
+        className: 'tonal-select tabular',
+        onChange: (e) => {
+          const nextEnd = Number(e.target.value);
+          if (nextEnd < d.startPeriod) {
+            d.endPeriod = d.startPeriod;
+            endSelect.value = String(d.endPeriod);
+          } else {
+            d.endPeriod = nextEnd;
+          }
+        },
+      },
+      Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
+        el('option', { value: String(p), selected: d.endPeriod === p, text: `第 ${p} 节` }),
+      ),
+    );
+
+    const showCustomTimeSection = d.kind === 'SHIFT' || d.kind === 'EXAM' || Boolean(d.startTime) || Boolean(d.endTime);
+    const customTimeStartInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'time',
+      value: (d.startTime || '').slice(0, 5),
+      onChange: (e) => { d.startTime = e.target.value || null; },
+    });
+    const customTimeEndInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'time',
+      value: (d.endTime || '').slice(0, 5),
+      onChange: (e) => { d.endTime = e.target.value || null; },
+    });
+    const customTimeInputsRow = el(
+      'div',
+      { className: `field-row${state.inspector.customTimeEnabled ? '' : ' hidden'}` },
+      renderLabeledField('inspector-course-start-time', '自定义开始时间', customTimeStartInput),
+      renderLabeledField('inspector-course-end-time', '自定义结束时间', customTimeEndInput),
+    );
+
+    const timeTray = el(
+      'div',
+      { className: 'tonal-tray' },
+      el(
+        'div',
+        { className: 'field-row-3' },
+        renderLabeledField(
+          'inspector-course-day',
+          '星期',
+          el(
+            'select',
+            {
+              className: 'tonal-select',
+              onChange: (e) => { d.dayOfWeek = Number(e.target.value); },
+            },
+            [1, 2, 3, 4, 5, 6, 7].map((day) =>
+              el('option', { value: String(day), selected: d.dayOfWeek === day, text: DAY_NAMES[day] }),
+            ),
+          ),
+        ),
+        renderLabeledField('inspector-course-start-period', '起始节', startSelect),
+        renderLabeledField('inspector-course-end-period', '结束节', endSelect),
+      ),
+    );
+
+    if (showCustomTimeSection) {
+      const toggleBtn = el(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': String(Boolean(state.inspector.customTimeEnabled)),
+          'aria-label': '自定义起止时间',
+          className: 'switch-btn',
+          onClick: () => {
+            const next = !state.inspector.customTimeEnabled;
+            state.inspector.customTimeEnabled = next;
+            toggleBtn.setAttribute('aria-checked', String(next));
+            customTimeInputsRow.classList.toggle('hidden', !next);
+            if (!next) {
+              d.startTime = null;
+              d.endTime = null;
+              customTimeStartInput.value = '';
+              customTimeEndInput.value = '';
+            }
+          },
+        },
+        el('span', { className: 'switch-knob' }),
+      );
+      timeTray.appendChild(
+        el(
+          'div',
+          { className: 'custom-time-toggle' },
+          el('span', { className: 'label-md text-muted', text: '自定义起止时间' }),
+          toggleBtn,
+        ),
+      );
+      timeTray.appendChild(customTimeInputsRow);
+    }
+
+    bodyEl.appendChild(timeTray);
+
+    // Weeks Grid (in-place DOM patching, Shift-click range selection, fast presets)
     const weekSet = new Set(d.weeks || []);
+    const weekButtons = new Map();
+    const ctxWeek = Math.min(Math.max(Number(state.inspector.contextWeek || state.currentWeek) || 1, 1), totalWeeks);
+    const halfWeek = Math.ceil(totalWeeks / 2);
+    let lastClickedWeek = null;
+    let lastClickedState = null;
+
+    const weekCountLabel = el('span', { className: 'label-md text-muted tabular', text: `已选 ${weekSet.size} 周` });
+
+    function syncWeekGridDom() {
+      d.weeks = Array.from(weekSet).sort((a, b) => a - b);
+      state.inspector.weeksTouched = true;
+      weekCountLabel.textContent = `已选 ${weekSet.size} 周`;
+      for (const [w, btn] of weekButtons.entries()) {
+        const active = weekSet.has(w);
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    }
+
+    function applyWeekPreset(nextWeeks) {
+      weekSet.clear();
+      for (const w of nextWeeks) weekSet.add(w);
+      lastClickedWeek = null;
+      lastClickedState = null;
+      syncWeekGridDom();
+    }
+
     const weekSection = el('div', { className: 'field' });
     weekSection.appendChild(
       el(
         'div',
         { className: 'week-picker-head' },
-        el('span', { className: 'label-md text-muted', text: '上课周次' }),
+        el(
+          'div',
+          { className: 'week-picker-title-row' },
+          el('span', { className: 'label-md text-muted', text: '上课周次' }),
+          weekCountLabel,
+        ),
         el(
           'div',
           { className: 'chip-row' },
@@ -3127,49 +3265,76 @@
             type: 'button',
             className: 'chip',
             text: '全周',
-            onClick: () => {
-              d.weeks = Array.from({ length: totalWeeks }, (_, i) => i + 1);
-              renderInspector();
-            },
+            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1)),
           }),
           el('button', {
             type: 'button',
             className: 'chip',
             text: '单周',
-            onClick: () => {
-              d.weeks = Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 1);
-              renderInspector();
-            },
+            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 1)),
           }),
           el('button', {
             type: 'button',
             className: 'chip',
             text: '双周',
-            onClick: () => {
-              d.weeks = Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 0);
-              renderInspector();
-            },
+            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 0)),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'chip',
+            text: '前半学期',
+            onClick: () => applyWeekPreset(Array.from({ length: halfWeek }, (_, i) => i + 1)),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'chip',
+            text: '后半学期',
+            onClick: () => applyWeekPreset(Array.from({ length: Math.max(0, totalWeeks - halfWeek) }, (_, i) => halfWeek + i + 1)),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'chip',
+            text: '仅本周',
+            onClick: () => applyWeekPreset([ctxWeek]),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'chip',
+            text: '清空',
+            onClick: () => applyWeekPreset([]),
           }),
         ),
       ),
     );
     const wGrid = el('div', { className: 'week-grid tabular' });
     for (let w = 1; w <= totalWeeks; w += 1) {
-      wGrid.appendChild(
-        renderToggleButton(
-          {
-            className: 'week-cell',
-            text: String(w),
-            onClick: () => {
-              if (weekSet.has(w)) weekSet.delete(w);
-              else weekSet.add(w);
-              d.weeks = Array.from(weekSet).sort((a, b) => a - b);
-              renderInspector();
-            },
-          },
-          weekSet.has(w),
-        ),
-      );
+      const btn = el('button', {
+        type: 'button',
+        className: `week-cell${weekSet.has(w) ? ' is-active' : ''}`,
+        'aria-pressed': weekSet.has(w) ? 'true' : 'false',
+        text: String(w),
+        onClick: (e) => {
+          if (e.shiftKey && lastClickedWeek != null) {
+            const lo = Math.min(lastClickedWeek, w);
+            const hi = Math.max(lastClickedWeek, w);
+            const targetState = lastClickedState !== null ? lastClickedState : true;
+            for (let k = lo; k <= hi; k += 1) {
+              if (targetState) weekSet.add(k);
+              else weekSet.delete(k);
+            }
+            lastClickedWeek = w;
+          } else {
+            const nextActive = !weekSet.has(w);
+            if (nextActive) weekSet.add(w);
+            else weekSet.delete(w);
+            lastClickedWeek = w;
+            lastClickedState = nextActive;
+          }
+          syncWeekGridDom();
+        },
+      });
+      weekButtons.set(w, btn);
+      wGrid.appendChild(btn);
     }
     weekSection.appendChild(wGrid);
     bodyEl.appendChild(weekSection);
@@ -3259,31 +3424,270 @@
       ),
     );
 
-    // Single-week cancel exception shortcut
-    if (!isNew && state.inspector.contextWeek) {
-      const contextWeek = state.inspector.contextWeek;
-      bodyEl.appendChild(
+    // Exception management section for saved courses
+    if (!isNew) {
+      const courseExceptions = Array.from(state.courseExceptions.values())
+        .filter((ex) => ex.courseId === d.id)
+        .sort((a, b) => (a.week || 0) - (b.week || 0));
+      const existingCtxEx = courseExceptions.find((ex) => ex.week === ctxWeek) || null;
+
+      const exSection = el('div', { className: 'tonal-tray exception-section' });
+      exSection.appendChild(
         el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-soft btn-sm',
-            text: `仅第 ${contextWeek} 周停课（单周例外）`,
-            disabled: Boolean(state.inspector.submitting),
-            dataset: { inspectorAction: '1' },
-            onClick: () => runInspectorSubmit(() => {
-              const ex = {
-                id: uuid(),
-                courseId: d.id,
-                week: contextWeek,
-                type: 'CANCEL',
-                updatedAt: 0,
-              };
-              return pushWireRecords([buildWireRecord('courseException', 'CourseException', ex)], `已添加第 ${contextWeek} 周停课例外`);
-            }),
-          },
+          'div',
+          { className: 'exception-head' },
+          el('span', { className: 'label-md text-muted', text: '单周例外（停课 / 调课）' }),
+          el('span', { className: 'label-md text-muted tabular', text: `第 ${ctxWeek} 周` }),
         ),
       );
+
+      if (courseExceptions.length > 0) {
+        const exListEl = el('div', { className: 'exception-list' });
+        for (const ex of courseExceptions) {
+          const isReschedule = ex.type === 'RESCHEDULE';
+          const targetWeek = ex.newWeek != null ? ex.newWeek : ex.week;
+          const targetDay = ex.newDayOfWeek || d.dayOfWeek;
+          const targetStart = ex.newStartPeriod || d.startPeriod;
+          const targetEnd = ex.newEndPeriod || d.endPeriod;
+          const detailText = isReschedule
+            ? `调至第 ${targetWeek} 周 ${DAY_NAMES[targetDay] || ''} ${targetStart}-${targetEnd}节${ex.newRoom ? ` · ${ex.newRoom}` : ''}`
+            : '停课';
+          exListEl.appendChild(
+            el(
+              'div',
+              { className: 'exception-row' },
+              el(
+                'div',
+                { className: 'exception-info' },
+                el('span', { className: `meta-pill${isReschedule ? ' is-reschedule' : ' is-cancel'}`, text: `第 ${ex.week} 周` }),
+                el('span', { className: 'body-md exception-desc', text: detailText }),
+              ),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-sm',
+                text: '恢复',
+                onClick: async () => {
+                  await pushWireRecords(
+                    [buildWireRecord('courseException', 'CourseException', ex, Date.now())],
+                    `已恢复第 ${ex.week} 周原排课`,
+                  );
+                },
+              }),
+            ),
+          );
+        }
+        exSection.appendChild(exListEl);
+      } else {
+        exSection.appendChild(el('p', { className: 'label-md text-muted exception-empty', text: '暂无单周例外记录' }));
+      }
+
+      exSection.appendChild(
+        el(
+          'div',
+          { className: 'exception-actions' },
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-sm',
+            text: `第 ${ctxWeek} 周停课`,
+            onClick: async () => {
+              const ex = {
+                id: existingCtxEx ? existingCtxEx.id : uuid(),
+                courseId: d.id,
+                week: ctxWeek,
+                type: 'CANCEL',
+                newWeek: null,
+                newDayOfWeek: null,
+                newStartPeriod: null,
+                newEndPeriod: null,
+                newRoom: null,
+                updatedAt: existingCtxEx ? existingCtxEx.updatedAt || 0 : 0,
+              };
+              const ok = await pushWireRecords(
+                [buildWireRecord('courseException', 'CourseException', ex)],
+                `已添加第 ${ctxWeek} 周停课例外`,
+              );
+              if (ok) {
+                state.inspector.showRescheduleForm = false;
+                state.inspector.rescheduleDraft = null;
+                renderInspector();
+              }
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: `btn btn-soft btn-sm${state.inspector.showRescheduleForm ? ' is-active' : ''}`,
+            text: `第 ${ctxWeek} 周调课`,
+            onClick: () => {
+              state.inspector.showRescheduleForm = !state.inspector.showRescheduleForm;
+              if (state.inspector.showRescheduleForm && !state.inspector.rescheduleDraft) {
+                const init = existingCtxEx && existingCtxEx.type === 'RESCHEDULE' ? existingCtxEx : null;
+                state.inspector.rescheduleDraft = {
+                  newWeek: init && init.newWeek != null ? init.newWeek : ctxWeek,
+                  newDayOfWeek: (init && init.newDayOfWeek) || d.dayOfWeek,
+                  newStartPeriod: (init && init.newStartPeriod) || d.startPeriod,
+                  newEndPeriod: Math.max((init && init.newStartPeriod) || d.startPeriod, (init && init.newEndPeriod) || d.endPeriod),
+                  newRoom: (init && init.newRoom) || d.room || '',
+                };
+              }
+              renderInspector();
+            },
+          }),
+        ),
+      );
+
+      if (state.inspector.showRescheduleForm) {
+        const rd = state.inspector.rescheduleDraft || {
+          newWeek: ctxWeek,
+          newDayOfWeek: d.dayOfWeek,
+          newStartPeriod: d.startPeriod,
+          newEndPeriod: d.endPeriod,
+          newRoom: d.room || '',
+        };
+        state.inspector.rescheduleDraft = rd;
+
+        let rdEndSelect;
+        const rdStartSelect = el(
+          'select',
+          {
+            className: 'tonal-select tabular',
+            onChange: (e) => {
+              rd.newStartPeriod = Number(e.target.value);
+              if (rd.newEndPeriod < rd.newStartPeriod) {
+                rd.newEndPeriod = rd.newStartPeriod;
+                rdEndSelect.value = String(rd.newEndPeriod);
+              }
+            },
+          },
+          Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
+            el('option', { value: String(p), selected: rd.newStartPeriod === p, text: `第 ${p} 节` }),
+          ),
+        );
+        rdEndSelect = el(
+          'select',
+          {
+            className: 'tonal-select tabular',
+            onChange: (e) => {
+              const nextEnd = Number(e.target.value);
+              if (nextEnd < rd.newStartPeriod) {
+                rd.newEndPeriod = rd.newStartPeriod;
+                rdEndSelect.value = String(rd.newEndPeriod);
+              } else {
+                rd.newEndPeriod = nextEnd;
+              }
+            },
+          },
+          Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
+            el('option', { value: String(p), selected: rd.newEndPeriod === p, text: `第 ${p} 节` }),
+          ),
+        );
+
+        exSection.appendChild(
+          el(
+            'div',
+            { className: 'reschedule-form' },
+            el(
+              'div',
+              { className: 'field-row' },
+              el(
+                'div',
+                { className: 'field' },
+                el('label', { className: 'label-md text-muted', text: '调至周次' }),
+                el(
+                  'select',
+                  {
+                    className: 'tonal-select tabular',
+                    onChange: (e) => { rd.newWeek = Number(e.target.value); },
+                  },
+                  Array.from({ length: totalWeeks }, (_, i) => i + 1).map((w) =>
+                    el('option', { value: String(w), selected: rd.newWeek === w, text: `第 ${w} 周` }),
+                  ),
+                ),
+              ),
+              el(
+                'div',
+                { className: 'field' },
+                el('label', { className: 'label-md text-muted', text: '调至星期' }),
+                el(
+                  'select',
+                  {
+                    className: 'tonal-select',
+                    onChange: (e) => { rd.newDayOfWeek = Number(e.target.value); },
+                  },
+                  [1, 2, 3, 4, 5, 6, 7].map((day) =>
+                    el('option', { value: String(day), selected: rd.newDayOfWeek === day, text: DAY_NAMES[day] }),
+                  ),
+                ),
+              ),
+            ),
+            el(
+              'div',
+              { className: 'field-row' },
+              el('div', { className: 'field' }, el('label', { className: 'label-md text-muted', text: '新起始节' }), rdStartSelect),
+              el('div', { className: 'field' }, el('label', { className: 'label-md text-muted', text: '新结束节' }), rdEndSelect),
+            ),
+            el(
+              'div',
+              { className: 'field' },
+              el('label', { className: 'label-md text-muted', text: '新地点' }),
+              el('input', {
+                className: 'tonal-input',
+                type: 'text',
+                placeholder: '留空沿用原地点',
+                value: rd.newRoom || '',
+                onInput: (e) => { rd.newRoom = e.target.value; },
+              }),
+            ),
+            el(
+              'div',
+              { className: 'exception-actions' },
+              el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                text: '确认调课',
+                onClick: async () => {
+                  if (Number(rd.newEndPeriod) < Number(rd.newStartPeriod)) {
+                    toast('调课结束节不能早于起始节', true);
+                    return;
+                  }
+                  const trimmedRoom = (rd.newRoom || '').trim();
+                  const ex = {
+                    id: existingCtxEx ? existingCtxEx.id : uuid(),
+                    courseId: d.id,
+                    week: ctxWeek,
+                    type: 'RESCHEDULE',
+                    newWeek: Number(rd.newWeek),
+                    newDayOfWeek: Number(rd.newDayOfWeek),
+                    newStartPeriod: Number(rd.newStartPeriod),
+                    newEndPeriod: Number(rd.newEndPeriod),
+                    newRoom: trimmedRoom || null,
+                    updatedAt: existingCtxEx ? existingCtxEx.updatedAt || 0 : 0,
+                  };
+                  const ok = await pushWireRecords(
+                    [buildWireRecord('courseException', 'CourseException', ex)],
+                    `已将第 ${ctxWeek} 周调课并同步`,
+                  );
+                  if (ok) {
+                    state.inspector.showRescheduleForm = false;
+                    state.inspector.rescheduleDraft = null;
+                    renderInspector();
+                  }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-sm',
+                text: '取消',
+                onClick: () => {
+                  state.inspector.showRescheduleForm = false;
+                  renderInspector();
+                },
+              }),
+            ),
+          ),
+        );
+      }
+
+      bodyEl.appendChild(exSection);
     }
 
     // Footer actions
@@ -3300,7 +3704,7 @@
               toast('请填写名称', true);
               return;
             }
-            if (d.endPeriod < d.startPeriod) {
+            if (Number(d.endPeriod) < Number(d.startPeriod)) {
               toast('结束节不能早于起始节', true);
               return;
             }
