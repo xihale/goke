@@ -38,6 +38,11 @@ sealed interface DeepLink {
     data object JxfwNotices : DeepLink
 
     data object Grades : DeepLink
+
+    /** 打开课表分享链接/分享码导入页。 */
+    data class ShareImport(
+        val input: String,
+    ) : DeepLink
 }
 
 object DeepLinks {
@@ -125,17 +130,58 @@ object DeepLinks {
     fun parseUri(uri: Uri): DeepLink? {
         if (uri.scheme != SCHEME) return null
         return when (uri.host) {
-            "task" -> uri.lastPathSegment?.takeIf { it.isNotBlank() }?.let { DeepLink.Task(it) }
-            "course" -> uri.lastPathSegment?.takeIf { it.isNotBlank() }?.let { DeepLink.Course(it) }
-            "add" -> DeepLink.Add(uri.getQueryParameter("text").orEmpty(), uri.getQueryParameter("courseId")?.takeIf { it.isNotBlank() })
-            "today" -> DeepLink.Today
-            "todo" -> DeepLink.Todo
-            "timetable" -> DeepLink.Timetable
-            "parcel" -> DeepLink.Parcel
-            "hotwater" -> DeepLink.HotWater
-            "jxfw-notices" -> DeepLink.JxfwNotices
-            "grades" -> DeepLink.Grades
-            else -> null
+            "task" -> {
+                uri.lastPathSegment?.takeIf { it.isNotBlank() }?.let { DeepLink.Task(it) }
+            }
+
+            "course" -> {
+                uri.lastPathSegment?.takeIf { it.isNotBlank() }?.let { DeepLink.Course(it) }
+            }
+
+            "add" -> {
+                DeepLink.Add(uri.getQueryParameter("text").orEmpty(), uri.getQueryParameter("courseId")?.takeIf { it.isNotBlank() })
+            }
+
+            "today" -> {
+                DeepLink.Today
+            }
+
+            "todo" -> {
+                DeepLink.Todo
+            }
+
+            "timetable" -> {
+                DeepLink.Timetable
+            }
+
+            "parcel" -> {
+                DeepLink.Parcel
+            }
+
+            "hotwater" -> {
+                DeepLink.HotWater
+            }
+
+            "jxfw-notices" -> {
+                DeepLink.JxfwNotices
+            }
+
+            "grades" -> {
+                DeepLink.Grades
+            }
+
+            "share" -> {
+                val input =
+                    uri.getQueryParameter("url")?.takeIf { it.isNotBlank() }
+                        ?: uri.getQueryParameter("code")?.takeIf { it.isNotBlank() }
+                        ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
+                        ?: uri.toString()
+                DeepLink.ShareImport(input)
+            }
+
+            else -> {
+                null
+            }
         }
     }
 
