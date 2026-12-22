@@ -505,7 +505,19 @@ interface RepairAdapter {
     val isSupported: Boolean
     val state: StateFlow<RepairState>
 
+    /** 当前内存会话是否已认证（无需重新明文登录即可拉取数据）。 */
+    val isSessionAuthenticated: Boolean get() = false
+
     fun hydrate()
+
+    /**
+     * 显式确认后授权本次登录使用明文 HTTP 连接总务报修系统。
+     * 未授权前，实现类应默认拒绝发送明文凭据；单次登录后应自动回收该授权。
+     */
+    fun grantCleartextLoginConsent() = Unit
+
+    /** 撤销明文登录授权并清理内存会话。 */
+    fun revokeCleartextLoginConsent() = Unit
 
     /** 拉取我的报修单列表并更新状态快照。 */
     suspend fun refreshOrders(): Result<List<RepairOrder>>

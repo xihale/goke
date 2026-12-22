@@ -66,6 +66,7 @@ import app.goke.ui.icons.History
 import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping
 import app.goke.ui.icons.MeetingRoom
+import app.goke.ui.icons.Notes
 import app.goke.ui.icons.NotificationsActive
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.Palette
@@ -304,22 +305,29 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             isTopLevel = true,
         ),
         SettingsSearchSpec(
+            id = "developer_tools",
+            titleRes = R.string.dev_tools_title,
+            sectionRes = R.string.me_section_data_connect,
+            keywordsRes = R.string.settings_search_kw_dev_tools,
+            icon = Icons.Rounded.Terminal,
+            route = Route.DeveloperTools,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
             id = "lan_web",
             titleRes = R.string.lan_web_title,
-            sectionRes = R.string.me_section_data_connect,
+            sectionRes = R.string.dev_tools_title,
             keywordsRes = R.string.settings_search_kw_lan_web,
             icon = Icons.Rounded.LaptopMac,
             route = Route.LanWeb,
-            isTopLevel = true,
         ),
         SettingsSearchSpec(
             id = "mcp",
             titleRes = R.string.mcp_title,
-            sectionRes = R.string.me_section_data_connect,
+            sectionRes = R.string.dev_tools_title,
             keywordsRes = R.string.settings_search_kw_mcp,
             icon = Icons.Rounded.Terminal,
             route = Route.Mcp,
-            isTopLevel = true,
         ),
         SettingsSearchSpec(
             id = "about",
@@ -348,21 +356,29 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             route = Route.Appearance,
         ),
         SettingsSearchSpec(
+            id = "transcript",
+            titleRes = R.string.me_hub_transcript_title,
+            sectionRes = R.string.grades_title,
+            subtitleRes = R.string.grades_transcript_search_sub,
+            keywordsRes = R.string.settings_search_kw_transcript,
+            icon = Icons.Rounded.Notes,
+            route = Route.Grades,
+        ),
+        SettingsSearchSpec(
             id = "timetable_card_style",
             titleRes = R.string.timetable_card_style,
-            sectionRes = R.string.me_section_settings,
+            sectionRes = R.string.appearance,
             keywordsRes = R.string.settings_search_kw_timetable_card_style,
             icon = Icons.Rounded.CalendarViewWeek,
             route = Route.TimetableStyle,
-            isTopLevel = true,
         ),
         SettingsSearchSpec(
             id = "show_teacher",
             titleRes = R.string.show_teacher,
-            sectionRes = R.string.prefs_title,
+            sectionRes = R.string.timetable_card_style,
             keywordsRes = R.string.settings_search_kw_show_teacher,
-            icon = Icons.Rounded.Tune,
-            route = Route.Preferences,
+            icon = Icons.Rounded.CalendarViewWeek,
+            route = Route.TimetableStyle,
         ),
         SettingsSearchSpec(
             id = "week_starts_monday",

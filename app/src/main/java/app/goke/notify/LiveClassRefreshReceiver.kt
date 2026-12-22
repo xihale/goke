@@ -17,15 +17,13 @@ class LiveClassRefreshReceiver : BroadcastReceiver() {
         intent: Intent?,
     ) {
         val app = context.applicationContext as? GokeApp ?: return
-        if (app.repo.ready.value) {
-            LiveClassNotifier.refresh(context, app.repo.snapshot.value, app.settings.value.liveClassEnabled)
-            return
-        }
         val pending = goAsync()
         app.scope.launch {
             try {
-                app.repo.ready.first { it }
-                LiveClassNotifier.refresh(context, app.repo.snapshot.value, app.settings.value.liveClassEnabled)
+                if (!app.repo.ready.value) {
+                    app.repo.ready.first { it }
+                }
+                LiveClassNotifier.refresh(app, app.repo.snapshot.value, app.settings.value.liveClassEnabled)
             } finally {
                 pending.finish()
             }

@@ -79,12 +79,15 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
@@ -576,16 +579,40 @@ fun ErkeScreen(onBack: () -> Unit) {
                 }
                 erkeState.message?.takeIf { it.isNotBlank() }?.let { err ->
                     item(key = "error_banner") {
-                        MintCard(
+                        val mappedMessage = ErrorMessageMapper.mapMessage(err)
+                        val needsRelogin = ErrorMessageMapper.suggestsRelogin(err)
+                        val showDiagnostics = ErrorMessageMapper.looksTechnical(err)
+                        val reports by app.errors.reports.collectAsState()
+                        val extraContext =
+                            remember(err) {
+                                mapOf(
+                                    "source" to "Erke",
+                                    "raw" to err,
+                                )
+                            }
+                        MintErrorBanner(
+                            message = mappedMessage,
                             modifier = Modifier.padding(bottom = 10.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                        ) {
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
+                            primaryActionLabel = stringResource(R.string.error_banner_retry),
+                            onPrimaryAction = { doRefresh(force = true) },
+                            primaryActionEnabled = !isBusy,
+                            secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
+                            onSecondaryAction = if (needsRelogin) ({ nav.push(Route.Jxfw) }) else null,
+                            trailingAction =
+                                if (showDiagnostics) {
+                                    {
+                                        CopyErrorButton(
+                                            errorSummary = err,
+                                            reports = reports,
+                                            extraContext = extraContext,
+                                            reporter = app.errors,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                        )
                     }
                 }
                 erkeState.overview?.let { overview ->

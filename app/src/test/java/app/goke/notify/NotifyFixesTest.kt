@@ -14,6 +14,7 @@ import android.database.MatrixCursor
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Telephony
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.test.core.app.ApplicationProvider
@@ -46,7 +47,10 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowNotificationManager
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -66,6 +70,13 @@ class NotifyFixesTest {
             .edit()
             .clear()
             .commit()
+        app
+            .getSharedPreferences("snooze", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        CountingNotificationManagerShadow.reset()
+        CountingPendingIntentShadow.reset()
     }
 
     @Test
@@ -1272,6 +1283,237 @@ class NotifyFixesTest {
         assertEquals(0, ReminderAlertService.activeNotifId)
         assertNull(shadowOf(nm).getNotification(888))
         controller.destroy()
+    }
+
+    @Test
+    @Config(
+        sdk = [35],
+        application = SmokeTestApp::class,
+        shadows = [CountingNotificationManagerShadow::class, CountingPendingIntentShadow::class],
+    )
+    fun coldStartWith500HistoricalClosedTasksSkipsInactiveCancellations() {
+        val now = LocalDateTime.of(2026, 12, 1, 9, 0, 0)
+        val historicalClosed =
+            (1..500).map { i ->
+                when (i % 3) {
+                    0 -> Task(id = "hist-done-$i", title = "已完成 $i", done = true, remindPersistent = true)
+                    1 -> Task(id = "hist-drop-$i", title = "已放弃 $i", done = true, dropped = true, remindPersistent = true)
+                    else -> Task(id = "hist-del-$i", title = "已删除 $i", deletedAt = 1000L + i, remindPersistent = true)
+                }
+            }
+        val snap = Snapshot(tasks = historicalClosed)
+        val scheduler = ReminderScheduler(app)
+
+        CountingNotificationManagerShadow.reset()
+        CountingPendingIntentShadow.reset()
+
+        runBlocking {
+            scheduler.reschedule(snap, Settings(), now)
+        }
+
+        assertEquals(1, CountingNotificationManagerShadow.activeNotificationsCalls)
+        assertEquals(0, CountingNotificationManagerShadow.cancelCalls)
+        assertEquals(0, CountingPendingIntentShadow.snoozeNoCreateCalls)
+    }
+
+    @Test
+    @Config(
+        sdk = [35],
+        application = SmokeTestApp::class,
+        shadows = [CountingNotificationManagerShadow::class, CountingPendingIntentShadow::class],
+    )
+    fun coldStartCancelsActiveClosedNotificationAndSnoozeAndMidSessionStopsImmediately() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Notifications.ensureChannels(app)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val now = LocalDateTime.of(2026, 12, 1, 9, 0, 0)
+
+        val historicalClosed =
+            (1..500).map { i ->
+                Task(id = "hist-$i", title = "历史待办 $i", done = true, remindPersistent = true)
+            }
+        val closedWithNotif = Task(id = "closed-with-notif", title = "残留通知", done = true, remindPersistent = true)
+        val closedWithSnooze = Task(id = "closed-with-snooze", title = "残留稍后", done = true, remindPersistent = false)
+        val openPersistent =
+            Task(
+                id = "open-persistent",
+                title = "进行中持续提醒",
+                due = now.minusMinutes(5),
+                dueHasTime = true,
+                remindMinutes = 0,
+                remindPersistent = true,
+            )
+
+        // 模拟冷启动前已存在的残留通知与已持久化的稍后提醒闹钟
+        val staleNotifId = ReminderScheduler.persistentNotifId(closedWithNotif.id, false)
+        Notifications.post(
+            ctx = app,
+            id = staleNotifId,
+            channel = Notifications.CHANNEL_REMINDER,
+            title = closedWithNotif.title,
+            text = "待办到时间了",
+            taskId = closedWithNotif.id,
+        )
+        assertNotNull(shadowOf(nm).getNotification(staleNotifId))
+
+        SnoozePlanner.scheduleSnooze(
+            ctx = app,
+            taskId = closedWithSnooze.id,
+            notifId = 0,
+            title = closedWithSnooze.title,
+            text = "待办到时间了",
+            persistent = false,
+            important = false,
+            triggerAt = now.plusMinutes(30),
+        )
+        assertTrue(closedWithSnooze.id in SnoozePlanner.activeSnoozeTaskIds(app))
+
+        val snap1 = Snapshot(tasks = historicalClosed + listOf(closedWithNotif, closedWithSnooze, openPersistent))
+        val scheduler = ReminderScheduler(app)
+
+        CountingNotificationManagerShadow.reset()
+        CountingPendingIntentShadow.reset()
+
+        runBlocking {
+            scheduler.reschedule(snap1, Settings(), now)
+        }
+
+        // 冷启动仅查询 1 次 activeNotifications，仅取消 1 条活跃通知与 1 条持久化稍后闹钟
+        assertEquals(1, CountingNotificationManagerShadow.activeNotificationsCalls)
+        assertEquals(1, CountingNotificationManagerShadow.cancelCalls)
+        assertEquals(1, CountingPendingIntentShadow.snoozeNoCreateCalls)
+        assertNull(shadowOf(nm).getNotification(staleNotifId))
+        assertFalse(closedWithSnooze.id in SnoozePlanner.activeSnoozeTaskIds(app))
+        val closedSnoozeIntent =
+            Intent(app, ReminderReceiver::class.java).setData(Uri.parse("goke://snooze/${Uri.encode(closedWithSnooze.id)}"))
+        assertNull(
+            PendingIntent.getBroadcast(
+                app,
+                closedWithSnooze.id.hashCode(),
+                closedSnoozeIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+            ),
+        )
+
+        // 会话中：进行中的待办触发通知并安排稍后提醒，随后被标记完成，必须立刻停掉通知与稍后闹钟且不重查 activeNotifications
+        val openNotifId = ReminderScheduler.persistentNotifId(openPersistent.id, false)
+        Notifications.post(
+            ctx = app,
+            id = openNotifId,
+            channel = Notifications.CHANNEL_REMINDER,
+            title = openPersistent.title,
+            text = "待办到时间了",
+            taskId = openPersistent.id,
+        )
+        SnoozePlanner.scheduleSnooze(
+            ctx = app,
+            taskId = openPersistent.id,
+            notifId = 0,
+            title = openPersistent.title,
+            text = "待办到时间了",
+            persistent = true,
+            important = false,
+            triggerAt = now.plusMinutes(20),
+        )
+
+        CountingNotificationManagerShadow.reset()
+        CountingPendingIntentShadow.reset()
+
+        val snap2 = Snapshot(tasks = historicalClosed + listOf(closedWithNotif, closedWithSnooze, openPersistent.copy(done = true)))
+        runBlocking {
+            scheduler.reschedule(snap2, Settings(), now)
+        }
+
+        assertEquals(0, CountingNotificationManagerShadow.activeNotificationsCalls)
+        assertEquals(2, CountingNotificationManagerShadow.cancelCalls)
+        assertEquals(1, CountingPendingIntentShadow.snoozeNoCreateCalls)
+        assertNull(shadowOf(nm).getNotification(openNotifId))
+        assertFalse(openPersistent.id in SnoozePlanner.activeSnoozeTaskIds(app))
+        val openSnoozeIntent =
+            Intent(app, ReminderReceiver::class.java).setData(Uri.parse("goke://snooze/${Uri.encode(openPersistent.id)}"))
+        assertNull(
+            PendingIntent.getBroadcast(
+                app,
+                openPersistent.id.hashCode(),
+                openSnoozeIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+            ),
+        )
+    }
+
+    @Test
+    @Config(
+        sdk = [35],
+        application = SmokeTestApp::class,
+        shadows = [CountingNotificationManagerShadow::class],
+    )
+    fun coldStartFallsBackToCancellingWhenActiveNotificationsThrows() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Notifications.ensureChannels(app)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val now = LocalDateTime.of(2026, 12, 1, 9, 0, 0)
+
+        val closedTask = Task(id = "closed-fallback", title = "回退清理", done = true, remindPersistent = true)
+        val notifId = ReminderScheduler.persistentNotifId(closedTask.id, false)
+        Notifications.post(
+            ctx = app,
+            id = notifId,
+            channel = Notifications.CHANNEL_REMINDER,
+            title = closedTask.title,
+            text = "待办到时间了",
+            taskId = closedTask.id,
+        )
+        assertNotNull(shadowOf(nm).getNotification(notifId))
+
+        CountingNotificationManagerShadow.reset()
+        CountingNotificationManagerShadow.throwOnActiveNotifications = true
+
+        val scheduler = ReminderScheduler(app)
+        runBlocking {
+            scheduler.reschedule(Snapshot(tasks = listOf(closedTask)), Settings(), now)
+        }
+
+        assertEquals(1, CountingNotificationManagerShadow.activeNotificationsCalls)
+        assertEquals(2, CountingNotificationManagerShadow.cancelCalls)
+        assertNull(shadowOf(nm).getNotification(notifId))
+    }
+
+    @Implements(NotificationManager::class)
+    class CountingNotificationManagerShadow : ShadowNotificationManager() {
+        @Implementation
+        override fun cancel(
+            tag: String?,
+            id: Int,
+        ) {
+            cancelCalls += 1
+            super.cancel(tag, id)
+        }
+
+        @Implementation
+        override fun getActiveNotifications(): Array<StatusBarNotification> {
+            activeNotificationsCalls += 1
+            if (throwOnActiveNotifications) {
+                throw RuntimeException("simulated NotificationManager.getActiveNotifications failure")
+            }
+            return super.getActiveNotifications()
+        }
+
+        companion object {
+            @JvmStatic
+            var cancelCalls: Int = 0
+
+            @JvmStatic
+            var activeNotificationsCalls: Int = 0
+
+            @JvmStatic
+            var throwOnActiveNotifications: Boolean = false
+
+            fun reset() {
+                cancelCalls = 0
+                activeNotificationsCalls = 0
+                throwOnActiveNotifications = false
+            }
+        }
     }
 
     @Test

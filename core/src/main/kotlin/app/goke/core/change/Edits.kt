@@ -202,7 +202,7 @@ object Edits {
         ids: IdGenerator = Ids,
     ): ChangeSet {
         val live = s.live()
-        val newSem = from.copy(id = ids.next(), name = name, week1Monday = week1Monday, isCurrent = true, updatedAt = now)
+        val newSem = from.copy(id = ids.next(), name = name, week1Monday = week1Monday, isCurrent = true, isReference = false, updatedAt = now)
         val changes = mutableListOf<Change>()
         live.semesters.filter { it.isCurrent }.forEach { changes += Change.Modify(it, it.copy(isCurrent = false)) }
         changes += Change.Add(newSem)

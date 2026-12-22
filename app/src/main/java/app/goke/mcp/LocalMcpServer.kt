@@ -1,6 +1,10 @@
 package app.goke.mcp
 
 import app.goke.BuildConfig
+import app.goke.http.BadRequestException
+import app.goke.http.PayloadTooLargeException
+import app.goke.http.readHttpRequest
+import app.goke.http.writeResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,9 +29,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
-import java.io.EOFException
-import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -119,19 +120,20 @@ internal class LocalMcpServer(
                 } catch (_: PayloadTooLargeException) {
                     writeResponse(output, 413, "Payload Too Large", contentType = "text/plain; charset=utf-8", body = "Payload Too Large".toByteArray())
                     return
+                } catch (_: BadRequestException) {
+                    writeResponse(output, 400, "Bad Request", contentType = "text/plain; charset=utf-8", body = "Bad Request".toByteArray())
+                    return
                 } catch (e: Throwable) {
                     android.util.Log.w("LocalMcpServer", "handleClient failed", e)
                     return
                 } ?: return
-
-            val path = req.path.substringBefore('?').ifEmpty { "/" }
 
             if (req.method == "OPTIONS") {
                 writeResponse(output, 204, "No Content", extraHeaders = corsHeaders(), body = ByteArray(0))
                 return
             }
 
-            if (req.method == "GET" && path == "/health") {
+            if (req.method == "GET" && req.path == "/health") {
                 val health =
                     buildJsonObject {
                         put("ok", true)
@@ -142,7 +144,7 @@ internal class LocalMcpServer(
                 return
             }
 
-            if (path != "/mcp" && path != "/") {
+            if (req.path != "/mcp" && req.path != "/") {
                 writeResponse(output, 404, "Not Found", contentType = "text/plain; charset=utf-8", body = "Not Found".toByteArray())
                 return
             }
@@ -436,39 +438,6 @@ internal class LocalMcpServer(
         )
     }
 
-    private fun writeResponse(
-        out: OutputStream,
-        status: Int,
-        reason: String,
-        extraHeaders: List<Pair<String, String>> = emptyList(),
-        contentType: String? = null,
-        body: ByteArray,
-    ) {
-        val sb = StringBuilder()
-        sb
-            .append("HTTP/1.1 ")
-            .append(status)
-            .append(' ')
-            .append(reason)
-            .append("\r\n")
-        if (contentType != null) {
-            sb.append("Content-Type: ").append(contentType).append("\r\n")
-        }
-        sb.append("Content-Length: ").append(body.size).append("\r\n")
-        sb.append("Connection: close\r\n")
-        for ((k, v) in extraHeaders) {
-            sb
-                .append(k)
-                .append(": ")
-                .append(v)
-                .append("\r\n")
-        }
-        sb.append("\r\n")
-        out.write(sb.toString().toByteArray(Charsets.US_ASCII))
-        if (body.isNotEmpty()) out.write(body)
-        out.flush()
-    }
-
     private fun corsHeaders(): List<Pair<String, String>> =
         listOf(
             "Access-Control-Allow-Origin" to "*",
@@ -481,126 +450,10 @@ internal class LocalMcpServer(
         override val message: String,
     ) : RuntimeException(message)
 
-    private class PayloadTooLargeException : RuntimeException()
-
-    private class HttpRequest(
-        val method: String,
-        val path: String,
-        val headers: Map<String, String>,
-        val body: ByteArray,
-    )
-
-    private fun readHttpRequest(
-        input: InputStream,
-        output: OutputStream,
-    ): HttpRequest? {
-        val requestLine = readAsciiLine(input, MAX_LINE_BYTES) ?: return null
-        if (requestLine.isEmpty()) return null
-        val parts = requestLine.split(' ')
-        if (parts.size < 2) return null
-        val method = parts[0].uppercase()
-        val path = parts[1]
-
-        val headers = LinkedHashMap<String, String>()
-        var headerCount = 0
-        while (true) {
-            val line = readAsciiLine(input, MAX_LINE_BYTES) ?: throw EOFException("Unexpected EOF in headers")
-            if (line.isEmpty()) break
-            if (++headerCount > 64) throw PayloadTooLargeException()
-            val colon = line.indexOf(':')
-            if (colon > 0) {
-                val key = line.substring(0, colon).trim().lowercase()
-                val value = line.substring(colon + 1).trim()
-                headers[key] = value
-            }
-        }
-
-        if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
-            output.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII))
-            output.flush()
-        }
-
-        val transferEncoding = headers["transfer-encoding"]?.lowercase().orEmpty()
-        val body =
-            when {
-                transferEncoding.contains("chunked") -> {
-                    readChunkedBody(input)
-                }
-
-                headers.containsKey("content-length") -> {
-                    val len = headers["content-length"]?.toIntOrNull() ?: 0
-                    if (len < 0 || len > MAX_BODY_BYTES) throw PayloadTooLargeException()
-                    readExact(input, len)
-                }
-
-                else -> {
-                    ByteArray(0)
-                }
-            }
-        return HttpRequest(method, path, headers, body)
-    }
-
-    private fun readChunkedBody(input: InputStream): ByteArray {
-        val out = ByteArrayOutputStream()
-        while (true) {
-            val sizeLine = readAsciiLine(input, MAX_LINE_BYTES) ?: throw EOFException("Unexpected EOF in chunk size")
-            val hex = sizeLine.substringBefore(';').trim()
-            if (hex.isEmpty()) continue
-            val chunkSize = hex.toIntOrNull(16) ?: throw EOFException("Invalid chunk size")
-            if (chunkSize == 0) {
-                // 消费尾部空行或 trailer headers
-                while (true) {
-                    val trailer = readAsciiLine(input, MAX_LINE_BYTES) ?: break
-                    if (trailer.isEmpty()) break
-                }
-                break
-            }
-            if (out.size() + chunkSize > MAX_BODY_BYTES) throw PayloadTooLargeException()
-            out.write(readExact(input, chunkSize))
-            readAsciiLine(input, MAX_LINE_BYTES)
-        }
-        return out.toByteArray()
-    }
-
-    private fun readExact(
-        input: InputStream,
-        len: Int,
-    ): ByteArray {
-        if (len == 0) return ByteArray(0)
-        val buf = ByteArray(len)
-        var off = 0
-        while (off < len) {
-            val n = input.read(buf, off, len - off)
-            if (n < 0) throw EOFException("Unexpected EOF in body")
-            off += n
-        }
-        return buf
-    }
-
-    private fun readAsciiLine(
-        input: InputStream,
-        maxBytes: Int,
-    ): String? {
-        val buf = ByteArrayOutputStream()
-        while (true) {
-            val b = input.read()
-            if (b < 0) {
-                return if (buf.size() == 0) null else buf.toString(Charsets.ISO_8859_1.name()).trimEnd('\r')
-            }
-            if (b == '\n'.code) {
-                return buf.toString(Charsets.ISO_8859_1.name()).trimEnd('\r')
-            }
-            if (buf.size() >= maxBytes) throw PayloadTooLargeException()
-            buf.write(b)
-        }
-    }
-
     companion object {
         private const val SERVER_NAME = "goke-local"
         private const val DEFAULT_PROTOCOL_VERSION = "2025-03-26"
         private val SUPPORTED_VERSIONS = setOf("2025-06-18", "2025-03-26", "2024-11-05")
         private const val MAX_CONCURRENT_CONNECTIONS = 8
-        private const val MAX_LINE_BYTES = 8 * 1024
-        private const val MAX_BODY_BYTES = 2 * 1024 * 1024
     }
 }

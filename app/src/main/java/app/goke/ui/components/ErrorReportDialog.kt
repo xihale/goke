@@ -328,6 +328,7 @@ internal fun CopyErrorButton(
     recentBreadcrumbs: List<String> = emptyList(),
     networkSummary: String? = null,
     reporter: ErrorReporter? = null,
+    contentColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
 ) {
     val ctx = LocalContext.current
     var copied by remember(errorSummary, reports.firstOrNull()?.id, extraContext) { mutableStateOf(false) }
@@ -347,6 +348,14 @@ internal fun CopyErrorButton(
             copyErrorText(ctx, payload, copiedToast)
             copied = true
         },
+        colors =
+            if (contentColor != androidx.compose.ui.graphics.Color.Unspecified) {
+                androidx.compose.material3.ButtonDefaults
+                    .textButtonColors(contentColor = contentColor)
+            } else {
+                androidx.compose.material3.ButtonDefaults
+                    .textButtonColors()
+            },
         modifier = modifier.heightIn(min = 48.dp),
     ) {
         Text(stringResource(if (copied) R.string.error_modal_copy_done else R.string.error_modal_copy))
