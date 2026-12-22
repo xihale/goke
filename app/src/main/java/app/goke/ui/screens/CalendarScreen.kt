@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -132,7 +133,7 @@ import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
-private enum class CalMode { MONTH, WEEK }
+private enum class CalMode { MONTH, WEEK, THREE_DAY, DAY }
 
 /** 翻页中心页：向前后各留出 3000 个月/周，滑不到头。 */
 private const val PAGE_CENTER = 3000
@@ -172,11 +173,15 @@ fun CalendarScreen() {
     val reduce = reduceMotion()
     val scope = rememberCoroutineScope()
 
-    // 翻页锚点：进入某个模式或切换周一起始时，以当时选中日期所在月/周为准
+    // 翻页锚点：进入某个模式或切换周一起始时，以当时选中日期所在月/周/日为准
     val anchor =
         rememberSaveable(mode, first, saver = localDateSaver) {
             val init = selectedDateState.value
-            if (mode == CalMode.MONTH) init.withDayOfMonth(1) else init.with(TemporalAdjusters.previousOrSame(first))
+            when (mode) {
+                CalMode.MONTH -> init.withDayOfMonth(1)
+                CalMode.WEEK -> init.with(TemporalAdjusters.previousOrSame(first))
+                CalMode.THREE_DAY, CalMode.DAY -> init
+            }
         }
     val pager = key(mode, first) { rememberPagerState(initialPage = PAGE_CENTER) { PAGE_CENTER * 2 } }
     var lastPage by remember(pager) { mutableIntStateOf(pager.currentPage) }
@@ -185,6 +190,8 @@ fun CalendarScreen() {
         when (mode) {
             CalMode.MONTH -> anchor.plusMonths((page - PAGE_CENTER).toLong()).with(TemporalAdjusters.previousOrSame(first))
             CalMode.WEEK -> anchor.plusWeeks((page - PAGE_CENTER).toLong())
+            CalMode.THREE_DAY -> anchor.plusDays(((page - PAGE_CENTER) * 3).toLong())
+            CalMode.DAY -> anchor.plusDays((page - PAGE_CENTER).toLong())
         }
 
     fun pageOf(d: LocalDate): Int {
@@ -192,6 +199,8 @@ fun CalendarScreen() {
             when (mode) {
                 CalMode.MONTH -> ChronoUnit.MONTHS.between(anchor, d.withDayOfMonth(1))
                 CalMode.WEEK -> ChronoUnit.WEEKS.between(anchor, d.with(TemporalAdjusters.previousOrSame(first)))
+                CalMode.THREE_DAY -> Math.floorDiv(ChronoUnit.DAYS.between(anchor, d), 3L)
+                CalMode.DAY -> ChronoUnit.DAYS.between(anchor, d)
             }
         return (PAGE_CENTER + n).toInt().coerceIn(0, PAGE_CENTER * 2)
     }
@@ -212,6 +221,7 @@ fun CalendarScreen() {
     var quickAddOpen by rememberSaveable { mutableStateOf(false) }
     var previewDate by remember { mutableStateOf<LocalDate?>(null) }
     var selectedEventId by remember { mutableStateOf<String?>(null) }
+    var timelineDrawerExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
     val courseSheetOpen = selectedCourse != null
     DisposableEffect(courseSheetOpen) {
@@ -219,7 +229,7 @@ fun CalendarScreen() {
         onDispose { if (courseSheetOpen) nav.composerOpen = false }
     }
 
-    // 翻到哪一页，选中日期就跟到那个月/周的同名日子（不打断下面列表的语义）
+    // 翻到哪一页，选中日期就跟到那个月/周/日的同名日子（不打断下面列表的语义）
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { p ->
             val delta = p - lastPage
@@ -230,6 +240,8 @@ fun CalendarScreen() {
                     when (mode) {
                         CalMode.MONTH -> cur.plusMonths(delta.toLong())
                         CalMode.WEEK -> cur.plusWeeks(delta.toLong())
+                        CalMode.THREE_DAY -> cur.plusDays((delta * 3).toLong())
+                        CalMode.DAY -> cur.plusDays(delta.toLong())
                     }
             }
         }
@@ -254,89 +266,102 @@ fun CalendarScreen() {
     val periodStartFn = remember<(Int) -> LocalDate>(mode, anchor, first) { { page -> periodStart(page) } }
     val previewLabel = stringResource(R.string.calendar_preview_day)
 
+    val isTimelineMode = mode == CalMode.DAY || mode == CalMode.THREE_DAY
+
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().statusBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = NavListInset),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item(key = "header") {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(64.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .mintClickable(role = Role.Button, pressedScale = 0.98f) { showPicker = true }
-                            .padding(end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CalendarTitle(
-                            mode = mode,
-                            anchor = anchor,
-                            first = first,
-                            pager = pager,
-                            periodStart = periodStartFn,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    SegmentedPill(
-                        options =
-                            listOf(
-                                CalMode.MONTH to stringResource(R.string.mode_month),
-                                CalMode.WEEK to stringResource(R.string.mode_week),
-                            ),
-                        selected = mode,
-                        onSelect = { mode = it },
-                        modifier = Modifier.width(112.dp),
-                    )
-                }
-            }
-            item(key = "grid") {
-                CalendarGrid(
-                    pager = pager,
+        if (isTimelineMode) {
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                CalendarHeaderRow(
                     mode = mode,
                     anchor = anchor,
                     first = first,
-                    today = today,
-                    snap = snap,
-                    defaultBlockMinutes = settings.defaultBlockMinutes,
-                    gridCache = gridCache,
-                    selectedDateState = selectedDateState,
-                    onDateClick = onDateClick,
-                    onDatePreview = onDatePreview,
-                    previewLabel = previewLabel,
-                    reduce = reduce,
+                    pager = pager,
+                    periodStart = periodStartFn,
+                    onOpenPicker = { showPicker = true },
+                    onSelectMode = { mode = it },
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
-            }
-            item(key = "agenda") {
-                DayAgendaSection(
+                CalendarTimelineView(
+                    pager = pager,
+                    dayCount = if (mode == CalMode.THREE_DAY) 3 else 1,
+                    periodStart = periodStartFn,
                     selectedDateState = selectedDateState,
                     today = today,
-                    gridCache = gridCache,
+                    nowState = nowState,
                     snap = snap,
                     defaultBlockMinutes = settings.defaultBlockMinutes,
-                    showTeacher = settings.showTeacher,
-                    nowState = nowState,
                     actions = actions,
                     nav = nav,
+                    reduce = reduce,
+                    drawerExpanded = timelineDrawerExpanded,
+                    onDrawerExpandedChange = { timelineDrawerExpanded = it },
+                    onSelectDate = onDateClick,
                     onGotoToday = onGotoToday,
-                    onOpenCourse = onOpenCourse,
                     onOpenEvent = onOpenEvent,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = NavListInset),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "header") {
+                    CalendarHeaderRow(
+                        mode = mode,
+                        anchor = anchor,
+                        first = first,
+                        pager = pager,
+                        periodStart = periodStartFn,
+                        onOpenPicker = { showPicker = true },
+                        onSelectMode = { mode = it },
+                    )
+                }
+                item(key = "grid") {
+                    CalendarGrid(
+                        pager = pager,
+                        mode = mode,
+                        anchor = anchor,
+                        first = first,
+                        today = today,
+                        snap = snap,
+                        defaultBlockMinutes = settings.defaultBlockMinutes,
+                        gridCache = gridCache,
+                        selectedDateState = selectedDateState,
+                        onDateClick = onDateClick,
+                        onDatePreview = onDatePreview,
+                        previewLabel = previewLabel,
+                        reduce = reduce,
+                    )
+                }
+                item(key = "agenda") {
+                    DayAgendaSection(
+                        selectedDateState = selectedDateState,
+                        today = today,
+                        gridCache = gridCache,
+                        snap = snap,
+                        defaultBlockMinutes = settings.defaultBlockMinutes,
+                        showTeacher = settings.showTeacher,
+                        nowState = nowState,
+                        actions = actions,
+                        nav = nav,
+                        onGotoToday = onGotoToday,
+                        onOpenCourse = onOpenCourse,
+                        onOpenEvent = onOpenEvent,
+                    )
+                }
             }
         }
         MintFab(
-            visible = !quickAddOpen && previewDate == null && selectedCourse == null,
+            visible = !quickAddOpen && previewDate == null && (!isTimelineMode || !timelineDrawerExpanded) && selectedCourse == null,
             onClick = { quickAddOpen = true },
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = NavClearance),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = if (isTimelineMode) NavClearance + 56.dp else NavClearance),
         )
         QuickAddSheet(
             snap = snap,
@@ -1170,9 +1195,74 @@ private fun CalendarTitle(
                         ctx.getString(R.string.week_range, s.monthValue, s.dayOfMonth, e.monthValue, e.dayOfMonth)
                     }
                 }
+
+                CalMode.THREE_DAY -> {
+                    val s = periodStart(currentPage)
+                    val e = s.plusDays(2)
+                    if (s.month == e.month) {
+                        ctx.getString(R.string.week_range_same_month, s.monthValue, s.dayOfMonth, e.dayOfMonth)
+                    } else {
+                        ctx.getString(R.string.week_range, s.monthValue, s.dayOfMonth, e.monthValue, e.dayOfMonth)
+                    }
+                }
+
+                CalMode.DAY -> {
+                    ctx.monthDayWeekday(periodStart(currentPage))
+                }
             }
         }
     Text(title, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+}
+
+@Composable
+private fun CalendarHeaderRow(
+    mode: CalMode,
+    anchor: LocalDate,
+    first: DayOfWeek,
+    pager: PagerState,
+    periodStart: (Int) -> LocalDate,
+    onOpenPicker: () -> Unit,
+    onSelectMode: (CalMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(64.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .mintClickable(role = Role.Button, pressedScale = 0.98f, onClick = onOpenPicker)
+                .padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CalendarTitle(
+                mode = mode,
+                anchor = anchor,
+                first = first,
+                pager = pager,
+                periodStart = periodStart,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SegmentedPill(
+            options =
+                listOf(
+                    CalMode.MONTH to stringResource(R.string.mode_month),
+                    CalMode.WEEK to stringResource(R.string.mode_week),
+                    CalMode.THREE_DAY to stringResource(R.string.mode_three_day),
+                    CalMode.DAY to stringResource(R.string.mode_day),
+                ),
+            selected = mode,
+            onSelect = onSelectMode,
+            modifier = Modifier.widthIn(min = 164.dp, max = 188.dp),
+        )
+    }
 }
 
 @Composable
