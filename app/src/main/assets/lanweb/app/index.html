@@ -140,18 +140,21 @@
         <div id="topbar-left" class="topbar-left"></div>
         <div id="topbar-center" class="topbar-center"></div>
         <div class="topbar-right">
+          <button id="topbar-shortcuts-btn" class="icon-btn topbar-desktop-only" type="button" title="快捷键帮助 (?)" aria-label="快捷键帮助">
+            <span class="nav-icon" data-icon-slot="help" data-icon-size="ic-18" aria-hidden="true"></span>
+          </button>
+          <button id="topbar-theme-btn" class="icon-btn topbar-mobile-only" type="button" title="切换主题" aria-label="切换主题">
+            <span class="nav-icon" data-icon-slot="theme" data-icon-size="ic-18" aria-hidden="true"></span>
+          </button>
+          <button id="topbar-logout-btn" class="icon-btn topbar-mobile-only" type="button" title="退出登录" aria-label="退出登录">
+            <span class="nav-icon" data-icon-slot="logout" data-icon-size="ic-18" aria-hidden="true"></span>
+          </button>
           <button id="sync-status-btn" class="sync-pill" type="button" title="点击立即从手机拉取同步">
             <span id="sync-dot" class="status-dot status-dot-ok" aria-hidden="true"></span>
             <span id="sync-text" class="label-md">已同步</span>
           </button>
           <button id="primary-create-btn" class="btn btn-primary btn-pill" type="button">
             <span id="primary-create-label">+ 新建</span>
-          </button>
-          <button id="topbar-theme-btn" class="icon-btn mobile-only-action" type="button" aria-label="切换主题（当前：跟随系统）" title="切换主题（当前：跟随系统）">
-            <span class="nav-icon" data-icon-slot="theme" aria-hidden="true"></span>
-          </button>
-          <button id="topbar-logout-btn" class="icon-btn mobile-only-action" type="button" aria-label="退出登录" title="退出登录">
-            <span class="nav-icon" data-icon-slot="logout" aria-hidden="true"></span>
           </button>
         </div>
       </header>
@@ -180,6 +183,9 @@
 
   <!-- Mobile Drawer Scrim -->
   <div id="drawer-scrim" class="drawer-scrim hidden" aria-hidden="true"></div>
+
+  <!-- Keyboard Shortcuts Overlay -->
+  <div id="shortcut-help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortcut-help-title"></div>
 
   <!-- Toast Stack -->
   <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
