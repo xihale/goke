@@ -16,6 +16,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -85,6 +86,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -132,6 +134,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -179,9 +182,8 @@ import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
-import app.goke.ui.components.ConflictCard
-import app.goke.ui.components.CourseNoteBox
 import app.goke.ui.components.CourseProgressAxis
+import app.goke.ui.components.CourseSheet
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
@@ -189,16 +191,14 @@ import app.goke.ui.components.FieldText
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
-import app.goke.ui.components.MintCheck
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
+import app.goke.ui.components.ReschedulePrefill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TaskRow
 import app.goke.ui.components.TimetableDiffSheet
 import app.goke.ui.components.TimetableWallpaperLayer
-import app.goke.ui.components.TonalField
-import app.goke.ui.components.ValueRow
 import app.goke.ui.components.WeekScrubberBar
 import app.goke.ui.components.courseMutedBg
 import app.goke.ui.components.courseProgressBackground
@@ -245,6 +245,7 @@ import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayFull
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -286,7 +287,35 @@ private val NowBarOuterInset = 3.dp
 private val HeaderDayShape = RoundedCornerShape(14.dp)
 private val StickyTabShape = RoundedCornerShape(6.dp)
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-private val RoomSplitRegex = Regex("[,，/、;；\\s]+")
+
+internal data class SelectedEmptySlot(
+    val week: Int,
+    val dow: Int,
+    val period: Int,
+)
+
+internal fun emptySlotCourseRoute(slot: SelectedEmptySlot): Route.CourseEdit =
+    Route.CourseEdit(
+        id = null,
+        initialDow = slot.dow,
+        initialPeriod = slot.period,
+        initialWeek = slot.week,
+    )
+
+internal fun emptySlotTodoRoute(
+    slot: SelectedEmptySlot,
+    cal: SemesterCalendar,
+    periods: List<PeriodTime>,
+): Route.TodoEdit? {
+    val periodTime = periods.firstOrNull { it.index == slot.period } ?: return null
+    val date = cal.dateOf(slot.week, slot.dow)
+    return Route.TodoEdit(
+        id = null,
+        date = date.toString(),
+        start = date.atTime(periodTime.start).toString(),
+        end = date.atTime(periodTime.end).toString(),
+    )
+}
 
 private val BoundariesAbove8 = listOf(4, 8)
 private val BoundariesAbove4 = listOf(4)
@@ -490,10 +519,35 @@ fun TimetableScreen() {
     var reschedulePrefill by remember { mutableStateOf<ReschedulePrefill?>(null) }
     // 多周卡片拖拽确认
     var pendingCourseDrag by remember { mutableStateOf<CourseDragPending?>(null) }
+    // 空白格轻触选中浮层（+ 课程 / + 待办），避免单次误触直接跳进编辑页拉起软键盘
+    var selectedEmptySlot by remember { mutableStateOf<SelectedEmptySlot?>(null) }
     BackHandler(enabled = LocalTabVisible.current.value && pickingRescheduleFor != null) { pickingRescheduleFor = null }
+    BackHandler(enabled = LocalTabVisible.current.value && pickingRescheduleFor == null && selectedEmptySlot != null) {
+        selectedEmptySlot = null
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.currentPage to pager.isScrollInProgress }.collect { (page, scrolling) ->
+            val slot = selectedEmptySlot
+            if (slot != null && (scrolling || slot.week != page + 1)) {
+                selectedEmptySlot = null
+            }
+        }
+    }
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.value to scroll.isScrollInProgress }.drop(1).collect {
+            if (selectedEmptySlot != null) {
+                selectedEmptySlot = null
+            }
+        }
+    }
     // 同一时段多条安排：先列出让人挑，再进各自的详情
     var slotPick by remember { mutableStateOf<List<SlotEntry>?>(null) }
     var parcelSheet by remember { mutableStateOf<Pair<LocalDate, List<Task>>?>(null) }
+    LaunchedEffect(pickingRescheduleFor, selected, slotPick, parcelSheet, reschedulePrefill) {
+        if (pickingRescheduleFor != null || selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null) {
+            selectedEmptySlot = null
+        }
+    }
     var showImportSheet by remember { mutableStateOf(false) }
     var showShiftImport by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
@@ -979,7 +1033,18 @@ fun TimetableScreen() {
                         inPreview = previewCs != null || syncDiff != null,
                         highlightedDiffEntry = highlightDiffTarget?.first,
                         courseTodoCounts = courseTodoCounts,
+                        selectedEmptySlot = selectedEmptySlot?.takeIf { it.week == week },
+                        onDismissEmptySlot = { selectedEmptySlot = null },
+                        onAddCourseAtSlot = { slot ->
+                            selectedEmptySlot = null
+                            nav.push(emptySlotCourseRoute(slot))
+                        },
+                        onAddTodoAtSlot = { slot ->
+                            selectedEmptySlot = null
+                            emptySlotTodoRoute(slot, cal, periods)?.let { nav.push(it) }
+                        },
                         onClick = { cell ->
+                            selectedEmptySlot = null
                             val picking = pickingRescheduleFor
                             if (picking != null) {
                                 pickRescheduleTarget(picking, cell.occ.date.dayOfWeek.value, cell.occ.startPeriod, null)
@@ -987,8 +1052,12 @@ fun TimetableScreen() {
                                 selected = cell
                             }
                         },
-                        onOpenTask = { nav.openTask(it) },
+                        onOpenTask = {
+                            selectedEmptySlot = null
+                            nav.openTask(it)
+                        },
                         onSlotClick = { entries ->
+                            selectedEmptySlot = null
                             val picking = pickingRescheduleFor
                             val firstCell = entries.firstOrNull()?.cell
                             if (picking != null && firstCell != null) {
@@ -997,7 +1066,10 @@ fun TimetableScreen() {
                                 slotPick = entries
                             }
                         },
-                        onParcelClick = { d, list -> parcelSheet = d to list },
+                        onParcelClick = { d, list ->
+                            selectedEmptySlot = null
+                            parcelSheet = d to list
+                        },
                         onMoveTask = { task, s, m ->
                             val end = s.plusMinutes(m.toLong())
                             actions.commit(
@@ -1042,8 +1114,10 @@ fun TimetableScreen() {
                             val picking = pickingRescheduleFor
                             if (picking != null) {
                                 pickRescheduleTarget(picking, dow, period, null)
+                            } else if (selectedEmptySlot != null) {
+                                selectedEmptySlot = null
                             } else {
-                                nav.push(Route.CourseEdit(id = null, initialDow = dow, initialPeriod = period))
+                                selectedEmptySlot = SelectedEmptySlot(week = week, dow = dow, period = period)
                             }
                         },
                     )
@@ -1567,6 +1641,10 @@ internal fun WeekGrid(
     inPreview: Boolean = false,
     highlightedDiffEntry: SyncDiffEntry? = null,
     courseTodoCounts: Map<Pair<String, Int>, Int> = emptyMap(),
+    selectedEmptySlot: SelectedEmptySlot? = null,
+    onDismissEmptySlot: () -> Unit = {},
+    onAddCourseAtSlot: (SelectedEmptySlot) -> Unit = {},
+    onAddTodoAtSlot: (SelectedEmptySlot) -> Unit = {},
     onClick: (TimetableCell) -> Unit = {},
     onOpenTask: (String) -> Unit = {},
     /** 叠放的正面卡被点开：同一时段的全部安排，由调用方列出让用户挑。 */
@@ -1779,6 +1857,8 @@ internal fun WeekGrid(
         val currentWeekRef by rememberUpdatedState(week)
         val currentCurrentWeek by rememberUpdatedState(currentWeek)
         val currentCardStyle by rememberUpdatedState(cardStyle)
+        val currentSelectedEmptySlot by rememberUpdatedState(selectedEmptySlot)
+        val currentOnDismissEmptySlot by rememberUpdatedState(onDismissEmptySlot)
         Box(
             Modifier
                 .weight(1f)
@@ -1809,6 +1889,12 @@ internal fun WeekGrid(
 
                         detectTapGestures(
                             onTap = { off ->
+                                if (box == null && off.x < timeColPx) {
+                                    if (currentSelectedEmptySlot != null) {
+                                        currentOnDismissEmptySlot()
+                                    }
+                                    return@detectTapGestures
+                                }
                                 if (box == null && off.x >= timeColPx) {
                                     val d = colOf(off.x)
                                     val p = slotOf(off.y)
@@ -1839,6 +1925,8 @@ internal fun WeekGrid(
                                         }
                                     if (!hasCourse && !hasTask) {
                                         onEmptySlotClick(d, p)
+                                    } else if (currentSelectedEmptySlot != null) {
+                                        currentOnDismissEmptySlot()
                                     }
                                 }
                             },
@@ -1867,6 +1955,7 @@ internal fun WeekGrid(
                         var anchorSlot = 1
                         detectDragGesturesAfterLongPress(
                             onDragStart = { off ->
+                                currentOnDismissEmptySlot()
                                 if (off.x >= timeColPx) {
                                     anchorDay = colOf(off.x)
                                     anchorSlot = slotOf(off.y)
@@ -2267,6 +2356,7 @@ internal fun WeekGrid(
                             showRoom = showRoom,
                             interactive = interactive,
                             allowDrag = interactive && !reschedulePicking && !inPreview && cell.kind == CellKind.NORMAL,
+                            onDragStart = { currentOnDismissEmptySlot() },
                             periodCount = n,
                             maxDay = dayCount,
                             colWidthPx = colWPx,
@@ -2444,6 +2534,111 @@ internal fun WeekGrid(
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                             .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)),
                     )
+                }
+                val activeEmptySlot = selectedEmptySlot?.takeIf { it.week == week && !reschedulePicking && interactive }
+                if (activeEmptySlot != null && activeEmptySlot.dow in 1..7 && activeEmptySlot.period in 1..n) {
+                    val slotTop = periodTop(activeEmptySlot.period, n) + vInset
+                    val slotBottom = periodTop(activeEmptySlot.period, n) + rowH - vInset
+                    val slotW = (colW - outerInset * 2).coerceAtLeast(16.dp)
+                    val slotH = (slotBottom - slotTop).coerceAtLeast(16.dp)
+                    val slotLeft = timeColW + colW * (activeEmptySlot.dow - 1) + outerInset
+                    val slotShape = RoundedCornerShape(cardStyle.effectiveCornerRadius(slotH, slotW))
+                    Box(
+                        Modifier
+                            .absoluteOffset(slotLeft, slotTop)
+                            .width(slotW)
+                            .height(slotH)
+                            .zIndex(5f)
+                            .clip(slotShape)
+                            .background(scheme.primary.copy(alpha = 0.12f))
+                            .border(1.5.dp, scheme.primary, slotShape),
+                    )
+                    var popoverSize by remember { mutableStateOf(IntSize.Zero) }
+                    val gapPx = with(gridDensity) { 6.dp.roundToPx() }
+                    val edgePadPx = with(gridDensity) { 4.dp.roundToPx() }
+                    val timeColPx = with(gridDensity) { timeColW.roundToPx() }
+                    val gridWidthPx = with(gridDensity) { gridWidth.roundToPx() }
+                    val cellCenterXPx = with(gridDensity) { (timeColW + colW * (activeEmptySlot.dow - 0.5f)).roundToPx() }
+                    val cellTopPx = with(gridDensity) { slotTop.roundToPx() }
+                    val cellBottomPx = with(gridDensity) { slotBottom.roundToPx() }
+                    val popoverX =
+                        if (popoverSize.width > 0) {
+                            val minX = timeColPx + edgePadPx
+                            val maxX = (gridWidthPx - popoverSize.width - edgePadPx).coerceAtLeast(minX)
+                            (cellCenterXPx - popoverSize.width / 2).coerceIn(minX, maxX)
+                        } else {
+                            (cellCenterXPx - with(gridDensity) { 76.dp.roundToPx() }).coerceAtLeast(timeColPx + edgePadPx)
+                        }
+                    val placeBelow = activeEmptySlot.period <= 1 || (popoverSize.height > 0 && cellTopPx < popoverSize.height + gapPx)
+                    val popoverY =
+                        if (placeBelow) {
+                            cellBottomPx + gapPx
+                        } else {
+                            val h = if (popoverSize.height > 0) popoverSize.height else with(gridDensity) { 44.dp.roundToPx() }
+                            (cellTopPx - h - gapPx).coerceAtLeast(0)
+                        }
+                    Surface(
+                        modifier =
+                            Modifier
+                                .offset { IntOffset(popoverX, popoverY) }
+                                .zIndex(6f)
+                                .onSizeChanged { popoverSize = it }
+                                .pointerInput(Unit) { detectTapGestures { } },
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.surfaceContainerHigh,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                        onAddCourseAtSlot(activeEmptySlot)
+                                    }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.timetable_slot_add_course),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .width(1.dp)
+                                    .height(18.dp)
+                                    .background(scheme.outlineVariant.copy(alpha = 0.6f)),
+                            )
+                            Box(
+                                Modifier
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                        onAddTodoAtSlot(activeEmptySlot)
+                                    }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.timetable_slot_add_todo),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3176,6 +3371,7 @@ private fun CourseBlock(
     maxDay: Int = 7,
     colWidthPx: Float = 0f,
     rowHeightPx: Float = 0f,
+    onDragStart: () -> Unit = {},
     onDragCommit: (targetDow: Int, targetStartPeriod: Int, targetEndPeriod: Int) -> Unit = { _, _, _ -> },
     /** 同时段块数；>1 时卡片底角显示叠放计数，点开由这张正面卡列出全部。 */
     overlap: Int,
@@ -3310,6 +3506,7 @@ private fun CourseBlock(
                 val span = (origEnd - origStart).coerceAtLeast(0)
                 detectDragGesturesAfterLongPress(
                     onDragStart = { off ->
+                        onDragStart()
                         val canResize = hPx >= minResizePx
                         dragMode =
                             when {
@@ -3573,6 +3770,17 @@ private fun CourseBlock(
                     )
                 }
             }
+            if (allowDrag && colWidthPx > 0f && stepRowPx > 0f && !isRemoved && !dragActive) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp)
+                        .width(14.dp)
+                        .height(2.dp)
+                        .clip(CircleShape)
+                        .background(textFg.copy(alpha = 0.28f)),
+                )
+            }
         }
         if (todoCount > 0) {
             CourseStickyNoteTab(
@@ -3763,15 +3971,6 @@ private fun rememberFittedTimetableTitle(
     }
 }
 
-private data class ReschedulePrefill(
-    val occ: CourseOccurrence,
-    val week: Int,
-    val dow: Int,
-    val startPeriod: Int,
-    val endPeriod: Int,
-    val room: String,
-)
-
 @Composable
 private fun ReschedulePickBanner(
     courseName: String,
@@ -3802,808 +4001,6 @@ private fun ReschedulePickBanner(
             TextButton(onClick = onCancel) {
                 Text(stringResource(R.string.cancel))
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CourseSheet(
-    cell: TimetableCell?,
-    prefill: ReschedulePrefill?,
-    sem: Semester,
-    snap: Snapshot,
-    cal: SemesterCalendar,
-    nowState: State<LocalDateTime>,
-    today: LocalDate,
-    onPickOnGrid: (CourseOccurrence) -> Unit,
-    onJumpToWeek: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var lastCell by remember { mutableStateOf(cell) }
-    var lastPrefill by remember { mutableStateOf(prefill) }
-    var bindingTodos by remember { mutableStateOf(false) }
-    var showTodos by remember { mutableStateOf(true) }
-    var bindQuery by remember { mutableStateOf("") }
-    LaunchedEffect(cell, prefill) {
-        if (cell != null) {
-            lastCell = cell
-            lastPrefill = null
-            bindingTodos = false
-            showTodos = true
-            bindQuery = ""
-        } else if (prefill != null) {
-            lastPrefill = prefill
-            lastCell = null
-            bindingTodos = false
-            showTodos = true
-            bindQuery = ""
-        }
-    }
-    val visible = cell != null || prefill != null
-    val activePrefill = prefill ?: if (cell == null) lastPrefill else null
-    val activeCell = cell ?: if (activePrefill == null) lastCell else null
-    val activeOcc = activePrefill?.occ ?: activeCell?.occ
-
-    var submitted by remember { mutableStateOf(false) }
-    LaunchedEffect(cell, prefill) {
-        if (cell != null || prefill != null) {
-            submitted = false
-        }
-    }
-    val canAct = visible && !submitted
-
-    InWindowSheet(
-        visible = visible,
-        onDismiss = onDismiss,
-    ) {
-        if (activeOcc == null) return@InWindowSheet
-        BackHandler(enabled = visible && activePrefill == null && bindingTodos) {
-            bindingTodos = false
-        }
-        val ctx = LocalContext.current
-        val nav = LocalNav.current
-        val actions = LocalActions.current
-        val o = activeOcc
-        val c = o.course
-        val liveCourse = snap.courses.firstOrNull { it.id == c.id && it.deletedAt == null } ?: c
-        val fadeSpec = MintTheme.spec<Float>()
-
-        fun openEdit(focusWeekPicker: Boolean = false) {
-            if (!visible || submitted) return
-            submitted = true
-            onDismiss()
-            nav.push(
-                Route.CourseEdit(
-                    id = liveCourse.id,
-                    focusWeek = o.originalWeek,
-                    focusWeekPicker = focusWeekPicker,
-                ),
-            )
-        }
-
-        fun openNewTodo() {
-            if (!visible || submitted) return
-            submitted = true
-            onDismiss()
-            nav.push(Route.TodoEdit(courseId = liveCourse.id, courseWeek = o.originalWeek))
-        }
-
-        AnimatedContent(
-            targetState = activePrefill != null,
-            transitionSpec = { fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec) },
-            label = "course-sheet-mode",
-        ) { editing ->
-            if (!editing && activeCell != null) {
-                val now = nowState.value
-                val courseById = remember(snap.courses) { snap.courses.filter { it.deletedAt == null }.associateBy { it.id } }
-                val courseIndex =
-                    remember(sem, snap.courses, snap.exceptions) {
-                        sem?.let { CourseOccurrenceIndex(it, snap.courses, snap.exceptions) }
-                    }
-                val relatedTodos =
-                    remember(snap.tasks, courseIndex, o, now) {
-                        TaskLogic.forOccurrence(snap.tasks, courseIndex, o, now)
-                    }
-                val todoIndex = remember(snap, now) { todoIndexOf(snap, now) }
-
-                fun toggleBind(
-                    task: Task,
-                    bind: Boolean,
-                ) {
-                    if (!visible) return
-                    val ms = System.currentTimeMillis()
-                    val updated =
-                        if (bind) {
-                            task.withCourseLink(
-                                courseId = liveCourse.id,
-                                courseWeek = o.originalWeek,
-                                dueBeforeNextClass = task.due == null && task.blockStart == null,
-                            )
-                        } else {
-                            task.withCourseLink(
-                                courseId = null,
-                                courseWeek = null,
-                                dueBeforeNextClass = false,
-                            )
-                        }
-                    val msg =
-                        if (bind) {
-                            ctx.getString(R.string.course_todos_bound_toast, liveCourse.name)
-                        } else {
-                            ctx.getString(R.string.course_todos_unbound_toast, task.title)
-                        }
-                    actions.commit(Edits.save(snap, updated, msg, ms), msg, undoable = true)
-                }
-
-                AnimatedContent(
-                    targetState = bindingTodos,
-                    transitionSpec = { fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec) },
-                    label = "course-sheet-todos",
-                ) { isBinding ->
-                    if (isBinding) {
-                        val initialOrder =
-                            remember(liveCourse.id, o.originalWeek, isBinding) {
-                                if (!isBinding) {
-                                    emptyMap()
-                                } else {
-                                    snap.tasks
-                                        .asSequence()
-                                        .filter { it.deletedAt == null && it.parentId == null && !it.done && it.parcelCode() == null }
-                                        .sortedWith(
-                                            compareBy<Task>(
-                                                {
-                                                    when {
-                                                        TaskLogic.matchesOccurrence(it, o, courseIndex, now) -> 0
-                                                        it.courseId == null -> 1
-                                                        else -> 2
-                                                    }
-                                                },
-                                                { it.due ?: it.blockStart ?: LocalDateTime.MAX },
-                                                { -it.updatedAt },
-                                            ),
-                                        ).mapIndexed { idx, t -> t.id to idx }
-                                        .toMap()
-                                }
-                            }
-                        val allCandidates =
-                            remember(snap.tasks, initialOrder) {
-                                snap.tasks
-                                    .asSequence()
-                                    .filter { it.deletedAt == null && it.parentId == null && !it.done && it.parcelCode() == null }
-                                    .sortedWith(compareBy({ initialOrder[it.id] ?: Int.MAX_VALUE }, { -it.updatedAt }))
-                                    .toList()
-                            }
-                        val q = bindQuery.trim()
-                        val filtered =
-                            if (q.isEmpty()) {
-                                allCandidates
-                            } else {
-                                allCandidates.filter { t ->
-                                    t.title.contains(q, ignoreCase = true) || t.note.contains(q, ignoreCase = true)
-                                }
-                            }
-
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                                .padding(bottom = 24.dp),
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconButton(onClick = { bindingTodos = false }) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back))
-                                }
-                                Text(
-                                    stringResource(R.string.course_todos_bind_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(enabled = canAct, onClick = ::openNewTodo) {
-                                    Icon(Icons.Rounded.Add, stringResource(R.string.course_todos_add))
-                                }
-                            }
-                            if (allCandidates.size > 5) {
-                                TonalField(
-                                    label = stringResource(R.string.course_todos_bind_search),
-                                    value = bindQuery,
-                                    onChange = { bindQuery = it },
-                                    modifier = Modifier.padding(bottom = 8.dp),
-                                )
-                            }
-                            if (filtered.isEmpty()) {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(vertical = 20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.course_todos_bind_empty),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    FilledTonalButton(enabled = canAct, onClick = ::openNewTodo) {
-                                        Text(stringResource(R.string.course_todos_add))
-                                    }
-                                }
-                            } else {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 320.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    filtered.forEach { t ->
-                                        val isBound = TaskLogic.matchesOccurrence(t, o, courseIndex, now)
-                                        val otherCourse = if (!isBound) courseById[t.courseId] else null
-                                        val otherOcc =
-                                            if (!isBound && otherCourse != null && t.courseWeek != null) {
-                                                TaskLogic.targetOccurrence(t, courseIndex, now)
-                                            } else {
-                                                null
-                                            }
-                                        val timeMeta =
-                                            when {
-                                                t.dueBeforeNextClass -> stringResource(R.string.course_link_before_class)
-                                                t.due != null -> ctx.dueLabel(t.due!!, t.dueHasTime, today)
-                                                t.blockStart != null -> ctx.dueLabel(t.blockStart!!, true, today)
-                                                else -> null
-                                            }
-                                        val boundOtherLabel =
-                                            otherCourse?.let { oc ->
-                                                if (otherOcc != null) {
-                                                    stringResource(R.string.course_todos_bound_other_session, oc.name, ctx.monthDay(otherOcc.date))
-                                                } else {
-                                                    stringResource(R.string.course_todos_bound_other, oc.name)
-                                                }
-                                            }
-                                        val sub =
-                                            listOfNotNull(
-                                                timeMeta,
-                                                boundOtherLabel,
-                                            ).joinToString(" · ")
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .mintClickable(pressedScale = 0.98f) { toggleBind(t, !isBound) }
-                                                .padding(horizontal = 4.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            MintCheck(
-                                                checked = isBound,
-                                                onChange = { toggleBind(t, !isBound) },
-                                                size = 18.dp,
-                                            )
-                                            Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
-                                                Text(
-                                                    t.title,
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (sub.isNotEmpty()) {
-                                                    Text(
-                                                        sub,
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        val noteState =
-                            remember(liveCourse.note, o.originalWeek, o.week) {
-                                val byOrig = CourseNotes.parse(liveCourse.note, o.originalWeek)
-                                if (byOrig.currentWeekNotes.isNotEmpty() || o.week == o.originalWeek) {
-                                    o.originalWeek to byOrig
-                                } else {
-                                    o.week to CourseNotes.parse(liveCourse.note, o.week)
-                                }
-                            }
-                        val noteWeek = noteState.first
-                        val parsedNote = noteState.second
-
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp)
-                                .padding(bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            val sheetExam =
-                                if (liveCourse.isExam) {
-                                    JxfwSync.splitExamDisplay(liveCourse.name, stringResource(R.string.kind_exam))
-                                } else {
-                                    null
-                                }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier
-                                        .width(4.dp)
-                                        .height(22.dp)
-                                        .clip(CircleShape)
-                                        .background(MintTheme.colors.fg(liveCourse.colorIndex)),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    sheetExam?.title ?: liveCourse.name,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (sheetExam != null) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Tag(
-                                        sheetExam.badgeFull,
-                                        MaterialTheme.colorScheme.tertiaryContainer,
-                                        MaterialTheme.colorScheme.onTertiaryContainer,
-                                    )
-                                }
-                            }
-                            Text(
-                                "${ctx.weekdayShort(o.date.dayOfWeek.value).let { stringResource(R.string.weekday_prefix, it) }} ${o.start.hm()}–${o.end.hm()} · ${stringResource(R.string.periods_range, o.startPeriod, o.endPeriod)}",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 14.dp, bottom = if (o.rescheduled) 2.dp else 8.dp),
-                            )
-                            if (o.rescheduled) {
-                                val origDow = ctx.getString(R.string.weekday_prefix, ctx.weekdayShort(liveCourse.dayOfWeek))
-                                val origHint =
-                                    if (liveCourse.startPeriod == liveCourse.endPeriod) {
-                                        stringResource(R.string.reschedule_from_hint_single, o.originalWeek, origDow, liveCourse.startPeriod)
-                                    } else {
-                                        stringResource(R.string.reschedule_from_hint, o.originalWeek, origDow, liveCourse.startPeriod, liveCourse.endPeriod)
-                                    }
-                                Text(
-                                    origHint,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(start = 14.dp, bottom = 8.dp),
-                                )
-                            }
-                            if (o.room.isNotBlank()) {
-                                val fullRoom =
-                                    remember(o.room) {
-                                        o.room
-                                            .split(RoomSplitRegex)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" / ")
-                                            .ifBlank { o.room }
-                                    }
-                                ValueRow(stringResource(R.string.label_room), fullRoom, onClick = { openEdit() })
-                            }
-                            if (liveCourse.teacher.isNotBlank()) {
-                                ValueRow(stringResource(R.string.label_teacher), liveCourse.teacher, onClick = { openEdit() })
-                            }
-                            ValueRow(stringResource(R.string.week_label), WeekSets.format(liveCourse.weeks), onClick = { openEdit(focusWeekPicker = true) })
-                            if (activeCell.kind == CellKind.NORMAL) {
-                                Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .mintClickable(enabled = relatedTodos.isNotEmpty(), pressedScale = 0.98f) {
-                                                showTodos = !showTodos
-                                            }.padding(end = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.tab_todo),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        if (relatedTodos.isNotEmpty()) {
-                                            Box(
-                                                Modifier
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                                    .padding(horizontal = 7.dp, vertical = 1.dp),
-                                            ) {
-                                                Text(
-                                                    "${relatedTodos.size}",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    IconButton(
-                                        enabled = canAct,
-                                        onClick = {
-                                            bindQuery = ""
-                                            bindingTodos = true
-                                        },
-                                        modifier = Modifier.size(40.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Link,
-                                            stringResource(R.string.course_todos_bind),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    IconButton(
-                                        enabled = canAct,
-                                        onClick = ::openNewTodo,
-                                        modifier = Modifier.size(40.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Add,
-                                            stringResource(R.string.course_todos_add),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    IconButton(
-                                        enabled = relatedTodos.isNotEmpty(),
-                                        onClick = { showTodos = !showTodos },
-                                        modifier = Modifier.size(40.dp),
-                                    ) {
-                                        Icon(
-                                            if (showTodos && relatedTodos.isNotEmpty()) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            stringResource(if (showTodos && relatedTodos.isNotEmpty()) R.string.course_todos_hide else R.string.course_todos_show),
-                                            tint =
-                                                when {
-                                                    relatedTodos.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                                    showTodos -> MaterialTheme.colorScheme.primary
-                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                AnimatedVisibility(
-                                    visible = showTodos && relatedTodos.isNotEmpty(),
-                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                                ) {
-                                    Column(Modifier.fillMaxWidth()) {
-                                        relatedTodos.forEach { t ->
-                                            TodoLine(
-                                                task = t,
-                                                snap = snap,
-                                                now = now,
-                                                index = todoIndex,
-                                                modifier = Modifier.padding(vertical = 1.dp),
-                                                onClick = {
-                                                    if (!visible || submitted) return@TodoLine
-                                                    submitted = true
-                                                    onDismiss()
-                                                    nav.openTask(t.id)
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (liveCourse.note.isNotBlank()) {
-                                CourseNoteBox(
-                                    note = liveCourse.note,
-                                    week = noteWeek,
-                                    parsedNote = parsedNote,
-                                    textStyle = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 6.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                                    onCopied = actions::toast,
-                                )
-                            }
-                            if (activeCell.kind == CellKind.NORMAL) {
-                                Spacer(Modifier.height(10.dp))
-                                // 小屏放不下多个按钮就换行，主次不变：编辑 > 停课 > 调课
-                                val secondaryColors =
-                                    ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Button(
-                                        enabled = canAct,
-                                        onClick = { openEdit() },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                    ) { Text(stringResource(R.string.edit)) }
-                                    FilledTonalButton(
-                                        enabled = canAct,
-                                        onClick = {
-                                            if (!visible || submitted) return@FilledTonalButton
-                                            submitted = true
-                                            val origW = o.originalWeek
-                                            val ex = CourseException(Ids.next(), liveCourse.id, origW, ExceptionType.CANCEL)
-                                            val old = snap.exceptions.firstOrNull { it.deletedAt == null && it.courseId == liveCourse.id && it.week == origW }
-                                            val cs = Edits.save(snap, if (old != null) ex.copy(id = old.id) else ex, ctx.getString(R.string.cancel_class_desc, liveCourse.name), System.currentTimeMillis())
-                                            actions.commit(cs, ctx.getString(R.string.cancel_class_toast, liveCourse.name))
-                                            onDismiss()
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                        colors = secondaryColors,
-                                    ) { Text(stringResource(R.string.cancel_class_this_week)) }
-                                    FilledTonalButton(
-                                        enabled = canAct,
-                                        onClick = {
-                                            if (!visible || submitted) return@FilledTonalButton
-                                            submitted = true
-                                            onPickOnGrid(o)
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                        colors = secondaryColors,
-                                    ) { Text(stringResource(R.string.reschedule)) }
-                                }
-                                if (o.rescheduled) {
-                                    TextButton(
-                                        enabled = canAct,
-                                        onClick = {
-                                            if (!visible || submitted) return@TextButton
-                                            submitted = true
-                                            val origW = o.originalWeek
-                                            val changes =
-                                                snap.exceptions
-                                                    .filter { it.deletedAt == null && it.courseId == liveCourse.id && it.week == origW }
-                                                    .map { Change.Remove(it) }
-                                            if (changes.isNotEmpty()) {
-                                                actions.commit(
-                                                    ChangeSet(
-                                                        Ids.next(),
-                                                        ctx.getString(R.string.restore_class_desc, liveCourse.name),
-                                                        Source.MANUAL,
-                                                        System.currentTimeMillis(),
-                                                        changes,
-                                                    ),
-                                                    ctx.getString(R.string.restore_class_toast),
-                                                )
-                                                onJumpToWeek(origW)
-                                            }
-                                            onDismiss()
-                                        },
-                                    ) { Text(stringResource(R.string.restore_class)) }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (activePrefill != null) {
-                ReschedulePanel(
-                    prefill = activePrefill,
-                    sem = sem,
-                    snap = snap,
-                    cal = cal,
-                    canAct = canAct,
-                    trySubmit = {
-                        if (!visible || submitted) {
-                            false
-                        } else {
-                            submitted = true
-                            true
-                        }
-                    },
-                    onPickOnGrid = {
-                        if (!visible || submitted) return@ReschedulePanel
-                        submitted = true
-                        onPickOnGrid(o)
-                    },
-                    onCommitted = { targetWeek ->
-                        onDismiss()
-                        onJumpToWeek(targetWeek)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReschedulePanel(
-    prefill: ReschedulePrefill,
-    sem: Semester,
-    snap: Snapshot,
-    cal: SemesterCalendar,
-    canAct: Boolean,
-    trySubmit: () -> Boolean,
-    onPickOnGrid: () -> Unit,
-    onCommitted: (Int) -> Unit,
-) {
-    val ctx = LocalContext.current
-    val actions = LocalActions.current
-    val scheme = MaterialTheme.colorScheme
-    val occ = prefill.occ
-    val c = occ.course
-    val origW = occ.originalWeek
-    val periodCount = cal.periods.size.coerceAtLeast(1)
-
-    val newWeek = prefill.week.coerceIn(1, cal.totalWeeks)
-    val dow = prefill.dow.coerceIn(1, 7)
-    val start = prefill.startPeriod.coerceIn(1, periodCount)
-    val end = prefill.endPeriod.coerceIn(start, periodCount)
-    var room by remember(prefill) { mutableStateOf(prefill.room) }
-
-    val targetDate = remember(cal, newWeek, dow) { cal.dateOf(newWeek, dow) }
-    val clockText =
-        remember(cal, start, end) {
-            val s = cal.startTime(start)?.hm()
-            val e = cal.endTime(end)?.hm()
-            if (s != null && e != null) "$s–$e" else ""
-        }
-    val periodSpanText =
-        if (start == end) {
-            stringResource(R.string.period_n, start)
-        } else {
-            stringResource(R.string.periods_range, start, end)
-        }
-    val periodSummary = listOfNotNull(periodSpanText, clockText.takeIf { it.isNotEmpty() }).joinToString(" · ")
-    val sameSlotAsOriginal = newWeek == origW && dow == c.dayOfWeek && start == c.startPeriod && end == c.endPeriod
-    val clashes =
-        remember(snap, sem, newWeek, dow, start, end, c.id, origW) {
-            CourseExpander
-                .occurrencesInWeek(sem, snap.courses, snap.exceptions, newWeek)
-                .filter { other ->
-                    other.date.dayOfWeek.value == dow &&
-                        other.startPeriod <= end &&
-                        other.endPeriod >= start &&
-                        !(other.course.id == c.id && other.originalWeek == origW) &&
-                        !(c.isExam && !other.course.isExam && JxfwSync.isSameCourseForExam(c.name, other.course.name))
-                }
-        }
-
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(R.string.reschedule_title, c.name),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onPickOnGrid) {
-                Icon(Icons.Rounded.GridView, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.reschedule_pick_on_grid))
-            }
-        }
-
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(scheme.surfaceContainerLow)
-                .mintClickable(pressedScale = 0.99f, role = Role.Button, onClick = onPickOnGrid)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                stringResource(R.string.reschedule_summary_line, newWeek, ctx.weekdayFull(dow), ctx.monthDay(targetDate)),
-                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                color = scheme.primary,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                periodSummary,
-                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                color = scheme.onSurface,
-            )
-            if (!sameSlotAsOriginal) {
-                val origDow = ctx.getString(R.string.weekday_prefix, ctx.weekdayShort(c.dayOfWeek))
-                val origHint =
-                    if (c.startPeriod == c.endPeriod) {
-                        stringResource(R.string.reschedule_from_hint_single, origW, origDow, c.startPeriod)
-                    } else {
-                        stringResource(R.string.reschedule_from_hint, origW, origDow, c.startPeriod, c.endPeriod)
-                    }
-                Text(
-                    origHint,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        TonalField(
-            label = stringResource(R.string.label_room),
-            value = room,
-            onChange = { room = it },
-        )
-
-        AnimatedVisibility(
-            visible = clashes.isNotEmpty(),
-            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-        ) {
-            ConflictCard(
-                title = stringResource(R.string.conflict_title),
-                modifier = Modifier.padding(top = 10.dp),
-            ) {
-                clashes.take(4).forEach { other ->
-                    val clashText =
-                        if (other.startPeriod == other.endPeriod) {
-                            stringResource(R.string.reschedule_clash_item_single, other.course.name, other.startPeriod)
-                        } else {
-                            stringResource(R.string.reschedule_clash_item, other.course.name, other.startPeriod, other.endPeriod)
-                        }
-                    Text(clashText, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-        Button(
-            enabled = canAct,
-            onClick = {
-                if (!trySubmit()) return@Button
-                val trimmedRoom = room.trim()
-                val old = snap.exceptions.firstOrNull { it.deletedAt == null && it.courseId == c.id && it.week == origW }
-                val sameAsOriginal = sameSlotAsOriginal && trimmedRoom == c.room
-                if (sameAsOriginal) {
-                    if (old != null) {
-                        actions.commit(
-                            ChangeSet(
-                                Ids.next(),
-                                ctx.getString(R.string.restore_class_desc, c.name),
-                                Source.MANUAL,
-                                System.currentTimeMillis(),
-                                listOf(Change.Remove(old)),
-                            ),
-                            ctx.getString(R.string.restore_class_toast),
-                        )
-                        onCommitted(origW)
-                    } else {
-                        actions.toast(ctx.getString(R.string.reschedule_unchanged_toast))
-                        onCommitted(origW)
-                    }
-                } else {
-                    val ex =
-                        CourseException(
-                            old?.id ?: Ids.next(),
-                            c.id,
-                            origW,
-                            ExceptionType.RESCHEDULE,
-                            newWeek,
-                            dow,
-                            start,
-                            end,
-                            trimmedRoom.takeIf { it != c.room },
-                        )
-                    actions.commit(
-                        Edits.save(snap, ex, ctx.getString(R.string.reschedule_desc, c.name), System.currentTimeMillis()),
-                        ctx.getString(R.string.reschedule_toast, c.name),
-                    )
-                    actions.feedback(FeedbackEvent.SUCCESS)
-                    onCommitted(newWeek)
-                }
-            },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Text(stringResource(R.string.reschedule_confirm))
         }
     }
 }
