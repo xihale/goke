@@ -64,12 +64,14 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
@@ -103,6 +105,12 @@ fun GradesScreen(onBack: () -> Unit) {
         }
     }
 
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = jxfwState.username.orEmpty(),
+            onRetry = onRefresh,
+        )
+
     GradesContent(
         loggedIn = jxfwState.loggedIn,
         gradesState = gradesState,
@@ -110,7 +118,10 @@ fun GradesScreen(onBack: () -> Unit) {
         onOpenJxfw = { nav.push(Route.Jxfw) },
         onRefresh = onRefresh,
         onOpenEval = { grade -> nav.push(Route.Evaluation(courseName = grade.name)) },
+        onStartCaptcha = captchaRecovery::start,
     )
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 @Composable
@@ -122,6 +133,7 @@ internal fun GradesContent(
     onRefresh: () -> Unit,
     /** 未评教课程跳到教评页并尝试直接打开该科问卷。 */
     onOpenEval: (JxfwGrade) -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
@@ -250,6 +262,7 @@ internal fun GradesContent(
                         gradesState = gradesState,
                         onOpenJxfw = onOpenJxfw,
                         onRetry = onRefresh,
+                        onStartCaptcha = onStartCaptcha,
                     )
                 }
             }
@@ -519,6 +532,7 @@ internal fun GradesErrorBanner(
     gradesState: JxfwGradesState,
     onOpenJxfw: () -> Unit,
     onRetry: () -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     MintCard(color = MintTheme.colors.conflictBg) {
         JxfwErrorGuidance(
@@ -526,6 +540,7 @@ internal fun GradesErrorBanner(
             raw = gradesState.lastError,
             onRetry = onRetry,
             retryEnabled = !gradesState.busy,
+            onStartCaptcha = onStartCaptcha,
         )
         if (gradesState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
             TextButton(

@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,7 @@ import app.goke.ui.icons.Today
 import app.goke.ui.icons.Upcoming
 import app.goke.ui.icons.WbSunny
 import app.goke.ui.icons.Weekend
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
 import kotlinx.coroutines.launch
@@ -195,12 +197,12 @@ private fun Modifier.clip12(): Modifier = this.then(Modifier.clip(RoundedCornerS
 @Composable
 internal fun MorningSheet(
     tasks: List<Task>,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val actions = LocalActions.current
-    val today = now.toLocalDate()
+    val today by rememberTodayGated(nowState)
     var lastTasks by remember { mutableStateOf(tasks) }
     var handledIds by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(tasks) {
@@ -229,6 +231,7 @@ internal fun MorningSheet(
             } else {
                 ctx.getString(R.string.todo_reschedule_desc, pending.first().title)
             }
+        val now = nowState.value
         val clearedPastTime =
             d == today &&
                 pending.any { t ->

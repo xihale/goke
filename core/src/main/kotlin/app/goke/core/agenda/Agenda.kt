@@ -6,6 +6,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.recurrence.CourseOccurrenceIndex
 import app.goke.core.recurrence.EventExpander
 import app.goke.core.todo.TaskLogic
 import java.time.LocalDate
@@ -103,9 +104,17 @@ object Agenda {
                 d = d.plusDays(1)
             }
         }
+        var courseIndex: CourseOccurrenceIndex? = null
+        val fromStart = from.atStartOfDay()
         for (t in TaskLogic.topLevel(s.tasks)) {
             if (t.done && !includeDoneTasks) continue
-            val due = TaskLogic.effectiveDue(t, sem, s.courses, s.exceptions, from.atStartOfDay())
+            val due =
+                if (t.dueBeforeNextClass && t.courseId != null && sem != null) {
+                    val idx = courseIndex ?: CourseOccurrenceIndex(sem, s.courses, s.exceptions).also { courseIndex = it }
+                    TaskLogic.effectiveDue(t, idx, fromStart)
+                } else {
+                    t.due
+                }
             val blockEnd = t.blockStart?.let { TaskLogic.blockEnd(t, defaultBlockMinutes) }
             if (t.blockStart != null && blockEnd != null) {
                 add(t.blockStart.toLocalDate(), BlockItem(t, t.blockStart, blockEnd))

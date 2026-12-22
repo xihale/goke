@@ -6,7 +6,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -34,7 +33,7 @@ class ParcelListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         isConnected = false
         unregisterUnlockCatchUp()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && gokeApp.settings.value.smsCaptureEnabled) {
+        if (gokeApp.settings.value.smsCaptureEnabled) {
             runCatching { requestRebind(ComponentName(this, ParcelListenerService::class.java)) }
         }
     }

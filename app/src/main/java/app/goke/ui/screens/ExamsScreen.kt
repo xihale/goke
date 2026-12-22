@@ -18,11 +18,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -59,7 +61,9 @@ import app.goke.core.agenda.ExamStatus
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwGradeCheck
 import app.goke.core.jxfw.JxfwSync
+import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
+import app.goke.core.time.SemesterCalendar
 import app.goke.jxfw.JxfwException
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
@@ -86,7 +90,17 @@ import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalDateTime
+
+internal fun activeExamInitialWeek(
+    snap: Snapshot,
+    today: LocalDate,
+): Int? {
+    val sem = snap.currentSemester ?: return null
+    val week = SemesterCalendar(sem).weekOf(today)
+    return week.takeIf { it in 1..sem.totalWeeks }
+}
 
 /** 「考试安排」：集中查看待考倒计时、缓考状态与已考完场次（默认收起）。 */
 @Composable
@@ -120,6 +134,15 @@ fun ExamsScreen(onBack: () -> Unit) {
         }
     }
 
+    val onAddExam: () -> Unit = {
+        nav.push(
+            Route.CourseEdit(
+                initialWeek = activeExamInitialWeek(snap, LocalDate.now()),
+                initialKind = EventKind.EXAM.name,
+            ),
+        )
+    }
+
     ExamsContent(
         snap = snap,
         now = remember(snap) { LocalDateTime.now() },
@@ -132,6 +155,7 @@ fun ExamsScreen(onBack: () -> Unit) {
         onBack = onBack,
         onSync = onSync,
         onOpenJxfw = { nav.push(Route.Jxfw) },
+        onAddExam = onAddExam,
         onToggleDeferred = { entry ->
             app.settings.update { st ->
                 if (entry.isDeferred) {
@@ -176,6 +200,7 @@ internal fun ExamsContent(
     onOpenJxfw: () -> Unit,
     onToggleDeferred: (ExamEntry) -> Unit,
     onEditExam: (ExamEntry) -> Unit,
+    onAddExam: () -> Unit = {},
     autoGradeCheck: Boolean = true,
 ) {
     val fallbackBadge = stringResource(R.string.kind_exam)
@@ -225,7 +250,18 @@ internal fun ExamsContent(
     var finishedExpanded by rememberSaveable { mutableStateOf(false) }
     var inspecting by remember { mutableStateOf<ExamEntry?>(null) }
 
-    MintScreen(title = stringResource(R.string.exams_title), onBack = onBack) {
+    MintScreen(
+        title = stringResource(R.string.exams_title),
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = onAddExam) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.exams_add_manual),
+                )
+            }
+        },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -284,6 +320,8 @@ internal fun ExamsContent(
                                 loggedIn -> onSync
                                 else -> onOpenJxfw
                             },
+                        secondaryLabel = stringResource(R.string.exams_add_manual),
+                        onSecondary = onAddExam,
                         modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
                     )
                 }
