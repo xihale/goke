@@ -423,6 +423,12 @@
     <string name="timetable_sample_room_other">实3-502</string>
     <string name="show_teacher">课表里显示教师</string>
     <string name="week_starts_monday">周一作为一周的开始</string>
+    <string name="timetable_quick_settings">课表设置</string>
+    <string name="timetable_quick_display_section">显示选项</string>
+    <string name="timetable_quick_links_section">课表与作息</string>
+    <string name="timetable_show_weekend">显示周末</string>
+    <string name="timetable_show_teacher">显示教师</string>
+    <string name="timetable_week_starts_monday">周一开头</string>
     <string name="swap_swipe">交换滑动方向</string>
     <string name="swap_swipe_desc">开启后：左滑完成，右滑改期</string>
     <string name="default_block_minutes">待办时间块默认时长</string>
@@ -480,6 +486,7 @@
     <string name="import_as_events">导入为待办</string>
     <string name="import_use_week1">将第 1 周周一设为 %1$s</string>
     <string name="import_current_week1">当前设置：%1$s</string>
+    <string name="import_auto_semester_hint">将自动创建学期「%1$s」（第 1 周 %2$s）</string>
     <string name="import_weeks_exceed">文件里最大周次是 %1$d，学期现在只有 %2$d 周，超出的周不会显示。</string>
     <string name="import_skipped">有 %1$d 条无法归入节次，已跳过：%2$s</string>
     <string name="import_nothing_new">没有新内容，数据已经是最新。</string>
@@ -505,6 +512,13 @@
     <string name="parcel_recognize">识别</string>
     <string name="parcel_not_found">没有识别出取件信息。</string>
     <string name="parcel_add_task">加入待办</string>
+    <string name="parcel_manual_title">手动添加取件</string>
+    <string name="parcel_manual_code">取件码</string>
+    <string name="parcel_manual_code_placeholder">如 4-2-1086</string>
+    <string name="parcel_manual_place">取件点</string>
+    <string name="parcel_manual_place_placeholder">如 东门菜鸟驿站</string>
+    <string name="parcel_manual_note">备注</string>
+    <string name="parcel_manual_note_placeholder">可选，快递公司或包裹说明</string>
     <string name="parcel_task_title">取件 %1$s · %2$s</string>
     <string name="parcel_op_desc">快递取件待办</string>
     <string name="parcel_rules">规则</string>
@@ -598,7 +612,8 @@
     <string name="jxfw_result_semester_over">本学期已没有下一周</string>
     <string name="jxfw_notify_title">教务课表有更新</string>
     <string name="jxfw_err_no_credentials">教务账号信息丢失，请重新登录</string>
-    <string name="jxfw_err_network">网络不可用，稍后再试</string>
+    <string name="jxfw_err_network">无法连接教务系统，请确认已连接校园网或开启校园 VPN 后重试</string>
+    <string name="jxfw_retry">重试</string>
     <string name="jxfw_err_credentials">学号或密码不对，请检查后重试</string>
     <string name="jxfw_err_captcha">教务系统要求完成安全验证</string>
     <string name="jxfw_err_sms">教务系统要求短信验证：请先在浏览器登录一次并完成验证，再回来重试</string>
@@ -767,17 +782,9 @@
     <string name="detail_editor_extra_dates">将在 %1$d 天各建一条</string>
     <!-- quick add sheet -->
     <!-- settings-agent -->
-    <string name="settings_perm_title">权限</string>
     <string name="settings_perm_desc_ok">已就绪</string>
     <string name="settings_perm_desc_n">%1$d 项待授权</string>
     <string name="settings_perm_allowed">已允许</string>
-    <string name="settings_perm_section_alerts">通知与闹钟</string>
-    <string name="settings_perm_section_system">系统限制</string>
-    <string name="settings_autostart">开机自启</string>
-    <string name="settings_autostart_desc">请在系统设置中允许自启动，否则重启后提醒不会恢复</string>
-    <string name="settings_battery">后台运行</string>
-    <string name="settings_battery_ok">已忽略电池优化</string>
-    <string name="settings_battery_bad">未忽略电池优化，提醒可能延迟</string>
     <string name="settings_remind_early_n">提前 %1$d 分钟</string>
     <string name="settings_remind_at_start">准时提醒</string>
     <string name="dur_h_m">%1$d小时%2$d分</string>
@@ -894,6 +901,7 @@
     <string name="quick_add_link_course">关联课程</string>
     <string name="quick_add_course_hint">关联课程 · 下节课前截止</string>
     <string name="quick_add_unlink_course">取消关联</string>
+    <string name="quick_add_dismiss_repeat">取消重复识别：%1$s</string>
     <string name="todo_clear_filter">清除筛选</string>
     <string name="todo_done_truncated">仅显示最近 %1$d 项，共 %2$d 项</string>
     <string name="event_detail_convert">转为待办编辑</string>
@@ -927,8 +935,6 @@
     <string name="jxfw_term_second">%1$d–%2$d 学年第二学期</string>
     <string name="jxfw_keystore_reassurance">学号与密码仅通过 Android Keystore 加密保存在本机，直接连接学校教务系统，不经过任何第三方服务器。</string>
     <!-- LAN Web Console -->
-    <string name="feature_coming_soon">正在制作中，敬请期待</string>
-    <string name="feature_coming_soon_desc">该功能正在完善中，将在后续版本回归，敬请期待。</string>
     <string name="channel_lan_web">局域网电脑端管理</string>
     <string name="lan_web_notif_title">局域网电脑端管理运行中</string>
     <string name="lan_web_notif_text">访问 %1$s · 连接码 %2$s</string>
@@ -1085,6 +1091,7 @@
     <string name="exams_all_semesters">全部</string>
     <string name="exams_empty_title">暂无考试安排</string>
     <string name="exams_empty_hint">同步教务或手动添加考试后显示</string>
+    <string name="exams_add_manual">手动添加考试</string>
     <string name="exams_action_mark_deferred">标记缓考</string>
     <string name="exams_action_unmark_deferred">取消缓考</string>
     <string name="exams_action_edit">编辑</string>
@@ -1350,7 +1357,7 @@
     <string name="telemetry_switch_title">每日匿名活跃统计</string>
     <string name="telemetry_switch_desc">每天前台最多发送一次版本、渠道与系统计数，不含设备 ID 与个人数据</string>
     <string name="telemetry_notice_title">匿名活跃统计说明</string>
-    <string name="telemetry_notice_body">为了解各版本与系统的使用分布，工课默认开启「每日匿名活跃统计」：\n\n• 每天前台最多发送 1 次极简计数（仅含平台、渠道、版本号与系统版本）。\n• 不采集设备 ID、IP 不落盘，不包含课表、待办等任何个人数据，无第三方统计 SDK。\n• 异常报错堆栈仅在你主动点击「一键匿名上报」时才会上传并生成排查识别码。\n\n你现在就可以选择关闭，后续也可随时在「设置 → 关于」中调整。</string>
+    <string name="telemetry_notice_body">工课默认开启每日匿名活跃统计（仅含平台、渠道、版本号与系统版本，不含设备 ID 与个人数据），可随时在「我的 → 关于」中调整。</string>
     <string name="telemetry_notice_keep">知道了，保持开启</string>
     <string name="telemetry_notice_disable">关闭统计</string>
     <!-- 教务选课 -->
@@ -1745,7 +1752,7 @@
     <string name="jxfw_notices_public_tag">公网公告</string>
     <string name="about_privacy_policy">隐私政策</string>
     <string name="privacy_dialog_title">隐私政策与使用说明</string>
-    <string name="privacy_dialog_body">欢迎使用工课！我们重视您的个人信息与隐私安全。\n\n• 本地优先存储：您的课表、待办与本地日程默认仅保存在本机。\n• 权限按需申请：系统日历、通知提醒、勿扰模式、蓝牙与电池优化等权限仅在您主动开启对应功能时申请，拒绝非必要权限不会影响基础课表与待办使用。\n• 联网说明：在您点击「同意并继续」前，应用不会发起任何联网请求或读取设备标识；进入后我们会在首次弹窗向您说明无设备 ID 的每日匿名活跃统计（可一键关闭）。</string>
+    <string name="privacy_dialog_body">欢迎使用工课！我们重视您的个人信息与隐私安全。\n\n• 本地优先存储：您的课表、待办与本地日程默认仅保存在本机。\n• 权限按需申请：系统日历、通知提醒、勿扰模式、蓝牙与电池优化等权限仅在您主动开启对应功能时申请，拒绝非必要权限不会影响基础课表与待办使用。\n• 联网说明：在您点击「同意并继续」前，应用不会发起任何联网请求或读取设备标识；您可在下方直接决定是否开启无设备 ID 的每日匿名活跃统计，后续也可随时在「我的 → 关于」中调整。</string>
     <string name="privacy_dialog_read_full">查看完整《隐私政策》</string>
     <string name="privacy_dialog_agree">同意并继续</string>
     <string name="privacy_dialog_decline">不同意并退出</string>
@@ -2060,6 +2067,12 @@
     <string name="repair_need_login_title">请先绑定广工教务</string>
     <string name="repair_need_login_hint">总务报修复用统一身份认证账号，仅在打开本页时连接后勤系统</string>
     <string name="repair_http_notice">提示：学校后勤系统仅支持 HTTP，建议在校园网或可信网络下使用</string>
+    <string name="repair_cleartext_offline_hint">为避免静默明文传输统一认证密码，打开本页仅显示本地缓存；如需同步或提交，请先确认后登录，或在浏览器中打开。</string>
+    <string name="repair_connect_action">确认并同步</string>
+    <string name="repair_open_portal_action">浏览器打开</string>
+    <string name="repair_cleartext_consent_title">确认使用明文 HTTP 登录？</string>
+    <string name="repair_cleartext_consent_body">学校后勤报修系统（hqgl.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输统一身份认证密码。请仅在校园网或可信网络下继续，也可改在浏览器中访问。</string>
+    <string name="repair_cleartext_consent_confirm">继续登录</string>
     <string name="repair_empty_title">暂无报修记录</string>
     <string name="repair_empty_hint">点右下角快速提交，地点与电话将自动记住</string>
     <string name="repair_new_action">新建报修</string>
@@ -2374,6 +2387,7 @@
     <string name="course_edit_scope_hint_multi">将同步更新第 %1$s 周，属性相同时自动合并</string>
     <string name="course_edit_sync_other_slots">同时更新本课其他 %1$d 个时段的名称与颜色</string>
     <string name="course_edit_manage_all_slots">管理本课全部时段</string>
+    <string name="course_edit_delete_course">删除课程</string>
     <string name="course_edit_time_location_section">时间与地点</string>
     <string name="course_edit_week_note_label">第 %1$d 周备注</string>
     <string name="course_edit_delete_this_week_title">删除第 %1$d 周的「%2$s」？</string>

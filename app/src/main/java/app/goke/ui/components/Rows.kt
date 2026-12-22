@@ -37,6 +37,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -105,7 +107,7 @@ import java.time.LocalDateTime
 @Composable
 fun AgendaRow(
     item: AgendaItem,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     showTeacher: Boolean,
     onOpenCourse: (String) -> Unit,
     onOpenEvent: (String) -> Unit,
@@ -121,8 +123,13 @@ fun AgendaRow(
     when (item) {
         is CourseItem -> {
             val o = item.occ
-            val phase = CourseProgress.phase(o.start, o.end, now)
-            val progress = CourseProgress.fraction(o.start, o.end, now)
+            val phaseProgress by remember(o.start, o.end, nowState) {
+                derivedStateOf {
+                    val now = nowState.value
+                    CourseProgress.phase(o.start, o.end, now) to CourseProgress.fraction(o.start, o.end, now)
+                }
+            }
+            val (phase, progress) = phaseProgress
             val rawRoomText = ctx.formatRooms(o.room)
             val roomText =
                 if (o.course.isExam) {
@@ -164,8 +171,17 @@ fun AgendaRow(
 
         is EventItem -> {
             val e = item.event
-            val phase = if (item.allDay) TimePhase.UPCOMING else CourseProgress.phase(item.start, item.end, now)
-            val progress = if (item.allDay) 0f else CourseProgress.fraction(item.start, item.end, now)
+            val phaseProgress by remember(item.allDay, item.start, item.end, nowState) {
+                derivedStateOf {
+                    if (item.allDay) {
+                        TimePhase.UPCOMING to 0f
+                    } else {
+                        val now = nowState.value
+                        CourseProgress.phase(item.start, item.end, now) to CourseProgress.fraction(item.start, item.end, now)
+                    }
+                }
+            }
+            val (phase, progress) = phaseProgress
             val timeLabel = if (item.allDay) stringResource(R.string.all_day) else item.start.hm()
             val examDisplay =
                 if (e.kind == EventKind.EXAM) {
@@ -244,8 +260,17 @@ fun AgendaRow(
                 }
             } else {
                 val colorIndex = listColors[t.listId] ?: 1
-                val phase = if (t.done) TimePhase.FINISHED else CourseProgress.phase(item.start, item.end, now)
-                val progress = if (t.done) 1f else CourseProgress.fraction(item.start, item.end, now)
+                val phaseProgress by remember(t.done, item.start, item.end, nowState) {
+                    derivedStateOf {
+                        if (t.done) {
+                            TimePhase.FINISHED to 1f
+                        } else {
+                            val now = nowState.value
+                            CourseProgress.phase(item.start, item.end, now) to CourseProgress.fraction(item.start, item.end, now)
+                        }
+                    }
+                }
+                val (phase, progress) = phaseProgress
                 val isExamBlock = t.extra["kind"] == EventKind.EXAM.name
                 val examDisplay =
                     if (isExamBlock) {

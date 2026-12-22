@@ -1,5 +1,7 @@
 package app.goke.core.todo
 
+import app.goke.core.model.Freq
+import app.goke.core.model.Recurrence
 import app.goke.core.model.Reminders
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -46,9 +48,11 @@ data class QuickAddResult(
     val remindMinutesList: List<Int> = emptyList(),
     /** 是否开启持续提醒（需配合非空 [remindMinutesList] 生效）。 */
     val remindPersistent: Boolean = false,
+    /** 由快速输入解析出的重复规则；null 表示非重复任务。 */
+    val repeat: Recurrence? = null,
 )
 
-enum class QuickTokenKind { DATE, TIME, PRIORITY, LIST, TAG, COURSE, REMIND }
+enum class QuickTokenKind { DATE, TIME, PRIORITY, LIST, TAG, COURSE, REMIND, REPEAT }
 
 /** 输入里被识别的一段原文。 */
 data class QuickToken(
@@ -75,6 +79,80 @@ object QuickAdd {
     private val EARLY_MORNING_PERIODS = setOf("凌晨", "半夜", "深夜")
     private val LATE_NIGHT_PERIODS = setOf("半夜", "深夜")
     private val NOON_PERIODS = setOf("中午", "午间")
+    private val WORKDAY_SET = setOf(1, 2, 3, 4, 5)
+    private val EN_WEEKDAYS =
+        mapOf(
+            "monday" to 1,
+            "mon" to 1,
+            "tuesday" to 2,
+            "tue" to 2,
+            "tues" to 2,
+            "wednesday" to 3,
+            "wed" to 3,
+            "thursday" to 4,
+            "thu" to 4,
+            "thur" to 4,
+            "thurs" to 4,
+            "friday" to 5,
+            "fri" to 5,
+            "saturday" to 6,
+            "sat" to 6,
+            "sunday" to 7,
+            "sun" to 7,
+        )
+    private const val EN_REPEAT_LB = "(?<![A-Za-z0-9_])"
+    private const val EN_REPEAT_RB = "(?![A-Za-z0-9_])"
+
+    private fun synthesizeAnchorDate(
+        repeat: Recurrence,
+        startDay: LocalDate,
+    ): LocalDate =
+        when (repeat.freq) {
+            Freq.DAILY -> {
+                startDay
+            }
+
+            Freq.WEEKLY -> {
+                if (repeat.byDays.isEmpty()) {
+                    startDay
+                } else {
+                    (0L..6L)
+                        .asSequence()
+                        .map { startDay.plusDays(it) }
+                        .firstOrNull { it.dayOfWeek.value in repeat.byDays }
+                        ?: startDay
+                }
+            }
+
+            Freq.MONTHLY -> {
+                val targets = repeat.byDays.filter { it in 1..31 }.sorted()
+                if (targets.isEmpty()) {
+                    startDay
+                } else {
+                    val baseFirst = startDay.withDayOfMonth(1)
+                    var found: LocalDate? = null
+                    for (monthOffset in 0L..12L) {
+                        val ym = baseFirst.plusMonths(monthOffset)
+                        val maxDay = ym.lengthOfMonth()
+                        val cand =
+                            targets
+                                .asSequence()
+                                .filter { it <= maxDay }
+                                .map { ym.withDayOfMonth(it) }
+                                .firstOrNull { !it.isBefore(startDay) }
+                        if (cand != null) {
+                            found = cand
+                            break
+                        }
+                    }
+                    found ?: startDay
+                }
+            }
+
+            Freq.YEARLY -> {
+                startDay
+            }
+        }
 
     fun cnNumber(s: String): Int? {
         s.toIntOrNull()?.let { return it }
@@ -269,6 +347,7 @@ object QuickAdd {
 
         var date: LocalDate? = null
         var time: LocalTime? = null
+        var repeat: Recurrence? = null
         var impliedPm = false
         val today = now.toLocalDate()
         var scan = text
@@ -286,6 +365,76 @@ object QuickAdd {
             tokens += tok
             text = text.replaceRange(range, blank)
             return true
+        }
+
+        fun findRepeatToken(
+            regex: Regex,
+            groupIndex: Int = 0,
+            onMatch: (MatchResult) -> Unit,
+        ) {
+            if (repeat != null) return
+            while (true) {
+                val m = regex.find(scan) ?: break
+                val targetRange = if (groupIndex == 0) m.range else (m.groups[groupIndex]?.range ?: m.range)
+                if (consumeToken(targetRange, QuickTokenKind.REPEAT)) {
+                    onMatch(m)
+                    break
+                }
+            }
+        }
+
+        // 重复规则先于日期解析，避免「每周五」「每月15号」被日期正则吃掉子串
+        run {
+            val monthlyRepeatRegex = Regex("每月(\\d{1,2})[号日]")
+            var from = 0
+            while (repeat == null) {
+                val m = monthlyRepeatRegex.find(scan, from) ?: break
+                val day = m.groupValues[1].toIntOrNull()
+                if (day == null || day !in 1..31) {
+                    from = m.range.last + 1
+                    continue
+                }
+                if (consumeToken(m.range, QuickTokenKind.REPEAT)) {
+                    repeat = Recurrence(freq = Freq.MONTHLY, byDays = setOf(day))
+                    break
+                }
+                from = m.range.last + 1
+            }
+        }
+        findRepeatToken(Regex("每(?:周|星期|礼拜)([一二三四五六日天1-7])")) { m ->
+            val dow =
+                when (m.groupValues[1]) {
+                    "一", "1" -> 1
+                    "二", "2" -> 2
+                    "三", "3" -> 3
+                    "四", "4" -> 4
+                    "五", "5" -> 5
+                    "六", "6" -> 6
+                    else -> 7
+                }
+            repeat = Recurrence(freq = Freq.WEEKLY, byDays = setOf(dow))
+        }
+        findRepeatToken(Regex("${REMIND_LB}((?:每个?|每)?工作日)${REMIND_RB}"), groupIndex = 2) {
+            repeat = Recurrence(freq = Freq.WEEKLY, byDays = WORKDAY_SET)
+        }
+        findRepeatToken(Regex("(每天|每日)")) {
+            repeat = Recurrence(freq = Freq.DAILY)
+        }
+        findRepeatToken(
+            Regex(
+                "${EN_REPEAT_LB}every\\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)${EN_REPEAT_RB}",
+                RegexOption.IGNORE_CASE,
+            ),
+        ) { m ->
+            EN_WEEKDAYS[m.groupValues[1].lowercase()]?.let { dow ->
+                repeat = Recurrence(freq = Freq.WEEKLY, byDays = setOf(dow))
+            }
+        }
+        findRepeatToken(Regex("${EN_REPEAT_LB}every\\s+weekday${EN_REPEAT_RB}", RegexOption.IGNORE_CASE)) {
+            repeat = Recurrence(freq = Freq.WEEKLY, byDays = WORKDAY_SET)
+        }
+        findRepeatToken(Regex("${EN_REPEAT_LB}every\\s+day${EN_REPEAT_RB}", RegexOption.IGNORE_CASE)) {
+            repeat = Recurrence(freq = Freq.DAILY)
         }
 
         fun findDateToken(
@@ -456,10 +605,34 @@ object QuickAdd {
         }
         val hasTime = time != null
         var due: LocalDateTime? = null
-        if (date != null || time != null) {
-            var d = date ?: today
-            if (date == null && time != null && LocalDateTime.of(d, time).isBefore(now)) d = d.plusDays(1)
-            due = LocalDateTime.of(d, time ?: LocalTime.MIDNIGHT)
+        val parsedRepeat = repeat
+        if (date != null || time != null || parsedRepeat != null) {
+            val baseTime = time ?: LocalTime.MIDNIGHT
+            val d =
+                when {
+                    date != null -> {
+                        date
+                    }
+
+                    parsedRepeat != null -> {
+                        val startDay =
+                            if (time != null && LocalDateTime.of(today, time).isBefore(now)) {
+                                today.plusDays(1)
+                            } else {
+                                today
+                            }
+                        synthesizeAnchorDate(parsedRepeat, startDay)
+                    }
+
+                    else -> {
+                        if (time != null && LocalDateTime.of(today, time).isBefore(now)) {
+                            today.plusDays(1)
+                        } else {
+                            today
+                        }
+                    }
+                }
+            due = LocalDateTime.of(d, baseTime)
         }
         val finalRemind = Reminders.normalize(null, remindOffsets)
         val finalPersistent = remindPersistent && finalRemind.isNotEmpty()
@@ -475,6 +648,7 @@ object QuickAdd {
             tokens = tokens,
             remindMinutesList = finalRemind,
             remindPersistent = finalPersistent,
+            repeat = parsedRepeat,
         )
     }
 

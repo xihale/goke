@@ -157,7 +157,7 @@ internal fun clockRange(
 
 /**
  * 课程编辑：三段式结构化表单（课程身份 → 上课时段与提醒 → 课程信息与关联待办）。
- * 顶栏隐去重复标题，让正文首行大字课程名成为唯一视觉焦点；返回即整体保存为一个变更集。
+ * 顶栏隐去重复标题，让正文首行大字课程名成为唯一视觉焦点；点击顶栏确定统一保存为一个变更集，未保存改动返回时确认放弃。
  */
 @Composable
 fun CourseEditScreen(
@@ -190,6 +190,8 @@ fun CourseEditScreen(
     val periodCount = sem.periods.size
     val totalWeeks = sem.totalWeeks
     val periods = remember(sem) { sem.periods.sortedBy { it.index } }
+    val currentWeek = remember(sem, totalWeeks) { SemesterCalendar(sem).weekOf(LocalDate.now()).coerceIn(1, totalWeeks) }
+    val anchorWeek = (initialWeek ?: currentWeek).coerceIn(1, totalWeeks)
 
     val parsedInitialKind =
         remember(initialKind) {
@@ -368,10 +370,16 @@ fun CourseEditScreen(
     val dirty = fieldDirty || slots != initialSlots
 
     // 冲突检测只与已排课表、学期及当前时段配置（星期/节次/周次）相关，
-    // 普通课程名称/教师/颜色/备注变动不改变冲突关系，避免表单打字时每帧触发全学期排课展开；
+    // 普通课程名称/教室/教师/颜色/备注变动不改变冲突关系，避免表单打字时每帧触发全学期排课展开；
     // 考试类型课程需携带名称以识别同课程随堂考升层，避免误报冲突。
+    val scheduleKey =
+        remember(slots) {
+            slots.map { s ->
+                listOf(s.id, s.base?.id, s.dayOfWeek, s.startPeriod, s.endPeriod, s.weeks, s.startTime, s.endTime)
+            }
+        }
     val conflictMatches =
-        remember(snap, slots, committed, kind, if (kind == EventKind.EXAM) name.trim() else "") {
+        remember(snap, scheduleKey, committed, kind, if (kind == EventKind.EXAM) name.trim() else "") {
             if (committed) return@remember emptyList()
             val activeIds = slots.filter { it.weeks.isNotEmpty() }.map { it.id }
             if (activeIds.isEmpty()) {
@@ -445,42 +453,12 @@ fun CourseEditScreen(
 
     fun requestBack() {
         when {
-            committed -> {
-                onBack()
-            }
-
-            name.isBlank() && dirty -> {
-                confirmDiscard = true
-            }
-
-            name.isBlank() -> {
-                onBack()
-            }
-
-            // 新建课程：返回不落库，改过内容先确认放弃；修改照旧自动保存
-            origin == null && dirty -> {
-                confirmDiscard = true
-            }
-
-            origin == null -> {
-                onBack()
-            }
-
-            !dirty -> {
-                onBack()
-            }
-
-            !valid -> {
-                actions.toast(ctx.getString(R.string.weeks_invalid))
-                confirmDiscard = true
-            }
-
-            else -> {
-                persist(leave = true)
-            }
+            committed -> onBack()
+            dirty -> confirmDiscard = true
+            else -> onBack()
         }
     }
-    val needsDiscardConfirm = (name.isBlank() && dirty) || (origin == null && dirty) || (origin != null && dirty && !valid)
+    val needsDiscardConfirm = dirty
     BackHandler(enabled = !showSlotGridPicker && !committed && needsDiscardConfirm) { requestBack() }
     val backHolder = LocalRouteBackHolder.current
     SideEffect {
@@ -516,12 +494,13 @@ fun CourseEditScreen(
         title = "",
         onBack = { requestBack() },
         actions = {
-            if (origin == null) {
-                // 新建：明确一个「确定」键；返回 = 放弃（改过的内容会先确认）
-                TextButton(enabled = !committed && valid, onClick = { persist(leave = true) }) {
-                    Text(stringResource(R.string.confirm))
-                }
-            } else {
+            TextButton(
+                enabled = !committed && valid && (origin == null || dirty),
+                onClick = { persist(leave = true) },
+            ) {
+                Text(stringResource(R.string.confirm))
+            }
+            if (origin != null) {
                 Box {
                     IconButton(onClick = { pageMenu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options)) }
                     DropdownMenu(pageMenu, { pageMenu = false }, properties = noFocusPopup) {
@@ -633,15 +612,30 @@ fun CourseEditScreen(
                 title = stringResource(R.string.course_slots_section),
                 trailing = if (slots.size > 1) ctx.getString(R.string.courses_slots_count, slots.size) else null,
             ) {
-                slots.forEach { s ->
+                if (slots.size == 1) {
+                    val singleSlot = slots.first()
                     item {
-                        SlotRow(
-                            slot = s,
-                            color = color,
-                            clock = clockRange(periods, s.startPeriod, s.endPeriod, s.startTime, s.endTime),
-                            showTeacher = showSlotTeacher,
-                            onOpen = { openSlot = s.id },
+                        SlotEditorFields(
+                            periods = periods,
+                            totalWeeks = totalWeeks,
+                            anchorWeek = anchorWeek,
+                            slot = singleSlot,
+                            showTeacher = false,
+                            onChange = { updated -> slots = listOf(updated) },
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
                         )
+                    }
+                } else {
+                    slots.forEach { s ->
+                        item {
+                            SlotRow(
+                                slot = s,
+                                color = color,
+                                clock = clockRange(periods, s.startPeriod, s.endPeriod, s.startTime, s.endTime),
+                                showTeacher = showSlotTeacher,
+                                onOpen = { openSlot = s.id },
+                            )
+                        }
                     }
                 }
                 item {
@@ -846,7 +840,6 @@ fun CourseEditScreen(
         }
     }
 
-    val currentWeek = remember(sem, totalWeeks) { SemesterCalendar(sem).weekOf(LocalDate.now()).coerceIn(1, totalWeeks) }
     val editingPending = pendingNewSlot
     val editingSlot = editingPending ?: openSlot?.let { key -> slots.firstOrNull { it.id == key } }
     if (openSlot != null && editingSlot == null) {
@@ -856,8 +849,9 @@ fun CourseEditScreen(
         SlotEditorSheet(
             periods = periods,
             totalWeeks = totalWeeks,
-            anchorWeek = (initialWeek ?: currentWeek).coerceIn(1, totalWeeks),
+            anchorWeek = anchorWeek,
             slot = editingSlot,
+            showTeacher = slots.size > 1,
             onChange = { updated ->
                 val nextSlots =
                     if (editingPending != null) {
@@ -1057,51 +1051,40 @@ private fun SlotRow(
 }
 
 /**
- * 时段编辑抽屉：星期胶囊 → 单一 6×2 节次区间网格（一点起点、二点终点）→ 教室 → 极简周次轨道。
+ * 单个时段的平铺编辑控件：星期胶囊 → 单一 6×2 节次区间网格（一点起点、二点终点）→ 教室（可选教师）→ 极简周次轨道。
+ * 单时段课程直接内嵌于页面，多时段课程复用于 [SlotEditorSheet]。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SlotEditorSheet(
+private fun SlotEditorFields(
     periods: List<PeriodTime>,
     totalWeeks: Int,
+    anchorWeek: Int,
     slot: SlotDraft,
+    showTeacher: Boolean,
     onChange: (SlotDraft) -> Unit,
-    onDismiss: () -> Unit,
-    onDelete: (() -> Unit)? = null,
-    anchorWeek: Int = 1,
+    modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val n = periods.size
-    var draft by remember(slot) { mutableStateOf(slot) }
-    val clock = clockRange(periods, draft.startPeriod, draft.endPeriod, draft.startTime, draft.endTime)
-    var rangeAnchor by remember(slot) { mutableStateOf<Int?>(null) }
+    val clock = clockRange(periods, slot.startPeriod, slot.endPeriod, slot.startTime, slot.endTime)
+    var rangeAnchor by remember(slot.id) { mutableStateOf<Int?>(null) }
 
-    MintBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-        ) {
-            Text(
-                stringResource(R.string.course_slot_sheet_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = scheme.onSurface,
-            )
-
-            // 星期
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // 星期
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 stringResource(R.string.weekday_label),
                 style = MaterialTheme.typography.labelMedium,
                 color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 2.dp, top = 12.dp, bottom = 6.dp),
+                modifier = Modifier.padding(start = 2.dp),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (d in 1..7) {
-                    val on = draft.dayOfWeek == d
+                    val on = slot.dayOfWeek == d
                     Box(
                         Modifier
                             .weight(1f)
@@ -1109,7 +1092,7 @@ internal fun SlotEditorSheet(
                             .clip(CircleShape)
                             .background(if (on) scheme.primary else scheme.surfaceContainerHighest)
                             .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = on) {
-                                draft = draft.copy(dayOfWeek = d)
+                                onChange(slot.copy(dayOfWeek = d))
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1122,16 +1105,18 @@ internal fun SlotEditorSheet(
                     }
                 }
             }
+        }
 
-            // 节次区间：单网格连选（第 1 下定单节/起点，第 2 下拉成区间）
-            val periodSpanText =
-                if (draft.startPeriod == draft.endPeriod) {
-                    stringResource(R.string.period_n, draft.startPeriod)
-                } else {
-                    stringResource(R.string.periods_range, draft.startPeriod, draft.endPeriod)
-                }
-            val periodSummary = listOfNotNull(periodSpanText, clock.takeIf { it.isNotEmpty() }).joinToString(" · ")
-            Row(Modifier.padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // 节次区间：单网格连选（第 1 下定单节/起点，第 2 下拉成区间）
+        val periodSpanText =
+            if (slot.startPeriod == slot.endPeriod) {
+                stringResource(R.string.period_n, slot.startPeriod)
+            } else {
+                stringResource(R.string.periods_range, slot.startPeriod, slot.endPeriod)
+            }
+        val periodSummary = listOfNotNull(periodSpanText, clock.takeIf { it.isNotEmpty() }).joinToString(" · ")
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(R.string.field_periods),
                     style = MaterialTheme.typography.labelMedium,
@@ -1154,7 +1139,7 @@ internal fun SlotEditorSheet(
                         for (c in 0 until pCols) {
                             val p = r * pCols + c + 1
                             if (p <= n) {
-                                val inRange = p in draft.startPeriod..draft.endPeriod
+                                val inRange = p in slot.startPeriod..slot.endPeriod
                                 Box(
                                     Modifier
                                         .weight(1f)
@@ -1165,10 +1150,17 @@ internal fun SlotEditorSheet(
                                             val anchor = rangeAnchor
                                             if (anchor == null) {
                                                 rangeAnchor = p
-                                                draft = draft.copy(startPeriod = p, endPeriod = p, startTime = null, endTime = null)
+                                                onChange(slot.copy(startPeriod = p, endPeriod = p, startTime = null, endTime = null))
                                             } else {
                                                 rangeAnchor = null
-                                                draft = draft.copy(startPeriod = minOf(anchor, p), endPeriod = maxOf(anchor, p), startTime = null, endTime = null)
+                                                onChange(
+                                                    slot.copy(
+                                                        startPeriod = minOf(anchor, p),
+                                                        endPeriod = maxOf(anchor, p),
+                                                        startTime = null,
+                                                        endTime = null,
+                                                    ),
+                                                )
                                             }
                                         },
                                     contentAlignment = Alignment.Center,
@@ -1187,32 +1179,32 @@ internal fun SlotEditorSheet(
                     }
                 }
             }
+        }
 
-            // 教室与教师
-            Spacer(Modifier.height(10.dp))
-            TonalField(
-                label = stringResource(R.string.label_room),
-                value = draft.room,
-                onChange = { draft = draft.copy(room = it) },
-            )
-            Spacer(Modifier.height(10.dp))
+        // 教室（以及多时段模式下的分时段教师）
+        TonalField(
+            label = stringResource(R.string.label_room),
+            value = slot.room,
+            onChange = { onChange(slot.copy(room = it)) },
+        )
+        if (showTeacher) {
             TonalField(
                 label = stringResource(R.string.label_teacher),
-                value = draft.teacher.orEmpty(),
-                onChange = { draft = draft.copy(teacher = it) },
+                value = slot.teacher.orEmpty(),
+                onChange = { onChange(slot.copy(teacher = it)) },
                 placeholder = stringResource(R.string.course_teacher_placeholder),
             )
+        }
 
-            // 周次：极简轨道 + 轻文字预设
-            val safeTotal = totalWeeks.coerceAtLeast(1)
-            val safeAnchor = anchorWeek.coerceIn(1, safeTotal)
-            val presetAll = remember(safeTotal) { WeekSets.all(safeTotal) }
-            val presetOdd = remember(safeTotal) { WeekSets.odd(safeTotal) }
-            val presetEven = remember(safeTotal) { WeekSets.even(safeTotal) }
+        // 周次：极简轨道 + 轻文字预设
+        val safeTotal = totalWeeks.coerceAtLeast(1)
+        val safeAnchor = anchorWeek.coerceIn(1, safeTotal)
+        val presetAll = remember(safeTotal) { WeekSets.all(safeTotal) }
+        val presetOdd = remember(safeTotal) { WeekSets.odd(safeTotal) }
+        val presetEven = remember(safeTotal) { WeekSets.even(safeTotal) }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 2.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -1229,7 +1221,7 @@ internal fun SlotEditorSheet(
                         presetEven to stringResource(R.string.quick_slot_week_even),
                     )
                 presets.forEach { (wkSet, label) ->
-                    val active = draft.weeks == wkSet
+                    val active = slot.weeks == wkSet
                     val presetColor by animateColorAsState(
                         if (active) scheme.primary else scheme.onSurfaceVariant,
                         MintTheme.fastEffects(),
@@ -1244,12 +1236,12 @@ internal fun SlotEditorSheet(
                             Modifier
                                 .clip(CircleShape)
                                 .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = active) {
-                                    draft = draft.copy(weeks = wkSet)
+                                    onChange(slot.copy(weeks = wkSet))
                                 }.padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
                 AnimatedVisibility(
-                    visible = draft.weeks.isNotEmpty(),
+                    visible = slot.weeks.isNotEmpty(),
                     enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
                     exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
                 ) {
@@ -1261,22 +1253,69 @@ internal fun SlotEditorSheet(
                             Modifier
                                 .clip(CircleShape)
                                 .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                    draft = draft.copy(weeks = emptySet())
+                                    onChange(slot.copy(weeks = emptySet()))
                                 }.padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
             }
             WeekRangeTrack(
-                selectedWeeks = draft.weeks,
+                selectedWeeks = slot.weeks,
                 totalWeeks = safeTotal,
                 anchorWeek = safeAnchor,
-                onChange = { draft = draft.copy(weeks = it) },
+                onChange = { onChange(slot.copy(weeks = it)) },
                 expandPastLabel = stringResource(R.string.weeks_all),
                 collapsePastLabel = stringResource(R.string.slot_picker_weeks_collapse),
                 summaryPrefix = "${stringResource(R.string.week_label)} ",
                 emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
                 startBoundLabel = stringResource(R.string.week_n, safeAnchor),
                 endBoundLabel = stringResource(R.string.week_n, safeTotal),
+            )
+        }
+    }
+}
+
+/**
+ * 时段编辑抽屉：星期胶囊 → 单一 6×2 节次区间网格（一点起点、二点终点）→ 教室 → 极简周次轨道。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SlotEditorSheet(
+    periods: List<PeriodTime>,
+    totalWeeks: Int,
+    slot: SlotDraft,
+    onChange: (SlotDraft) -> Unit,
+    onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+    anchorWeek: Int = 1,
+    showTeacher: Boolean = true,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var draft by remember(slot) { mutableStateOf(slot) }
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+        ) {
+            Text(
+                stringResource(R.string.course_slot_sheet_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+            )
+
+            Spacer(Modifier.height(12.dp))
+            SlotEditorFields(
+                periods = periods,
+                totalWeeks = totalWeeks,
+                anchorWeek = anchorWeek,
+                slot = draft,
+                showTeacher = showTeacher,
+                onChange = { draft = it },
+                modifier = Modifier.fillMaxWidth(),
             )
 
             Spacer(Modifier.height(16.dp))

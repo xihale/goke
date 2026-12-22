@@ -3,21 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'landing/**'
-      - 'ios/**'
-      - '.github/workflows/ios*.yml'
-      - 'LICENSE*'
   pull_request:
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'landing/**'
-      - 'ios/**'
-      - '.github/workflows/ios*.yml'
-      - 'LICENSE*'
   workflow_dispatch:
 
 permissions:
@@ -28,12 +14,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android:
+  changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.scope.outputs.android }}
+      landing: ${{ steps.scope.outputs.landing }}
     steps:
       # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号并供 diff 判断
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -53,34 +42,138 @@ jobs:
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
+      - name: Detect changed paths
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_SKIP: ${{ steps.release_gate.outputs.skip }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE_SKIP" = "true" ]; then
+            echo "android=false" >> "$GITHUB_OUTPUT"
+            echo "landing=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "workflow_dispatch event: enabling all CI scopes."
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "landing=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED_FILES=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$PR_BASE_SHA" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "${PR_BASE_SHA}...HEAD")
+            else
+              echo "Base commit unavailable for pull_request; enabling all CI scopes."
+              echo "android=true" >> "$GITHUB_OUTPUT"
+              echo "landing=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$PUSH_BEFORE_SHA" HEAD)
+            else
+              echo "Base commit unavailable for push (first push or force push); enabling all CI scopes."
+              echo "android=true" >> "$GITHUB_OUTPUT"
+              echo "landing=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "Unhandled event '$EVENT_NAME': enabling all CI scopes."
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "landing=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          ANDROID=false
+          LANDING=false
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              landing/*)
+                LANDING=true
+                ;;
+            esac
+            case "$file" in
+              *.md|docs/*|landing/*|LICENSE*)
+                ;;
+              *)
+                ANDROID=true
+                ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          echo "Detected scopes: android=${ANDROID} landing=${LANDING}"
+          echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
+          echo "landing=${LANDING}" >> "$GITHUB_OUTPUT"
+
+  landing-check:
+    needs: changes
+    if: needs.changes.outputs.landing == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate landing/altstore.json
+        run: python3 -m json.tool landing/altstore.json >/dev/null
+
+      - name: Validate landing/app.js syntax
+        run: node --check landing/app.js
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号并供 diff 判断
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
       - name: Set up JDK 21
-        if: steps.release_gate.outputs.skip != 'true'
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
 
       - name: Setup Gradle
-        if: steps.release_gate.outputs.skip != 'true'
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
-      - name: Check string resources and UI rules
-        if: steps.release_gate.outputs.skip != 'true'
+      - name: Check string resources, UI rules and Python script tests
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
+          python3 -m unittest discover -s scripts/mcp/goke-errors -v
 
-      - name: Format, unit tests, store compliance and debug build
-        if: steps.release_gate.outputs.skip != 'true'
+      - name: Format, unit tests, store compliance, debug builds and benchmark compile
         run: |
-          ./gradlew spotlessCheck :core:test :app:testDirectDebugUnitTest :app:verifyStoreCompliance :app:assembleDirectDebug --stacktrace
+          GRADLE_TASKS=(
+            spotlessCheck
+            :core:test
+            :app:testDirectDebugUnitTest
+            :app:testStoreDebugUnitTest
+            :app:verifyStoreCompliance
+            :app:assembleDirectDebug
+            :app:assembleStoreDebug
+          )
+          if [ -d benchmark ]; then
+            GRADLE_TASKS+=(:benchmark:compileBenchmarkKotlin)
+          fi
+          ./gradlew "${GRADLE_TASKS[@]}" --stacktrace
           MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
           echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
           grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u
 
       - name: Upload test reports on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-test-reports
           path: |
@@ -91,8 +184,29 @@ jobs:
 
       - name: Upload debug APK (manual dispatch)
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: goke-debug
           path: app/build/outputs/apk/direct/debug/app-direct-debug.apk
           retention-days: 7
+
+  ci-status:
+    needs: [changes, android, landing-check]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate CI job results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          LANDING_RESULT: ${{ needs.landing-check.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=${CHANGES_RESULT} android=${ANDROID_RESULT} landing-check=${LANDING_RESULT}"
+          for result in "$CHANGES_RESULT" "$ANDROID_RESULT" "$LANDING_RESULT"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::One or more required CI jobs did not succeed."
+              exit 1
+            fi
+          done

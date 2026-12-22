@@ -8,6 +8,7 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.isSafeAttachmentFileName
 import app.goke.core.util.MintJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -35,13 +36,31 @@ data class ExportBundle(
 
         fun fromJson(text: String): ExportBundle {
             val root = MintJson.parseToJsonElement(text).jsonObject
-            if ("snapshot" in root) {
-                return MintJson.decodeFromJsonElement(serializer(), root)
+            val bundle =
+                if ("snapshot" in root) {
+                    MintJson.decodeFromJsonElement(serializer(), root)
+                } else if (root["app"]?.jsonPrimitive?.contentOrNull == "mintcal-web" && root["records"] is JsonArray) {
+                    fromLegacyWebJson(root)
+                } else {
+                    MintJson.decodeFromJsonElement(serializer(), root)
+                }
+            return sanitize(bundle)
+        }
+
+        private fun sanitize(bundle: ExportBundle): ExportBundle {
+            val tasks = bundle.snapshot.tasks
+            if (tasks.none { t -> t.attachments.any { !isSafeAttachmentFileName(it.file) } }) {
+                return bundle
             }
-            if (root["app"]?.jsonPrimitive?.contentOrNull == "mintcal-web" && root["records"] is JsonArray) {
-                return fromLegacyWebJson(root)
-            }
-            return MintJson.decodeFromJsonElement(serializer(), root)
+            val cleanedTasks =
+                tasks.map { task ->
+                    if (task.attachments.any { !isSafeAttachmentFileName(it.file) }) {
+                        task.copy(attachments = task.attachments.filter { isSafeAttachmentFileName(it.file) })
+                    } else {
+                        task
+                    }
+                }
+            return bundle.copy(snapshot = bundle.snapshot.copy(tasks = cleanedTasks))
         }
 
         private fun fromLegacyWebJson(root: JsonObject): ExportBundle {

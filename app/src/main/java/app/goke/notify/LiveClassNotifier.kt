@@ -14,8 +14,12 @@ import androidx.core.content.ContextCompat
 import app.goke.DeepLinks
 import app.goke.MainActivity
 import app.goke.R
-import app.goke.core.agenda.NextUps
 import app.goke.core.model.Snapshot
+import app.goke.core.recurrence.CourseExpander
+import app.goke.core.todo.TaskLogic
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -108,21 +112,49 @@ object LiveClassNotifier {
         }
     }
 
+    internal data class LiveClassEvaluation(
+        val state: LiveClassState?,
+        val nextRefreshAt: LocalDateTime?,
+    )
+
     /**
-     * 纯状态解析：从当前课表快照中提取正在进行或 [leadWindowMinutes] 分钟内即将开始的课程。
-     * 无符合条件的课程时返回 null。
+     * 单次扫描展开 [REFRESH_HORIZON_DAYS] 天内课次，同时计算当前实时课程状态（含同日下节课与关联待办）
+     * 以及下一次需要刷新通知的时间边界，避免一次刷新里重复调用三次 `NextUps.find`。
      */
-    fun resolve(
+    internal fun evaluate(
         snap: Snapshot,
         now: LocalDateTime = LocalDateTime.now(),
         leadWindowMinutes: Int = DEFAULT_LEAD_WINDOW_MINUTES,
-    ): LiveClassState? {
-        val nextUp = NextUps.find(snap, now, horizonDays = 1) ?: return null
-        val occ = nextUp.occurrence
+    ): LiveClassEvaluation {
+        val live = snap.live()
+        val sem = live.currentSemester ?: return LiveClassEvaluation(state = null, nextRefreshAt = null)
+        val from = now.toLocalDate()
+        val occurrences =
+            CourseExpander.occurrences(
+                semester = sem,
+                courses = live.courses,
+                exceptions = live.exceptions,
+                from = from,
+                to = from.plusDays(REFRESH_HORIZON_DAYS),
+            )
+        val occ =
+            occurrences.firstOrNull { it.end.isAfter(now) }
+                ?: return LiveClassEvaluation(state = null, nextRefreshAt = null)
+
+        val leadStart = occ.start.minusMinutes(leadWindowMinutes.toLong())
+        val nextRefreshAt =
+            when {
+                now.isBefore(leadStart) -> leadStart
+                now.isBefore(occ.start) -> occ.start
+                else -> occ.end
+            }
+
         val isInProgress = !now.isBefore(occ.start) && now.isBefore(occ.end)
         val secondsUntilStart = Duration.between(now, occ.start).seconds
         val isUpcoming = secondsUntilStart > 0L && secondsUntilStart <= leadWindowMinutes * 60L
-        if (!isInProgress && !isUpcoming) return null
+        if (!isInProgress && !isUpcoming) {
+            return LiveClassEvaluation(state = null, nextRefreshAt = nextRefreshAt)
+        }
 
         val totalMinutes =
             Duration
@@ -150,38 +182,52 @@ object LiveClassNotifier {
         }
 
         val following =
-            NextUps
-                .find(snap, occ.end, horizonDays = 1)
-                ?.occurrence
+            occurrences
+                .firstOrNull { it.end.isAfter(occ.end) }
                 ?.takeIf { it.date == occ.date }
+        val pendingTaskCount =
+            TaskLogic
+                .forOccurrence(live.tasks, sem, live.courses, live.exceptions, occ, now)
+                .size
 
-        return LiveClassState(
-            phase = phase,
-            courseId = occ.course.id,
-            courseName = occ.course.name,
-            room = occ.room.trim(),
-            teacher = occ.course.teacher.trim(),
-            startPeriod = occ.startPeriod,
-            endPeriod = occ.endPeriod,
-            start = occ.start,
-            end = occ.end,
-            isExam = occ.course.isExam,
-            remainingMinutes = remainingMinutes,
-            elapsedMinutes = elapsedMinutes,
-            totalMinutes = totalMinutes,
-            nextCourseName =
-                following
-                    ?.course
-                    ?.name
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() },
-            nextCourseRoom = following?.room?.trim()?.takeIf { it.isNotEmpty() },
-            pendingTaskCount = nextUp.tasks.size,
-        )
+        val state =
+            LiveClassState(
+                phase = phase,
+                courseId = occ.course.id,
+                courseName = occ.course.name,
+                room = occ.room.trim(),
+                teacher = occ.course.teacher.trim(),
+                startPeriod = occ.startPeriod,
+                endPeriod = occ.endPeriod,
+                start = occ.start,
+                end = occ.end,
+                isExam = occ.course.isExam,
+                remainingMinutes = remainingMinutes,
+                elapsedMinutes = elapsedMinutes,
+                totalMinutes = totalMinutes,
+                nextCourseName =
+                    following
+                        ?.course
+                        ?.name
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() },
+                nextCourseRoom = following?.room?.trim()?.takeIf { it.isNotEmpty() },
+                pendingTaskCount = pendingTaskCount,
+            )
+        return LiveClassEvaluation(state = state, nextRefreshAt = nextRefreshAt)
     }
 
+    /**
+     * 纯状态解析：从当前课表快照中提取正在进行或 [leadWindowMinutes] 分钟内即将开始的课程。
+     * 无符合条件的课程时返回 null。
+     */
+    fun resolve(
+        snap: Snapshot,
+        now: LocalDateTime = LocalDateTime.now(),
+        leadWindowMinutes: Int = DEFAULT_LEAD_WINDOW_MINUTES,
+    ): LiveClassState? = evaluate(snap, now, leadWindowMinutes).state
+
     fun ensureChannel(ctx: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val channel =
             NotificationChannel(
@@ -208,81 +254,68 @@ object LiveClassNotifier {
         snap: Snapshot,
         now: LocalDateTime = LocalDateTime.now(),
         leadWindowMinutes: Int = DEFAULT_LEAD_WINDOW_MINUTES,
-    ): LocalDateTime? {
-        val occ = NextUps.find(snap, now, horizonDays = REFRESH_HORIZON_DAYS)?.occurrence ?: return null
-        val leadStart = occ.start.minusMinutes(leadWindowMinutes.toLong())
-        return when {
-            now.isBefore(leadStart) -> leadStart
-            now.isBefore(occ.start) -> occ.start
-            else -> occ.end
-        }
-    }
+    ): LocalDateTime? = evaluate(snap, now, leadWindowMinutes).nextRefreshAt
 
     /**
      * 根据最新课表快照刷新实时课程通知，并预约下一次状态切换边界的后台刷新闹钟。
+     * 挂起并切至 [dispatcher]（默认 [Dispatchers.Default]）执行，避免课程展开与通知/闹钟 Binder 调用阻塞主线程；
      * 当 [enabled] 为 false 或当前无进行中/即将开始的课程时，自动清除已有通知。
      */
-    fun refresh(
+    suspend fun refresh(
         ctx: Context,
         snap: Snapshot,
         enabled: Boolean,
         now: LocalDateTime = LocalDateTime.now(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): LiveClassState? {
-        if (!enabled) {
-            dismiss(ctx)
-            cancelScheduledRefresh(ctx)
-            return null
-        }
-        if (!Notifications.canPost(ctx)) {
-            synchronized(postLock) { lastPostedKey = null }
-            cancelScheduledRefresh(ctx)
-            return null
-        }
-        val state = resolve(snap, now)
-        if (state == null) {
-            dismiss(ctx)
-            scheduleNextRefresh(ctx, snap, now, zoneId)
-            return null
-        }
-        val postedKey = state.toPostedKey(zoneId)
-        val shouldPost =
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): LiveClassState? =
+        withContext(dispatcher) {
             synchronized(postLock) {
-                if (lastPostedKey == postedKey) {
-                    false
-                } else {
-                    lastPostedKey = postedKey
-                    true
+                if (!enabled) {
+                    dismiss(ctx)
+                    cancelScheduledRefresh(ctx)
+                    return@withContext null
                 }
-            }
-        if (shouldPost) {
-            ensureChannel(ctx)
-            val nowEpochMillis = now.atZone(zoneId).toInstant().toEpochMilli()
-            val notification =
-                if (Build.VERSION.SDK_INT >= 36) {
-                    try {
-                        buildPromotedNotification(ctx, state, zoneId, nowEpochMillis)
-                    } catch (_: LinkageError) {
-                        buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
-                    }
-                } else {
-                    buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
+                if (!Notifications.canPost(ctx)) {
+                    lastPostedKey = null
+                    cancelScheduledRefresh(ctx)
+                    return@withContext null
                 }
-            val posted =
-                runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_LIVE_CLASS_ID, notification) }.isSuccess
-            if (!posted) {
-                synchronized(postLock) {
-                    if (lastPostedKey == postedKey) lastPostedKey = null
+                val evaluation = evaluate(snap, now)
+                val state = evaluation.state
+                if (state == null) {
+                    dismiss(ctx)
+                    scheduleRefreshAt(ctx, evaluation.nextRefreshAt, zoneId)
+                    return@withContext null
                 }
+                val postedKey = state.toPostedKey(zoneId)
+                if (lastPostedKey != postedKey) {
+                    ensureChannel(ctx)
+                    val nowEpochMillis = now.atZone(zoneId).toInstant().toEpochMilli()
+                    val notification =
+                        if (Build.VERSION.SDK_INT >= 36) {
+                            try {
+                                buildPromotedNotification(ctx, state, zoneId, nowEpochMillis)
+                            } catch (_: LinkageError) {
+                                buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
+                            }
+                        } else {
+                            buildCompatNotification(ctx, state, zoneId, nowEpochMillis)
+                        }
+                    val posted =
+                        runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_LIVE_CLASS_ID, notification) }.isSuccess
+                    lastPostedKey = if (posted) postedKey else null
+                }
+                scheduleRefreshAt(ctx, evaluation.nextRefreshAt, zoneId)
+                state
             }
         }
-        scheduleNextRefresh(ctx, snap, now, zoneId)
-        return state
-    }
 
     fun dismiss(ctx: Context) {
-        synchronized(postLock) { lastPostedKey = null }
-        runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_LIVE_CLASS_ID) }
+        synchronized(postLock) {
+            lastPostedKey = null
+            runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_LIVE_CLASS_ID) }
+        }
     }
 
     internal fun scheduleNextRefresh(
@@ -291,7 +324,14 @@ object LiveClassNotifier {
         now: LocalDateTime = LocalDateTime.now(),
         zoneId: ZoneId = ZoneId.systemDefault(),
     ) {
-        val nextAt = nextRefreshAt(snap, now)
+        scheduleRefreshAt(ctx, nextRefreshAt(snap, now), zoneId)
+    }
+
+    private fun scheduleRefreshAt(
+        ctx: Context,
+        nextAt: LocalDateTime?,
+        zoneId: ZoneId,
+    ) {
         if (nextAt == null) {
             cancelScheduledRefresh(ctx)
             return

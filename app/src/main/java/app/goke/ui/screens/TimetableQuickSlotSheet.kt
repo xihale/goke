@@ -31,13 +31,6 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.weekdayShort
 
-internal enum class QuickWeekScope {
-    THIS_WEEK,
-    ALL_WEEKS,
-    ODD_WEEKS,
-    EVEN_WEEKS,
-}
-
 internal data class CourseDragPending(
     val occurrence: CourseOccurrence,
     val targetWeek: Int,
@@ -45,21 +38,6 @@ internal data class CourseDragPending(
     val targetStartPeriod: Int,
     val targetEndPeriod: Int,
 )
-
-internal fun resolveQuickWeeks(
-    scope: QuickWeekScope,
-    currentWeek: Int,
-    totalWeeks: Int,
-): Set<Int> {
-    val maxW = totalWeeks.coerceAtLeast(1)
-    val clampedWeek = currentWeek.coerceIn(1, maxW)
-    return when (scope) {
-        QuickWeekScope.THIS_WEEK -> setOf(clampedWeek)
-        QuickWeekScope.ALL_WEEKS -> (1..maxW).toSet()
-        QuickWeekScope.ODD_WEEKS -> (1..maxW).filter { it % 2 == 1 }.toSet().ifEmpty { setOf(clampedWeek) }
-        QuickWeekScope.EVEN_WEEKS -> (1..maxW).filter { it % 2 == 0 }.toSet().ifEmpty { setOf(clampedWeek) }
-    }
-}
 
 internal fun commitCourseDragThisWeek(
     ctx: Context,
