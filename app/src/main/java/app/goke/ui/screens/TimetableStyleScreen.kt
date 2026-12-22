@@ -375,7 +375,7 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                     week = previewData.week,
                     currentWeek = previewData.currentWeek,
                     today = previewData.today,
-                    now = null,
+                    nowState = null,
                     cells = previewData.cells,
                     blocks = emptyList(),
                     defaultBlockMinutes = st.defaultBlockMinutes,

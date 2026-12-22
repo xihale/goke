@@ -505,6 +505,13 @@
     <string name="parcel_recognize">识别</string>
     <string name="parcel_not_found">没有识别出取件信息。</string>
     <string name="parcel_add_task">加入待办</string>
+    <string name="parcel_manual_title">手动添加取件</string>
+    <string name="parcel_manual_code">取件码</string>
+    <string name="parcel_manual_code_placeholder">如 4-2-1086</string>
+    <string name="parcel_manual_place">取件点</string>
+    <string name="parcel_manual_place_placeholder">如 东门菜鸟驿站</string>
+    <string name="parcel_manual_note">备注</string>
+    <string name="parcel_manual_note_placeholder">可选，快递公司或包裹说明</string>
     <string name="parcel_task_title">取件 %1$s · %2$s</string>
     <string name="parcel_op_desc">快递取件待办</string>
     <string name="parcel_rules">规则</string>
@@ -1085,6 +1092,7 @@
     <string name="exams_all_semesters">全部</string>
     <string name="exams_empty_title">暂无考试安排</string>
     <string name="exams_empty_hint">同步教务或手动添加考试后显示</string>
+    <string name="exams_add_manual">手动添加考试</string>
     <string name="exams_action_mark_deferred">标记缓考</string>
     <string name="exams_action_unmark_deferred">取消缓考</string>
     <string name="exams_action_edit">编辑</string>
@@ -2060,6 +2068,12 @@
     <string name="repair_need_login_title">请先绑定广工教务</string>
     <string name="repair_need_login_hint">总务报修复用统一身份认证账号，仅在打开本页时连接后勤系统</string>
     <string name="repair_http_notice">提示：学校后勤系统仅支持 HTTP，建议在校园网或可信网络下使用</string>
+    <string name="repair_cleartext_offline_hint">为避免静默明文传输统一认证密码，打开本页仅显示本地缓存；如需同步或提交，请先确认后登录，或在浏览器中打开。</string>
+    <string name="repair_connect_action">确认并同步</string>
+    <string name="repair_open_portal_action">浏览器打开</string>
+    <string name="repair_cleartext_consent_title">确认使用明文 HTTP 登录？</string>
+    <string name="repair_cleartext_consent_body">学校后勤报修系统（hqgl.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输统一身份认证密码。请仅在校园网或可信网络下继续，也可改在浏览器中访问。</string>
+    <string name="repair_cleartext_consent_confirm">继续登录</string>
     <string name="repair_empty_title">暂无报修记录</string>
     <string name="repair_empty_hint">点右下角快速提交，地点与电话将自动记住</string>
     <string name="repair_new_action">新建报修</string>
