@@ -927,6 +927,58 @@ textarea:focus-visible {
   padding: 16px 18px 12px;
 }
 
+.inspector-banners {
+  padding: 0 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inspector-banner {
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inspector-banner.is-warning {
+  background: var(--error-container);
+  color: var(--error);
+}
+
+.inspector-banner.is-info {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.inspector-banner-text {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.inspector-banner-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.inspector-banner .btn-soft {
+  background: var(--surface);
+  color: var(--on-surface);
+}
+
+.inspector-banner .btn-soft:hover:not(:disabled) {
+  background: var(--surface-high);
+}
+
+.inspector-banner.is-warning .btn-danger {
+  background: var(--error);
+  color: var(--on-primary);
+}
+
 .inspector-form {
   flex: 1;
   min-height: 0;
@@ -1850,6 +1902,16 @@ textarea:focus-visible {
   border: 0;
   background: transparent;
   font-size: 15px;
+}
+
+.quick-add.is-submitting,
+.subtask-add-row.is-submitting {
+  opacity: 0.6;
+}
+
+.quick-add.is-submitting input,
+.subtask-add-row.is-submitting input {
+  cursor: progress;
 }
 
 .todo-list {

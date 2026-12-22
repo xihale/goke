@@ -560,6 +560,15 @@ open class GokeApp : Application() {
             errors.breadcrumb(tag, "network unavailable ($networkReason)")
             return
         }
+        if (ErrorReporter.isExpectedNetworkFailure(throwable)) {
+            val detail =
+                listOfNotNull(
+                    throwable.javaClass.simpleName.takeIf { it.isNotBlank() },
+                    throwable.message?.takeIf { it.isNotBlank() },
+                ).joinToString(": ")
+            errors.breadcrumb(tag, "campus network failure: $detail")
+            return
+        }
         errors.record(tag, throwable)
     }
 

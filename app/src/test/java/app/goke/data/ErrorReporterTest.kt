@@ -377,6 +377,39 @@ class ErrorReporterTest {
     }
 
     @Test
+    fun `预期内网络故障仅记录面包屑不触发阻断弹窗 协议异常仍正常上报`() {
+        val reporter = ErrorReporter { 1_700_000_007_000L }
+        reporter.attach(ctx)
+
+        reporter.record("Jxfw.refreshGrades", UnknownHostException("Unable to resolve host \"authserver.gdut.edu.cn\""))
+        reporter.record("Jxfw.runWeekly", SocketTimeoutException("timeout"))
+        reporter.record("Jxfw.runFull", ConnectException("Failed to connect"))
+        reporter.record("Jxfw.refreshGrades", JxfwException("network down", JxfwException.Kind.NETWORK))
+
+        assertTrue(reporter.reports.value.isEmpty())
+        assertNull(reporter.pendingModal.value)
+        assertTrue(reporter.recentBreadcrumbs().any { it.contains("UnknownHostException") })
+
+        // 校园错误入口也应拦截 DNS / 超时异常
+        app.recordCampusError("Jxfw.refreshGrades", UnknownHostException("Unable to resolve host \"jxfw.gdut.edu.cn\""))
+        assertTrue(
+            app.errors.reports.value
+                .isEmpty(),
+        )
+        assertNull(app.errors.pendingModal.value)
+
+        // 协议变更与未知异常仍应记录并弹出诊断弹窗
+        reporter.record("Jxfw.refreshGrades", JxfwException("HTML schema changed", JxfwException.Kind.PROTOCOL))
+        assertEquals(1, reporter.reports.value.size)
+        assertNotNull(reporter.pendingModal.value)
+        assertTrue(
+            reporter.pendingModal.value!!
+                .detail
+                .contains("HTML schema changed"),
+        )
+    }
+
+    @Test
     fun `非致命网络连接异常不落盘也不触发错误弹窗且重启后无残留`() {
         val reporter = ErrorReporter { 1_700_000_007_000L }
         reporter.attach(ctx)

@@ -22,6 +22,7 @@ import app.goke.jxfw.JxfwGradesState
 import app.goke.ui.LocalApp
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +38,20 @@ class JxfwErrorGuidanceTest {
 
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
     private val app get() = ApplicationProvider.getApplicationContext<GokeApp>()
+
+    @Test
+    fun `isUnexpectedJxfwError 排除 NETWORK 保留 PROTOCOL 与 OTHER`() {
+        assertFalse(isUnexpectedJxfwError(JxfwException.Kind.NETWORK))
+        assertFalse(isUnexpectedJxfwError(JxfwException.Kind.CREDENTIALS))
+        assertFalse(isUnexpectedJxfwError(JxfwException.Kind.CAPTCHA))
+        assertFalse(isUnexpectedJxfwError(JxfwException.Kind.SMS))
+        assertFalse(isUnexpectedJxfwError(JxfwException.Kind.SESSION))
+        assertFalse(isUnexpectedJxfwError(JxfwException.Kind.BLOCKED))
+        assertFalse(isUnexpectedJxfwError(JxfwException.Kind.UNSUPPORTED))
+        assertTrue(isUnexpectedJxfwError(JxfwException.Kind.PROTOCOL))
+        assertTrue(isUnexpectedJxfwError(JxfwException.Kind.OTHER))
+        assertTrue(isUnexpectedJxfwError(null))
+    }
 
     @Test
     fun `网络异常显示校园网与VPN提示并隐藏复制按钮且可一键重试`() {
