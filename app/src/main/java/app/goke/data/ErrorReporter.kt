@@ -16,7 +16,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -120,6 +124,7 @@ class ErrorReporter(
         threadName: String = Thread.currentThread().name,
     ) {
         if (throwable is CancellationException || isSystemProcessDeath(throwable)) return
+        if (!fatal && isTransientNetworkError(throwable)) return
         val now = clock()
         val summary = buildSummary(throwable)
         val detail = formatDetail(source = source, throwable = throwable, fatal = fatal, timestampMs = now, threadName = threadName)
@@ -348,6 +353,26 @@ class ErrorReporter(
             }
             return false
         }
+
+        /** 识别离线/校园网不可达等非致命连接异常链（含包装 cause），命中时返回简短异常名。 */
+        internal fun transientNetworkReason(throwable: Throwable): String? {
+            var current: Throwable? = throwable
+            var depth = 0
+            while (current != null && depth < MAX_CAUSE_DEPTH) {
+                if (current is UnknownHostException ||
+                    current is ConnectException ||
+                    current is SocketTimeoutException ||
+                    current is NoRouteToHostException
+                ) {
+                    return current.javaClass.simpleName.ifBlank { "IOException" }
+                }
+                current = current.cause
+                depth++
+            }
+            return null
+        }
+
+        internal fun isTransientNetworkError(throwable: Throwable): Boolean = transientNetworkReason(throwable) != null
 
         /**
          * 压缩面包屑：同 `[tag] 消息` 只保留首次出现，并只取最近 [MAX_DETAIL_BREADCRUMBS] 条，
