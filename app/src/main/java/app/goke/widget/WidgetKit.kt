@@ -1,5 +1,6 @@
 package app.goke.widget
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
@@ -17,6 +18,10 @@ import androidx.core.graphics.ColorUtils
 import app.goke.GokeApp
 import app.goke.MainActivity
 import app.goke.R
+import app.goke.core.agenda.AgendaItem
+import app.goke.core.agenda.BlockItem
+import app.goke.core.agenda.CourseItem
+import app.goke.core.agenda.EventItem
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
@@ -34,6 +39,7 @@ import app.goke.ui.theme.resolveColorScheme
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlin.math.roundToInt
 
 /** 小组件共用配色、周次文案、进度阶段与多尺寸自适应判断。 */
@@ -90,10 +96,95 @@ internal object WidgetKit {
         FINISHED,
     }
 
+    data class MiniPaddingDp(
+        val start: Int,
+        val end: Int,
+        val vertical: Int,
+    )
+
     fun dp(
         ctx: Context,
         value: Int,
     ): Int = (value * ctx.resources.displayMetrics.density).roundToInt()
+
+    fun miniPaddingDp(
+        size: SizeClass,
+        ultraCompactStartDp: Int = 8,
+        compactStartDp: Int? = null,
+        tallSingleRowStartDp: Int = 18,
+        defaultStartDp: Int = 14,
+        ultraCompactEndDp: Int = 8,
+        compactEndDp: Int? = null,
+        tallSingleRowEndDp: Int = 16,
+        defaultEndDp: Int = 12,
+        ultraCompactVerticalDp: Int = 8,
+        compactVerticalDp: Int? = null,
+        tallSingleRowVerticalDp: Int = 14,
+        defaultVerticalDp: Int = 8,
+    ): MiniPaddingDp {
+        val start =
+            when {
+                size.ultraCompactWidth -> ultraCompactStartDp
+                size.compactWidth && compactStartDp != null -> compactStartDp
+                size.isTallSingleRow -> tallSingleRowStartDp
+                else -> defaultStartDp
+            }
+        val end =
+            when {
+                size.ultraCompactWidth -> ultraCompactEndDp
+                size.compactWidth && compactEndDp != null -> compactEndDp
+                size.isTallSingleRow -> tallSingleRowEndDp
+                else -> defaultEndDp
+            }
+        val vertical =
+            when {
+                size.ultraCompactWidth -> ultraCompactVerticalDp
+                size.compactWidth && compactVerticalDp != null -> compactVerticalDp
+                size.isTallSingleRow -> tallSingleRowVerticalDp
+                else -> defaultVerticalDp
+            }
+        return MiniPaddingDp(start = start, end = end, vertical = vertical)
+    }
+
+    fun applyMiniPadding(
+        ctx: Context,
+        views: RemoteViews,
+        size: SizeClass,
+        viewId: Int = R.id.widget_root,
+        ultraCompactStartDp: Int = 8,
+        compactStartDp: Int? = null,
+        tallSingleRowStartDp: Int = 18,
+        defaultStartDp: Int = 14,
+        ultraCompactEndDp: Int = 8,
+        compactEndDp: Int? = null,
+        tallSingleRowEndDp: Int = 16,
+        defaultEndDp: Int = 12,
+        ultraCompactVerticalDp: Int = 8,
+        compactVerticalDp: Int? = null,
+        tallSingleRowVerticalDp: Int = 14,
+        defaultVerticalDp: Int = 8,
+    ) {
+        val pad =
+            miniPaddingDp(
+                size = size,
+                ultraCompactStartDp = ultraCompactStartDp,
+                compactStartDp = compactStartDp,
+                tallSingleRowStartDp = tallSingleRowStartDp,
+                defaultStartDp = defaultStartDp,
+                ultraCompactEndDp = ultraCompactEndDp,
+                compactEndDp = compactEndDp,
+                tallSingleRowEndDp = tallSingleRowEndDp,
+                defaultEndDp = defaultEndDp,
+                ultraCompactVerticalDp = ultraCompactVerticalDp,
+                compactVerticalDp = compactVerticalDp,
+                tallSingleRowVerticalDp = tallSingleRowVerticalDp,
+                defaultVerticalDp = defaultVerticalDp,
+            )
+        val padStart = dp(ctx, pad.start)
+        val padEnd = dp(ctx, pad.end)
+        val padV = dp(ctx, pad.vertical)
+        views.setViewPadding(viewId, padStart, padV, padEnd, padV)
+    }
 
     fun sizeClassFor(
         widthDp: Int,
@@ -222,6 +313,62 @@ internal object WidgetKit {
 
     /** 进行中进度条千分比（保留 4%–98% 可见区间，避免刚开课看不见或未下课就看似满格）。 */
     fun progressPermille(fraction: Float): Int = (fraction.coerceIn(0.04f, 0.98f) * PROGRESS_MAX).toInt()
+
+    /** 从当日日程提取可触发时间刷新闹钟的区间（课程、非全天事件、未完成时间块）。 */
+    fun timedIntervals(items: Iterable<AgendaItem>): List<Pair<LocalDateTime, LocalDateTime>> =
+        items.mapNotNull { item ->
+            when (item) {
+                is CourseItem -> item.occ.start to item.occ.end
+                is EventItem -> if (!item.allDay) item.start to item.end else null
+                is BlockItem -> if (!item.task.done) item.start to item.end else null
+                else -> null
+            }
+        }
+
+    /** 计算下一次小组件定时刷新时刻：存在进行中项时按 ONGOING_TICK_MINUTES 截断，无后续节点时回落次日 00:01。 */
+    fun nextTickTime(
+        intervals: Iterable<Pair<LocalDateTime, LocalDateTime>>,
+        now: LocalDateTime,
+    ): LocalDateTime {
+        val hasOngoing = intervals.any { (start, end) -> timePhase(start, end, now) == TimePhase.ONGOING }
+        val nextTransition =
+            intervals
+                .asSequence()
+                .flatMap { (start, end) -> sequenceOf(start, end) }
+                .filter { it.isAfter(now) }
+                .minOrNull()
+                ?: now
+                    .toLocalDate()
+                    .plusDays(1)
+                    .atStartOfDay()
+                    .plusMinutes(1)
+        return if (hasOngoing) {
+            minOf(nextTransition, now.plusMinutes(ONGOING_TICK_MINUTES))
+        } else {
+            nextTransition
+        }
+    }
+
+    /** 注册下一次小组件 RTC 定时广播。 */
+    fun scheduleTick(
+        ctx: Context,
+        receiverClass: Class<*>,
+        action: String,
+        requestCode: Int,
+        intervals: Iterable<Pair<LocalDateTime, LocalDateTime>>,
+        now: LocalDateTime = LocalDateTime.now(),
+    ) {
+        val next = nextTickTime(intervals, now)
+        val pi =
+            PendingIntent.getBroadcast(
+                ctx,
+                requestCode,
+                Intent(ctx, receiverClass).setAction(action),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.set(AlarmManager.RTC, next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
+    }
 
     /** 当前桌面/系统是否处于深色模式（与小组件 XML values-night 解析保持一致）。 */
     fun isSystemDark(ctx: Context): Boolean = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

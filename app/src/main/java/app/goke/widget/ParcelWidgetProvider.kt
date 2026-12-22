@@ -133,26 +133,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_root, openParcel)
 
             if (first == null) {
-                val padStart =
-                    WidgetKit.dp(
-                        ctx,
-                        when {
-                            size.ultraCompactWidth -> 8
-                            size.isTallSingleRow -> 18
-                            else -> 14
-                        },
-                    )
-                val padEnd =
-                    WidgetKit.dp(
-                        ctx,
-                        when {
-                            size.ultraCompactWidth -> 8
-                            size.isTallSingleRow -> 16
-                            else -> 12
-                        },
-                    )
-                val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
-                views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+                WidgetKit.applyMiniPadding(ctx, views, size)
                 views.setViewVisibility(R.id.parcel_mini_check, View.GONE)
                 views.setViewVisibility(R.id.parcel_mini_body, View.GONE)
                 views.setViewVisibility(R.id.parcel_mini_more, View.GONE)
@@ -176,36 +157,16 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 return views
             }
 
-            val padStart =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.compactWidth -> 4
-                        size.isTallSingleRow -> 14
-                        else -> 10
-                    },
-                )
-            val padEnd =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.compactWidth -> 8
-                        size.isTallSingleRow -> 16
-                        else -> 12
-                    },
-                )
-            val padV =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 6
-                        size.isTallSingleRow -> 14
-                        else -> 8
-                    },
-                )
-            views.setViewPadding(R.id.widget_root, padStart, padV, padEnd, padV)
+            WidgetKit.applyMiniPadding(
+                ctx = ctx,
+                views = views,
+                size = size,
+                compactStartDp = 4,
+                tallSingleRowStartDp = 14,
+                defaultStartDp = 10,
+                compactEndDp = 8,
+                ultraCompactVerticalDp = 6,
+            )
             views.setViewVisibility(R.id.parcel_mini_icon, View.GONE)
             views.setViewVisibility(R.id.parcel_mini_empty, View.GONE)
             views.setViewVisibility(R.id.parcel_mini_body, View.VISIBLE)
