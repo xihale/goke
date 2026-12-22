@@ -19,6 +19,7 @@ import app.goke.notify.LiveClassNotifier
 import app.goke.notify.ReminderAlertService
 import app.goke.ui.GokeRoot
 import app.goke.ui.theme.GokeTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     /** 外部分享 / 打开的文件（ICS、xlsx），交给导入流程处理。 */
@@ -34,15 +35,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by app.settings.flow.collectAsState()
             val ready by app.repo.ready.collectAsState()
-            val snap by app.repo.snapshot.collectAsState()
             // 首帧真实内容（数据就绪 + 首屏组装完成）后上报，logcat 的「Fully drawn」即真实冷启动耗时
             LaunchedEffect(ready) {
                 if (ready) reportFullyDrawn()
-            }
-            LaunchedEffect(ready, snap, settings.liveClassEnabled) {
-                if (ready) {
-                    LiveClassNotifier.refresh(this@MainActivity, snap, settings.liveClassEnabled)
-                }
             }
             // 系统栏图标明暗跟随应用内深色模式设置（而非系统 uiMode），否则强制深色时图标不可见
             val dark =
@@ -83,7 +78,10 @@ class MainActivity : ComponentActivity() {
         // 回前台时强制标脏走一次绘制,推新 buffer 上屏,自愈该竞态。
         window.decorView.post { window.decorView.invalidate() }
         if (gokeApp.repo.ready.value) {
-            LiveClassNotifier.refresh(this, gokeApp.repo.snapshot.value, gokeApp.settings.value.liveClassEnabled)
+            val app = gokeApp
+            app.scope.launch {
+                LiveClassNotifier.refresh(app, app.repo.snapshot.value, app.settings.value.liveClassEnabled)
+            }
         }
     }
 
