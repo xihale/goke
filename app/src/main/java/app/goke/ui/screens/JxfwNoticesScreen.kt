@@ -45,12 +45,18 @@ import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwNoticeSource
+import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwNoticesState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Route
+import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
@@ -64,6 +70,7 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val actions = LocalActions.current
+    val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     val state by app.jxfw.noticesState.collectAsState()
 
@@ -81,6 +88,7 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
         state = state,
         onBack = onBack,
         onRefresh = onRefresh,
+        onOpenJxfw = { nav.push(Route.Jxfw) },
         onMarkAllRead = { app.jxfw.markAllNoticesRead() },
         onNoticeClick = { notice ->
             app.jxfw.markNoticeRead(notice.id)
@@ -113,6 +121,7 @@ internal fun JxfwNoticesContent(
     onRefresh: () -> Unit,
     onMarkAllRead: () -> Unit,
     onNoticeClick: (JxfwNotice) -> Unit,
+    onOpenJxfw: (() -> Unit)? = null,
 ) {
     val defaultFilter =
         when {
@@ -199,7 +208,13 @@ internal fun JxfwNoticesContent(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+                    if (state.lastError != null) {
+                        JxfwNoticesErrorBanner(
+                            state = state,
+                            onRetry = onRefresh,
+                            onOpenJxfw = onOpenJxfw,
+                        )
+                    }
                     EmptyState(
                         title = emptyTitle,
                         hint = emptyHint,
@@ -228,7 +243,13 @@ internal fun JxfwNoticesContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+                            if (state.lastError != null) {
+                                JxfwNoticesErrorBanner(
+                                    state = state,
+                                    onRetry = onRefresh,
+                                    onOpenJxfw = onOpenJxfw,
+                                )
+                            }
                         }
                     }
                 }
@@ -245,6 +266,57 @@ internal fun JxfwNoticesContent(
             }
         }
     }
+}
+
+@Composable
+private fun JxfwNoticesErrorBanner(
+    state: JxfwNoticesState,
+    onRetry: () -> Unit,
+    onOpenJxfw: (() -> Unit)?,
+) {
+    val app = LocalApp.current
+    val kind = state.lastErrorKind
+    val raw = state.lastError
+    val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
+    val needsRelogin = onOpenJxfw != null && ErrorMessageMapper.suggestsRelogin(raw, kind)
+    val isUnexpected =
+        kind == null ||
+            kind == JxfwException.Kind.NETWORK ||
+            kind == JxfwException.Kind.PROTOCOL ||
+            kind == JxfwException.Kind.OTHER
+    val reports by app.errors.reports.collectAsState()
+    val host = app.jxfw.portalHost
+    val extraContext =
+        remember(kind, raw, host) {
+            buildMap {
+                put("source", "JxfwNotices")
+                kind?.name?.let { put("kind", it) }
+                if (host.isNotBlank()) put("portal", host)
+                if (!raw.isNullOrBlank()) put("raw", raw)
+            }
+        }
+    MintErrorBanner(
+        message = message,
+        primaryActionLabel = stringResource(R.string.error_banner_retry),
+        onPrimaryAction = onRetry,
+        primaryActionEnabled = !state.busy && (state.publicEnabled || state.internalEnabled),
+        secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
+        onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        trailingAction =
+            if (isUnexpected && !raw.isNullOrBlank()) {
+                {
+                    CopyErrorButton(
+                        errorSummary = raw,
+                        reports = reports,
+                        extraContext = extraContext,
+                        reporter = app.errors,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            } else {
+                null
+            },
+    )
 }
 
 @Composable

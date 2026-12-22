@@ -127,11 +127,14 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
@@ -2717,25 +2720,46 @@ private fun ClassroomErrorBanner(
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
 ) {
-    MintCard(color = MintTheme.colors.conflictBg) {
-        JxfwErrorGuidance(errorKind, error)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(
-                onClick = onRetry,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.classroom_retry))
-            }
-            if (errorKind == JxfwException.Kind.CREDENTIALS || errorKind == JxfwException.Kind.SESSION) {
-                TextButton(
-                    onClick = onOpenJxfw,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.grades_relogin_jxfw))
-                }
+    val app = LocalApp.current
+    val message = ErrorMessageMapper.mapJxfwMessage(errorKind, error)
+    val needsRelogin = ErrorMessageMapper.suggestsRelogin(error, errorKind)
+    val isUnexpected =
+        errorKind == null ||
+            errorKind == JxfwException.Kind.NETWORK ||
+            errorKind == JxfwException.Kind.PROTOCOL ||
+            errorKind == JxfwException.Kind.OTHER
+    val reports by app.errors.reports.collectAsState()
+    val host = app.jxfw.portalHost
+    val extraContext =
+        remember(errorKind, error, host) {
+            buildMap {
+                put("source", "Classroom")
+                errorKind?.name?.let { put("kind", it) }
+                if (host.isNotBlank()) put("portal", host)
+                if (error.isNotBlank()) put("raw", error)
             }
         }
-    }
+    MintErrorBanner(
+        message = message,
+        primaryActionLabel = stringResource(R.string.classroom_retry),
+        onPrimaryAction = onRetry,
+        secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
+        onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        trailingAction =
+            if (isUnexpected && error.isNotBlank()) {
+                {
+                    CopyErrorButton(
+                        errorSummary = error,
+                        reports = reports,
+                        extraContext = extraContext,
+                        reporter = app.errors,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            } else {
+                null
+            },
+    )
 }
 
 @Composable

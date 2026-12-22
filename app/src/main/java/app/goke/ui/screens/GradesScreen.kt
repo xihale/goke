@@ -60,12 +60,15 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.expressiveItemShape
@@ -248,6 +251,7 @@ internal fun GradesContent(
                 item(key = "error") {
                     GradesErrorBanner(
                         gradesState = gradesState,
+                        onRetry = onRefresh,
                         onOpenJxfw = onOpenJxfw,
                     )
                 }
@@ -516,19 +520,53 @@ private fun GradesSummaryCard(
 @Composable
 private fun GradesErrorBanner(
     gradesState: JxfwGradesState,
+    onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
 ) {
-    MintCard(color = MintTheme.colors.conflictBg) {
-        JxfwErrorGuidance(gradesState.lastErrorKind, gradesState.lastError)
-        if (gradesState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
-            TextButton(
-                onClick = onOpenJxfw,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.grades_relogin_jxfw))
+    val app = LocalApp.current
+    val kind = gradesState.lastErrorKind
+    val raw = gradesState.lastError
+    val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
+    val needsRelogin = ErrorMessageMapper.suggestsRelogin(raw, kind)
+    val isUnexpected =
+        kind == null ||
+            kind == JxfwException.Kind.NETWORK ||
+            kind == JxfwException.Kind.PROTOCOL ||
+            kind == JxfwException.Kind.OTHER
+    val reports by app.errors.reports.collectAsState()
+    val host = app.jxfw.portalHost
+    val extraContext =
+        remember(kind, raw, host) {
+            buildMap {
+                put("source", "JxfwGrades")
+                kind?.name?.let { put("kind", it) }
+                if (host.isNotBlank()) put("portal", host)
+                if (!raw.isNullOrBlank()) put("raw", raw)
             }
         }
-    }
+    MintErrorBanner(
+        message = message,
+        modifier = Modifier.padding(top = 6.dp),
+        primaryActionLabel = stringResource(R.string.error_banner_retry),
+        onPrimaryAction = onRetry,
+        primaryActionEnabled = !gradesState.busy,
+        secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
+        onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        trailingAction =
+            if (isUnexpected && !raw.isNullOrBlank()) {
+                {
+                    CopyErrorButton(
+                        errorSummary = raw,
+                        reports = reports,
+                        extraContext = extraContext,
+                        reporter = app.errors,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            } else {
+                null
+            },
+    )
 }
 
 @Composable
