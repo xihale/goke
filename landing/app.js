@@ -501,7 +501,7 @@
       var img = card.querySelector('img');
       if (lbImg && img) {
         lbImg.setAttribute('src', img.getAttribute('src') || '');
-        lbImg.setAttribute('alt', img.getAttribute('alt') || '');
+        lbImg.setAttribute('alt', img.getAttribute('alt') || card.getAttribute('data-title') || '');
       }
       if (lbTitle) lbTitle.textContent = card.getAttribute('data-title') || '';
       if (lbDesc) lbDesc.textContent = card.getAttribute('data-desc') || '';
