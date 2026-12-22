@@ -154,6 +154,78 @@ class TimeAndRecurrenceTest {
         assertNull(RecurrenceEngine.next(Recurrence(Freq.DAILY, until = LocalDate.of(2026, 9, 2)), LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2)))
     }
 
+    @Test fun `multi year fast forward matches full expansion across frequencies`() {
+        val from = LocalDate.of(2026, 9, 1)
+        val to = LocalDate.of(2026, 10, 31)
+
+        // DAILY with interval > 1 and exDates (3+ years after anchor)
+        val dailyAnchor = LocalDate.of(2023, 1, 1)
+        val dailyRule = Recurrence(Freq.DAILY, interval = 3, exDates = setOf(LocalDate.of(2026, 9, 5)))
+        val dailyFull = RecurrenceEngine.dates(dailyRule, dailyAnchor, dailyAnchor, to).filter { !it.isBefore(from) }
+        assertEquals(dailyFull, RecurrenceEngine.dates(dailyRule, dailyAnchor, from, to))
+
+        // WEEKLY with interval > 1, multiple byDays, until, and exDates (3+ years after anchor)
+        val weeklyAnchor = LocalDate.of(2023, 1, 4) // Wednesday
+        val weeklyRule =
+            Recurrence(
+                Freq.WEEKLY,
+                interval = 2,
+                byDays = setOf(1, 3, 5),
+                until = LocalDate.of(2026, 10, 15),
+                exDates = setOf(LocalDate.of(2026, 9, 16)),
+            )
+        val weeklyFull = RecurrenceEngine.dates(weeklyRule, weeklyAnchor, weeklyAnchor, to).filter { !it.isBefore(from) }
+        assertEquals(weeklyFull, RecurrenceEngine.dates(weeklyRule, weeklyAnchor, from, to))
+
+        // MONTHLY with interval > 1 and 31st skipping short months (4+ years after anchor)
+        val monthlyAnchor = LocalDate.of(2022, 1, 31)
+        val monthlyRule = Recurrence(Freq.MONTHLY, interval = 2, byDays = setOf(1, 31))
+        val monthlyFull = RecurrenceEngine.dates(monthlyRule, monthlyAnchor, monthlyAnchor, to).filter { !it.isBefore(from) }
+        assertEquals(monthlyFull, RecurrenceEngine.dates(monthlyRule, monthlyAnchor, from, to))
+
+        // YEARLY with interval > 1, byMonths, byDays (6+ years after anchor)
+        val yearlyAnchor = LocalDate.of(2020, 3, 5)
+        val yearlyRule = Recurrence(Freq.YEARLY, interval = 2, byMonths = setOf(1, 9, 10), byDays = setOf(5, 20))
+        val yearlyFull = RecurrenceEngine.dates(yearlyRule, yearlyAnchor, yearlyAnchor, to).filter { !it.isBefore(from) }
+        assertEquals(yearlyFull, RecurrenceEngine.dates(yearlyRule, yearlyAnchor, from, to))
+    }
+
+    @Test fun `bounded count rules keep exact counting from anchor and skip short months`() {
+        val monthlyAnchor = LocalDate.of(2024, 1, 31)
+        val rule = Recurrence(Freq.MONTHLY, interval = 1, count = 4, exDates = setOf(LocalDate.of(2024, 5, 31)))
+        // Generated dates: Jan 31 (1), Mar 31 (2), May 31 (3, excluded), Jul 31 (4)
+        val dates = RecurrenceEngine.dates(rule, monthlyAnchor, LocalDate.of(2024, 4, 1), LocalDate.of(2024, 12, 31))
+        assertEquals(listOf(LocalDate.of(2024, 7, 31)), dates)
+        assertEquals(LocalDate.of(2024, 7, 31), RecurrenceEngine.next(rule, monthlyAnchor, LocalDate.of(2024, 3, 31)))
+        assertNull(RecurrenceEngine.next(rule, monthlyAnchor, LocalDate.of(2024, 7, 31)))
+    }
+
+    @Test fun `next skips exDates and stops at first match across multi year anchors`() {
+        val anchor = LocalDate.of(2020, 1, 1)
+        val after = LocalDate.of(2026, 9, 1)
+        val rule =
+            Recurrence(
+                Freq.DAILY,
+                interval = 1,
+                exDates = setOf(LocalDate.of(2026, 9, 2), LocalDate.of(2026, 9, 3)),
+            )
+        assertEquals(LocalDate.of(2026, 9, 4), RecurrenceEngine.next(rule, anchor, after))
+        // When after is before anchor, next returns anchor (first valid occurrence)
+        assertEquals(anchor, RecurrenceEngine.next(rule, anchor, LocalDate.of(2019, 12, 1)))
+        // Empty windows return empty list immediately
+        assertTrue(RecurrenceEngine.dates(rule, anchor, LocalDate.of(2026, 9, 10), LocalDate.of(2026, 9, 5)).isEmpty())
+        assertTrue(RecurrenceEngine.dates(rule, anchor, LocalDate.of(2019, 1, 1), LocalDate.of(2019, 12, 31)).isEmpty())
+        assertTrue(
+            RecurrenceEngine
+                .dates(
+                    Recurrence(Freq.DAILY, until = LocalDate.of(2026, 9, 1)),
+                    anchor,
+                    LocalDate.of(2026, 9, 2),
+                    LocalDate.of(2026, 9, 30),
+                ).isEmpty(),
+        )
+    }
+
     private val course =
         Course(
             id = "c1",
