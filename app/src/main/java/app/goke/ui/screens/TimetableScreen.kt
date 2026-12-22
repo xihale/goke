@@ -73,7 +73,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -172,6 +174,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
@@ -227,8 +230,11 @@ import app.goke.ui.icons.VisibilityOff
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDay
 import app.goke.ui.monthDayWeekday
+import app.goke.ui.peek
 import app.goke.ui.reduceMotion
-import app.goke.ui.rememberNowGated
+import app.goke.ui.rememberNowGatedState
+import app.goke.ui.rememberTimeBoundaryEpoch
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintColors
 import app.goke.ui.theme.MintTheme
@@ -430,15 +436,16 @@ internal fun resolveTimetableTopBarLayout(
 
 @Composable
 fun TimetableScreen() {
+    LocalRecompositionCounter.current?.invoke("TimetableScreen")
     val ctx = LocalContext.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    // now 走门控派生态：隐藏 Tab 不养 30 秒后台协程；仅本周网格消费 now，其余周不随 30 秒心跳重组
-    val now = rememberNowGated()
-    val today = remember(now) { now.toLocalDate() }
+    // now 走门控延迟状态：隐藏 Tab 不养 30 秒后台协程；仅本周叶节点消费 now，根作用域与非本周网格不随 30 秒心跳重组
+    val nowState = rememberNowGatedState()
+    val today by rememberTodayGated(nowState)
     val adv by app.advanced.state.collectAsState()
     val sem = snap.currentSemester
     // 还没建学期：保留 64dp 头部骨架，给一个入口引导去课表设置
@@ -526,9 +533,30 @@ fun TimetableScreen() {
     val weekDiffCache = remember(diffBefore, diffAfter) { mutableMapOf<Int, List<TimetableCell>>() }
     val listColor = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
     val weekBlocksCache = remember(snap, listColor, sem) { mutableMapOf<Int, List<BlockRow>>() }
+    val occurrenceBoundaries =
+        remember(snap.tasks, snap.courses, snap.exceptions, sem, today) {
+            val hasNextClassTask =
+                snap.tasks.any { t ->
+                    t.deletedAt == null &&
+                        t.parentId == null &&
+                        !t.done &&
+                        t.courseId != null &&
+                        t.courseWeek == null &&
+                        (t.dueBeforeNextClass || (t.due == null && t.blockStart == null))
+                }
+            if (hasNextClassTask) {
+                CourseExpander
+                    .occurrences(sem, snap.courses, snap.exceptions, today, today)
+                    .map { it.start }
+                    .distinct()
+            } else {
+                emptyList()
+            }
+        }
+    val occurrenceEpoch by rememberTimeBoundaryEpoch(nowState = nowState, inclusiveBoundaries = occurrenceBoundaries)
     val courseTodoCounts =
-        remember(snap.tasks, snap.courses, snap.exceptions, sem, now) {
-            TaskLogic.occurrenceCounts(snap.tasks, sem, snap.courses, snap.exceptions, now)
+        remember(snap.tasks, snap.courses, snap.exceptions, sem, today, occurrenceEpoch) {
+            TaskLogic.occurrenceCounts(snap.tasks, sem, snap.courses, snap.exceptions, nowState.peek())
         }
 
     // 预览开启时跳到第一个有变化的周
@@ -915,7 +943,7 @@ fun TimetableScreen() {
                         week,
                         currentWeek,
                         today,
-                        if (week == currentWeek) now else null,
+                        if (week == currentWeek) nowState else null,
                         cells,
                         blocks,
                         settings.defaultBlockMinutes,
@@ -1013,7 +1041,7 @@ fun TimetableScreen() {
             sem = sem,
             snap = snap,
             cal = cal,
-            now = now,
+            nowState = nowState,
             today = today,
             onPickOnGrid = { occ ->
                 selected = null
@@ -1484,7 +1512,7 @@ internal fun WeekGrid(
     week: Int,
     currentWeek: Int,
     today: LocalDate,
-    now: LocalDateTime?,
+    nowState: State<LocalDateTime>?,
     cells: List<TimetableCell>,
     blocks: List<BlockRow>,
     defaultBlockMinutes: Int,
@@ -1513,6 +1541,7 @@ internal fun WeekGrid(
     onEmptySlotClick: (dow: Int, period: Int) -> Unit = { _, _ -> },
 ) {
     val ctx = LocalContext.current
+    LocalRecompositionCounter.current?.invoke("WeekGrid:$week")
     val gridDensity = LocalDensity.current
     val fontScale = gridDensity.fontScale.coerceIn(1f, 1.35f)
     val rowH = cardStyle.rowHeightDp.dp * fontScale
@@ -1706,7 +1735,6 @@ internal fun WeekGrid(
         val currentSlotEntries by rememberUpdatedState(slotEntries)
         val currentWeekRef by rememberUpdatedState(week)
         val currentCurrentWeek by rememberUpdatedState(currentWeek)
-        val currentNow by rememberUpdatedState(now)
         val currentCardStyle by rememberUpdatedState(cardStyle)
         Box(
             Modifier
@@ -1886,7 +1914,7 @@ internal fun WeekGrid(
                             val courseCount = cells.size
                             val wk = currentWeekRef
                             val curWk = currentCurrentWeek
-                            val nowDt = currentNow
+                            val nowDt = nowState?.value
 
                             fun isPeekFinished(itemIdx: Int): Boolean =
                                 if (itemIdx < courseCount) {
@@ -2029,14 +2057,6 @@ internal fun WeekGrid(
                     remember(week, currentWeek, today, cal) {
                         if (week == currentWeek) (1..7).firstOrNull { cal.dateOf(week, it) == today } else null
                     }
-                val nowTimeY =
-                    remember(now, periods, rowH, todayColIndex) {
-                        if (todayColIndex != null && now != null) {
-                            calcTimetableNowY(periods, now.toLocalTime(), rowH)
-                        } else {
-                            null
-                        }
-                    }
                 val todayNowBlocks =
                     remember(geoms, slotLayout, todayColIndex, timeColW, colW, gridDensity, totalH, cardStyle) {
                         if (todayColIndex == null) {
@@ -2152,32 +2172,6 @@ internal fun WeekGrid(
                     val blockH = (bottom - top).coerceAtLeast(16.dp)
                     val (offsetX, blockW) = slotBlockSpan(colW, slot, outerInset)
                     val isWide = blockW >= 64.dp
-                    val phase =
-                        when {
-                            week < currentWeek -> TimePhase.FINISHED
-                            week > currentWeek -> TimePhase.UPCOMING
-                            now != null -> CourseProgress.phase(o.start, o.end, now)
-                            else -> TimePhase.UPCOMING
-                        }
-                    val span = (bottom.value - top.value).takeIf { it > 0f }
-                    val progress =
-                        when (phase) {
-                            TimePhase.UPCOMING -> {
-                                0f
-                            }
-
-                            TimePhase.FINISHED -> {
-                                1f
-                            }
-
-                            TimePhase.ONGOING -> {
-                                if (week == currentWeek && o.date == today && nowTimeY != null && span != null) {
-                                    ((nowTimeY.value - top.value) / span).coerceIn(0f, 1f)
-                                } else {
-                                    now?.let { CourseProgress.fraction(o.start, o.end, it) } ?: 0f
-                                }
-                            }
-                        }
                     val todoCount =
                         if (cell.kind == CellKind.REMOVED) {
                             0
@@ -2212,68 +2206,81 @@ internal fun WeekGrid(
                     )
                     val colWPx = with(gridDensity) { colW.toPx() }
                     val rowHPx = with(gridDensity) { rowH.toPx() }
-                    CourseBlock(
-                        cell = cell,
-                        showTeacher = showTeacher,
-                        showRoom = showRoom,
-                        interactive = interactive,
-                        allowDrag = interactive && !reschedulePicking && !inPreview && cell.kind == CellKind.NORMAL,
-                        periodCount = n,
-                        colWidthPx = colWPx,
-                        rowHeightPx = rowHPx,
-                        onDragCommit = { targetDow, targetStart, targetEnd ->
-                            onMoveCourse(o, targetDow, targetStart, targetEnd)
-                        },
-                        overlap = slot.overlap,
-                        stacked = slot.stacked,
-                        isPreviewConflict = isPreviewConflict,
-                        todoCount = todoCount,
-                        wide = isWide,
-                        phase = phase,
-                        progress = progress,
-                        colors = mintColors,
-                        titleStyle = courseTitleStyle,
-                        roomStyle = if (isWide) courseRoomStyleWide else courseRoomStyleNarrow,
-                        cardStyle = cardStyle,
-                        blockWidth = blockW,
-                        blockHeight = blockH,
-                        contentWidthPx = contentWidthPx,
-                        textMeasurer = titleMeasurer,
-                        modifier =
-                            Modifier
-                                .absoluteOffset(timeColW + colW * (o.date.dayOfWeek.value - 1) + offsetX, top)
-                                .width(blockW)
-                                .height(blockH)
-                                .then(
-                                    when {
-                                        highlightRingAlpha > 0.01f -> {
-                                            Modifier
-                                                .zIndex(3f)
-                                                .graphicsLayer {
-                                                    scaleX = highlightScale
-                                                    scaleY = highlightScale
-                                                }.border(
-                                                    width = 2.dp,
-                                                    color = scheme.primary.copy(alpha = highlightRingAlpha),
-                                                    shape = RoundedCornerShape(cardStyle.cornerRadiusDp.dp),
-                                                )
-                                        }
+                    TimedProgressScope(
+                        week = week,
+                        currentWeek = currentWeek,
+                        today = today,
+                        nowState = nowState,
+                        start = o.start,
+                        end = o.end,
+                        top = top,
+                        bottom = bottom,
+                        periods = periods,
+                        rowH = rowH,
+                    ) { phase, progress ->
+                        CourseBlock(
+                            cell = cell,
+                            showTeacher = showTeacher,
+                            showRoom = showRoom,
+                            interactive = interactive,
+                            allowDrag = interactive && !reschedulePicking && !inPreview && cell.kind == CellKind.NORMAL,
+                            periodCount = n,
+                            colWidthPx = colWPx,
+                            rowHeightPx = rowHPx,
+                            onDragCommit = { targetDow, targetStart, targetEnd ->
+                                onMoveCourse(o, targetDow, targetStart, targetEnd)
+                            },
+                            overlap = slot.overlap,
+                            stacked = slot.stacked,
+                            isPreviewConflict = isPreviewConflict,
+                            todoCount = todoCount,
+                            wide = isWide,
+                            phase = phase,
+                            progress = progress,
+                            colors = mintColors,
+                            titleStyle = courseTitleStyle,
+                            roomStyle = if (isWide) courseRoomStyleWide else courseRoomStyleNarrow,
+                            cardStyle = cardStyle,
+                            blockWidth = blockW,
+                            blockHeight = blockH,
+                            contentWidthPx = contentWidthPx,
+                            textMeasurer = titleMeasurer,
+                            modifier =
+                                Modifier
+                                    .absoluteOffset(timeColW + colW * (o.date.dayOfWeek.value - 1) + offsetX, top)
+                                    .width(blockW)
+                                    .height(blockH)
+                                    .then(
+                                        when {
+                                            highlightRingAlpha > 0.01f -> {
+                                                Modifier
+                                                    .zIndex(3f)
+                                                    .graphicsLayer {
+                                                        scaleX = highlightScale
+                                                        scaleY = highlightScale
+                                                    }.border(
+                                                        width = 2.dp,
+                                                        color = scheme.primary.copy(alpha = highlightRingAlpha),
+                                                        shape = RoundedCornerShape(cardStyle.cornerRadiusDp.dp),
+                                                    )
+                                            }
 
-                                        inPreview && cell.kind == CellKind.NORMAL -> {
-                                            Modifier.graphicsLayer { alpha = 0.32f }
-                                        }
+                                            inPreview && cell.kind == CellKind.NORMAL -> {
+                                                Modifier.graphicsLayer { alpha = 0.32f }
+                                            }
 
-                                        inPreview && cell.kind != CellKind.REMOVED -> {
-                                            Modifier.zIndex(1f)
-                                        }
+                                            inPreview && cell.kind != CellKind.REMOVED -> {
+                                                Modifier.zIndex(1f)
+                                            }
 
-                                        else -> {
-                                            Modifier
-                                        }
-                                    },
-                                ),
-                        onClick = { if (reschedulePicking || slot.overlap <= 1) onClick(cell) else onSlotClick(slotEntries[ci].orEmpty()) },
-                    )
+                                            else -> {
+                                                Modifier
+                                            }
+                                        },
+                                    ),
+                            onClick = { if (reschedulePicking || slot.overlap <= 1) onClick(cell) else onSlotClick(slotEntries[ci].orEmpty()) },
+                        )
+                    }
                 }
                 // 待办时间块:排入日历的按时长,普通待办画在截止时刻所在的节次;与课程或其它待办重叠时按上面的规则并排或叠放
                 geoms.second.forEachIndexed { di, entry ->
@@ -2286,82 +2293,71 @@ internal fun WeekGrid(
                     val blockH = (tbox.bottom - tbox.top).coerceAtLeast(16.dp)
                     val minutes = b.minutes
                     val blockEnd = s.plusMinutes(minutes.toLong())
-                    val blockPhase =
-                        when {
-                            t.done -> TimePhase.FINISHED
-                            week < currentWeek -> TimePhase.FINISHED
-                            week > currentWeek -> TimePhase.UPCOMING
-                            now != null -> CourseProgress.phase(s, blockEnd, now)
-                            else -> TimePhase.UPCOMING
-                        }
-                    val blockSpan = (tbox.bottom.value - tbox.top.value).takeIf { it > 0f }
-                    val blockProgress =
-                        when (blockPhase) {
-                            TimePhase.UPCOMING -> {
-                                0f
-                            }
-
-                            TimePhase.FINISHED -> {
-                                1f
-                            }
-
-                            TimePhase.ONGOING -> {
-                                if (week == currentWeek && s.toLocalDate() == today && nowTimeY != null && blockSpan != null) {
-                                    ((nowTimeY.value - tbox.top.value) / blockSpan).coerceIn(0f, 1f)
-                                } else {
-                                    now?.let { CourseProgress.fraction(s, blockEnd, it) } ?: 0f
-                                }
-                            }
-                        }
                     val taskWide = blockW >= 64.dp
                     val taskHPad = if (taskWide) 6.dp else 4.5.dp
                     val taskContentWidthPx = with(gridDensity) { (blockW - taskHPad * 2).toPx().toInt().coerceAtLeast(1) }
-                    TaskBlock(
-                        task = t,
-                        colorIndex = b.color,
+                    TimedProgressScope(
+                        week = week,
+                        currentWeek = currentWeek,
+                        today = today,
+                        nowState = nowState,
                         start = s,
-                        minutes = minutes,
-                        overlap = slot.overlap,
-                        phase = blockPhase,
-                        progress = blockProgress,
-                        colors = mintColors,
-                        titleStyle = courseTitleStyle,
-                        timeStyle = taskTimeStyle,
-                        onCommit = { ns, nm -> onMoveTask(t, ns, nm) },
-                        allowDrag = interactive && !reschedulePicking,
-                        interactive = interactive,
-                        stacked = slot.stacked,
-                        wide = taskWide,
-                        cardStyle = cardStyle,
-                        blockWidth = blockW,
-                        blockHeight = blockH,
-                        contentWidthPx = taskContentWidthPx,
-                        textMeasurer = titleMeasurer,
-                        modifier =
-                            Modifier
-                                .absoluteOffset(timeColW + colW * (s.dayOfWeek.value - 1) + offsetX, tbox.top)
-                                .then(if (inPreview) Modifier.graphicsLayer { alpha = 0.32f } else Modifier)
-                                .width(blockW)
-                                .height(blockH),
-                        onClick = {
-                            if (reschedulePicking) {
-                                val firstPeriod = Agenda.blockRows(periods, s.toLocalTime(), blockEnd.toLocalTime())?.first ?: 1
-                                onEmptySlotClick(s.dayOfWeek.value, firstPeriod)
-                            } else if (slot.overlap > 1) {
-                                onSlotClick(slotEntries[cells.size + di].orEmpty())
-                            } else {
-                                onOpenTask(t.id)
-                            }
-                        },
-                    )
+                        end = blockEnd,
+                        top = tbox.top,
+                        bottom = tbox.bottom,
+                        periods = periods,
+                        rowH = rowH,
+                        forceFinished = t.done,
+                    ) { blockPhase, blockProgress ->
+                        TaskBlock(
+                            task = t,
+                            colorIndex = b.color,
+                            start = s,
+                            minutes = minutes,
+                            overlap = slot.overlap,
+                            phase = blockPhase,
+                            progress = blockProgress,
+                            colors = mintColors,
+                            titleStyle = courseTitleStyle,
+                            timeStyle = taskTimeStyle,
+                            onCommit = { ns, nm -> onMoveTask(t, ns, nm) },
+                            allowDrag = interactive && !reschedulePicking,
+                            interactive = interactive,
+                            stacked = slot.stacked,
+                            wide = taskWide,
+                            cardStyle = cardStyle,
+                            blockWidth = blockW,
+                            blockHeight = blockH,
+                            contentWidthPx = taskContentWidthPx,
+                            textMeasurer = titleMeasurer,
+                            modifier =
+                                Modifier
+                                    .absoluteOffset(timeColW + colW * (s.dayOfWeek.value - 1) + offsetX, tbox.top)
+                                    .then(if (inPreview) Modifier.graphicsLayer { alpha = 0.32f } else Modifier)
+                                    .width(blockW)
+                                    .height(blockH),
+                            onClick = {
+                                if (reschedulePicking) {
+                                    val firstPeriod = Agenda.blockRows(periods, s.toLocalTime(), blockEnd.toLocalTime())?.first ?: 1
+                                    onEmptySlotClick(s.dayOfWeek.value, firstPeriod)
+                                } else if (slot.overlap > 1) {
+                                    onSlotClick(slotEntries[cells.size + di].orEmpty())
+                                } else {
+                                    onOpenTask(t.id)
+                                }
+                            },
+                        )
+                    }
                 }
-                // 今日列当前时间横条：仅限定在「今天」列内，且与正在上课的块置灰前沿严丝合缝
-                if (todayColIndex != null && nowTimeY != null) {
+                // 今日列当前时间横条：仅限定在「今天」列内，且与正在上课的块置灰前沿严丝合缝；
+                // 将 nowState.value 读取下沉至 drawBehind 绘制阶段，避免 30 秒心跳触发整页 WeekGrid 重组。
+                if (todayColIndex != null && nowState != null) {
                     val barColor = scheme.primary.copy(alpha = 0.52f)
                     Spacer(
                         Modifier
                             .fillMaxSize()
                             .drawBehind {
+                                val nowTimeY = calcTimetableNowY(periods, nowState.value.toLocalTime(), rowH) ?: return@drawBehind
                                 val colLeft = (timeColW + colW * (todayColIndex - 1)).toPx()
                                 val colRight = (colLeft + colW.toPx()).coerceAtMost(size.width)
                                 val y = nowTimeY.toPx().coerceIn(0f, size.height)
@@ -2408,6 +2404,63 @@ internal fun WeekGrid(
             }
         }
     }
+}
+
+/**
+ * 隔离单个课表块的实时进度读取：仅本周 (`week == currentWeek && nowState != null`) 经 `derivedStateOf` 计算，
+ * 且非进行中的块返回值恒定不触发重组；非本周直接静态返回，零订阅。
+ */
+@Composable
+private fun TimedProgressScope(
+    week: Int,
+    currentWeek: Int,
+    today: LocalDate,
+    nowState: State<LocalDateTime>?,
+    start: LocalDateTime,
+    end: LocalDateTime,
+    top: Dp,
+    bottom: Dp,
+    periods: List<PeriodTime>,
+    rowH: Dp,
+    forceFinished: Boolean = false,
+    content: @Composable (phase: TimePhase, progress: Float) -> Unit,
+) {
+    if (forceFinished || week < currentWeek) {
+        content(TimePhase.FINISHED, 1f)
+        return
+    }
+    if (week > currentWeek || nowState == null) {
+        content(TimePhase.UPCOMING, 0f)
+        return
+    }
+    val phaseProgress by remember(start, end, today, top, bottom, periods, rowH, nowState) {
+        derivedStateOf {
+            val now = nowState.value
+            val phase = CourseProgress.phase(start, end, now)
+            val progress =
+                when (phase) {
+                    TimePhase.UPCOMING -> {
+                        0f
+                    }
+
+                    TimePhase.FINISHED -> {
+                        1f
+                    }
+
+                    TimePhase.ONGOING -> {
+                        val nowTimeY = if (start.toLocalDate() == today) calcTimetableNowY(periods, now.toLocalTime(), rowH) else null
+                        val span = (bottom.value - top.value).takeIf { it > 0f }
+                        if (nowTimeY != null && span != null) {
+                            ((nowTimeY.value - top.value) / span).coerceIn(0f, 1f)
+                        } else {
+                            CourseProgress.fraction(start, end, now)
+                        }
+                    }
+                }
+            phase to progress
+        }
+    }
+    content(phaseProgress.first, phaseProgress.second)
 }
 
 /** 课表格子里的一条待办：同一条重复待办每周各算一条。 */
@@ -3716,7 +3769,7 @@ private fun CourseSheet(
     sem: Semester,
     snap: Snapshot,
     cal: SemesterCalendar,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     today: LocalDate,
     onPickOnGrid: (CourseOccurrence) -> Unit,
     onJumpToWeek: (Int) -> Unit,
@@ -3791,6 +3844,7 @@ private fun CourseSheet(
             label = "course-sheet-mode",
         ) { editing ->
             if (!editing && activeCell != null) {
+                val now = nowState.value
                 val courseById = remember(snap.courses) { snap.courses.filter { it.deletedAt == null }.associateBy { it.id } }
                 val relatedTodos =
                     remember(snap.tasks, snap.courses, snap.exceptions, sem, o, now) {
