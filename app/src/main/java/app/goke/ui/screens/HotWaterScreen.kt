@@ -54,11 +54,13 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SectionLabel
@@ -229,31 +231,59 @@ fun HotWaterScreen(onBack: () -> Unit) {
 
                             if (state.errorCode != HotWaterErrorCode.NONE) {
                                 val errMsg = hotWaterErrorMessage(state.errorCode, state.errorDetail)
-                                Text(
-                                    text = errMsg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                                if (state.errorCode == HotWaterErrorCode.NETWORK_ERROR || state.errorCode == HotWaterErrorCode.BLE_ERROR) {
-                                    val reports by app.errors.reports.collectAsState()
-                                    val extraContext =
-                                        remember(bindMode, state.errorCode, state.phase, state.errorDetail) {
-                                            buildMap {
-                                                put("source", "HotWater")
-                                                put("stage", "bind")
-                                                put("bindMode", bindMode.name)
-                                                put("code", state.errorCode.name)
-                                                put("phase", state.phase.name)
-                                                if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
-                                            }
+                                val showDiagnostics =
+                                    state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
+                                        state.errorCode == HotWaterErrorCode.BLE_ERROR
+                                val reports by app.errors.reports.collectAsState()
+                                val extraContext =
+                                    remember(bindMode, state.errorCode, state.phase, state.errorDetail) {
+                                        buildMap {
+                                            put("source", "HotWater")
+                                            put("stage", "bind")
+                                            put("bindMode", bindMode.name)
+                                            put("code", state.errorCode.name)
+                                            put("phase", state.phase.name)
+                                            if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
                                         }
-                                    CopyErrorButton(
-                                        errorSummary = errMsg,
-                                        reports = reports,
-                                        extraContext = extraContext,
-                                        reporter = app.errors,
-                                    )
-                                }
+                                    }
+                                MintErrorBanner(
+                                    message = errMsg,
+                                    primaryActionLabel = stringResource(R.string.error_banner_retry),
+                                    onPrimaryAction = {
+                                        scope.launch {
+                                            val res =
+                                                when (bindMode) {
+                                                    HotWaterBindMode.PASSWORD -> {
+                                                        app.hotWater.loginWithPassword(phone.trim(), password)
+                                                    }
+
+                                                    HotWaterBindMode.SMS -> {
+                                                        app.hotWater.loginWithSms(phone.trim(), smsCode.trim())
+                                                    }
+
+                                                    HotWaterBindMode.USER_ID -> {
+                                                        app.hotWater.bindWithUserId(userIdInput.trim(), uuidInput.trim())
+                                                    }
+                                                }
+                                            if (res.ok) actions.feedback(FeedbackEvent.SUCCESS)
+                                        }
+                                    },
+                                    primaryActionEnabled = !state.busy && canSubmit,
+                                    trailingAction =
+                                        if (showDiagnostics) {
+                                            {
+                                                CopyErrorButton(
+                                                    errorSummary = state.errorDetail.ifBlank { errMsg },
+                                                    reports = reports,
+                                                    extraContext = extraContext,
+                                                    reporter = app.errors,
+                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                )
                             }
 
                             Button(
@@ -401,31 +431,55 @@ fun HotWaterScreen(onBack: () -> Unit) {
 
                             if (state.errorCode != HotWaterErrorCode.NONE) {
                                 val errMsg = hotWaterErrorMessage(state.errorCode, state.errorDetail)
-                                Text(
-                                    text = errMsg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.error,
-                                )
-                                if (state.errorCode == HotWaterErrorCode.NETWORK_ERROR || state.errorCode == HotWaterErrorCode.BLE_ERROR) {
-                                    val reports by app.errors.reports.collectAsState()
-                                    val extraContext =
-                                        remember(state.errorCode, state.phase, hasBlePerm, state.errorDetail) {
-                                            buildMap {
-                                                put("source", "HotWater")
-                                                put("stage", "control")
-                                                put("code", state.errorCode.name)
-                                                put("phase", state.phase.name)
-                                                put("hasBlePerm", hasBlePerm.toString())
-                                                if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
+                                val showDiagnostics =
+                                    state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
+                                        state.errorCode == HotWaterErrorCode.BLE_ERROR
+                                val reports by app.errors.reports.collectAsState()
+                                val extraContext =
+                                    remember(state.errorCode, state.phase, hasBlePerm, state.errorDetail) {
+                                        buildMap {
+                                            put("source", "HotWater")
+                                            put("stage", "control")
+                                            put("code", state.errorCode.name)
+                                            put("phase", state.phase.name)
+                                            put("hasBlePerm", hasBlePerm.toString())
+                                            if (state.errorDetail.isNotBlank()) put("raw", state.errorDetail)
+                                        }
+                                    }
+                                val needsBlePerm = state.errorCode == HotWaterErrorCode.NO_BLE_PERMISSION
+                                MintErrorBanner(
+                                    message = errMsg,
+                                    primaryActionLabel =
+                                        stringResource(
+                                            if (needsBlePerm) R.string.hotwater_ble_perm_grant else R.string.error_banner_retry,
+                                        ),
+                                    onPrimaryAction = {
+                                        if (needsBlePerm) {
+                                            permLauncher.launch(requiredBlePermissions())
+                                        } else {
+                                            app.scope.launch {
+                                                if (app.hotWater.refreshStatusAndCheckArrears(probeBle = true).ok) {
+                                                    actions.feedback(FeedbackEvent.SUCCESS)
+                                                }
                                             }
                                         }
-                                    CopyErrorButton(
-                                        errorSummary = errMsg,
-                                        reports = reports,
-                                        extraContext = extraContext,
-                                        reporter = app.errors,
-                                    )
-                                }
+                                    },
+                                    primaryActionEnabled = needsBlePerm || !isWorking,
+                                    trailingAction =
+                                        if (showDiagnostics) {
+                                            {
+                                                CopyErrorButton(
+                                                    errorSummary = state.errorDetail.ifBlank { errMsg },
+                                                    reports = reports,
+                                                    extraContext = extraContext,
+                                                    reporter = app.errors,
+                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                )
                             }
 
                             Button(
@@ -637,14 +691,10 @@ private fun hotWaterErrorMessage(
     detail: String = "",
 ): String {
     if (code == HotWaterErrorCode.NONE) return ""
-    if (code == HotWaterErrorCode.AUTH_FAILED && detail.isNotBlank() && detail.any { it.code > 127 }) {
-        return detail
+    if (code == HotWaterErrorCode.AUTH_FAILED && detail.isNotBlank() && !ErrorMessageMapper.looksTechnical(detail)) {
+        return detail.trim()
     }
-    val base = stringResource(code.errorStringRes())
-    if ((code == HotWaterErrorCode.NETWORK_ERROR || code == HotWaterErrorCode.BLE_ERROR) && detail.isNotBlank()) {
-        return "$base（$detail）"
-    }
-    return base
+    return stringResource(code.errorStringRes())
 }
 
 internal fun HotWaterErrorCode.errorStringRes(): Int =

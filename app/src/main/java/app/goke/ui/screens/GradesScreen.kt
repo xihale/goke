@@ -1,5 +1,7 @@
 package app.goke.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,13 +63,16 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.expressiveItemShape
@@ -705,23 +710,73 @@ internal fun GradesErrorBanner(
     onRetry: () -> Unit,
     onStartCaptcha: (() -> Unit)? = null,
 ) {
-    MintCard(color = MintTheme.colors.conflictBg) {
-        JxfwErrorGuidance(
-            kind = gradesState.lastErrorKind,
-            raw = gradesState.lastError,
-            onRetry = onRetry,
-            retryEnabled = !busy,
-            onStartCaptcha = onStartCaptcha,
-        )
-        if (gradesState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
-            TextButton(
-                onClick = onOpenJxfw,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.grades_relogin_jxfw))
+    val app = LocalApp.current
+    val kind = gradesState.lastErrorKind
+    val raw = gradesState.lastError
+    val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
+    val needsRelogin = ErrorMessageMapper.suggestsRelogin(raw, kind)
+    val isUnexpected =
+        kind == null ||
+            kind == JxfwException.Kind.NETWORK ||
+            kind == JxfwException.Kind.PROTOCOL ||
+            kind == JxfwException.Kind.OTHER
+    val reports by app.errors.reports.collectAsState()
+    val host = app.jxfw.portalHost
+    val extraContext =
+        remember(kind, raw, host) {
+            buildMap {
+                put("source", "JxfwGrades")
+                kind?.name?.let { put("kind", it) }
+                if (host.isNotBlank()) put("portal", host)
+                if (!raw.isNullOrBlank()) put("raw", raw)
             }
         }
-    }
+    MintErrorBanner(
+        message = message,
+        modifier = Modifier.padding(top = 6.dp),
+        primaryActionLabel = stringResource(R.string.error_banner_retry),
+        onPrimaryAction = onRetry,
+        primaryActionEnabled = !busy,
+        secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
+        onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        trailingAction = {
+            if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
+                TextButton(
+                    onClick = onStartCaptcha,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                ) {
+                    Text(stringResource(R.string.jxfw_captcha_action))
+                }
+            }
+            if (kind == JxfwException.Kind.SMS && host.isNotBlank()) {
+                val ctx = LocalContext.current
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(host))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                ) {
+                    Text(host.removePrefix("https://"))
+                }
+            }
+            if (isUnexpected && !raw.isNullOrBlank()) {
+                CopyErrorButton(
+                    errorSummary = raw,
+                    reports = reports,
+                    extraContext = extraContext,
+                    reporter = app.errors,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        },
+    )
 }
 
 @Composable

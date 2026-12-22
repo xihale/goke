@@ -52,10 +52,13 @@ import app.goke.mcp.McpPrefs
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.LocalInExpressiveGroup
 import app.goke.ui.components.MintAlertDialog
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
@@ -92,10 +95,6 @@ fun McpScreen(onBack: () -> Unit) {
 
     val enableSubtitle =
         when {
-            state.lastError != null -> {
-                state.lastError
-            }
-
             state.running && state.requestCount > 0 -> {
                 stringResource(R.string.mcp_running_requests, state.endpointHost, state.boundPort, state.requestCount)
             }
@@ -140,6 +139,41 @@ fun McpScreen(onBack: () -> Unit) {
                         label = stringResource(R.string.mcp_auto_close),
                         value = autoCloseLabel(state.prefs.autoCloseMinutes),
                         onClick = { editAutoClose = true },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = state.lastError != null,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            ) {
+                state.lastError?.let { err ->
+                    val mappedMessage = ErrorMessageMapper.mapMessage(err)
+                    val reports by app.errors.reports.collectAsState()
+                    val extraContext =
+                        remember(state.prefs.enabled, state.prefs.allowLan, state.prefs.port, err) {
+                            buildMap {
+                                put("source", "LocalMcpServer")
+                                put("enabled", state.prefs.enabled.toString())
+                                put("allowLan", state.prefs.allowLan.toString())
+                                put("port", state.prefs.port.toString())
+                                put("raw", err)
+                            }
+                        }
+                    MintErrorBanner(
+                        message = mappedMessage,
+                        primaryActionLabel = stringResource(R.string.error_banner_retry),
+                        onPrimaryAction = { app.mcp.setEnabled(true) },
+                        trailingAction = {
+                            CopyErrorButton(
+                                errorSummary = err,
+                                reports = reports,
+                                extraContext = extraContext,
+                                reporter = app.errors,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        },
                     )
                 }
             }
