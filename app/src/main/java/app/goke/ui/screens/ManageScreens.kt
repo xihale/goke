@@ -62,6 +62,7 @@ import app.goke.core.model.Record
 import app.goke.core.model.Task
 import app.goke.core.model.displayTitle
 import app.goke.core.model.entityType
+import app.goke.core.parcel.ParcelInfo
 import app.goke.core.parcel.ParcelRule
 import app.goke.core.parcel.ParcelRuleEngine
 import app.goke.core.parcel.RuleTemplate
@@ -505,7 +506,18 @@ fun ParcelScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                // 段 2：粘贴短信试一试
+                // 段 2：手动添加取件
+                ManualParcelCard(
+                    onAdd = { info ->
+                        val desc = ctx.getString(R.string.parcel_op_desc)
+                        actions.commit(
+                            Edits.save(snap, ParcelTasks.build(ctx, info), desc, System.currentTimeMillis()),
+                            ctx.getString(R.string.parcel_task_added),
+                        )
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                    },
+                )
+                // 段 3：粘贴短信试一试
                 ExpressiveGroup(title = stringResource(R.string.parcel_try)) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -656,4 +668,62 @@ fun ParcelScreen(onBack: () -> Unit) {
         }
     }
     sampleDraft?.let { d -> RuleEditSheet(d, app.parcelRules) { sampleDraft = null } }
+}
+
+@Composable
+internal fun ManualParcelCard(onAdd: (ParcelInfo) -> Unit) {
+    var code by rememberSaveable { mutableStateOf("") }
+    var place by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+    val canSubmit = code.isNotBlank() && place.isNotBlank()
+
+    ExpressiveGroup(title = stringResource(R.string.parcel_manual_title)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TonalField(
+                    label = stringResource(R.string.parcel_manual_code),
+                    value = code,
+                    onChange = { code = it },
+                    placeholder = stringResource(R.string.parcel_manual_code_placeholder),
+                )
+                TonalField(
+                    label = stringResource(R.string.parcel_manual_place),
+                    value = place,
+                    onChange = { place = it },
+                    placeholder = stringResource(R.string.parcel_manual_place_placeholder),
+                )
+                TonalField(
+                    label = stringResource(R.string.parcel_manual_note),
+                    value = note,
+                    onChange = { note = it },
+                    singleLine = false,
+                    minLines = 2,
+                    placeholder = stringResource(R.string.parcel_manual_note_placeholder),
+                )
+                Button(
+                    onClick = {
+                        val trimmedCode = code.trim()
+                        val trimmedPlace = place.trim()
+                        if (trimmedCode.isNotEmpty() && trimmedPlace.isNotEmpty()) {
+                            onAdd(
+                                ParcelInfo(
+                                    code = trimmedCode,
+                                    place = trimmedPlace,
+                                    company = "",
+                                    deadline = null,
+                                    raw = note.trim(),
+                                    ruleId = "manual",
+                                ),
+                            )
+                            code = ""
+                            place = ""
+                            note = ""
+                        }
+                    },
+                    enabled = canSubmit,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                ) { Text(stringResource(R.string.parcel_add_task)) }
+            }
+        }
+    }
 }

@@ -12,6 +12,7 @@ import app.goke.core.model.ExceptionType
 import app.goke.core.model.GdutPeriods
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.util.SequentialIds
 import java.io.ByteArrayInputStream
@@ -369,6 +370,70 @@ class TimetableExportTest {
         assertEquals(1, decoded.exceptions.size)
         assertEquals(0, decoded.exceptions[0].courseIndex)
         assertEquals("CANCEL", decoded.exceptions[0].type)
+    }
+
+    @Test
+    fun `SharedTimetable toImport and planImport round-trip courses and exceptions`() {
+        val srcCourse =
+            Course(
+                id = "c-src",
+                semesterId = fallSem.id,
+                name = "操作系统",
+                teacher = "陈老师",
+                room = "教1-202",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2, 3, 4),
+                colorIndex = 5,
+                note = "实验课",
+                source = Source.MANUAL,
+            )
+        val srcEx =
+            CourseException(
+                id = "ex-src",
+                courseId = "c-src",
+                week = 2,
+                type = ExceptionType.RESCHEDULE,
+                newWeek = 5,
+                newDayOfWeek = 4,
+                newStartPeriod = 5,
+                newEndPeriod = 6,
+                newRoom = "教3-101",
+            )
+        val srcSnap = Snapshot(semesters = listOf(fallSem), courses = listOf(srcCourse), exceptions = listOf(srcEx))
+        val payload = SharedTimetable.fromSnapshot(srcSnap, displayName = "同学课表", code = "12345678")
+
+        val targetSem = fallSem.copy(id = "sem-target", week1Monday = LocalDate.of(2026, 8, 31), totalWeeks = 16)
+        val importedRes = SharedTimetable.toImport(payload, targetSem, now = 9000L)
+        assertTrue(importedRes.ok, "errors=${importedRes.errors}")
+        val imported = importedRes.value!!
+        assertEquals(1, imported.courses.size)
+        assertEquals(Source.IMPORT, imported.courses[0].source)
+        assertEquals(targetSem.id, imported.courses[0].semesterId)
+        assertEquals(1, imported.exceptions.size)
+        assertEquals(imported.courses[0].id, imported.exceptions[0].courseId)
+        assertEquals(ExceptionType.RESCHEDULE, imported.exceptions[0].type)
+        assertEquals(5, imported.exceptions[0].newWeek)
+        assertEquals(LocalDate.of(2026, 9, 7), imported.suggestedWeek1Monday)
+        assertEquals(18, imported.suggestedTotalWeeks)
+
+        val targetSnap = Snapshot(semesters = listOf(targetSem))
+        val cs =
+            SharedTimetable.planImport(
+                snapshot = targetSnap,
+                semester = targetSem,
+                imported = imported,
+                now = 9000L,
+                description = "导入分享课表",
+                applySemesterMetadata = true,
+            )
+        assertEquals(Source.IMPORT, cs.source)
+        assertEquals(1, cs.modifyCount) // Semester metadata updated
+        assertEquals(2, cs.addCount) // 1 course + 1 exception
+
+        val badSchema = SharedTimetable.toImport(payload.copy(schema = "goke.timetable.v99"), targetSem, now = 9000L)
+        assertFalse(badSchema.ok)
     }
 
     @Test
