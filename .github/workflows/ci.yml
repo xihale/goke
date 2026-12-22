@@ -10,14 +10,6 @@ on:
       - 'ios/**'
       - '.github/workflows/ios*.yml'
       - 'LICENSE*'
-  pull_request:
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'landing/**'
-      - 'ios/**'
-      - '.github/workflows/ios*.yml'
-      - 'LICENSE*'
   workflow_dispatch:
 
 permissions:
@@ -32,11 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      # 防抖：同一 ref 短时间连续 push / 更新 PR 时，先等待再检出和编译，
+      # 防抖：同一 ref 短时间连续 push 时，先等待再检出和编译，
       # 期间的新运行会通过 concurrency.cancel-in-progress 取消本轮，避免堆叠重复构建。
       # 可通过仓库 Variable CI_DEBOUNCE_SECONDS 覆盖（设为 0 可关闭）；手动触发跳过防抖。
       - name: Debounce rapid updates
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        if: github.event_name == 'push'
         env:
           EVENT_NAME: ${{ github.event_name }}
           DEBOUNCE_SECONDS: ${{ vars.CI_DEBOUNCE_SECONDS || '90' }}
