@@ -957,6 +957,23 @@
     renderAll();
   }
 
+  function renderSegmentedFilterBar({ ariaLabel, options, activeValue, onSelect }) {
+    return el(
+      'div',
+      { className: 'segmented', role: 'group', 'aria-label': ariaLabel },
+      options.map(([value, label]) => {
+        const isActive = activeValue === value;
+        return el('button', {
+          className: `seg-btn${isActive ? ' is-active' : ''}`,
+          type: 'button',
+          'aria-pressed': isActive ? 'true' : 'false',
+          text: label,
+          onClick: () => onSelect(value),
+        });
+      }),
+    );
+  }
+
   function renderTopbar() {
     const left = document.getElementById('topbar-left');
     const center = document.getElementById('topbar-center');
@@ -1046,21 +1063,15 @@
         ['SHIFT', '勤工'],
       ];
       center.appendChild(
-        el(
-          'div',
-          { className: 'segmented', role: 'tablist', 'aria-label': '课表筛选' },
-          filters.map(([val, lbl]) =>
-            el('button', {
-              className: `seg-btn${state.timetableFilter === val ? ' is-active' : ''}`,
-              type: 'button',
-              text: lbl,
-              onClick: () => {
-                state.timetableFilter = val;
-                renderAll();
-              },
-            }),
-          ),
-        ),
+        renderSegmentedFilterBar({
+          ariaLabel: '课表筛选',
+          options: filters,
+          activeValue: state.timetableFilter,
+          onSelect: (val) => {
+            state.timetableFilter = val;
+            renderAll();
+          },
+        }),
       );
 
       createBtn.classList.remove('hidden');
@@ -1098,21 +1109,15 @@
         ['done', '已完成'],
       ];
       center.appendChild(
-        el(
-          'div',
-          { className: 'segmented', role: 'tablist', 'aria-label': '任务筛选' },
-          filters.map(([val, lbl]) =>
-            el('button', {
-              className: `seg-btn${state.taskFilter === val ? ' is-active' : ''}`,
-              type: 'button',
-              text: lbl,
-              onClick: () => {
-                state.taskFilter = val;
-                renderAll();
-              },
-            }),
-          ),
-        ),
+        renderSegmentedFilterBar({
+          ariaLabel: '任务筛选',
+          options: filters,
+          activeValue: state.taskFilter,
+          onSelect: (val) => {
+            state.taskFilter = val;
+            renderAll();
+          },
+        }),
       );
 
       createBtn.classList.remove('hidden');
