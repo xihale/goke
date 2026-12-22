@@ -82,6 +82,23 @@
     exam: 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm-7 14H7v-2h5v2Zm5-4H7v-2h10v2Zm0-4H7V7h10v2Z',
   };
 
+  function readSavedHourlyWage() {
+    const raw = readLocalStorage(STORAGE.wage);
+    if (raw === null || raw.trim() === '') return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+
+  function readSavedOnePeriodOneHour() {
+    const raw = readLocalStorage(STORAGE.onePeriodOneHour);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    return null;
+  }
+
+  const savedHourlyWage = readSavedHourlyWage();
+  const savedOnePeriodOneHour = readSavedOnePeriodOneHour();
+
   /* ==================== Application State ==================== */
   const state = {
     token: sessionStorage.getItem(STORAGE.token) || '',
@@ -101,7 +118,8 @@
     taskLists: new Map(),
     parcelHighlights: {},
     serverWorkStudy: null,
-    wsPrefsTouched: false,
+    wsWageTouched: savedHourlyWage !== null,
+    wsOnePeriodOneHourTouched: savedOnePeriodOneHour !== null,
 
     // UI State
     view: 'timetable', // today | timetable | tasks | workstudy | mcp
@@ -111,8 +129,8 @@
     taskFilter: 'all', // all | today | parcel | exam | dropped | done
     taskSearch: '',
     workStudyMonth: currentYearMonth(),
-    hourlyWage: parseFloat(readLocalStorage(STORAGE.wage, '25') || '25') || 25,
-    onePeriodOneHour: readLocalStorage(STORAGE.onePeriodOneHour) === 'true',
+    hourlyWage: savedHourlyWage !== null ? savedHourlyWage : 25,
+    onePeriodOneHour: savedOnePeriodOneHour !== null ? savedOnePeriodOneHour : false,
 
     // Inspector state
     inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object }
@@ -745,13 +763,11 @@
         }
         if (payload.workStudy && typeof payload.workStudy === 'object') {
           state.serverWorkStudy = payload.workStudy;
-          if (!state.wsPrefsTouched) {
-            if (typeof payload.workStudy.hourlyWage === 'number' && payload.workStudy.hourlyWage > 0) {
-              state.hourlyWage = payload.workStudy.hourlyWage;
-            }
-            if (typeof payload.workStudy.onePeriodOneHour === 'boolean') {
-              state.onePeriodOneHour = payload.workStudy.onePeriodOneHour;
-            }
+          if (!state.wsWageTouched && typeof payload.workStudy.hourlyWage === 'number' && payload.workStudy.hourlyWage > 0) {
+            state.hourlyWage = payload.workStudy.hourlyWage;
+          }
+          if (!state.wsOnePeriodOneHourTouched && typeof payload.workStudy.onePeriodOneHour === 'boolean') {
+            state.onePeriodOneHour = payload.workStudy.onePeriodOneHour;
           }
         }
         more = Boolean(payload.more);
@@ -2014,7 +2030,7 @@
       onChange: (e) => {
         const v = Math.max(0, parseFloat(e.target.value) || 0);
         state.hourlyWage = v;
-        state.wsPrefsTouched = true;
+        state.wsWageTouched = true;
         writeLocalStorage(STORAGE.wage, String(v));
         renderMainStage();
       },
@@ -2025,7 +2041,7 @@
         className: 'chip',
         onClick: () => {
           state.onePeriodOneHour = !state.onePeriodOneHour;
-          state.wsPrefsTouched = true;
+          state.wsOnePeriodOneHourTouched = true;
           writeLocalStorage(STORAGE.onePeriodOneHour, String(state.onePeriodOneHour));
           renderMainStage();
         },
@@ -2641,6 +2657,7 @@
       id: course ? course.id : null,
       contextWeek,
       draft: base,
+      submitting: false,
     };
     renderInspector({ focusInitial: true });
     renderMainStage();
@@ -2700,9 +2717,37 @@
       kind: 'task',
       id: task ? task.id : null,
       draft: base,
+      submitting: false,
     };
     renderInspector({ focusInitial: true });
     renderMainStage();
+  }
+
+  function syncInspectorActionButtons(inspector) {
+    if (!inspector || state.inspector !== inspector) return;
+    const panel = document.getElementById('inspector');
+    if (!panel) return;
+    const disabled = Boolean(inspector.submitting);
+    panel.querySelectorAll('[data-inspector-action]').forEach((btn) => {
+      btn.disabled = disabled;
+    });
+  }
+
+  async function runInspectorSubmit(taskFn) {
+    const inspector = state.inspector;
+    if (!inspector || inspector.submitting) return false;
+    inspector.submitting = true;
+    syncInspectorActionButtons(inspector);
+    try {
+      const ok = await taskFn();
+      if (ok && state.inspector === inspector) {
+        closeInspector();
+      }
+      return ok;
+    } finally {
+      inspector.submitting = false;
+      syncInspectorActionButtons(inspector);
+    }
   }
 
   function closeInspector(rerender = true, restoreFocus = rerender) {
@@ -2873,7 +2918,11 @@
               'select',
               {
                 className: 'tonal-select tabular',
-                onChange: (e) => { d.endPeriod = Number(e.target.value); },
+                onChange: (e) => {
+                  d.endPeriod = Number(e.target.value);
+                  if (d.startPeriod > d.endPeriod) d.startPeriod = d.endPeriod;
+                  renderInspector();
+                },
               },
               Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
                 el('option', { value: String(p), selected: d.endPeriod === p, text: `第 ${p} 节` }),
@@ -3059,24 +3108,26 @@
 
     // Single-week cancel exception shortcut
     if (!isNew && state.inspector.contextWeek) {
+      const contextWeek = state.inspector.contextWeek;
       bodyEl.appendChild(
         el(
           'button',
           {
             type: 'button',
             className: 'btn btn-soft btn-sm',
-            text: `仅第 ${state.inspector.contextWeek} 周停课（单周例外）`,
-            onClick: async () => {
+            text: `仅第 ${contextWeek} 周停课（单周例外）`,
+            disabled: Boolean(state.inspector.submitting),
+            dataset: { inspectorAction: '1' },
+            onClick: () => runInspectorSubmit(() => {
               const ex = {
                 id: uuid(),
                 courseId: d.id,
-                week: state.inspector.contextWeek,
+                week: contextWeek,
                 type: 'CANCEL',
                 updatedAt: 0,
               };
-              const ok = await pushWireRecords([buildWireRecord('courseException', 'CourseException', ex)], `已添加第 ${state.inspector.contextWeek} 周停课例外`);
-              if (ok) closeInspector();
-            },
+              return pushWireRecords([buildWireRecord('courseException', 'CourseException', ex)], `已添加第 ${contextWeek} 周停课例外`);
+            }),
           },
         ),
       );
@@ -3089,9 +3140,15 @@
         {
           type: 'button',
           className: 'btn btn-primary btn-pill btn-block',
-          onClick: async () => {
+          disabled: Boolean(state.inspector.submitting),
+          dataset: { inspectorAction: '1' },
+          onClick: () => {
             if (!d.name || !d.name.trim()) {
               toast('请填写名称', true);
+              return;
+            }
+            if (d.endPeriod < d.startPeriod) {
+              toast('结束节不能早于起始节', true);
               return;
             }
             if (!d.weeks || d.weeks.length === 0) {
@@ -3100,8 +3157,7 @@
             }
             d.name = d.name.trim();
             d.remindMinutes = d.remindMinutesList[0] ?? null;
-            const ok = await pushWireRecords([buildWireRecord('course', 'Course', d)]);
-            if (ok) closeInspector();
+            return runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d)]));
           },
         },
         icon('sync', 'ic-16'),
@@ -3116,10 +3172,9 @@
           {
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
-            onClick: async () => {
-              const ok = await pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机');
-              if (ok) closeInspector();
-            },
+            disabled: Boolean(state.inspector.submitting),
+            dataset: { inspectorAction: '1' },
+            onClick: () => runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机')),
           },
           icon('trash', 'ic-16'),
           '删除课程',
@@ -3291,10 +3346,50 @@
     );
 
     // Due Date & Time + List
-    const dueDt = parseLocalDateTime(d.due);
-    const dueDateVal = dueDt ? formatDate(dueDt) : '';
-    const dueTimeVal = dueDt && d.dueHasTime ? `${pad2(dueDt.getHours())}:${pad2(dueDt.getMinutes())}` : '';
+    const readDueParts = () => {
+      const dt = parseLocalDateTime(d.due);
+      return {
+        dateVal: dt ? formatDate(dt) : '',
+        timeVal: dt && d.dueHasTime ? `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}` : '',
+      };
+    };
+    const initialDue = readDueParts();
     const lists = Array.from(state.taskLists.values()).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+
+    let dueTimeInput;
+    const dueDateInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'date',
+      value: initialDue.dateVal,
+      onChange: (e) => {
+        if (!e.target.value) {
+          d.due = null;
+          d.dueHasTime = false;
+          if (dueTimeInput) dueTimeInput.value = '';
+        } else {
+          const { timeVal } = readDueParts();
+          const t = timeVal || '23:59';
+          d.due = `${e.target.value}T${t}`;
+        }
+      },
+    });
+    dueTimeInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'time',
+      value: initialDue.timeVal,
+      onChange: (e) => {
+        const { dateVal } = readDueParts();
+        if (e.target.value) {
+          const datePart = dateVal || formatDate(new Date());
+          d.due = `${datePart}T${e.target.value}`;
+          d.dueHasTime = true;
+          dueDateInput.value = datePart;
+        } else {
+          d.dueHasTime = false;
+          if (dateVal) d.due = `${dateVal}T00:00`;
+        }
+      },
+    });
 
     bodyEl.appendChild(
       el(
@@ -3306,39 +3401,12 @@
           renderLabeledField(
             'inspector-task-due-date',
             '截止日期',
-            el('input', {
-              className: 'tonal-input tabular',
-              type: 'date',
-              value: dueDateVal,
-              onChange: (e) => {
-                if (!e.target.value) {
-                  d.due = null;
-                  d.dueHasTime = false;
-                } else {
-                  const t = dueTimeVal || '23:59';
-                  d.due = `${e.target.value}T${t}`;
-                }
-              },
-            }),
+            dueDateInput,
           ),
           renderLabeledField(
             'inspector-task-due-time',
             '截止时刻（可选）',
-            el('input', {
-              className: 'tonal-input tabular',
-              type: 'time',
-              value: dueTimeVal,
-              onChange: (e) => {
-                const datePart = dueDateVal || formatDate(new Date());
-                if (e.target.value) {
-                  d.due = `${datePart}T${e.target.value}`;
-                  d.dueHasTime = true;
-                } else {
-                  d.dueHasTime = false;
-                  if (dueDateVal) d.due = `${dueDateVal}T00:00`;
-                }
-              },
-            }),
+            dueTimeInput,
           ),
         ),
         lists.length > 0
@@ -3561,7 +3629,9 @@
         {
           type: 'button',
           className: 'btn btn-primary btn-pill btn-block',
-          onClick: async () => {
+          disabled: Boolean(state.inspector.submitting),
+          dataset: { inspectorAction: '1' },
+          onClick: () => {
             if (!d.title || !d.title.trim()) {
               if (isParcel && d.extra && d.extra.place) d.title = d.extra.place.trim();
               else {
@@ -3571,8 +3641,7 @@
             }
             d.title = d.title.trim();
             d.remindMinutes = d.remindMinutesList[0] ?? null;
-            const ok = await pushWireRecords([buildWireRecord('task', 'Task', d)]);
-            if (ok) closeInspector();
+            return runInspectorSubmit(() => pushWireRecords([buildWireRecord('task', 'Task', d)]));
           },
         },
         icon('sync', 'ic-16'),
@@ -3587,10 +3656,9 @@
           {
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
-            onClick: async () => {
-              const ok = await pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机');
-              if (ok) closeInspector();
-            },
+            disabled: Boolean(state.inspector.submitting),
+            dataset: { inspectorAction: '1' },
+            onClick: () => runInspectorSubmit(() => pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机')),
           },
           icon('trash', 'ic-16'),
           '删除任务',
