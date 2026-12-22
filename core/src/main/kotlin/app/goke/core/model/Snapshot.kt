@@ -44,9 +44,35 @@ data class Snapshot(
             )
         }
 
-    fun allRecords(): List<Record> = semesters + courses + exceptions + events + tasks + lists
+    /** 按 id 懒建索引，首次 [find] 后 O(1) 命中。声明在类体中，不参与 data class 相等性、copy 与序列化。 */
+    private val byId: Map<String, Record> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val total = semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size
+        if (total == 0) {
+            emptyMap()
+        } else {
+            HashMap<String, Record>((total * 4) / 3 + 1).apply {
+                for (r in semesters) putIfAbsent(r.id, r)
+                for (r in courses) putIfAbsent(r.id, r)
+                for (r in exceptions) putIfAbsent(r.id, r)
+                for (r in events) putIfAbsent(r.id, r)
+                for (r in tasks) putIfAbsent(r.id, r)
+                for (r in lists) putIfAbsent(r.id, r)
+            }
+        }
+    }
 
-    fun find(id: String): Record? = allRecords().firstOrNull { it.id == id }
+    fun allRecords(): List<Record> {
+        val out = ArrayList<Record>(semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size)
+        out.addAll(semesters)
+        out.addAll(courses)
+        out.addAll(exceptions)
+        out.addAll(events)
+        out.addAll(tasks)
+        out.addAll(lists)
+        return out
+    }
+
+    fun find(id: String): Record? = byId[id]
 
     /** 插入或替换（按 id）。 */
     fun put(r: Record): Snapshot =
@@ -69,6 +95,92 @@ data class Snapshot(
             is Task -> copy(tasks = tasks.filterNot { it.id == r.id })
             is TaskList -> copy(lists = lists.filterNot { it.id == r.id })
         }
+
+    /** 批量插入或替换（按 id），仅对涉及的实体类型物化一次 LinkedHashMap，保持原顺序语义。 */
+    fun putAll(records: Collection<Record>): Snapshot =
+        when (records.size) {
+            0 -> this
+            1 -> put(records.first())
+            else -> batch { for (r in records) put(r) }
+        }
+
+    /** 批量物理移除（按 id），仅对涉及的实体类型物化一次 LinkedHashMap，保持剩余记录相对顺序。 */
+    fun purgeAll(records: Collection<Record>): Snapshot =
+        when (records.size) {
+            0 -> this
+            1 -> purge(records.first())
+            else -> batch { for (r in records) purge(r) }
+        }
+
+    /** 单次 O(N + M) 批量变更入口：仅对触及的记录类型物化 LinkedHashMap，未触及列表直接复用原引用。 */
+    fun batch(block: Batch.() -> Unit): Snapshot = Batch(this).apply(block).build()
+
+    class Batch internal constructor(
+        private val base: Snapshot,
+    ) {
+        private var semesters: LinkedHashMap<String, Semester>? = null
+        private var courses: LinkedHashMap<String, Course>? = null
+        private var exceptions: LinkedHashMap<String, CourseException>? = null
+        private var events: LinkedHashMap<String, Event>? = null
+        private var tasks: LinkedHashMap<String, Task>? = null
+        private var lists: LinkedHashMap<String, TaskList>? = null
+
+        private fun <T : Record> List<T>.toLinkedMap(): LinkedHashMap<String, T> {
+            val map = LinkedHashMap<String, T>((size * 4) / 3 + 1)
+            for (item in this) {
+                map[item.id] = item
+            }
+            return map
+        }
+
+        private fun semestersMap(): LinkedHashMap<String, Semester> = semesters ?: base.semesters.toLinkedMap().also { semesters = it }
+
+        private fun coursesMap(): LinkedHashMap<String, Course> = courses ?: base.courses.toLinkedMap().also { courses = it }
+
+        private fun exceptionsMap(): LinkedHashMap<String, CourseException> = exceptions ?: base.exceptions.toLinkedMap().also { exceptions = it }
+
+        private fun eventsMap(): LinkedHashMap<String, Event> = events ?: base.events.toLinkedMap().also { events = it }
+
+        private fun tasksMap(): LinkedHashMap<String, Task> = tasks ?: base.tasks.toLinkedMap().also { tasks = it }
+
+        private fun listsMap(): LinkedHashMap<String, TaskList> = lists ?: base.lists.toLinkedMap().also { lists = it }
+
+        fun put(r: Record) {
+            when (r) {
+                is Semester -> semestersMap()[r.id] = r
+                is Course -> coursesMap()[r.id] = r
+                is CourseException -> exceptionsMap()[r.id] = r
+                is Event -> eventsMap()[r.id] = r
+                is Task -> tasksMap()[r.id] = r
+                is TaskList -> listsMap()[r.id] = r
+            }
+        }
+
+        fun purge(r: Record) {
+            when (r) {
+                is Semester -> semestersMap().remove(r.id)
+                is Course -> coursesMap().remove(r.id)
+                is CourseException -> exceptionsMap().remove(r.id)
+                is Event -> eventsMap().remove(r.id)
+                is Task -> tasksMap().remove(r.id)
+                is TaskList -> listsMap().remove(r.id)
+            }
+        }
+
+        internal fun build(): Snapshot {
+            if (semesters == null && courses == null && exceptions == null && events == null && tasks == null && lists == null) {
+                return base
+            }
+            return Snapshot(
+                semesters = semesters?.values?.let(::ArrayList) ?: base.semesters,
+                courses = courses?.values?.let(::ArrayList) ?: base.courses,
+                exceptions = exceptions?.values?.let(::ArrayList) ?: base.exceptions,
+                events = events?.values?.let(::ArrayList) ?: base.events,
+                tasks = tasks?.values?.let(::ArrayList) ?: base.tasks,
+                lists = lists?.values?.let(::ArrayList) ?: base.lists,
+            )
+        }
+    }
 
     private fun <T : Record> List<T>.upsert(item: T): List<T> {
         val idx = indexOfFirst { it.id == item.id }
