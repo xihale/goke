@@ -49,6 +49,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -409,17 +410,22 @@ internal fun QuickAddSheet(
         val remindArg = effectiveRemindList.firstOrNull()
         val remindListArg = effectiveRemindList.takeIf { it.isNotEmpty() }?.joinToString(",")
         val persistentArg = effectivePersistent
-        val freqArg = panelFreq?.name
-        val intervalArg = panelInterval.coerceAtLeast(1)
-        val untilArg = if (panelFreq == null) null else panelUntil?.toString()
+        val effectiveRepeat = parsed?.repeat
+        val effectiveFreq = panelFreq ?: effectiveRepeat?.freq
+        val freqArg = effectiveFreq?.name
+        val intervalArg = (if (panelFreq != null) panelInterval else (effectiveRepeat?.interval ?: 1)).coerceAtLeast(1)
+        val effectiveUntil = if (panelFreq != null) panelUntil else effectiveRepeat?.until
+        val untilArg = if (effectiveFreq == null) null else effectiveUntil?.toString()
+        val effectiveByDays = if (panelFreq != null) panelByDays else effectiveRepeat?.byDays.orEmpty()
         val byDaysArg =
-            panelByDays
-                .takeIf { it.isNotEmpty() && (panelFreq == Freq.WEEKLY || panelFreq == Freq.MONTHLY || panelFreq == Freq.YEARLY) }
+            effectiveByDays
+                .takeIf { it.isNotEmpty() && (effectiveFreq == Freq.WEEKLY || effectiveFreq == Freq.MONTHLY || effectiveFreq == Freq.YEARLY) }
                 ?.sorted()
                 ?.joinToString(",")
+        val effectiveByMonths = if (panelFreq != null) panelByMonths else effectiveRepeat?.byMonths.orEmpty()
         val byMonthsArg =
-            panelByMonths
-                .takeIf { it.isNotEmpty() && panelFreq == Freq.YEARLY }
+            effectiveByMonths
+                .takeIf { it.isNotEmpty() && effectiveFreq == Freq.YEARLY }
                 ?.sorted()
                 ?.joinToString(",")
         val ignoredArg = encodeDismissedTokens(dismissedTokens)
@@ -526,6 +532,7 @@ internal fun QuickAddSheet(
     if (whenPanel) {
         val initialRemind = panelRemindList.ifEmpty { parsed?.remindMinutesList.orEmpty() }
         val initialPers = if (panelRemindList.isNotEmpty()) panelPersistent else (parsed?.remindPersistent == true)
+        val initialRepeat = parsed?.repeat
         WhenPanel(
             initial =
                 panelWhen ?: parsed?.due?.let { d ->
@@ -535,11 +542,11 @@ internal fun QuickAddSheet(
             defaultMinutes = settings.defaultBlockMinutes,
             initialRemindList = initialRemind,
             initialPersistent = initialPers,
-            initialFreq = panelFreq,
-            initialInterval = panelInterval,
-            initialUntil = panelUntil,
-            initialByDays = panelByDays,
-            initialByMonths = panelByMonths,
+            initialFreq = panelFreq ?: initialRepeat?.freq,
+            initialInterval = if (panelFreq != null) panelInterval else (initialRepeat?.interval ?: 1),
+            initialUntil = if (panelFreq != null) panelUntil else initialRepeat?.until,
+            initialByDays = if (panelFreq != null) panelByDays else initialRepeat?.byDays.orEmpty(),
+            initialByMonths = if (panelFreq != null) panelByMonths else initialRepeat?.byMonths.orEmpty(),
             semesterEnd = snap.currentSemester?.let { SemesterCalendar(it).weekEnd(it.totalWeeks) },
             onDismiss = { whenPanel = false },
             onPick = { r ->
@@ -556,9 +563,13 @@ internal fun QuickAddSheet(
                         if (r.whenPick == null && r.remindMinutesList.isEmpty() && r.freq == null) {
                             add(QuickTokenKind.DATE)
                             add(QuickTokenKind.TIME)
+                            add(QuickTokenKind.REPEAT)
                         }
                         if (r.remindMinutesList.isEmpty() && parsed?.remindMinutesList?.isNotEmpty() == true) {
                             add(QuickTokenKind.REMIND)
+                        }
+                        if (r.freq == null && parsed?.repeat != null) {
+                            add(QuickTokenKind.REPEAT)
                         }
                     }
                 if (toStrip.isNotEmpty()) {
@@ -654,6 +665,17 @@ internal fun QuickAddComposer(
         }
 
     val parsedDue = parsed?.due
+    val parsedRepeat = parsed?.repeat
+    val parsedRepeatToken = parsed?.tokens?.firstOrNull { it.kind == QuickTokenKind.REPEAT }
+    val effectiveRepeat =
+        panelFreq?.let { f ->
+            Recurrence(
+                freq = f,
+                interval = panelInterval.coerceAtLeast(1),
+                byDays = if (f == Freq.DAILY) emptySet() else panelByDays,
+                byMonths = if (f == Freq.YEARLY) panelByMonths else emptySet(),
+            )
+        } ?: parsedRepeat
     val whenLabel =
         when {
             panelWhen != null -> {
@@ -666,8 +688,16 @@ internal fun QuickAddComposer(
                 ctx.dueLabel(parsedDue, parsed.dueHasTime, today)
             }
 
-            panelFreq != null -> {
-                freqLabel(panelFreq, null, panelInterval, panelByDays, null, withUntil = false, byMonths = panelByMonths)
+            effectiveRepeat != null -> {
+                freqLabel(
+                    effectiveRepeat.freq,
+                    null,
+                    effectiveRepeat.interval,
+                    effectiveRepeat.byDays,
+                    null,
+                    withUntil = false,
+                    byMonths = effectiveRepeat.byMonths,
+                )
             }
 
             panelRemindList.isNotEmpty() -> {
@@ -678,7 +708,12 @@ internal fun QuickAddComposer(
                 defaultDateLabel
             }
         }
-    val whenActive = panelWhen != null || parsed?.due != null || panelFreq != null || panelRemindList.isNotEmpty() || defaultDateLabel != null
+    val whenActive =
+        panelWhen != null ||
+            parsed?.due != null ||
+            effectiveRepeat != null ||
+            panelRemindList.isNotEmpty() ||
+            defaultDateLabel != null
 
     val listLabel = parsed?.listName ?: defaultListLabel ?: stringResource(R.string.bucket_inbox)
     val listActive = parsed?.listName != null || defaultListLabel != null
@@ -1039,6 +1074,63 @@ internal fun QuickAddComposer(
                 }
             }
 
+            if (panelFreq == null && parsedRepeat != null) {
+                val repeatText =
+                    freqLabel(
+                        parsedRepeat.freq,
+                        parsedRepeat.until,
+                        parsedRepeat.interval,
+                        parsedRepeat.byDays,
+                        parsedDue?.toLocalDate(),
+                        withUntil = false,
+                        byMonths = parsedRepeat.byMonths,
+                    )
+                val dismissRepeatDesc = stringResource(R.string.quick_add_dismiss_repeat, repeatText)
+                val canDismissRepeat = onDismissToken != null && parsedRepeatToken != null
+                Row(
+                    modifier =
+                        Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(scheme.primaryContainer.copy(alpha = 0.55f))
+                            .then(
+                                if (canDismissRepeat) {
+                                    Modifier
+                                        .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                            onDismissToken.invoke(parsedRepeatToken)
+                                        }.semantics { contentDescription = dismissRepeatDesc }
+                                } else {
+                                    Modifier
+                                },
+                            ).padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Repeat,
+                        null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        repeatText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 96.dp),
+                    )
+                    if (canDismissRepeat) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            null,
+                            tint = scheme.primary.copy(alpha = 0.72f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+
             val quickRemindOptions =
                 listOf(
                     HoldDragOption(1, stringResource(R.string.quick_add_remind), dotColor = scheme.primary),
@@ -1311,7 +1403,26 @@ private fun isRemindBoundaryMatch(
     return leftOk && rightOk
 }
 
-internal val DISMISSABLE_TOKEN_KINDS: Set<QuickTokenKind> = setOf(QuickTokenKind.DATE, QuickTokenKind.TIME)
+private fun isAsciiWordChar(c: Char): Boolean = c in '0'..'9' || c in 'A'..'Z' || c in 'a'..'z' || c == '_'
+
+private fun isRepeatBoundaryMatch(
+    text: String,
+    start: Int,
+    end: Int,
+    tokenText: String,
+): Boolean {
+    if (tokenText.endsWith("工作日")) {
+        return isRemindBoundaryMatch(text, start, end)
+    }
+    if (tokenText.isNotEmpty() && isAsciiWordChar(tokenText[0])) {
+        val leftOk = start == 0 || !isAsciiWordChar(text[start - 1])
+        val rightOk = end == text.length || !isAsciiWordChar(text[end])
+        return leftOk && rightOk
+    }
+    return true
+}
+
+internal val DISMISSABLE_TOKEN_KINDS: Set<QuickTokenKind> = setOf(QuickTokenKind.DATE, QuickTokenKind.TIME, QuickTokenKind.REPEAT)
 
 internal val DismissedTokensSaver =
     listSaver<Set<QuickToken>, String>(
@@ -1432,7 +1543,12 @@ internal fun tokenRanges(
             if (idx < 0) break
             val end = idx + token.text.length
             val overlaps = (idx until end).any { used[it] }
-            val boundaryOk = token.kind != QuickTokenKind.REMIND || isRemindBoundaryMatch(text, idx, end)
+            val boundaryOk =
+                when (token.kind) {
+                    QuickTokenKind.REMIND -> isRemindBoundaryMatch(text, idx, end)
+                    QuickTokenKind.REPEAT -> isRepeatBoundaryMatch(text, idx, end, token.text)
+                    else -> true
+                }
             if (!overlaps && boundaryOk) {
                 for (k in idx until end) used[k] = true
                 found = idx until end
@@ -1486,6 +1602,19 @@ private fun BatchPreviewDialog(
                     val meta =
                         buildList {
                             p.due?.let { d -> add(ctx.dueLabel(d, p.dueHasTime, now.toLocalDate())) }
+                            p.repeat?.let { r ->
+                                add(
+                                    freqLabel(
+                                        r.freq,
+                                        r.until,
+                                        r.interval,
+                                        r.byDays,
+                                        p.due?.toLocalDate(),
+                                        withUntil = false,
+                                        byMonths = r.byMonths,
+                                    ),
+                                )
+                            }
                             p.courseName?.let { c -> add(matchCourse(snap, c)?.name ?: c) }
                             p.listName?.let { l -> add("#$l") }
                             p.tags.forEach { t -> add("@$t") }
@@ -1532,7 +1661,7 @@ internal class TokenHighlight(
         for ((t, r) in tokenRanges(raw, tokens)) {
             val c =
                 when (t.kind) {
-                    QuickTokenKind.DATE, QuickTokenKind.TIME, QuickTokenKind.COURSE -> primary
+                    QuickTokenKind.DATE, QuickTokenKind.TIME, QuickTokenKind.COURSE, QuickTokenKind.REPEAT -> primary
                     QuickTokenKind.PRIORITY -> priorityColor
                     QuickTokenKind.LIST -> tertiary
                     QuickTokenKind.TAG -> secondary
@@ -1691,7 +1820,7 @@ internal fun buildQuickTasks(
                     remindMinutes = remindList.firstOrNull(),
                     remindMinutesList = remindList,
                     remindPersistent = remindPersistent,
-                    repeat = ov?.repeat,
+                    repeat = ov?.repeat ?: p.repeat,
                 ),
             )
     }
