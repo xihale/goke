@@ -64,16 +64,16 @@ jobs:
         with:
           cache-read-only: true
 
-      - name: Verify strings, UI rules, store compliance and tests
+      - name: Verify strings, UI rules, lint, store compliance and tests
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
-          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest :app:testStoreDebugUnitTest :app:verifyStoreCompliance --stacktrace
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest :app:testStoreDebugUnitTest :app:lintDirectDebug :app:verifyStoreCompliance --stacktrace
           MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
           echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
           grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u
 
-      - name: Upload test reports on failure
+      - name: Upload test and lint reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -82,6 +82,7 @@ jobs:
             core/build/reports/tests/
             adapters/build/reports/tests/
             app/build/reports/tests/
+            app/build/reports/lint-results-*.html
           if-no-files-found: ignore
           retention-days: 7
 

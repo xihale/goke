@@ -53,6 +53,7 @@
 ./gradlew :app:testDebugUnitTest                           # :app Robolectric 冒烟 + 截图 app/build/shots/（含 direct / store）
 ./gradlew :app:verifyStoreCompliance                       # 校验 storeRelease 零 :adapters 与零商店禁用权限
 ./gradlew :app:assembleDebug                               # 构建全部 Debug APK（单变体：assembleDirectDebug / assembleStoreDebug）
+./gradlew :app:lintDirectDebug                             # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
 ./gradlew :benchmark:compileBenchmarkKotlin                # 编译 Macrobenchmark 模块源码
 ./gradlew spotlessCheck                                    # ktlint 检查（spotlessApply 自动修复）
 python3 scripts/check_strings.py --unused                  # Android 字符串资源检查

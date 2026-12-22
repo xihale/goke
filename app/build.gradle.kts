@@ -266,9 +266,9 @@ android {
         }
     }
     lint {
-        abortOnError = false
-        // CI/Release 已设置 abortOnError = false，关闭 release 构建期 lintVital（每次节省 ~1.5-2 分钟）
-        checkReleaseBuilds = false
+        abortOnError = true
+        checkReleaseBuilds = true
+        baseline = file("lint-baseline.xml")
     }
     installation {
         installOptions.addAll(listOf("-r", "-d"))
