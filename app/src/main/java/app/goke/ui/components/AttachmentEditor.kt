@@ -1,6 +1,5 @@
 package app.goke.ui.components
 
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -656,27 +655,6 @@ fun importAttachment(
     actions.scope.launch {
         val a = Attachments.import(ctx, uri)
         if (a == null) actions.toast(ctx.getString(R.string.attachment_failed)) else onAdded(a)
-    }
-}
-
-/** 从剪贴板取内容：URI 当附件导入，纯文字交给备注。 */
-fun pasteFromClipboard(
-    ctx: Context,
-    actions: Actions,
-    onUri: (Attachment) -> Unit,
-    onText: (String) -> Unit,
-) {
-    val clip = (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-    val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-    val uri = item?.uri
-    if (uri != null) {
-        importAttachment(ctx, uri, actions, onUri)
-    } else {
-        item
-            ?.text
-            ?.toString()
-            ?.takeIf { it.isNotBlank() }
-            ?.let(onText)
     }
 }
 

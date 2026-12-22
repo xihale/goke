@@ -500,6 +500,32 @@ class LanWebServerTest {
     }
 
     @Test
+    fun passiveSyncAndMcpStatusSkipActivityWhileActiveCallsRecordActivity() {
+        val token = login()
+        val baseline = activityCount.get()
+
+        // 被动轮询不刷新活跃时间
+        assertEquals(200, request("GET", "/api/v1/sync/pull?since=0&limit=50&passive=1", bearer = token).code)
+        assertEquals(baseline, activityCount.get())
+
+        assertEquals(200, request("GET", "/api/v1/sync/pull?since=0&limit=50&passive=true", bearer = token).code)
+        assertEquals(baseline, activityCount.get())
+
+        assertEquals(200, request("GET", "/api/v1/mcp/status?passive=1", bearer = token).code)
+        assertEquals(baseline, activityCount.get())
+
+        // 主动请求（手动同步、手动刷新 MCP、推送）刷新活跃时间，兼容旧版浏览器
+        assertEquals(200, request("GET", "/api/v1/sync/pull?since=0&limit=50", bearer = token).code)
+        assertEquals(baseline + 1, activityCount.get())
+
+        assertEquals(200, request("GET", "/api/v1/mcp/status", bearer = token).code)
+        assertEquals(baseline + 2, activityCount.get())
+
+        assertEquals(200, request("POST", "/api/v1/sync/push", """{"records":[]}""", bearer = token).code)
+        assertEquals(baseline + 3, activityCount.get())
+    }
+
+    @Test
     fun chunkedBodyRejectsOverflowNegativeAndMalformedSizes() {
         fun sendRaw(rawRequest: String): String =
             Socket("127.0.0.1", server.boundPort).use { sock ->

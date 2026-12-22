@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -81,11 +82,15 @@ import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
+import app.goke.core.agenda.CellKind
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
 import app.goke.core.agenda.TaskItem
+import app.goke.core.agenda.TimetableCell
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.time.SemesterCalendar
 import app.goke.ui.Actions
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.LocalActions
@@ -95,6 +100,7 @@ import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.AgendaRow
+import app.goke.ui.components.CourseSheet
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.EventDetailSheet
@@ -216,6 +222,12 @@ fun CalendarScreen() {
     var previewDate by remember { mutableStateOf<LocalDate?>(null) }
     var selectedEventId by remember { mutableStateOf<String?>(null) }
     var timelineDrawerExpanded by rememberSaveable { mutableStateOf(false) }
+    var selectedCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
+    val courseSheetOpen = selectedCourse != null
+    DisposableEffect(courseSheetOpen) {
+        if (courseSheetOpen) nav.composerOpen = true
+        onDispose { if (courseSheetOpen) nav.composerOpen = false }
+    }
 
     // 翻到哪一页，选中日期就跟到那个月/周/日的同名日子（不打断下面列表的语义）
     LaunchedEffect(pager) {
@@ -249,6 +261,7 @@ fun CalendarScreen() {
     val onDateClick = remember<(LocalDate) -> Unit>(pager, reduce, anchor, mode, first) { { d -> goto(d) } }
     val onDatePreview = remember<(LocalDate) -> Unit> { { d -> previewDate = d } }
     val onGotoToday = remember(today) { { goto(today) } }
+    val onOpenCourse = remember { { occ: CourseOccurrence -> selectedCourse = occ } }
     val onOpenEvent = remember { { id: String -> selectedEventId = id } }
     val periodStartFn = remember<(Int) -> LocalDate>(mode, anchor, first) { { page -> periodStart(page) } }
     val previewLabel = stringResource(R.string.calendar_preview_day)
@@ -335,13 +348,14 @@ fun CalendarScreen() {
                         actions = actions,
                         nav = nav,
                         onGotoToday = onGotoToday,
+                        onOpenCourse = onOpenCourse,
                         onOpenEvent = onOpenEvent,
                     )
                 }
             }
         }
         MintFab(
-            visible = !quickAddOpen && previewDate == null && (!isTimelineMode || !timelineDrawerExpanded),
+            visible = !quickAddOpen && previewDate == null && (!isTimelineMode || !timelineDrawerExpanded) && selectedCourse == null,
             onClick = { quickAddOpen = true },
             modifier =
                 Modifier
@@ -409,7 +423,7 @@ fun CalendarScreen() {
                                 showTeacher = settings.showTeacher,
                                 onOpenCourse = {
                                     previewDate = null
-                                    nav.push(Route.CourseEdit(it))
+                                    selectedCourse = it
                                 },
                                 onOpenEvent = {
                                     previewDate = null
@@ -447,6 +461,22 @@ fun CalendarScreen() {
             snap = snap,
             onDismiss = { selectedEventId = null },
         )
+        val courseSheetSem =
+            remember(selectedCourse, snap.semesters, snap.currentSemester) {
+                selectedCourse?.let { occ -> snap.semesters.firstOrNull { it.id == occ.course.semesterId } } ?: snap.currentSemester
+            }
+        if (courseSheetSem != null) {
+            val courseSheetCal = remember(courseSheetSem) { SemesterCalendar(courseSheetSem) }
+            CourseSheet(
+                cell = selectedCourse?.let { TimetableCell(it, CellKind.NORMAL) },
+                sem = courseSheetSem,
+                snap = snap,
+                cal = courseSheetCal,
+                nowState = nowState,
+                today = today,
+                onDismiss = { selectedCourse = null },
+            )
+        }
     }
 }
 
@@ -467,6 +497,7 @@ private fun DayAgendaSection(
     actions: Actions,
     nav: Nav,
     onGotoToday: () -> Unit,
+    onOpenCourse: (CourseOccurrence) -> Unit,
     onOpenEvent: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -479,7 +510,6 @@ private fun DayAgendaSection(
     val marks = remember(dayItems) { CalendarMarks.from(dayItems) }
     val listColors = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
     val dateTitle = remember(selected) { ctx.monthDayWeekday(selected) }
-    val onOpenCourse = remember(nav) { { id: String -> nav.push(Route.CourseEdit(id)) } }
     val onOpenTask = remember(nav) { { id: String -> nav.openTask(id) } }
     val onToggleTask =
         remember(actions, snap, nowState, ctx) {
