@@ -1143,6 +1143,7 @@ private fun OverlayQuickAddCard(
     if (whenPanel) {
         val initialRemind = panelRemindList.ifEmpty { parsed?.remindMinutesList.orEmpty() }
         val initialPers = if (panelRemindList.isNotEmpty()) panelPersistent else (parsed?.remindPersistent == true)
+        val initialRepeat = parsed?.repeat
         WhenPanel(
             initial =
                 panelWhen ?: parsed?.due?.let { d ->
@@ -1152,11 +1153,11 @@ private fun OverlayQuickAddCard(
             defaultMinutes = defaultBlockMinutes,
             initialRemindList = initialRemind,
             initialPersistent = initialPers,
-            initialFreq = panelFreq,
-            initialInterval = panelInterval,
-            initialUntil = panelUntil,
-            initialByDays = panelByDays,
-            initialByMonths = panelByMonths,
+            initialFreq = panelFreq ?: initialRepeat?.freq,
+            initialInterval = if (panelFreq != null) panelInterval else (initialRepeat?.interval ?: 1),
+            initialUntil = if (panelFreq != null) panelUntil else initialRepeat?.until,
+            initialByDays = if (panelFreq != null) panelByDays else initialRepeat?.byDays.orEmpty(),
+            initialByMonths = if (panelFreq != null) panelByMonths else initialRepeat?.byMonths.orEmpty(),
             semesterEnd = snap.currentSemester?.let { SemesterCalendar(it).weekEnd(it.totalWeeks) },
             onDismiss = { whenPanel = false },
             onPick = { r ->
@@ -1173,9 +1174,13 @@ private fun OverlayQuickAddCard(
                         if (r.whenPick == null && r.remindMinutesList.isEmpty() && r.freq == null) {
                             add(QuickTokenKind.DATE)
                             add(QuickTokenKind.TIME)
+                            add(QuickTokenKind.REPEAT)
                         }
                         if (r.remindMinutesList.isEmpty() && parsed?.remindMinutesList?.isNotEmpty() == true) {
                             add(QuickTokenKind.REMIND)
+                        }
+                        if (r.freq == null && parsed?.repeat != null) {
+                            add(QuickTokenKind.REPEAT)
                         }
                     }
                 if (toStrip.isNotEmpty()) {

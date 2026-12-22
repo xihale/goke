@@ -901,6 +901,7 @@
     <string name="quick_add_link_course">关联课程</string>
     <string name="quick_add_course_hint">关联课程 · 下节课前截止</string>
     <string name="quick_add_unlink_course">取消关联</string>
+    <string name="quick_add_dismiss_repeat">取消重复识别：%1$s</string>
     <string name="todo_clear_filter">清除筛选</string>
     <string name="todo_done_truncated">仅显示最近 %1$d 项，共 %2$d 项</string>
     <string name="event_detail_convert">转为待办编辑</string>
