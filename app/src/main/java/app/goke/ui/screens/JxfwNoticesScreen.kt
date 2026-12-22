@@ -217,6 +217,7 @@ internal fun JxfwNoticesContent(
                     JxfwErrorGuidance(
                         kind = state.lastErrorKind,
                         raw = state.lastError,
+                        onRetry = if (!state.busy && (state.publicEnabled || state.internalEnabled)) onRefresh else null,
                         onStartCaptcha = onStartCaptcha,
                     )
                     EmptyState(
@@ -250,6 +251,7 @@ internal fun JxfwNoticesContent(
                             JxfwErrorGuidance(
                                 kind = state.lastErrorKind,
                                 raw = state.lastError,
+                                onRetry = if (!state.busy && (state.publicEnabled || state.internalEnabled)) onRefresh else null,
                                 onStartCaptcha = onStartCaptcha,
                             )
                         }

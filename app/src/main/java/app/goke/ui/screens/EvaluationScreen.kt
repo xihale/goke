@@ -533,25 +533,20 @@ private fun EvalErrorBanner(
         JxfwErrorGuidance(
             kind = evalState.lastErrorKind,
             raw = evalState.lastError,
+            onRetry = onRefresh,
             onStartCaptcha = onStartCaptcha,
         )
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
-        ) {
-            if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
+        if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
+            ) {
                 TextButton(
                     onClick = onOpenJxfw,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.eval_relogin_jxfw))
                 }
-            }
-            TextButton(
-                onClick = onRefresh,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.xk_retry))
             }
         }
     }

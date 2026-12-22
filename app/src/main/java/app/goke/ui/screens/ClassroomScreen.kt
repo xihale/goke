@@ -2737,16 +2737,12 @@ private fun ClassroomErrorBanner(
         JxfwErrorGuidance(
             kind = errorKind,
             raw = error,
+            onRetry = onRetry,
+            retryLabel = stringResource(R.string.classroom_retry),
             onStartCaptcha = onStartCaptcha,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(
-                onClick = onRetry,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.classroom_retry))
-            }
-            if (errorKind == JxfwException.Kind.CREDENTIALS || errorKind == JxfwException.Kind.SESSION) {
+        if (errorKind == JxfwException.Kind.CREDENTIALS || errorKind == JxfwException.Kind.SESSION) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = onOpenJxfw,
                     modifier = Modifier.heightIn(min = 48.dp),

@@ -125,6 +125,11 @@ fun JxfwScreen(onBack: () -> Unit) {
     }
 }
 
+internal fun isUnexpectedJxfwError(kind: JxfwException.Kind?): Boolean =
+    kind == null ||
+        kind == JxfwException.Kind.PROTOCOL ||
+        kind == JxfwException.Kind.OTHER
+
 @Composable
 internal fun jxfwErrorText(
     kind: JxfwException.Kind?,
@@ -146,6 +151,7 @@ internal fun JxfwErrorGuidance(
     kind: JxfwException.Kind?,
     raw: String?,
     onRetry: (() -> Unit)? = null,
+    retryLabel: String = stringResource(R.string.jxfw_retry),
     retryEnabled: Boolean = true,
     onStartCaptcha: (() -> Unit)? = null,
     captchaActionColor: Color = Color.Unspecified,
@@ -153,10 +159,7 @@ internal fun JxfwErrorGuidance(
     val msg = jxfwErrorText(kind, raw) ?: return
     val ctx = LocalContext.current
     val app = LocalApp.current
-    val isUnexpected =
-        kind == null ||
-            kind == JxfwException.Kind.PROTOCOL ||
-            kind == JxfwException.Kind.OTHER
+    val isUnexpected = isUnexpectedJxfwError(kind)
     val host = app.jxfw.portalHost
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (isUnexpected) {
@@ -200,7 +203,7 @@ internal fun JxfwErrorGuidance(
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.jxfw_retry))
+                Text(retryLabel)
             }
         }
         if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {

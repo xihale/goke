@@ -630,16 +630,11 @@ private fun XkErrorBanner(
             JxfwErrorGuidance(
                 kind = xkState.lastErrorKind,
                 raw = xkState.lastError,
+                onRetry = onRetry,
                 onStartCaptcha = onStartCaptcha,
                 captchaActionColor = MaterialTheme.colorScheme.error,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.xk_retry), color = MaterialTheme.colorScheme.error)
-                }
                 TextButton(
                     onClick = onOpenJxfw,
                     modifier = Modifier.heightIn(min = 48.dp),
