@@ -1020,6 +1020,7 @@ private fun RouteContent(
                 SingleCourseEditScreen(
                     courseId = route.id,
                     focusWeek = route.focusWeek,
+                    focusWeekPicker = route.focusWeekPicker,
                     onBack = onBack,
                 )
             } else {

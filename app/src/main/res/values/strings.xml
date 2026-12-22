@@ -2385,6 +2385,7 @@
     <string name="course_edit_scope_hint_multi">将同步更新第 %1$s 周，属性相同时自动合并</string>
     <string name="course_edit_sync_other_slots">同时更新本课其他 %1$d 个时段的名称与颜色</string>
     <string name="course_edit_manage_all_slots">管理本课全部时段</string>
+    <string name="course_edit_delete_course">删除课程</string>
     <string name="course_edit_time_location_section">时间与地点</string>
     <string name="course_edit_week_note_label">第 %1$d 周备注</string>
     <string name="course_edit_delete_this_week_title">删除第 %1$d 周的「%2$s」？</string>

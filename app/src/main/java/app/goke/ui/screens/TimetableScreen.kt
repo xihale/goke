@@ -3867,11 +3867,17 @@ private fun CourseSheet(
         val liveCourse = snap.courses.firstOrNull { it.id == c.id && it.deletedAt == null } ?: c
         val fadeSpec = MintTheme.spec<Float>()
 
-        fun openEdit() {
+        fun openEdit(focusWeekPicker: Boolean = false) {
             if (!visible || submitted) return
             submitted = true
             onDismiss()
-            nav.push(Route.CourseEdit(id = liveCourse.id, focusWeek = o.originalWeek))
+            nav.push(
+                Route.CourseEdit(
+                    id = liveCourse.id,
+                    focusWeek = o.originalWeek,
+                    focusWeekPicker = focusWeekPicker,
+                ),
+            )
         }
 
         fun openNewTodo() {
@@ -4178,12 +4184,12 @@ private fun CourseSheet(
                                             .joinToString(" / ")
                                             .ifBlank { o.room }
                                     }
-                                ValueRow(stringResource(R.string.label_room), fullRoom, onClick = ::openEdit)
+                                ValueRow(stringResource(R.string.label_room), fullRoom, onClick = { openEdit() })
                             }
                             if (liveCourse.teacher.isNotBlank()) {
-                                ValueRow(stringResource(R.string.label_teacher), liveCourse.teacher, onClick = ::openEdit)
+                                ValueRow(stringResource(R.string.label_teacher), liveCourse.teacher, onClick = { openEdit() })
                             }
-                            ValueRow(stringResource(R.string.week_label), WeekSets.format(liveCourse.weeks), onClick = ::openEdit)
+                            ValueRow(stringResource(R.string.week_label), WeekSets.format(liveCourse.weeks), onClick = { openEdit(focusWeekPicker = true) })
                             if (activeCell.kind == CellKind.NORMAL) {
                                 Row(
                                     Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -4315,7 +4321,7 @@ private fun CourseSheet(
                                 ) {
                                     Button(
                                         enabled = canAct,
-                                        onClick = ::openEdit,
+                                        onClick = { openEdit() },
                                         modifier = Modifier.heightIn(min = 48.dp),
                                     ) { Text(stringResource(R.string.edit)) }
                                     FilledTonalButton(
