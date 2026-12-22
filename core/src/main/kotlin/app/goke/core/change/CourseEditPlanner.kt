@@ -14,13 +14,13 @@ import java.time.LocalTime
 
 /** 单课编辑的作用范围。 */
 enum class CourseEditScope {
-    /** 仅修改当前聚焦的那一周（默认）。 */
+    /** 仅修改当前聚焦的那一周。 */
     THIS_WEEK,
 
     /** 修改当前周及之后的同类周次。 */
     THIS_AND_FOLLOWING,
 
-    /** 同时修改同槽位（同课名、同星期、同节次）的全部前后同类周次。 */
+    /** 同时修改同槽位（同课名、同星期、同节次）的全部前后同类周次（多周课程默认）。 */
     ALL_SIMILAR,
 }
 
@@ -41,6 +41,8 @@ data class SingleCoursePatch(
     val endTime: LocalTime? = null,
     /** 是否把课名与颜色同步到同学期其他星期/节次的同名课程。 */
     val syncNameColorToOtherSlots: Boolean = false,
+    /** 可选的自定义周次集合；仅在作用域覆盖全部同类周次（[CourseEditScope.ALL_SIMILAR] 或单周课程）时生效。 */
+    val weeks: Set<Int>? = null,
 )
 
 /**
@@ -210,26 +212,41 @@ object CourseEditPlanner {
 
         val group = similarGroup(snap, target)
         val groupIds = group.mapTo(HashSet()) { it.id }
+        val allGroupWeeks = group.flatMapTo(HashSet()) { it.weeks }
+        val customWeeks = patch.weeks
+        val useCustomWeeks =
+            customWeeks != null &&
+                (scope == CourseEditScope.ALL_SIMILAR || (scope == CourseEditScope.THIS_WEEK && allGroupWeeks.size <= 1))
 
         val affectedCourses: List<Course>
-        val affectedWeeks: Set<Int>
-        when (scope) {
-            CourseEditScope.THIS_WEEK -> {
-                affectedCourses = listOf(target)
-                affectedWeeks = setOf(focusWeek)
-            }
+        val origAffectedWeeks: Set<Int>
+        val targetWeeks: Set<Int>
+        if (useCustomWeeks && customWeeks != null) {
+            val desired = customWeeks.filter { it >= 1 }.toSet()
+            if (desired.isEmpty()) return emptyList()
+            affectedCourses = group
+            origAffectedWeeks = allGroupWeeks
+            targetWeeks = desired
+        } else {
+            when (scope) {
+                CourseEditScope.THIS_WEEK -> {
+                    affectedCourses = listOf(target)
+                    origAffectedWeeks = setOf(focusWeek)
+                }
 
-            CourseEditScope.THIS_AND_FOLLOWING -> {
-                affectedCourses = group.filter { c -> c.weeks.any { it >= focusWeek } }
-                affectedWeeks = affectedCourses.flatMap { it.weeks }.filter { it >= focusWeek }.toSet()
-            }
+                CourseEditScope.THIS_AND_FOLLOWING -> {
+                    affectedCourses = group.filter { c -> c.weeks.any { it >= focusWeek } }
+                    origAffectedWeeks = affectedCourses.flatMap { it.weeks }.filter { it >= focusWeek }.toSet()
+                }
 
-            CourseEditScope.ALL_SIMILAR -> {
-                affectedCourses = group
-                affectedWeeks = group.flatMap { it.weeks }.toSet()
+                CourseEditScope.ALL_SIMILAR -> {
+                    affectedCourses = group
+                    origAffectedWeeks = allGroupWeeks
+                }
             }
+            targetWeeks = origAffectedWeeks
         }
-        if (affectedWeeks.isEmpty()) return emptyList()
+        if (targetWeeks.isEmpty()) return emptyList()
 
         // 记录 (原 courseId, week) -> 新 courseId 的迁移路径
         val weekMigration = mutableMapOf<Pair<String, Int>, String>()
@@ -240,34 +257,50 @@ object CourseEditPlanner {
         if (scope == CourseEditScope.THIS_WEEK) {
             consumedExceptions += (target.id to focusWeek)
         }
+        // 自定义周次集合移除的周次，对应单周调停课异常应一并清理
+        val droppedExceptionPairs = mutableSetOf<Pair<String, Int>>()
+        val removedWeeks = if (useCustomWeeks) origAffectedWeeks - targetWeeks else emptySet()
 
         // 判断是否可以直接复用 target.id（当 target 整条都被纳入本次范围时优先复用）
-        val targetStayWeeks = target.weeks - affectedWeeks
+        val targetStayWeeks = if (useCustomWeeks) emptySet() else target.weeks - origAffectedWeeks
         val reuseTarget = targetStayWeeks.isEmpty()
         val editedId = if (reuseTarget) target.id else ids.next()
 
         // 1. 切分或移除受影响的源课程
         for (c in affectedCourses) {
-            val stayWeeks = c.weeks - affectedWeeks
-            val moveWeeks = c.weeks.intersect(affectedWeeks)
-            if (stayWeeks.isNotEmpty()) {
-                val (keptNote, _) = CourseNotes.splitForWeeks(c.note, stayWeeks, moveWeeks, maxWeeks)
-                val updatedStay =
-                    c.copy(
-                        weeks = stayWeeks,
-                        note = keptNote,
-                        userModified = c.userModified || c.source == Source.IMPORT,
-                    )
-                courses[c.id] = updatedStay
-                for (w in moveWeeks) {
-                    weekMigration[c.id to w] = editedId
+            if (useCustomWeeks) {
+                for (w in c.weeks.intersect(removedWeeks)) {
+                    droppedExceptionPairs += (c.id to w)
                 }
-            } else {
                 if (c.id != editedId) {
                     courses.remove(c.id)
                     courseMigration[c.id] = editedId
+                    for (w in c.weeks.intersect(targetWeeks)) {
+                        weekMigration[c.id to w] = editedId
+                    }
+                }
+            } else {
+                val stayWeeks = c.weeks - origAffectedWeeks
+                val moveWeeks = c.weeks.intersect(origAffectedWeeks)
+                if (stayWeeks.isNotEmpty()) {
+                    val (keptNote, _) = CourseNotes.splitForWeeks(c.note, stayWeeks, moveWeeks, maxWeeks)
+                    val updatedStay =
+                        c.copy(
+                            weeks = stayWeeks,
+                            note = keptNote,
+                            userModified = c.userModified || c.source == Source.IMPORT,
+                        )
+                    courses[c.id] = updatedStay
                     for (w in moveWeeks) {
                         weekMigration[c.id to w] = editedId
+                    }
+                } else {
+                    if (c.id != editedId) {
+                        courses.remove(c.id)
+                        courseMigration[c.id] = editedId
+                        for (w in moveWeeks) {
+                            weekMigration[c.id to w] = editedId
+                        }
                     }
                 }
             }
@@ -285,7 +318,7 @@ object CourseEditPlanner {
                         dayOfWeek = patch.dayOfWeek,
                         startPeriod = patch.startPeriod,
                         endPeriod = patch.endPeriod,
-                        weeks = affectedWeeks,
+                        weeks = targetWeeks,
                         colorIndex = patch.colorIndex,
                         remindMinutes = normalizedRemind.firstOrNull(),
                         remindMinutesList = normalizedRemind,
@@ -309,7 +342,7 @@ object CourseEditPlanner {
                     dayOfWeek = patch.dayOfWeek,
                     startPeriod = patch.startPeriod,
                     endPeriod = patch.endPeriod,
-                    weeks = affectedWeeks,
+                    weeks = targetWeeks,
                     colorIndex = patch.colorIndex,
                     remindMinutes = normalizedRemind.firstOrNull(),
                     remindMinutesList = normalizedRemind,
@@ -391,11 +424,12 @@ object CourseEditPlanner {
 
         // 5. 迁移或清理 CourseException
         for (ex in origExceptions.values) {
-            if ((ex.courseId to ex.week) in consumedExceptions) {
+            val pair = ex.courseId to ex.week
+            if (pair in consumedExceptions || pair in droppedExceptionPairs) {
                 exceptions.remove(ex.id)
                 continue
             }
-            val destId = weekMigration[ex.courseId to ex.week] ?: courseMigration[ex.courseId]
+            val destId = weekMigration[pair] ?: courseMigration[ex.courseId]
             if (destId != null && destId != ex.courseId) {
                 exceptions[ex.id] = ex.copy(courseId = destId)
             } else if (ex.courseId !in courses) {

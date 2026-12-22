@@ -5,9 +5,11 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
+import app.goke.core.change.Edits
 import app.goke.core.model.Task
 import app.goke.widget.TodoWidgetProvider
 import app.goke.widget.WidgetOverlayActivity
@@ -34,6 +36,11 @@ class SnoozePlannerTest {
     @Before
     fun setUp() {
         runBlocking { app.repo.load() }
+        app
+            .getSharedPreferences("snooze", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
     }
 
     @Test
@@ -165,5 +172,80 @@ class SnoozePlannerTest {
 
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         assertNull(shadowOf(nm).getNotification(4242))
+    }
+
+    @Test
+    fun activeSnoozeTaskIdsTracksScheduleCancelAndReceiverFire() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val now = LocalDateTime.of(2026, 11, 26, 15, 0, 0)
+        assertTrue(SnoozePlanner.activeSnoozeTaskIds(app).isEmpty())
+
+        val openTask = Task(id = "task-open-snooze", title = "开会")
+        val closedTask = Task(id = "task-closed-snooze", title = "已完成", done = true)
+        runBlocking {
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(openTask, closedTask), "seed snooze tasks", 1L))
+        }
+
+        SnoozePlanner.scheduleSnooze(
+            ctx = app,
+            taskId = "task-cancel-snooze",
+            notifId = 1001,
+            title = "待取消",
+            text = "待办到时间了",
+            persistent = false,
+            important = false,
+            triggerAt = now.plusMinutes(15),
+        )
+        SnoozePlanner.scheduleSnooze(
+            ctx = app,
+            taskId = openTask.id,
+            notifId = 1002,
+            title = openTask.title,
+            text = "待办到时间了",
+            persistent = false,
+            important = false,
+            triggerAt = now.plusMinutes(30),
+        )
+        SnoozePlanner.scheduleSnooze(
+            ctx = app,
+            taskId = closedTask.id,
+            notifId = 1003,
+            title = closedTask.title,
+            text = "待办到时间了",
+            persistent = false,
+            important = false,
+            triggerAt = now.plusMinutes(45),
+        )
+        assertEquals(
+            setOf("task-cancel-snooze", openTask.id, closedTask.id),
+            SnoozePlanner.activeSnoozeTaskIds(app),
+        )
+
+        // 取消时移除持久化 ID
+        SnoozePlanner.cancelSnooze(app, "task-cancel-snooze")
+        assertEquals(setOf(openTask.id, closedTask.id), SnoozePlanner.activeSnoozeTaskIds(app))
+
+        // ReminderReceiver 收到 goke://snooze/ 广播后移除持久化 ID（正常触发与已关闭拦截均须清理）
+        ReminderReceiver().onReceive(
+            app,
+            Intent(app, ReminderReceiver::class.java)
+                .setData(Uri.parse("goke://snooze/${Uri.encode(openTask.id)}"))
+                .putExtra(ReminderReceiver.EXTRA_TITLE, openTask.title)
+                .putExtra(ReminderReceiver.EXTRA_TEXT, "待办到时间了")
+                .putExtra(ReminderReceiver.EXTRA_ID, 1002)
+                .putExtra(ReminderReceiver.EXTRA_TASK_ID, openTask.id),
+        )
+        assertEquals(setOf(closedTask.id), SnoozePlanner.activeSnoozeTaskIds(app))
+
+        ReminderReceiver().onReceive(
+            app,
+            Intent(app, ReminderReceiver::class.java)
+                .setData(Uri.parse("goke://snooze/${Uri.encode(closedTask.id)}"))
+                .putExtra(ReminderReceiver.EXTRA_TITLE, closedTask.title)
+                .putExtra(ReminderReceiver.EXTRA_TEXT, "待办到时间了")
+                .putExtra(ReminderReceiver.EXTRA_ID, 1003)
+                .putExtra(ReminderReceiver.EXTRA_TASK_ID, closedTask.id),
+        )
+        assertTrue(SnoozePlanner.activeSnoozeTaskIds(app).isEmpty())
     }
 }

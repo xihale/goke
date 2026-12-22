@@ -186,7 +186,6 @@ object DeepLinks {
     }
 
     /** 不是深链的意图（导入文件等）返回 null，交给原有流程。 */
-    @Suppress("DEPRECATION")
     fun parse(intent: Intent): DeepLink? =
         when (intent.action) {
             Intent.ACTION_VIEW -> {

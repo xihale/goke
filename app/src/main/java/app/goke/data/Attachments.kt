@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import app.goke.core.model.Attachment
+import app.goke.core.model.isSafeAttachmentFileName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,10 +22,47 @@ object Attachments {
 
     fun dir(ctx: Context): File = File(ctx.filesDir, DIR).apply { mkdirs() }
 
+    /**
+     * 解析私有 `attachments/` 目录下的安全文件路径；
+     * 若文件名非法或规范化路径越界（含符号链接逃逸），返回 null。
+     */
     fun path(
         ctx: Context,
         a: Attachment,
-    ): File = File(dir(ctx), a.file)
+    ): File? = resolveInDir(dir(ctx), a.file)
+
+    internal fun resolveInDir(
+        baseDir: File,
+        fileName: String,
+    ): File? {
+        if (!isSafeAttachmentFileName(fileName)) return null
+        return runCatching {
+            val canonicalBase = baseDir.canonicalFile
+            val canonicalTarget = File(canonicalBase, fileName).canonicalFile
+            val basePath = canonicalBase.toPath()
+            val targetPath = canonicalTarget.toPath()
+            if (targetPath.startsWith(basePath) && targetPath != basePath) canonicalTarget else null
+        }.getOrNull()
+    }
+
+    internal fun sanitizeGalleryDisplayName(
+        rawName: String,
+        fallbackExt: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val safeExt = fallbackExt.filter { it.isLetterOrDigit() }.ifBlank { "jpg" }
+        var cleaned =
+            rawName
+                .filterNot { it == '/' || it == '\\' || it.code < 0x20 || it.code == 0x7F }
+        while (cleaned.contains("..")) {
+            cleaned = cleaned.replace("..", "")
+        }
+        cleaned = cleaned.trim().trimStart('.').trimEnd('.')
+        if (cleaned.isBlank() || cleaned == "." || cleaned == "..") {
+            return "goke_$nowMs.$safeExt"
+        }
+        return if (cleaned.contains('.')) cleaned else "$cleaned.$safeExt"
+    }
 
     /** 相册 / 文件选择 / 剪贴板给的外部 uri → 复制进私有目录。读不到时返回 null。挂起：复制跑在 IO。 */
     suspend fun import(
@@ -47,7 +85,7 @@ object Attachments {
         ctx: Context,
         a: Attachment,
     ) {
-        path(ctx, a).delete()
+        path(ctx, a)?.delete()
     }
 
     /** 将图片附件原样导出到系统相册（`Pictures/Goke`），不重新压缩。 */
@@ -56,12 +94,11 @@ object Attachments {
         a: Attachment,
     ): Boolean =
         withContext(Dispatchers.IO) {
-            val src = path(ctx, a)
-            if (!src.exists()) return@withContext false
+            val src = path(ctx, a) ?: return@withContext false
+            if (!src.isFile) return@withContext false
             val mime = a.mime.takeIf { it.startsWith("image/") } ?: "image/jpeg"
             val ext = src.extension.ifBlank { MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg" }
-            val rawName = a.name.trim().ifBlank { "goke_${System.currentTimeMillis()}.$ext" }
-            val displayName = if (rawName.contains('.')) rawName else "$rawName.$ext"
+            val displayName = sanitizeGalleryDisplayName(a.name, ext)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = ctx.contentResolver
                 val values =
@@ -89,10 +126,10 @@ object Attachments {
                 runCatching {
                     val base = displayName.substringBeforeLast('.')
                     val suffix = displayName.substringAfterLast('.', ext)
-                    var dest = File(dir, displayName)
+                    var dest = resolveInDir(dir, displayName) ?: return@runCatching false
                     var idx = 1
                     while (dest.exists()) {
-                        dest = File(dir, "${base}_$idx.$suffix")
+                        dest = resolveInDir(dir, "${base}_$idx.$suffix") ?: return@runCatching false
                         idx++
                     }
                     src.inputStream().use { input -> dest.outputStream().use { out -> input.copyTo(out) } }

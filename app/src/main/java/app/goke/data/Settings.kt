@@ -131,6 +131,7 @@ data class Settings(
     val themeScopeWidgets: Boolean = true,
     val timetableCardStyle: TimetableCardStyle = TimetableCardStyle.Default,
     val showTeacher: Boolean = true,
+    val showWeekend: Boolean = true,
     val defaultBlockMinutes: Int = 30,
     val remindCourse: Boolean = false,
     val courseRemindMinutes: Int = 15,
@@ -362,6 +363,7 @@ class SettingsStore(
             themeScopeWidgets = sp.getBoolean("themeScopeWidgets", d.themeScopeWidgets),
             timetableCardStyle = cardStyle,
             showTeacher = sp.getBoolean("showTeacher", d.showTeacher),
+            showWeekend = sp.getBoolean("showWeekend", d.showWeekend),
             defaultBlockMinutes = sp.getInt("defaultBlockMinutes", d.defaultBlockMinutes),
             remindCourse = sp.getBoolean("remindCourse", d.remindCourse),
             courseRemindMinutes = parsedRemindList.first(),
@@ -474,6 +476,7 @@ class SettingsStore(
             .putBoolean("timetableShowGridLines", style.showGridLines)
             .putBoolean("timetableShowOtherWeekCourses", style.showOtherWeekCourses)
             .putBoolean("showTeacher", n.showTeacher)
+            .putBoolean("showWeekend", n.showWeekend)
             .putInt("defaultBlockMinutes", n.defaultBlockMinutes)
             .putBoolean("remindCourse", n.remindCourse)
             .putInt("courseRemindMinutes", n.courseRemindMinutes)

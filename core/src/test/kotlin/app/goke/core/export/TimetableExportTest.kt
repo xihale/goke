@@ -16,14 +16,19 @@ import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.util.SequentialIds
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TimetableExportTest {
@@ -469,5 +474,60 @@ class TimetableExportTest {
         val presets = ShareExpiry.presets(fallSem, today = LocalDate.of(2026, 9, 1))
         assertEquals(listOf("1d", "7d", "30d", "semesterEnd", "nextSemesterStart"), presets.map { it.key })
         assertTrue(presets.all { it.date >= LocalDate.of(2026, 9, 2) && it.date <= LocalDate.of(2027, 2, 22) })
+    }
+
+    private fun writeCompressedZip(entries: List<Pair<String, Int>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            zos.setLevel(Deflater.BEST_COMPRESSION)
+            val chunk = ByteArray(64 * 1024) { ' '.code.toByte() }
+            for ((name, size) in entries) {
+                zos.putNextEntry(ZipEntry(name))
+                var remaining = size
+                while (remaining > 0) {
+                    val toWrite = minOf(remaining, chunk.size)
+                    zos.write(chunk, 0, toWrite)
+                    remaining -= toWrite
+                }
+                zos.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `XlsxReader rejects oversized single entry without exhausting memory`() {
+        val zipBytes = writeCompressedZip(listOf("xl/workbook.xml" to (XlsxReader.MAX_ENTRY_BYTES + 1)))
+        val result = XlsxReader.read(zipBytes)
+        assertFalse(result.ok)
+        assertNull(result.value)
+        assertEquals(listOf("xlsx_too_large"), result.errors)
+    }
+
+    @Test
+    fun `XlsxReader rejects archive exceeding cumulative decompressed byte limit`() {
+        val perEntry = 12 * 1024 * 1024 // each under 16 MiB, 3 * 12 MiB = 36 MiB > 32 MiB
+        val zipBytes =
+            writeCompressedZip(
+                listOf(
+                    "xl/workbook.xml" to perEntry,
+                    "xl/worksheets/sheet1.xml" to perEntry,
+                    "xl/worksheets/sheet2.xml" to perEntry,
+                ),
+            )
+        val result = XlsxReader.read(zipBytes)
+        assertFalse(result.ok)
+        assertNull(result.value)
+        assertEquals(listOf("xlsx_too_large"), result.errors)
+    }
+
+    @Test
+    fun `XlsxReader rejects archive exceeding maximum entry count including non-XML entries`() {
+        val entries = (1..XlsxReader.MAX_ENTRIES + 1).map { i -> "media/file$i.bin" to 1 }
+        val zipBytes = writeCompressedZip(entries)
+        val result = XlsxReader.read(zipBytes)
+        assertFalse(result.ok)
+        assertNull(result.value)
+        assertEquals(listOf("xlsx_too_large"), result.errors)
     }
 }
