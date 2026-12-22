@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.State
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.recurrence.CourseOccurrenceIndex
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.WeekSets
 import app.goke.core.todo.TaskLogic
@@ -122,7 +124,7 @@ fun CourseSheet(
     sem: Semester,
     snap: Snapshot,
     cal: SemesterCalendar,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     today: LocalDate,
     onPickOnGrid: ((CourseOccurrence) -> Unit)? = null,
     onJumpToWeek: ((Int) -> Unit)? = null,
@@ -202,11 +204,17 @@ fun CourseSheet(
             val liveCourse = snap.courses.firstOrNull { it.id == c.id && it.deletedAt == null } ?: c
             val fadeSpec = MintTheme.spec<Float>()
 
-            fun openEdit() {
+            fun openEdit(focusWeekPicker: Boolean = false) {
                 if (!visible || submitted) return
                 submitted = true
                 onDismiss()
-                nav.push(Route.CourseEdit(id = liveCourse.id, focusWeek = o.originalWeek))
+                nav.push(
+                    Route.CourseEdit(
+                        id = liveCourse.id,
+                        focusWeek = o.originalWeek,
+                        focusWeekPicker = focusWeekPicker,
+                    ),
+                )
             }
 
             fun openNewTodo() {
@@ -222,10 +230,15 @@ fun CourseSheet(
                 label = "course-sheet-mode",
             ) { editing ->
                 if (!editing && activeCell != null) {
+                    val now = nowState.value
                     val courseById = remember(snap.courses) { snap.courses.filter { it.deletedAt == null }.associateBy { it.id } }
+                    val courseIndex =
+                        remember(sem, snap.courses, snap.exceptions) {
+                            sem?.let { CourseOccurrenceIndex(it, snap.courses, snap.exceptions) }
+                        }
                     val relatedTodos =
-                        remember(snap.tasks, snap.courses, snap.exceptions, sem, o, now) {
-                            TaskLogic.forOccurrence(snap.tasks, sem, snap.courses, snap.exceptions, o, now)
+                        remember(snap.tasks, courseIndex, o, now) {
+                            TaskLogic.forOccurrence(snap.tasks, courseIndex, o, now)
                         }
                     val todoIndex = remember(snap, now) { todoIndexOf(snap, now) }
 
@@ -276,7 +289,7 @@ fun CourseSheet(
                                                 compareBy<Task>(
                                                     {
                                                         when {
-                                                            TaskLogic.matchesOccurrence(it, o, sem, snap.courses, snap.exceptions, now) -> 0
+                                                            TaskLogic.matchesOccurrence(it, o, courseIndex, now) -> 0
                                                             it.courseId == null -> 1
                                                             else -> 2
                                                         }
@@ -363,11 +376,11 @@ fun CourseSheet(
                                         verticalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
                                         filtered.forEach { t ->
-                                            val isBound = TaskLogic.matchesOccurrence(t, o, sem, snap.courses, snap.exceptions, now)
+                                            val isBound = TaskLogic.matchesOccurrence(t, o, courseIndex, now)
                                             val otherCourse = if (!isBound) courseById[t.courseId] else null
                                             val otherOcc =
                                                 if (!isBound && otherCourse != null && t.courseWeek != null) {
-                                                    TaskLogic.targetOccurrence(t, sem, snap.courses, snap.exceptions, now)
+                                                    TaskLogic.targetOccurrence(t, courseIndex, now)
                                                 } else {
                                                     null
                                                 }
@@ -508,12 +521,12 @@ fun CourseSheet(
                                                 .joinToString(" / ")
                                                 .ifBlank { o.room }
                                         }
-                                    ValueRow(stringResource(R.string.label_room), fullRoom, onClick = ::openEdit)
+                                    ValueRow(stringResource(R.string.label_room), fullRoom, onClick = { openEdit() })
                                 }
                                 if (liveCourse.teacher.isNotBlank()) {
-                                    ValueRow(stringResource(R.string.label_teacher), liveCourse.teacher, onClick = ::openEdit)
+                                    ValueRow(stringResource(R.string.label_teacher), liveCourse.teacher, onClick = { openEdit() })
                                 }
-                                ValueRow(stringResource(R.string.week_label), WeekSets.format(liveCourse.weeks), onClick = ::openEdit)
+                                ValueRow(stringResource(R.string.week_label), WeekSets.format(liveCourse.weeks), onClick = { openEdit(focusWeekPicker = true) })
                                 if (activeCell.kind == CellKind.NORMAL) {
                                     Row(
                                         Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -645,7 +658,7 @@ fun CourseSheet(
                                     ) {
                                         Button(
                                             enabled = canAct,
-                                            onClick = ::openEdit,
+                                            onClick = { openEdit() },
                                             modifier = Modifier.heightIn(min = 48.dp),
                                         ) { Text(stringResource(R.string.edit)) }
                                         FilledTonalButton(

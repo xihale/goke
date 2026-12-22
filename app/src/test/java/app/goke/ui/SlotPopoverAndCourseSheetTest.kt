@@ -171,7 +171,7 @@ class SlotPopoverAndCourseSheetTest {
                         week = 1,
                         currentWeek = 1,
                         today = monday,
-                        now = monday.atTime(9, 0),
+                        nowState = remember { mutableStateOf(monday.atTime(9, 0)) },
                         cells = cells,
                         blocks = emptyList(),
                         defaultBlockMinutes = 60,
@@ -240,7 +240,7 @@ class SlotPopoverAndCourseSheetTest {
                         sem = sem,
                         snap = snap,
                         cal = cal,
-                        now = LocalDateTime.of(monday, LocalTime.of(8, 0)),
+                        nowState = remember { mutableStateOf(LocalDateTime.of(monday, LocalTime.of(8, 0))) },
                         today = monday,
                         onDismiss = {},
                     )
