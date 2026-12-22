@@ -205,6 +205,13 @@ data class TaskList(
     ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
 }
 
+/** 校验附件文件名是否为单层安全文件名（不含路径分隔符、NUL、`.` 或 `..`）。 */
+fun isSafeAttachmentFileName(fileName: String): Boolean {
+    val trimmed = fileName.trim()
+    if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") return false
+    return fileName.none { it == '/' || it == '\\' || it == '\u0000' }
+}
+
 /** 待办附件：文件本体复制进应用私有目录，这里只记文件名与显示名。 */
 @Serializable
 data class Attachment(
@@ -212,7 +219,10 @@ data class Attachment(
     val mime: String,
     /** 私有 attachments 目录下的文件名（不含路径）；换设备同步时文件本体不会跟过来。 */
     val file: String,
-)
+) {
+    val hasSafeFileName: Boolean
+        get() = isSafeAttachmentFileName(file)
+}
 
 @Serializable
 @SerialName("task")

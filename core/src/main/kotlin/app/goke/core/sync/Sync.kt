@@ -1,6 +1,8 @@
 package app.goke.core.sync
 
 import app.goke.core.model.Record
+import app.goke.core.model.Task
+import app.goke.core.model.isSafeAttachmentFileName
 import app.goke.core.util.MintJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -28,5 +30,14 @@ object SyncCodec {
         )
 
     /** 解码失败（例如来自更新版本 App 的未知类型）返回 null，调用方应跳过。 */
-    fun decode(w: WireRecord): Record? = runCatching { MintJson.decodeFromJsonElement(Record.serializer(), w.data) }.getOrNull()
+    fun decode(w: WireRecord): Record? =
+        runCatching { MintJson.decodeFromJsonElement(Record.serializer(), w.data) }
+            .getOrNull()
+            ?.let { rec ->
+                if (rec is Task && rec.attachments.any { !isSafeAttachmentFileName(it.file) }) {
+                    rec.copy(attachments = rec.attachments.filter { isSafeAttachmentFileName(it.file) })
+                } else {
+                    rec
+                }
+            }
 }

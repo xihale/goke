@@ -7,6 +7,7 @@ import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 
 data class EventOccurrence(
     val event: Event,
@@ -29,11 +30,22 @@ object RecurrenceEngine {
         anchor: LocalDate,
         from: LocalDate,
         to: LocalDate,
+    ): List<LocalDate> = expandDates(rule, anchor, from, to)
+
+    internal fun expandDates(
+        rule: Recurrence,
+        anchor: LocalDate,
+        from: LocalDate,
+        to: LocalDate,
+        maxResults: Int = Int.MAX_VALUE,
     ): List<LocalDate> {
         val interval = rule.interval.coerceAtLeast(1)
+        val limit = rule.until?.let { minOf(it, to) } ?: to
+        if (limit.isBefore(from) || limit.isBefore(anchor) || maxResults <= 0) return emptyList()
+
         val result = mutableListOf<LocalDate>()
         var produced = 0
-        val limit = rule.until?.let { minOf(it, to) } ?: to
+        val canFastForward = rule.count == null && from.isAfter(anchor)
 
         fun accept(d: LocalDate): Boolean {
             // 返回 false 表示应停止
@@ -41,13 +53,21 @@ object RecurrenceEngine {
             if (rule.until != null && d.isAfter(rule.until)) return false
             if (rule.count != null && produced >= rule.count) return false
             produced++
-            if (d !in rule.exDates && !d.isBefore(from) && !d.isAfter(to)) result += d
+            if (d !in rule.exDates && !d.isBefore(from) && !d.isAfter(to)) {
+                result += d
+                if (result.size >= maxResults) return false
+            }
             return !d.isAfter(limit)
         }
         var iter = 0
         when (rule.freq) {
             Freq.DAILY -> {
-                var k = 0L
+                var k =
+                    if (canFastForward) {
+                        (ChronoUnit.DAYS.between(anchor, from) / interval).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                 while (iter++ < MAX_ITER) {
                     val d = anchor.plusDays(k * interval)
                     if (!accept(d)) break
@@ -58,7 +78,12 @@ object RecurrenceEngine {
             Freq.WEEKLY -> {
                 val days = (rule.byDays.ifEmpty { setOf(anchor.dayOfWeek.value) }).sorted()
                 val firstWeek = anchor.with(DayOfWeek.MONDAY)
-                var k = 0L
+                var k =
+                    if (canFastForward) {
+                        (ChronoUnit.WEEKS.between(firstWeek, from.with(DayOfWeek.MONDAY)) / interval).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                 outer@ while (iter++ < MAX_ITER) {
                     val ws = firstWeek.plusWeeks(k * interval)
                     for (dow in days) {
@@ -72,7 +97,12 @@ object RecurrenceEngine {
 
             Freq.MONTHLY -> {
                 val days = (rule.byDays.ifEmpty { setOf(anchor.dayOfMonth) }).sorted()
-                var k = 0L
+                var k =
+                    if (canFastForward) {
+                        (((from.year - anchor.year) * 12L + (from.monthValue - anchor.monthValue)) / interval).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                 outer@ while (iter++ < MAX_ITER) {
                     val m = anchor.withDayOfMonth(1).plusMonths(k * interval)
                     if (m.isAfter(limit)) break
@@ -88,7 +118,12 @@ object RecurrenceEngine {
             Freq.YEARLY -> {
                 val months = (rule.byMonths.ifEmpty { setOf(anchor.monthValue) }).sorted()
                 val days = (rule.byDays.ifEmpty { setOf(anchor.dayOfMonth) }).sorted()
-                var k = 0L
+                var k =
+                    if (canFastForward) {
+                        ((from.year - anchor.year).toLong() / interval).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                 outer@ while (iter++ < MAX_ITER) {
                     // 从那年 1 月起算：byMonths 可能选了早于起始月的月份
                     val y = anchor.withDayOfMonth(1).withMonth(1).plusYears(k * interval)
@@ -113,7 +148,7 @@ object RecurrenceEngine {
         rule: Recurrence,
         anchor: LocalDate,
         after: LocalDate,
-    ): LocalDate? = dates(rule, anchor, after.plusDays(1), after.plusYears(8)).firstOrNull()
+    ): LocalDate? = expandDates(rule, anchor, after.plusDays(1), after.plusYears(8), maxResults = 1).firstOrNull()
 }
 
 object EventExpander {

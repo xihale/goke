@@ -67,6 +67,8 @@ sealed interface Route {
 
     @Serializable data object LanWeb : Route
 
+    @Serializable data object DeveloperTools : Route
+
     @Serializable data object Periods : Route
 
     @Serializable data object About : Route
@@ -117,6 +119,8 @@ sealed interface Route {
         val focusWeek: Int? = null,
         /** 目标课表 ID；新建课程时归属到当前浏览课表而非写死主课表。 */
         val semesterId: String? = null,
+        /** 进入单课直接编辑时是否自动滚动并聚焦到内联周次选择器。 */
+        val focusWeekPicker: Boolean = false,
     ) : Route
 
     /** 唯一的编辑页：新建 / 修改共用；[id] 为空时 [text] 是带过来的草稿标题。 */

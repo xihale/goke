@@ -100,11 +100,12 @@ import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 
 private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
-private const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
+internal const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
 
 private fun readIntoBoundedBuffer(
     input: InputStream,
@@ -124,7 +125,7 @@ private fun readIntoBoundedBuffer(
     return out
 }
 
-private fun readBytesBounded(
+internal fun readBytesBounded(
     input: InputStream,
     maxBytes: Int,
     tooLargeMessage: String,
@@ -429,7 +430,7 @@ fun ImportScreen(
     val pickerMimes = arrayOf("text/calendar", "text/csv", "text/comma-separated-values", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream", "*/*")
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) load(u) }
     // 从课表「课表文件」进来时直接弹出系统选择器，不再先看一页空状态
-    LaunchedEffect(Unit) { if (uri == null && sem != null) picker.launch(pickerMimes) }
+    LaunchedEffect(Unit) { if (uri == null) picker.launch(pickerMimes) }
 
     MintScreen(title = stringResource(R.string.import_file), onBack = onBack) {
         Column(
@@ -441,15 +442,6 @@ fun ImportScreen(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (sem == null) {
-                EmptyState(
-                    stringResource(R.string.import_no_semester),
-                    icon = Icons.Rounded.UploadFile,
-                    actionLabel = stringResource(R.string.timetable_create_semester),
-                    onAction = { nav.push(Route.EditTimetable) },
-                )
-                return@Column
-            }
             when (val s = state) {
                 ImportState.Pick -> {
                     EmptyState(
@@ -475,6 +467,15 @@ fun ImportScreen(
 
                 is ImportState.Ready -> {
                     if (s.kind == ImportState.Kind.SHIFT_CSV || s.kind == ImportState.Kind.SHIFT_XLSX) {
+                        if (sem == null) {
+                            EmptyState(
+                                stringResource(R.string.import_no_semester),
+                                icon = Icons.Rounded.UploadFile,
+                                actionLabel = stringResource(R.string.timetable_create_semester),
+                                onAction = { nav.push(Route.EditTimetable) },
+                            )
+                            return@Column
+                        }
                         var parsed by remember(s, sem) { mutableStateOf<ParsedShiftSchedule?>(null) }
                         var parseDone by remember(s, sem) { mutableStateOf(false) }
                         LaunchedEffect(s, sem) {
@@ -554,7 +555,7 @@ fun ImportScreen(
                         return@Column
                     }
                     var committed by remember(s) { mutableStateOf(false) }
-                    val now = System.currentTimeMillis()
+                    val now = remember(s) { System.currentTimeMillis() }
                     val refSemId = remember(s) { Ids.next() }
                     val defaultRefName =
                         remember(fileName) {
@@ -572,22 +573,30 @@ fun ImportScreen(
                         if (cal != null) mode = if (IcsImporter.looksLikeTimetable(cal)) IcsMode.COURSES else IcsMode.EVENTS
                     }
                     val isTimetableImport = s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES
+                    val defaultSemName = stringResource(R.string.semester_create_default_name)
+                    val autoSemId = remember(s) { Ids.next() }
+                    val todayMonday = remember { LocalDate.now().with(DayOfWeek.MONDAY) }
+                    val baseSem: Semester =
+                        sem ?: ImportPlanner.defaultSemester(
+                            name = defaultSemName,
+                            week1Monday = (if (s.kind == ImportState.Kind.ICS) suggested else null) ?: todayMonday,
+                            now = now,
+                            id = autoSemId,
+                        )
                     val effectiveRefName = referenceName.trim().ifBlank { defaultRefName }
                     val usedSem: Semester =
-                        if (importAsReference && isTimetableImport) {
-                            Semester(
+                        when {
+                            importAsReference && isTimetableImport -> Semester(
                                 id = refSemId,
                                 name = effectiveRefName,
-                                week1Monday = if (useSuggestedWeek1 && suggested != null) suggested else sem.week1Monday,
-                                totalWeeks = sem.totalWeeks,
-                                periods = sem.periods,
+                                week1Monday = if (useSuggestedWeek1 && suggested != null) suggested else baseSem.week1Monday,
+                                totalWeeks = baseSem.totalWeeks,
+                                periods = baseSem.periods,
                                 isCurrent = false,
                                 isReference = true,
                             )
-                        } else if (useSuggestedWeek1 && suggested != null) {
-                            sem.copy(week1Monday = suggested)
-                        } else {
-                            sem
+                            useSuggestedWeek1 && suggested != null -> baseSem.copy(week1Monday = suggested)
+                            else -> baseSem
                         }
                     val desc = ctx.getString(R.string.import_op_desc, fileName)
                     // 计算变更集（预览与最终应用用同一个）；XLSX/ICS 解析放在后台，避免大文件卡主线程
@@ -622,15 +631,23 @@ fun ImportScreen(
                                 }.getOrElse { PlanResult(null, emptyList(), listOf(it.message.orEmpty()), emptyList(), 0) }
                             }
                     }
+                    val effectiveSem: Semester =
+                        if (sem == null) {
+                            usedSem.copy(totalWeeks = maxOf(usedSem.totalWeeks, plan?.maxWeek ?: 0))
+                        } else {
+                            usedSem
+                        }
                     val finalCs: ChangeSet? =
                         plan?.cs?.let { cs ->
-                            if (importAsReference && isTimetableImport) {
-                                val adjustedSem = usedSem.copy(totalWeeks = maxOf(usedSem.totalWeeks, plan?.maxWeek ?: usedSem.totalWeeks))
-                                cs.copy(changes = listOf<Change>(Change.Add(adjustedSem)) + cs.changes)
-                            } else if (usedSem != sem && isTimetableImport) {
-                                cs.copy(changes = listOf<Change>(Change.Modify(sem, usedSem)) + cs.changes)
-                            } else {
-                                cs
+                            when {
+                                !isTimetableImport -> cs
+                                importAsReference -> {
+                                    val adjustedSem = usedSem.copy(totalWeeks = maxOf(usedSem.totalWeeks, plan?.maxWeek ?: usedSem.totalWeeks))
+                                    cs.copy(changes = listOf<Change>(Change.Add(adjustedSem)) + cs.changes)
+                                }
+                                sem == null -> ImportPlanner.withAutoSemester(cs, usedSem, plan?.maxWeek ?: 0)
+                                usedSem != sem -> cs.copy(changes = listOf<Change>(Change.Modify(sem, usedSem)) + cs.changes)
+                                else -> cs
                             }
                         }
 
@@ -661,7 +678,13 @@ fun ImportScreen(
                             )
                         }
                     }
-                    if (suggested != null && suggested != sem.week1Monday && isTimetableImport) {
+                    if (sem == null && isTimetableImport && !importAsReference) {
+                        Text(
+                            stringResource(R.string.import_auto_semester_hint, effectiveSem.name, ctx.fullDate(effectiveSem.week1Monday)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (sem != null && suggested != null && suggested != sem.week1Monday && isTimetableImport) {
                         if (s.kind == ImportState.Kind.ICS) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
@@ -681,7 +704,7 @@ fun ImportScreen(
                                 p.errors.forEach { Text(it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium) }
                             }
                         }
-                        if (p.maxWeek > usedSem.totalWeeks) Text(stringResource(R.string.import_weeks_exceed, p.maxWeek, usedSem.totalWeeks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        if (p.maxWeek > effectiveSem.totalWeeks) Text(stringResource(R.string.import_weeks_exceed, p.maxWeek, effectiveSem.totalWeeks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         if (p.skipped.isNotEmpty()) Text(stringResource(R.string.import_skipped, p.skipped.size, p.skipped.take(3).joinToString("、")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         p.warnings.take(5).forEach { Text("· $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
