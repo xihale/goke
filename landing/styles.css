@@ -1636,8 +1636,12 @@ code {
 }
 
 @media (max-width: 600px) {
+  html { scroll-padding-top: 16px; }
   .wrap { width: min(100% - 32px, 1120px); }
-  .topnav { display: none; }
+  .topbar { position: static; height: auto; }
+  .topbar-in { flex-wrap: wrap; padding-block: 10px; row-gap: 8px; }
+  .topnav { flex-basis: 100%; flex-wrap: wrap; gap: 4px; }
+  .topnav a { padding: 6px 10px; font-size: 13px; }
   .section { padding: 40px 0; }
   .tonal-stage { padding: 20px; border-radius: var(--radius-lg); }
   .phone-shell { width: min(272px, calc(100vw - 48px)); padding: 10px; border-radius: 34px; }
