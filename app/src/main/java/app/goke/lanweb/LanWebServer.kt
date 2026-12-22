@@ -336,13 +336,13 @@ internal class LanWebServer(
 
             req.method == "GET" && req.path == "/api/v1/mcp/status" -> {
                 requireAuth(req, output) ?: return
-                onActivity()
+                if (!isPassiveRequest(req)) onActivity()
                 handleMcpStatus(output)
             }
 
             req.method == "GET" && req.path == "/api/v1/sync/pull" -> {
                 requireAuth(req, output) ?: return
-                onActivity()
+                if (!isPassiveRequest(req)) onActivity()
                 handlePull(req, output)
             }
 
@@ -356,6 +356,11 @@ internal class LanWebServer(
                 writeApiError(output, 404, "Not Found", "not_found", "接口不存在")
             }
         }
+    }
+
+    private fun isPassiveRequest(req: HttpRequest): Boolean {
+        val raw = req.queryParams["passive"]?.trim() ?: return false
+        return raw == "1" || raw.equals("true", ignoreCase = true)
     }
 
     private fun handleLogin(

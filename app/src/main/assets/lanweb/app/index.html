@@ -27,9 +27,14 @@
           </div>
         </div>
 
-        <div class="status-pill" id="gate-host-pill">
-          <span class="status-dot status-dot-ok" aria-hidden="true"></span>
-          <span class="label-md">局域网直连 · <span id="gate-host-text" class="mono text-muted">本机</span></span>
+        <div class="status-pill gate-host-pill" id="gate-host-pill" data-status="connecting">
+          <span id="gate-host-dot" class="status-dot status-dot-busy" aria-hidden="true"></span>
+          <span class="label-md gate-host-label">
+            <span id="gate-host-status">正在连接手机…</span>
+            <span class="gate-host-sep" aria-hidden="true">·</span>
+            <span id="gate-host-text" class="mono text-muted">本机</span>
+          </span>
+          <button id="gate-retry-btn" class="gate-retry-btn label-md hidden" type="button">重试</button>
         </div>
 
         <form id="pin-form" class="pin-form" novalidate>
@@ -158,6 +163,15 @@
           </button>
         </div>
       </header>
+
+      <!-- Persistent Offline / Reconnecting Banner -->
+      <div id="connection-banner" class="connection-banner hidden" role="status" aria-live="polite">
+        <div class="connection-banner-main">
+          <span id="connection-banner-dot" class="status-dot status-dot-busy" aria-hidden="true"></span>
+          <span id="connection-banner-text" class="label-lg">与手机连接中断，正在自动重连…</span>
+        </div>
+        <button id="connection-retry-btn" class="btn btn-soft btn-pill btn-sm" type="button">立即重试</button>
+      </div>
 
       <!-- Workspace Body: Main View + Right Inspector -->
       <div class="workspace-body">

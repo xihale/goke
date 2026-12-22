@@ -408,6 +408,49 @@ textarea:focus-visible {
   background: var(--surface-high);
 }
 
+.gate-host-pill {
+  justify-content: space-between;
+  width: 100%;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.gate-host-pill[data-status="offline"] {
+  background: var(--error-container);
+  color: var(--error);
+}
+
+.gate-host-pill[data-status="offline"] .text-muted {
+  color: var(--error);
+  opacity: 0.85;
+}
+
+.gate-host-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.gate-host-sep {
+  opacity: 0.6;
+}
+
+.gate-retry-btn {
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--on-surface);
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease;
+}
+
+.gate-retry-btn:hover {
+  background: var(--surface-highest);
+}
+
 /* ==================== 1. PIN Gate ==================== */
 .gate-view {
   min-height: 100vh;
@@ -653,6 +696,35 @@ textarea:focus-visible {
   transition: background-color 0.15s ease;
 }
 .sync-pill:hover { background: var(--surface-highest); color: var(--on-surface); }
+
+.connection-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: 0.5px solid var(--outline-variant);
+  background: var(--surface-high);
+  color: var(--on-surface);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.connection-banner.is-offline {
+  background: var(--error-container);
+  color: var(--error);
+}
+
+.connection-banner.is-offline .btn-soft {
+  background: var(--surface);
+  color: var(--on-surface);
+}
+
+.connection-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
 
 .segmented {
   display: inline-flex;
@@ -2224,6 +2296,11 @@ textarea:focus-visible {
   .week-jump-popover {
     left: 0;
     transform: none;
+  }
+
+  .connection-banner {
+    padding: 10px 12px;
+    flex-wrap: wrap;
   }
 
   .main-stage {

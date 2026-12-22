@@ -37,6 +37,11 @@
   const DAY_NAMES = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const COLOR_NAMES = ['天青', '薄荷', '鸢尾', '麦穗', '蜜桃', '鼠尾草', '蔷薇', '雾蓝'];
   const REMIND_PRESETS = [5, 10, 15, 30, 60];
+  const DEFAULT_FETCH_TIMEOUT_MS = 8000;
+  const HEALTHY_POLL_MS = 25000;
+  const MCP_POLL_MS = 10000;
+  const OFFLINE_BACKOFF_MS = [5000, 10000, 20000, 40000, 60000];
+
   const PRIORITY_META = {
     1: { short: '低', label: '低优先级' },
     2: { short: '中', label: '中优先级' },
@@ -123,7 +128,13 @@
     user: null,
     cursor: 0,
     lastSyncAt: null,
-    syncStatus: 'idle', // idle | syncing | error
+    syncStatus: 'idle', // idle | syncing | reconnecting | offline | error
+    connectionState: 'online', // online | reconnecting | offline | expired
+    connectionError: '',
+    consecutivePollFailures: 0,
+    pullInFlight: false,
+    pollingActive: false,
+    gateHostStatus: 'connecting', // connecting | connected | offline
     theme: readLocalStorage(STORAGE.theme, 'system') || 'system',
     shortcutsEnabled: readLocalStorage(STORAGE.shortcutsEnabled) !== 'false',
 
@@ -681,18 +692,63 @@
   }
 
   /* ==================== API & Sync ==================== */
+  function createNetworkError(code, message) {
+    const err = new Error(message);
+    err.code = code;
+    err.isNetworkError = true;
+    return err;
+  }
+
   async function apiFetch(path, options = {}) {
-    const headers = Object.assign({ Accept: 'application/json' }, options.headers || {});
-    if (options.body && !headers['Content-Type']) {
+    const {
+      noAuth = false,
+      timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+      signal: externalSignal,
+      ...fetchOptions
+    } = options;
+    const headers = Object.assign({ Accept: 'application/json' }, fetchOptions.headers || {});
+    if (fetchOptions.body && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
     }
-    if (state.token && !options.noAuth) {
+    if (state.token && !noAuth) {
       headers.Authorization = `Bearer ${state.token}`;
     }
-    const res = await fetch(path, Object.assign({}, options, { headers }));
-    if (res.status === 401 && !options.noAuth) {
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : null;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    let res;
+    try {
+      res = await fetch(path, Object.assign({}, fetchOptions, { headers, signal: controller.signal }));
+    } catch (err) {
+      if (timedOut || (err && err.name === 'AbortError')) {
+        throw createNetworkError('timeout', '连接手机超时，请检查手机是否亮屏并保持在线');
+      }
+      throw createNetworkError('network', '无法连接到手机端服务，请确认在同一局域网且服务已开启');
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+
+    if (res.status === 401 && !noAuth) {
       handleUnauthorized();
-      throw new Error('会话已过期，请重新输入连接码');
+      const err = new Error('会话已过期，请重新输入连接码');
+      err.code = 'unauthorized';
+      err.status = 401;
+      throw err;
     }
     return res;
   }
@@ -700,8 +756,13 @@
   function handleUnauthorized() {
     state.token = '';
     state.user = null;
+    state.connectionState = 'expired';
+    state.connectionError = '';
+    state.consecutivePollFailures = 0;
     sessionStorage.removeItem(STORAGE.token);
     stopPolling();
+    renderConnectionBanner();
+    setGateHostStatus('connected');
     showGate('会话已过期或已断开，请重新输入 6 位连接码');
   }
 
@@ -710,8 +771,56 @@
     const dot = document.getElementById('sync-dot');
     const txt = document.getElementById('sync-text');
     if (!dot || !txt) return;
-    dot.className = 'status-dot ' + (status === 'syncing' ? 'status-dot-busy' : status === 'error' ? 'status-dot-err' : 'status-dot-ok');
+    const dotClass =
+      status === 'syncing' || status === 'reconnecting'
+        ? 'status-dot-busy'
+        : status === 'error' || status === 'offline'
+          ? 'status-dot-err'
+          : 'status-dot-ok';
+    dot.className = 'status-dot ' + dotClass;
     txt.textContent = label;
+  }
+
+  function renderConnectionBanner() {
+    const banner = document.getElementById('connection-banner');
+    const dot = document.getElementById('connection-banner-dot');
+    const txt = document.getElementById('connection-banner-text');
+    const retryBtn = document.getElementById('connection-retry-btn');
+    if (!banner || !dot || !txt || !retryBtn) return;
+
+    const show = Boolean(state.token) && (state.connectionState === 'reconnecting' || state.connectionState === 'offline');
+    banner.classList.toggle('hidden', !show);
+    banner.classList.toggle('is-offline', state.connectionState === 'offline');
+    banner.classList.toggle('is-reconnecting', state.connectionState === 'reconnecting');
+    if (!show) return;
+
+    const isOffline = state.connectionState === 'offline';
+    dot.className = 'status-dot ' + (isOffline ? 'status-dot-err' : 'status-dot-busy');
+    if (state.pullInFlight) {
+      txt.textContent = '正在尝试重新连接手机…';
+    } else if (isOffline) {
+      txt.textContent = state.connectionError || '手机端暂时无法访问，请确认手机亮屏且在同一局域网';
+    } else {
+      txt.textContent = state.connectionError
+        ? `${state.connectionError}，正在自动重连…`
+        : '与手机连接中断，正在自动重连…';
+    }
+    retryBtn.disabled = state.pullInFlight;
+    retryBtn.textContent = state.pullInFlight ? '重连中…' : '立即重试';
+  }
+
+  function setConnectionState(nextState, errorMessage = '') {
+    state.connectionState = nextState;
+    state.connectionError = nextState === 'online' ? '' : (errorMessage || state.connectionError);
+    if (nextState === 'online') {
+      state.consecutivePollFailures = 0;
+      if (!state.pullInFlight) setSyncIndicator('idle', '已同步');
+    } else if (nextState === 'reconnecting') {
+      if (!state.pullInFlight) setSyncIndicator('reconnecting', '重连中');
+    } else if (nextState === 'offline') {
+      if (!state.pullInFlight) setSyncIndicator('offline', '已离线');
+    }
+    renderConnectionBanner();
   }
 
   function applyWireRecord(w) {
@@ -752,9 +861,13 @@
     };
   }
 
-  async function pullSync(fullReset = false) {
-    if (!state.token) return;
-    setSyncIndicator('syncing', '同步中…');
+  async function pullSync(fullReset = false, opts = {}) {
+    const passive = Boolean(opts && opts.passive);
+    if (!state.token || state.pullInFlight) return false;
+    state.pullInFlight = true;
+    const wasDisconnected = state.connectionState !== 'online';
+    setSyncIndicator('syncing', wasDisconnected ? '重连中…' : '同步中…');
+    renderConnectionBanner();
     try {
       if (fullReset) {
         state.cursor = 0;
@@ -771,7 +884,8 @@
       let guard = 0;
       while (more && guard < 40) {
         guard += 1;
-        const res = await apiFetch(`/api/v1/sync/pull?since=${state.cursor}&limit=500`);
+        const passiveQuery = passive ? '&passive=1' : '';
+        const res = await apiFetch(`/api/v1/sync/pull?since=${state.cursor}&limit=500${passiveQuery}`);
         if (!res.ok) throw new Error(`同步失败 (${res.status})`);
         const payload = await res.json();
         for (const rec of payload.records || []) {
@@ -794,16 +908,32 @@
         }
         more = Boolean(payload.more);
       }
+      state.pullInFlight = false;
       state.lastSyncAt = new Date();
       const sem = getActiveSemester();
       if (fullReset && sem) {
         state.currentWeek = computeCurrentWeek(sem);
       }
-      setSyncIndicator('idle', '已同步');
+      setConnectionState('online');
       renderAll();
+      if (wasDisconnected && state.view === 'mcp') {
+        scheduleNextMcpPoll();
+      }
+      return true;
     } catch (err) {
-      setSyncIndicator('error', '同步异常');
-      if (state.token) toast(err.message || '拉取同步失败', true);
+      state.pullInFlight = false;
+      if ((err && err.code === 'unauthorized') || !state.token) {
+        return false;
+      }
+      state.consecutivePollFailures += 1;
+      const msg = (err && err.message) || '无法连接到手机端服务，请确认在同一局域网且服务已开启';
+      const nextConn = !navigator.onLine || state.consecutivePollFailures >= 2 ? 'offline' : 'reconnecting';
+      setConnectionState(nextConn, msg);
+      return false;
+    } finally {
+      if (state.pollingActive && state.token) {
+        scheduleNextSyncPoll();
+      }
     }
   }
 
@@ -832,26 +962,38 @@
       }
       for (const w of wireRecords) applyWireRecord(w);
       state.lastSyncAt = new Date();
-      setSyncIndicator('idle', '已同步');
+      setConnectionState('online');
       if (successToast) toast(successToast);
       renderAll();
       return true;
     } catch (err) {
-      setSyncIndicator('error', '推送失败');
-      toast(err.message || '推送失败', true);
+      if ((err && err.code === 'unauthorized') || !state.token) {
+        return false;
+      }
+      if (err && err.isNetworkError) {
+        state.consecutivePollFailures = Math.max(1, state.consecutivePollFailures + 1);
+        const nextConn = !navigator.onLine || state.consecutivePollFailures >= 2 ? 'offline' : 'reconnecting';
+        setConnectionState(nextConn, err.message);
+        if (state.pollingActive) scheduleNextSyncPoll();
+      } else {
+        setSyncIndicator('error', '推送失败');
+      }
+      toast((err && err.message) || '推送失败，请稍后重试', true);
       return false;
     }
   }
 
-  async function fetchMcpStatus(silent = false) {
+  async function fetchMcpStatus(silent = false, opts = {}) {
     if (!state.token) return;
+    const passive = opts && typeof opts.passive === 'boolean' ? opts.passive : silent;
     if (!silent) {
       state.mcpLoading = true;
       state.mcpError = '';
       if (state.view === 'mcp') renderMainStage();
     }
     try {
-      const res = await apiFetch('/api/v1/mcp/status');
+      const path = passive ? '/api/v1/mcp/status?passive=1' : '/api/v1/mcp/status';
+      const res = await apiFetch(path);
       if (res.status === 404) {
         state.mcpStatus = null;
         state.mcpError = '当前手机端未开放 MCP 状态接口';
@@ -863,42 +1005,125 @@
         state.mcpError = '';
       }
     } catch (err) {
-      state.mcpError = err.message || '无法获取 MCP 状态';
+      if (err && err.code === 'unauthorized') return;
+      state.mcpError = (err && err.message) || '无法获取 MCP 状态';
     } finally {
       state.mcpLoading = false;
       if (state.view === 'mcp') renderMainStage();
+      if (state.pollingActive && state.token && state.view === 'mcp') {
+        scheduleNextMcpPoll();
+      }
     }
   }
 
-  function startPolling() {
-    stopPolling();
-    state.pollTimer = setInterval(() => {
-      if (document.visibilityState === 'visible' && state.token && state.syncStatus !== 'syncing') {
-        pullSync(false);
-      }
-    }, 25000);
-    state.mcpPollTimer = setInterval(() => {
-      if (document.visibilityState === 'visible' && state.token && state.view === 'mcp') {
-        fetchMcpStatus(true);
-      }
-    }, 10000);
+  function currentSyncDelayMs() {
+    if (state.connectionState === 'online' && state.consecutivePollFailures === 0) {
+      return HEALTHY_POLL_MS;
+    }
+    const idx = Math.min(Math.max(0, state.consecutivePollFailures - 1), OFFLINE_BACKOFF_MS.length - 1);
+    return OFFLINE_BACKOFF_MS[idx];
   }
 
-  function stopPolling() {
-    if (state.pollTimer) clearInterval(state.pollTimer);
-    if (state.mcpPollTimer) clearInterval(state.mcpPollTimer);
+  function clearPollTimers() {
+    if (state.pollTimer) clearTimeout(state.pollTimer);
+    if (state.mcpPollTimer) clearTimeout(state.mcpPollTimer);
     state.pollTimer = null;
     state.mcpPollTimer = null;
   }
 
+  function scheduleNextSyncPoll(delayOverrideMs) {
+    if (state.pollTimer) {
+      clearTimeout(state.pollTimer);
+      state.pollTimer = null;
+    }
+    if (!state.pollingActive || !state.token) return;
+    if (document.visibilityState !== 'visible') return;
+    const delay = typeof delayOverrideMs === 'number' ? delayOverrideMs : currentSyncDelayMs();
+    state.pollTimer = setTimeout(() => {
+      state.pollTimer = null;
+      if (!state.pollingActive || !state.token || document.visibilityState !== 'visible') return;
+      if (!state.pullInFlight) {
+        pullSync(false, { passive: true });
+      } else {
+        scheduleNextSyncPoll();
+      }
+    }, delay);
+  }
+
+  function scheduleNextMcpPoll() {
+    if (state.mcpPollTimer) {
+      clearTimeout(state.mcpPollTimer);
+      state.mcpPollTimer = null;
+    }
+    if (!state.pollingActive || !state.token) return;
+    if (document.visibilityState !== 'visible' || state.view !== 'mcp') return;
+    if (state.connectionState !== 'online') return;
+    state.mcpPollTimer = setTimeout(() => {
+      state.mcpPollTimer = null;
+      if (!state.pollingActive || !state.token || document.visibilityState !== 'visible' || state.view !== 'mcp') return;
+      fetchMcpStatus(true, { passive: true });
+    }, MCP_POLL_MS);
+  }
+
+  function startPolling() {
+    stopPolling();
+    state.pollingActive = true;
+    scheduleNextSyncPoll();
+    scheduleNextMcpPoll();
+  }
+
+  function stopPolling() {
+    state.pollingActive = false;
+    clearPollTimers();
+  }
+
   /* ==================== Gate & Auth UI ==================== */
+  function setGateHostStatus(status) {
+    state.gateHostStatus = status;
+    const pill = document.getElementById('gate-host-pill');
+    const dot = document.getElementById('gate-host-dot');
+    const statusEl = document.getElementById('gate-host-status');
+    const retryBtn = document.getElementById('gate-retry-btn');
+    if (!pill || !dot || !statusEl || !retryBtn) return;
+
+    pill.dataset.status = status;
+    if (status === 'connected') {
+      dot.className = 'status-dot status-dot-ok';
+      statusEl.textContent = '局域网直连';
+      retryBtn.classList.add('hidden');
+    } else if (status === 'offline') {
+      dot.className = 'status-dot status-dot-err';
+      statusEl.textContent = '手机服务不可达';
+      retryBtn.classList.remove('hidden');
+    } else {
+      dot.className = 'status-dot status-dot-busy';
+      statusEl.textContent = '正在连接手机…';
+      retryBtn.classList.add('hidden');
+    }
+  }
+
+  async function probeGateHost() {
+    setGateHostStatus('connecting');
+    try {
+      const res = await apiFetch('/api/v1/mode', { noAuth: true });
+      if (res.ok) {
+        setGateHostStatus('connected');
+        return true;
+      }
+      setGateHostStatus('offline');
+      return false;
+    } catch {
+      setGateHostStatus('offline');
+      return false;
+    }
+  }
+
   function setPinInvalid(invalid) {
     document.querySelectorAll('.pin-input').forEach((input) => {
       if (invalid) input.setAttribute('aria-invalid', 'true');
       else input.removeAttribute('aria-invalid');
     });
   }
-
   function showGate(errorMsg = '') {
     const shell = document.getElementById('app-shell');
     const gate = document.getElementById('gate-view');
@@ -1038,10 +1263,12 @@
           }),
         });
         if (res.status === 429) {
+          setGateHostStatus('connected');
           const retry = res.headers.get('Retry-After') || '30';
           startLockout(parseInt(retry, 10));
           return;
         }
+        setGateHostStatus('connected');
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           errEl.textContent = data.message || '连接码不正确';
@@ -1056,10 +1283,12 @@
         sessionStorage.setItem(STORAGE.token, state.token);
         setPinInvalid(false);
         inputs.forEach((i) => { i.value = ''; });
+        setConnectionState('online');
         showWorkbench();
         await pullSync(true);
-      } catch {
-        errEl.textContent = '无法连接到手机端服务，请确认局域网服务已开启';
+      } catch (err) {
+        setGateHostStatus('offline');
+        errEl.textContent = (err && err.message) || '无法连接到手机端服务，请确认局域网服务已开启';
         errEl.classList.remove('hidden');
         setPinInvalid(true);
       } finally {
@@ -1079,8 +1308,12 @@
     }
     state.token = '';
     state.user = null;
+    state.connectionState = 'online';
+    state.connectionError = '';
+    state.consecutivePollFailures = 0;
     sessionStorage.removeItem(STORAGE.token);
     stopPolling();
+    renderConnectionBanner();
     showGate();
     toast('已断开局域网会话');
   }
@@ -4579,8 +4812,75 @@
       });
     }
     document.getElementById('sync-status-btn').addEventListener('click', () => pullSync(false));
+    document.getElementById('connection-retry-btn').addEventListener('click', () => pullSync(false));
+    document.getElementById('gate-retry-btn').addEventListener('click', async () => {
+      const reachable = await probeGateHost();
+      if (!reachable) return;
+      const errEl = document.getElementById('gate-error');
+      if (errEl) errEl.classList.add('hidden');
+      if (state.token) {
+        try {
+          const res = await apiFetch('/api/v1/me');
+          if (res.ok) {
+            state.user = await res.json();
+            setConnectionState('online');
+            showWorkbench();
+            await pullSync(true);
+          }
+        } catch (err) {
+          if (!err || err.code !== 'unauthorized') {
+            setGateHostStatus('offline');
+            showGate((err && err.message) || '无法连接到手机端服务，请确认局域网服务已开启');
+          }
+        }
+      }
+    });
     document.getElementById('inspector-close-btn').addEventListener('click', () => closeInspector());
     document.getElementById('drawer-scrim').addEventListener('click', () => closeInspector());
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') {
+        clearPollTimers();
+        return;
+      }
+      if (state.token && state.pollingActive) {
+        if (!state.pullInFlight) {
+          pullSync(false, { passive: true });
+        } else {
+          scheduleNextSyncPoll();
+        }
+        scheduleNextMcpPoll();
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      if (!state.token || !state.pollingActive || document.visibilityState !== 'visible') return;
+      if (state.connectionState !== 'online' && !state.pullInFlight) {
+        pullSync(false, { passive: true });
+      } else if (!state.pollTimer) {
+        scheduleNextSyncPoll();
+      }
+    });
+
+    window.addEventListener('online', () => {
+      if (state.token && state.pollingActive) {
+        if (!state.pullInFlight) {
+          pullSync(false, { passive: true });
+        }
+      } else if (!state.token) {
+        probeGateHost();
+      }
+    });
+
+    window.addEventListener('offline', () => {
+      if (state.token) {
+        state.consecutivePollFailures = Math.max(2, state.consecutivePollFailures);
+        setConnectionState('offline', '当前设备已断开网络连接，恢复后将自动重连');
+        clearPollTimers();
+      } else {
+        setGateHostStatus('offline');
+      }
+    });
 
     const shortcutModal = document.getElementById('shortcut-help-modal');
     if (shortcutModal) {
@@ -4696,11 +4996,10 @@
     initPinGate();
     bindGlobalEvents();
 
-    // Probe server mode
-    try {
-      await apiFetch('/api/v1/mode', { noAuth: true });
-    } catch {
-      // Server may be offline; PIN gate will display error on submit
+    const reachable = await probeGateHost();
+    if (!reachable) {
+      showGate('无法连接到手机端服务，请确认局域网服务已开启');
+      return;
     }
 
     if (state.token) {
@@ -4708,12 +5007,18 @@
         const res = await apiFetch('/api/v1/me');
         if (res.ok) {
           state.user = await res.json();
+          setConnectionState('online');
           showWorkbench();
           await pullSync(true);
           return;
         }
-      } catch {
-        // Fall through to PIN gate
+      } catch (err) {
+        if (err && err.code === 'unauthorized') {
+          return;
+        }
+        setGateHostStatus('offline');
+        showGate((err && err.message) || '无法连接到手机端服务，请确认局域网服务已开启');
+        return;
       }
     }
     showGate();
