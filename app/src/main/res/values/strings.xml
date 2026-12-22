@@ -1356,7 +1356,7 @@
     <string name="telemetry_switch_title">每日匿名活跃统计</string>
     <string name="telemetry_switch_desc">每天前台最多发送一次版本、渠道与系统计数，不含设备 ID 与个人数据</string>
     <string name="telemetry_notice_title">匿名活跃统计说明</string>
-    <string name="telemetry_notice_body">为了解各版本与系统的使用分布，工课默认开启「每日匿名活跃统计」：\n\n• 每天前台最多发送 1 次极简计数（仅含平台、渠道、版本号与系统版本）。\n• 不采集设备 ID、IP 不落盘，不包含课表、待办等任何个人数据，无第三方统计 SDK。\n• 异常报错堆栈仅在你主动点击「一键匿名上报」时才会上传并生成排查识别码。\n\n你现在就可以选择关闭，后续也可随时在「设置 → 关于」中调整。</string>
+    <string name="telemetry_notice_body">工课默认开启每日匿名活跃统计（仅含平台、渠道、版本号与系统版本，不含设备 ID 与个人数据），可随时在「我的 → 关于」中调整。</string>
     <string name="telemetry_notice_keep">知道了，保持开启</string>
     <string name="telemetry_notice_disable">关闭统计</string>
     <!-- 教务选课 -->
@@ -1751,7 +1751,7 @@
     <string name="jxfw_notices_public_tag">公网公告</string>
     <string name="about_privacy_policy">隐私政策</string>
     <string name="privacy_dialog_title">隐私政策与使用说明</string>
-    <string name="privacy_dialog_body">欢迎使用工课！我们重视您的个人信息与隐私安全。\n\n• 本地优先存储：您的课表、待办与本地日程默认仅保存在本机。\n• 权限按需申请：系统日历、通知提醒、勿扰模式、蓝牙与电池优化等权限仅在您主动开启对应功能时申请，拒绝非必要权限不会影响基础课表与待办使用。\n• 联网说明：在您点击「同意并继续」前，应用不会发起任何联网请求或读取设备标识；进入后我们会在首次弹窗向您说明无设备 ID 的每日匿名活跃统计（可一键关闭）。</string>
+    <string name="privacy_dialog_body">欢迎使用工课！我们重视您的个人信息与隐私安全。\n\n• 本地优先存储：您的课表、待办与本地日程默认仅保存在本机。\n• 权限按需申请：系统日历、通知提醒、勿扰模式、蓝牙与电池优化等权限仅在您主动开启对应功能时申请，拒绝非必要权限不会影响基础课表与待办使用。\n• 联网说明：在您点击「同意并继续」前，应用不会发起任何联网请求或读取设备标识；您可在下方直接决定是否开启无设备 ID 的每日匿名活跃统计，后续也可随时在「我的 → 关于」中调整。</string>
     <string name="privacy_dialog_read_full">查看完整《隐私政策》</string>
     <string name="privacy_dialog_agree">同意并继续</string>
     <string name="privacy_dialog_decline">不同意并退出</string>
