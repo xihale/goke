@@ -89,6 +89,7 @@ import app.goke.ui.Actions
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
@@ -108,7 +109,8 @@ import app.goke.ui.icons.ExpandMore
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.reduceMotion
-import app.goke.ui.rememberNowGated
+import app.goke.ui.rememberNowGatedState
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
@@ -149,14 +151,15 @@ private val localDateSaver =
 /** 月份标题打开日期选择，左右滑动翻页，选中日期旁提供回今天入口。 */
 @Composable
 fun CalendarScreen() {
+    LocalRecompositionCounter.current?.invoke("CalendarScreen")
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    val now = rememberNowGated()
-    val today = now.toLocalDate()
+    val nowState = rememberNowGatedState()
+    val today by rememberTodayGated(nowState)
     var mode by rememberSaveable { mutableStateOf(CalMode.MONTH) }
     val selectedDateState = rememberSaveable(saver = selectedDateSaver) { mutableStateOf(today) }
     val first = if (settings.weekStartsMonday) DayOfWeek.MONDAY else DayOfWeek.SUNDAY
@@ -308,7 +311,7 @@ fun CalendarScreen() {
                     snap = snap,
                     defaultBlockMinutes = settings.defaultBlockMinutes,
                     showTeacher = settings.showTeacher,
-                    now = now,
+                    nowState = nowState,
                     actions = actions,
                     nav = nav,
                     onGotoToday = onGotoToday,
@@ -323,7 +326,7 @@ fun CalendarScreen() {
         )
         QuickAddSheet(
             snap = snap,
-            now = now,
+            nowState = nowState,
             listFilter = null,
             defaultBucket = null,
             focusSignal = 0,
@@ -377,7 +380,7 @@ fun CalendarScreen() {
                             val entry = entries[index]
                             AgendaRow(
                                 item = entry,
-                                now = now,
+                                nowState = nowState,
                                 showTeacher = settings.showTeacher,
                                 onOpenCourse = {
                                     previewDate = null
@@ -391,7 +394,7 @@ fun CalendarScreen() {
                                     previewDate = null
                                     nav.openTask(it)
                                 },
-                                onToggleTask = { task, done -> toggle(actions, snap, task, done, now, resources.getString(R.string.done_toast, task.title)) },
+                                onToggleTask = { task, done -> toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title)) },
                                 listColors = sheetListColors,
                                 shape = expressiveItemShape(index, entries.size),
                             )
@@ -435,7 +438,7 @@ private fun DayAgendaSection(
     snap: Snapshot,
     defaultBlockMinutes: Int,
     showTeacher: Boolean,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     actions: Actions,
     nav: Nav,
     onGotoToday: () -> Unit,
@@ -454,9 +457,9 @@ private fun DayAgendaSection(
     val onOpenCourse = remember(nav) { { id: String -> nav.push(Route.CourseEdit(id)) } }
     val onOpenTask = remember(nav) { { id: String -> nav.openTask(id) } }
     val onToggleTask =
-        remember(actions, snap, now, ctx) {
+        remember(actions, snap, nowState, ctx) {
             { task: Task, done: Boolean ->
-                toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title))
+                toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title))
             }
         }
 
@@ -546,7 +549,7 @@ private fun DayAgendaSection(
                     key(agendaKey(item)) {
                         AgendaRow(
                             item = item,
-                            now = now,
+                            nowState = nowState,
                             showTeacher = showTeacher,
                             onOpenCourse = onOpenCourse,
                             onOpenEvent = onOpenEvent,

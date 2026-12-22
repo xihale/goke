@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import app.goke.advanced.AdvancedController
@@ -243,9 +242,10 @@ open class GokeApp : Application() {
                 DeepLinks.publishShortcuts(this@GokeApp)
             }
             jxfw.ensureAlarm()
-            // 首次进入前台时按周期静默检测更新（小组件 / 闹钟拉起的后台进程不碰网络）
+            // 首次进入前台且用户已确认首次提示后，按周期静默检测更新（小组件 / 闹钟拉起的后台进程不碰网络）
             launch(Dispatchers.IO) {
                 uiActive.first { it }
+                settings.flow.first { it.telemetryNoticeSeen }
                 if (!BuildConfig.STORE_BUILD) {
                     runCatching { updateChecker.maybeAutoCheck() }
                 }
@@ -266,8 +266,7 @@ open class GokeApp : Application() {
                                 if (!BuildConfig.STORE_BUILD) {
                                     ParcelCapture.scanRecentSmsInbox(this@GokeApp)
                                 }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-                                    !ParcelListenerService.isConnected &&
+                                if (!ParcelListenerService.isConnected &&
                                     NotificationManagerCompat.getEnabledListenerPackages(this@GokeApp).contains(packageName)
                                 ) {
                                     runCatching {

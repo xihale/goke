@@ -174,7 +174,8 @@ class Repository(
                 val next = _snapshot.value.undo(cs, now)
                 val touched = cs.changes.map { it.record.id }.distinct()
                 val deletes = cs.changes.filterIsInstance<Change.Add>().map { it.after.id }
-                val upserts = touched.filter { it !in deletes }.mapNotNull { next.find(it) }
+                val deleteIds = deletes.toHashSet()
+                val upserts = touched.filter { it !in deleteIds }.mapNotNull { next.find(it) }
                 db.write(upserts, deletes, null, opId to now)
                 _snapshot.value = next
                 if (historyLoaded) _history.value = db.ops(100)
@@ -217,9 +218,7 @@ class Repository(
         withContext(Dispatchers.IO) {
             lock.withLock {
                 db.write(emptyList(), records.map { it.id })
-                var s = _snapshot.value
-                for (r in records) s = s.purge(r)
-                _snapshot.value = s
+                _snapshot.value = _snapshot.value.purgeAll(records)
             }
         }
 

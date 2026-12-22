@@ -12,9 +12,27 @@
   const STORAGE = {
     token: 'goke_lan_token',
     theme: 'goke_lan_theme',
+    shortcutsEnabled: 'goke_lan_shortcuts',
     wage: 'goke_ws_wage',
     onePeriodOneHour: 'goke_ws_1p1h',
   };
+
+  function readLocalStorage(key, fallback = null) {
+    try {
+      const value = localStorage.getItem(key);
+      return value === null ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeLocalStorage(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Restricted browser storage mode: keep working with in-memory state
+    }
+  }
 
   const DAY_NAMES = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const COLOR_NAMES = ['天青', '薄荷', '鸢尾', '麦穗', '蜜桃', '鼠尾草', '蔷薇', '雾蓝'];
@@ -23,6 +41,12 @@
   const HEALTHY_POLL_MS = 25000;
   const MCP_POLL_MS = 10000;
   const OFFLINE_BACKOFF_MS = [5000, 10000, 20000, 40000, 60000];
+
+  const PRIORITY_META = {
+    1: { short: '低', label: '低优先级' },
+    2: { short: '中', label: '中优先级' },
+    3: { short: '高', label: '高优先级' },
+  };
 
   const GDUT_PERIODS = [
     { index: 1, start: '08:30', end: '09:15' },
@@ -61,7 +85,42 @@
     trash: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12ZM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4Z',
     attach: 'M16.5 6v11.5a4 4 0 0 1-8 0V5a2.5 2.5 0 0 1 5 0v10.5a1 1 0 0 1-2 0V6H10v9.5a2.5 2.5 0 0 0 5 0V5a4 4 0 0 0-8 0v12.5a5.5 5.5 0 0 0 11 0V6h-1.5Z',
     exam: 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm-7 14H7v-2h5v2Zm5-4H7v-2h10v2Zm0-4H7V7h10v2Z',
+    help: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm-1-5h2v2h-2v-2Zm1-9a3 3 0 0 0-3 3h2a1 1 0 1 1 2 0c0 1-1.5 1.25-1.5 3h2c0-1.1 1.5-1.5 1.5-3a3 3 0 0 0-3-3Z',
   };
+
+  const SHORTCUT_ITEMS = [
+    ['切换视图（今日 / 课表 / 任务 / 勤工 / MCP）', '1 – 5', 'nav'],
+    ['新建课程 / 待办 / 排班', 'N', 'char'],
+    ['搜索任务与快递', '/', 'char'],
+    ['切换上一周 / 下一周，或上一月 / 下一月', '[ / ]', 'char'],
+    ['打开 / 关闭快捷键帮助', '?', 'help'],
+    ['关闭浮层或右侧检查器', 'Esc', 'escape'],
+  ];
+
+  const VIEW_SHORTCUT_MAP = {
+    1: 'today',
+    2: 'timetable',
+    3: 'tasks',
+    4: 'workstudy',
+    5: 'mcp',
+  };
+
+  function readSavedHourlyWage() {
+    const raw = readLocalStorage(STORAGE.wage);
+    if (raw === null || raw.trim() === '') return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+
+  function readSavedOnePeriodOneHour() {
+    const raw = readLocalStorage(STORAGE.onePeriodOneHour);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    return null;
+  }
+
+  const savedHourlyWage = readSavedHourlyWage();
+  const savedOnePeriodOneHour = readSavedOnePeriodOneHour();
 
   /* ==================== Application State ==================== */
   const state = {
@@ -76,7 +135,8 @@
     pullInFlight: false,
     pollingActive: false,
     gateHostStatus: 'connecting', // connecting | connected | offline
-    theme: localStorage.getItem(STORAGE.theme) || 'system',
+    theme: readLocalStorage(STORAGE.theme, 'system') || 'system',
+    shortcutsEnabled: readLocalStorage(STORAGE.shortcutsEnabled) !== 'false',
 
     // Data maps keyed by record id
     semesters: new Map(),
@@ -87,7 +147,8 @@
     taskLists: new Map(),
     parcelHighlights: {},
     serverWorkStudy: null,
-    wsPrefsTouched: false,
+    wsWageTouched: savedHourlyWage !== null,
+    wsOnePeriodOneHourTouched: savedOnePeriodOneHour !== null,
 
     // UI State
     view: 'timetable', // today | timetable | tasks | workstudy | mcp
@@ -97,11 +158,13 @@
     taskFilter: 'all', // all | today | parcel | exam | dropped | done
     taskSearch: '',
     workStudyMonth: currentYearMonth(),
-    hourlyWage: parseFloat(localStorage.getItem(STORAGE.wage) || '25') || 25,
-    onePeriodOneHour: localStorage.getItem(STORAGE.onePeriodOneHour) === 'true',
+    hourlyWage: savedHourlyWage !== null ? savedHourlyWage : 25,
+    onePeriodOneHour: savedOnePeriodOneHour !== null ? savedOnePeriodOneHour : false,
 
-    // Inspector state
+    // Inspector & Overlay state
     inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object }
+    weekPopoverOpen: false,
+    shortcutHelpOpen: false,
 
     // MCP Hub state
     mcpStatus: null,
@@ -149,6 +212,40 @@
       }
     }
     return node;
+  }
+
+  function renderLabeledField(id, labelText, control, errorEl = null) {
+    control.id = id;
+    return el(
+      'div',
+      { className: 'field' },
+      el('label', { className: 'label-md text-muted', for: id, text: labelText }),
+      control,
+      errorEl,
+    );
+  }
+
+  function renderToggleButton(attrs, pressed, ...children) {
+    const isPressed = Boolean(pressed);
+    const baseClass = attrs && attrs.className ? `${attrs.className} ` : '';
+    const merged = Object.assign({}, attrs, {
+      type: (attrs && attrs.type) || 'button',
+      className: `${baseClass}${isPressed ? 'is-active' : ''}`.trim(),
+      'aria-pressed': String(isPressed),
+    });
+    return el('button', merged, ...children);
+  }
+
+  function renderPriorityIndicator(priority) {
+    const meta = PRIORITY_META[priority];
+    if (!meta) return null;
+    return el(
+      'span',
+      { className: 'priority-badge', dataset: { priority } },
+      el('span', { className: 'priority-dot', dataset: { priority }, 'aria-hidden': 'true' }),
+      el('span', { className: 'priority-label', 'aria-hidden': 'true', text: meta.short }),
+      el('span', { className: 'sr-only', text: meta.label }),
+    );
   }
 
   function icon(name, sizeClass = 'ic-18') {
@@ -552,7 +649,7 @@
   /* ==================== Theme ==================== */
   function applyTheme(choice) {
     state.theme = choice;
-    localStorage.setItem(STORAGE.theme, choice);
+    writeLocalStorage(STORAGE.theme, choice);
     const root = document.documentElement;
     if (choice === 'light' || choice === 'dark') {
       root.setAttribute('data-theme', choice);
@@ -560,10 +657,19 @@
       root.removeAttribute('data-theme');
     }
     const labelMap = { light: '浅色主题', dark: '深色主题', system: '跟随系统' };
+    const themeLabel = labelMap[choice] || '跟随系统';
     const sidebarLabel = document.getElementById('sidebar-theme-label');
-    if (sidebarLabel) sidebarLabel.textContent = labelMap[choice] || '跟随系统';
+    if (sidebarLabel) sidebarLabel.textContent = themeLabel;
+    const topbarThemeBtn = document.getElementById('topbar-theme-btn');
+    if (topbarThemeBtn) {
+      const ariaLabel = `切换主题（当前：${themeLabel}）`;
+      topbarThemeBtn.setAttribute('aria-label', ariaLabel);
+      topbarThemeBtn.setAttribute('title', ariaLabel);
+    }
     document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.themeChoice === choice);
+      const isActive = btn.dataset.themeChoice === choice;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
     });
   }
 
@@ -571,6 +677,18 @@
     const order = ['system', 'light', 'dark'];
     const next = order[(order.indexOf(state.theme) + 1) % order.length];
     applyTheme(next);
+  }
+
+  function setShortcutsEnabled(enabled) {
+    state.shortcutsEnabled = Boolean(enabled);
+    writeLocalStorage(STORAGE.shortcutsEnabled, String(state.shortcutsEnabled));
+    document.querySelectorAll('[data-shortcuts-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-checked', String(state.shortcutsEnabled));
+    });
+    document.querySelectorAll('[data-shortcut-kind]').forEach((row) => {
+      if (row.dataset.shortcutKind === 'escape') return;
+      row.classList.toggle('is-disabled', !state.shortcutsEnabled);
+    });
   }
 
   /* ==================== API & Sync ==================== */
@@ -781,13 +899,11 @@
         }
         if (payload.workStudy && typeof payload.workStudy === 'object') {
           state.serverWorkStudy = payload.workStudy;
-          if (!state.wsPrefsTouched) {
-            if (typeof payload.workStudy.hourlyWage === 'number' && payload.workStudy.hourlyWage > 0) {
-              state.hourlyWage = payload.workStudy.hourlyWage;
-            }
-            if (typeof payload.workStudy.onePeriodOneHour === 'boolean') {
-              state.onePeriodOneHour = payload.workStudy.onePeriodOneHour;
-            }
+          if (!state.wsWageTouched && typeof payload.workStudy.hourlyWage === 'number' && payload.workStudy.hourlyWage > 0) {
+            state.hourlyWage = payload.workStudy.hourlyWage;
+          }
+          if (!state.wsOnePeriodOneHourTouched && typeof payload.workStudy.onePeriodOneHour === 'boolean') {
+            state.onePeriodOneHour = payload.workStudy.onePeriodOneHour;
           }
         }
         more = Boolean(payload.more);
@@ -1001,25 +1117,44 @@
       return false;
     }
   }
+
+  function setPinInvalid(invalid) {
+    document.querySelectorAll('.pin-input').forEach((input) => {
+      if (invalid) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    });
+  }
   function showGate(errorMsg = '') {
-    document.getElementById('app-shell').classList.add('hidden');
-    document.getElementById('gate-view').classList.remove('hidden');
+    const shell = document.getElementById('app-shell');
+    const gate = document.getElementById('gate-view');
+    shell.classList.add('hidden');
+    shell.hidden = true;
+    gate.classList.remove('hidden');
+    gate.hidden = false;
+    state.weekPopoverOpen = false;
+    closeShortcutHelp();
     closeInspector(false);
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
       errEl.textContent = errorMsg;
       errEl.classList.remove('hidden');
+      setPinInvalid(true);
     } else {
       errEl.textContent = '';
       errEl.classList.add('hidden');
+      setPinInvalid(false);
     }
     const firstPin = document.getElementById('pin-0');
     if (firstPin) firstPin.focus();
   }
 
   function showWorkbench() {
-    document.getElementById('gate-view').classList.add('hidden');
-    document.getElementById('app-shell').classList.remove('hidden');
+    const gate = document.getElementById('gate-view');
+    const shell = document.getElementById('app-shell');
+    gate.classList.add('hidden');
+    gate.hidden = true;
+    shell.classList.remove('hidden');
+    shell.hidden = false;
     renderAll();
     startPolling();
   }
@@ -1040,11 +1175,13 @@
         btn.disabled = false;
         label.textContent = '连接并解锁';
         errEl.classList.add('hidden');
+        setPinInvalid(false);
       } else {
         btn.disabled = true;
         label.textContent = `已锁定 (${rem}s)`;
         errEl.textContent = `尝试次数过多，请 ${rem} 秒后再试`;
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
       }
     };
     tick();
@@ -1066,6 +1203,7 @@
         const digits = input.value.replace(/\D/g, '');
         input.value = digits.slice(-1);
         errEl.classList.add('hidden');
+        setPinInvalid(false);
         if (input.value && idx < inputs.length - 1) {
           inputs[idx + 1].focus();
         }
@@ -1084,6 +1222,8 @@
       input.addEventListener('paste', (e) => {
         e.preventDefault();
         const pasted = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '').slice(0, 6);
+        errEl.classList.add('hidden');
+        setPinInvalid(false);
         pasted.split('').forEach((ch, i) => {
           if (inputs[i]) inputs[i].value = ch;
         });
@@ -1102,6 +1242,7 @@
       if (pin.length < 6) {
         errEl.textContent = '请输入完整的 6 位数字连接码';
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
         const empty = inputs.find((i) => !i.value);
         if (empty) empty.focus();
         return;
@@ -1110,6 +1251,7 @@
       btn.disabled = true;
       label.textContent = '正在验证连接…';
       errEl.classList.add('hidden');
+      setPinInvalid(false);
       try {
         const res = await apiFetch('/api/v1/login', {
           method: 'POST',
@@ -1131,6 +1273,7 @@
         if (!res.ok) {
           errEl.textContent = data.message || '连接码不正确';
           errEl.classList.remove('hidden');
+          setPinInvalid(true);
           inputs.forEach((i) => { i.value = ''; });
           inputs[0].focus();
           return;
@@ -1138,6 +1281,7 @@
         state.token = data.token || '';
         state.user = data.user || { username: '本机 (局域网)', mode: 'lan' };
         sessionStorage.setItem(STORAGE.token, state.token);
+        setPinInvalid(false);
         inputs.forEach((i) => { i.value = ''; });
         setConnectionState('online');
         showWorkbench();
@@ -1146,6 +1290,7 @@
         setGateHostStatus('offline');
         errEl.textContent = (err && err.message) || '无法连接到手机端服务，请确认局域网服务已开启';
         errEl.classList.remove('hidden');
+        setPinInvalid(true);
       } finally {
         if (Date.now() >= state.lockoutUntil) {
           btn.disabled = false;
@@ -1174,16 +1319,129 @@
   }
 
   /* ==================== Navigation & Topbar ==================== */
+  function isInspectorCompatible(kind, view) {
+    if (kind === 'course') {
+      return view === 'timetable' || view === 'today' || view === 'workstudy';
+    }
+    if (kind === 'task') {
+      return view === 'tasks' || view === 'today';
+    }
+    return false;
+  }
+
+  function closeWeekPopover(rerender = true) {
+    if (!state.weekPopoverOpen) return;
+    state.weekPopoverOpen = false;
+    if (rerender) renderTopbar();
+  }
+
+  function openShortcutHelp() {
+    state.weekPopoverOpen = false;
+    state.shortcutHelpOpen = true;
+    renderShortcutHelp();
+  }
+
+  function closeShortcutHelp() {
+    state.shortcutHelpOpen = false;
+    const modal = document.getElementById('shortcut-help-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+  }
+
+  function toggleShortcutHelp() {
+    if (state.shortcutHelpOpen) closeShortcutHelp();
+    else openShortcutHelp();
+  }
+
+  function renderShortcutHelp() {
+    const modal = document.getElementById('shortcut-help-modal');
+    if (!modal) return;
+    if (!state.shortcutHelpOpen) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      return;
+    }
+    modal.replaceChildren(
+      el(
+        'section',
+        { className: 'shortcut-modal surface-card' },
+        el(
+          'div',
+          { className: 'section-head' },
+          el(
+            'div',
+            null,
+            el('h2', { id: 'shortcut-help-title', className: 'title-md', text: '键盘快捷键' }),
+            el('span', { className: 'label-md text-muted', text: '在非输入状态下随时可用' }),
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              'aria-label': '关闭快捷键帮助',
+              onClick: closeShortcutHelp,
+            },
+            icon('close', 'ic-18'),
+          ),
+        ),
+        el(
+          'div',
+          { className: 'kv-list' },
+          SHORTCUT_ITEMS.map(([desc, keyText]) =>
+            el(
+              'div',
+              { className: 'kv-row' },
+              el('span', { className: 'label-md text-muted', text: desc }),
+              el('span', { className: 'kbd', text: keyText }),
+            ),
+          ),
+        ),
+      ),
+    );
+    modal.classList.remove('hidden');
+  }
+
+  function renderSemesterControl(sem) {
+    const sems = Array.from(state.semesters.values());
+    if (sems.length > 1) {
+      return el(
+        'select',
+        {
+          className: 'semester-select',
+          'aria-label': '选择学期',
+          onChange: (e) => {
+            state.selectedSemesterId = e.target.value;
+            const nextSem = getActiveSemester();
+            if (nextSem) state.currentWeek = computeCurrentWeek(nextSem);
+            state.weekPopoverOpen = false;
+            renderAll();
+          },
+        },
+        sems.map((s) => el('option', { value: s.id, selected: sem && s.id === sem.id, text: s.name })),
+      );
+    }
+    if (sem) {
+      return el('span', { className: 'meta-pill semester-pill truncate', text: sem.name, title: sem.name });
+    }
+    return null;
+  }
+
   function switchView(view) {
     state.view = view;
+    state.weekPopoverOpen = false;
     document.querySelectorAll('#nav-list .nav-item').forEach((btn) => {
       const active = btn.dataset.view === view;
       btn.classList.toggle('is-active', active);
       if (active) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     });
-    if (view === 'mcp') {
+    if (state.inspector && !isInspectorCompatible(state.inspector.kind, view)) {
       closeInspector(false);
+    }
+    if (view === 'mcp') {
       fetchMcpStatus(false);
     }
     renderAll();
@@ -1216,65 +1474,102 @@
 
     if (state.view === 'timetable') {
       const sem = getActiveSemester();
-      const sems = Array.from(state.semesters.values());
-      if (sems.length > 1) {
-        const sel = el(
-          'select',
-          {
-            className: 'semester-select',
-            'aria-label': '选择学期',
-            onChange: (e) => {
-              state.selectedSemesterId = e.target.value;
-              const nextSem = getActiveSemester();
-              if (nextSem) state.currentWeek = computeCurrentWeek(nextSem);
-              renderAll();
-            },
-          },
-          sems.map((s) => el('option', { value: s.id, selected: sem && s.id === sem.id, text: s.name })),
-        );
-        left.appendChild(sel);
+      const semCtrl = renderSemesterControl(sem);
+      if (semCtrl) {
+        left.appendChild(semCtrl);
       } else {
-        left.appendChild(el('span', { className: 'title-md', text: sem ? sem.name : '周课表' }));
+        left.appendChild(el('span', { className: 'title-md', text: '周课表' }));
       }
 
       const maxW = (sem && sem.totalWeeks) || 20;
-      left.appendChild(
+      const realCurrentWeek = computeCurrentWeek(sem);
+      const weekSwitcher = el(
+        'div',
+        { className: 'week-switcher' },
         el(
-          'div',
-          { className: 'week-switcher' },
-          el(
-            'button',
-            {
-              className: 'icon-btn',
-              type: 'button',
-              'aria-label': '上一周',
-              onClick: () => {
-                if (state.currentWeek > 1) {
-                  state.currentWeek -= 1;
-                  renderAll();
-                }
-              },
+          'button',
+          {
+            className: 'icon-btn',
+            type: 'button',
+            'aria-label': '上一周',
+            onClick: () => {
+              if (state.currentWeek > 1) {
+                state.currentWeek -= 1;
+                state.weekPopoverOpen = false;
+                renderAll();
+              }
             },
-            icon('left', 'ic-18'),
-          ),
-          el('span', { className: 'week-label tabular', text: `第 ${state.currentWeek} 周` }),
-          el(
-            'button',
-            {
-              className: 'icon-btn',
-              type: 'button',
-              'aria-label': '下一周',
-              onClick: () => {
-                if (state.currentWeek < maxW) {
-                  state.currentWeek += 1;
-                  renderAll();
-                }
-              },
+          },
+          icon('left', 'ic-18'),
+        ),
+        el('button', {
+          className: `week-label week-label-btn tabular${state.weekPopoverOpen ? ' is-open' : ''}`,
+          type: 'button',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': String(state.weekPopoverOpen),
+          title: '点击快速跳转周次',
+          text: `第 ${state.currentWeek} 周`,
+          onClick: () => {
+            state.weekPopoverOpen = !state.weekPopoverOpen;
+            renderTopbar();
+          },
+        }),
+        el(
+          'button',
+          {
+            className: 'icon-btn',
+            type: 'button',
+            'aria-label': '下一周',
+            onClick: () => {
+              if (state.currentWeek < maxW) {
+                state.currentWeek += 1;
+                state.weekPopoverOpen = false;
+                renderAll();
+              }
             },
-            icon('right', 'ic-18'),
-          ),
+          },
+          icon('right', 'ic-18'),
         ),
       );
+
+      if (state.weekPopoverOpen) {
+        const weekButtons = [];
+        for (let w = 1; w <= maxW; w += 1) {
+          const isSelected = w === state.currentWeek;
+          const isCurrent = w === realCurrentWeek;
+          weekButtons.push(
+            el(
+              'button',
+              {
+                type: 'button',
+                className: `week-jump-btn tabular${isSelected ? ' is-active' : ''}${isCurrent ? ' is-current' : ''}`,
+                'aria-current': isSelected ? 'true' : null,
+                onClick: () => {
+                  state.currentWeek = w;
+                  state.weekPopoverOpen = false;
+                  renderAll();
+                },
+              },
+              el('span', { className: 'week-jump-num', text: String(w) }),
+              isCurrent ? el('span', { className: 'week-jump-badge', text: '本周' }) : null,
+            ),
+          );
+        }
+        weekSwitcher.appendChild(
+          el(
+            'div',
+            { className: 'week-jump-popover', role: 'dialog', 'aria-label': '快速选择周次' },
+            el(
+              'div',
+              { className: 'week-jump-head' },
+              el('span', { className: 'label-md text-muted', text: `跳转周次（共 ${maxW} 周）` }),
+            ),
+            el('div', { className: 'week-jump-grid' }, weekButtons),
+          ),
+        );
+      }
+
+      left.appendChild(weekSwitcher);
 
       left.appendChild(
         el('button', {
@@ -1283,6 +1578,7 @@
           text: '回到本周',
           onClick: () => {
             state.currentWeek = computeCurrentWeek(sem);
+            state.weekPopoverOpen = false;
             renderAll();
           },
         }),
@@ -1313,13 +1609,16 @@
       const sem = getActiveSemester();
       const wk = sem ? computeCurrentWeek(sem) : null;
       const title = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${DAY_NAMES[isoDayOfWeek(now)]}`;
-      left.appendChild(el('span', { className: 'title-md', text: title }));
+      left.appendChild(el('h1', { className: 'title-md', text: title }));
       if (wk) {
         left.appendChild(el('span', { className: 'meta-pill tabular', text: `第 ${wk} 周` }));
       }
+      const semCtrl = renderSemesterControl(sem);
+      if (semCtrl) left.appendChild(semCtrl);
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新建待办';
     } else if (state.view === 'tasks') {
+      left.appendChild(el('h1', { className: 'title-md', text: '任务与快递' }));
       const searchInput = el('input', {
         id: 'task-search-input',
         type: 'search',
@@ -1330,7 +1629,15 @@
           renderMainStage();
         },
       });
-      left.appendChild(el('div', { className: 'search-box' }, icon('search', 'ic-16'), searchInput));
+      left.appendChild(
+        el(
+          'div',
+          { className: 'search-box' },
+          el('label', { className: 'sr-only', for: 'task-search-input', text: '搜索待办、取件码、课程' }),
+          icon('search', 'ic-16'),
+          searchInput,
+        ),
+      );
 
       const filters = [
         ['all', '全部'],
@@ -1355,8 +1662,11 @@
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新建待办';
     } else if (state.view === 'workstudy') {
+      const sem = getActiveSemester();
       const [y, m] = state.workStudyMonth.split('-').map(Number);
-      left.appendChild(el('span', { className: 'title-md', text: '勤工助学' }));
+      left.appendChild(el('h1', { className: 'title-md', text: '勤工助学' }));
+      const semCtrl = renderSemesterControl(sem);
+      if (semCtrl) left.appendChild(semCtrl);
       left.appendChild(
         el(
           'div',
@@ -1404,7 +1714,7 @@
       createBtn.classList.remove('hidden');
       createLabel.textContent = '+ 新增排班';
     } else if (state.view === 'mcp') {
-      left.appendChild(el('span', { className: 'title-md', text: '连接与本地 MCP 中心' }));
+      left.appendChild(el('h1', { className: 'title-md', text: '连接与本地 MCP 中心' }));
       createBtn.classList.remove('hidden');
       createLabel.textContent = '刷新 MCP';
     }
@@ -1478,6 +1788,7 @@
               {
                 className: `tt-flex-pill${item.exam ? ' is-exam' : item.parcel ? ' is-parcel' : ''}`,
                 type: 'button',
+                dataset: { taskId: item.task.id },
                 onClick: () => openTaskInspector(item.task),
               },
               icon(item.parcel ? 'parcel' : 'exam', 'ic-14'),
@@ -1514,6 +1825,40 @@
       if (state.timetableFilter === 'EXAM') return occ.course.kind === 'EXAM';
       return occ.course.kind === 'NORMAL' && !isShiftCourse(occ.course);
     });
+
+    const occupiedSlots = new Set();
+    for (const occ of occs) {
+      const startP = Math.min(Math.max(occ.startPeriod || 1, 1), 12);
+      const endP = Math.min(Math.max(occ.endPeriod || startP, startP), 12);
+      for (let p = startP; p <= endP; p += 1) {
+        occupiedSlots.add(`${occ.dayOfWeek}-${p}`);
+      }
+    }
+
+    for (let d = 1; d <= 7; d += 1) {
+      for (let p = 1; p <= 12; p += 1) {
+        if (occupiedSlots.has(`${d}-${p}`)) continue;
+        grid.appendChild(
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'tt-empty-slot',
+              dataset: { day: d, start: p, span: 1 },
+              'aria-label': `在${DAY_NAMES[d]}第 ${p} 节新建日程`,
+              title: `${DAY_NAMES[d]} 第 ${p} 节 · 点击新建`,
+              onClick: () =>
+                openCourseInspector(null, state.currentWeek, null, {
+                  dayOfWeek: d,
+                  startPeriod: p,
+                  endPeriod: p,
+                }),
+            },
+            el('span', { className: 'tt-empty-slot-plus', 'aria-hidden': 'true', text: '+' }),
+          ),
+        );
+      }
+    }
 
     for (const occ of occs) {
       const c = occ.course;
@@ -1555,6 +1900,7 @@
           type: 'button',
           className: `course-block${isPast ? ' is-past' : ''}${isSelected ? ' is-selected' : ''}${isExam ? ' is-exam' : ''}`,
           dataset: {
+            courseId: c.id,
             day: occ.dayOfWeek,
             start: startP,
             span,
@@ -1569,7 +1915,17 @@
     }
 
     card.appendChild(grid);
-    stage.appendChild(card);
+    const scrollWrap = el(
+      'div',
+      {
+        className: 'timetable-scroll-wrap',
+        role: 'region',
+        tabindex: '0',
+        'aria-label': `第 ${state.currentWeek} 周课表`,
+      },
+      card,
+    );
+    stage.appendChild(scrollWrap);
 
     if (occs.length === 0) {
       stage.appendChild(
@@ -1579,6 +1935,7 @@
           icon('timetable', 'ic-24'),
           el('div', { className: 'title-md', text: '本周暂无排课' }),
           el('button', {
+            id: 'empty-new-course-btn',
             className: 'btn btn-tonal btn-pill',
             type: 'button',
             text: '+ 新建课程',
@@ -1617,6 +1974,7 @@
           isExam: occ.course.kind === 'EXAM',
           isShift: isShiftCourse(occ.course),
           persistent: Boolean(occ.course.remindPersistent),
+          dataset: { courseId: occ.course.id },
           onClick: () => openCourseInspector(occ.course, occ.originalWeek),
         });
       }
@@ -1640,6 +1998,7 @@
         isExam: isExamTask(task),
         isShift: false,
         persistent: Boolean(task.remindPersistent),
+        dataset: { taskId: task.id },
         onClick: () => openTaskInspector(task),
       });
     }
@@ -1684,6 +2043,7 @@
             {
               type: 'button',
               className: `timeline-item${isPast ? ' is-past' : ''}`,
+              dataset: item.dataset,
               onClick: item.onClick,
             },
             el(
@@ -1732,7 +2092,10 @@
         el('h2', { className: 'title-md', text: '今日待办' }),
         el('span', { className: 'label-md text-muted tabular', text: `${actionableTodos.length} 项` }),
       ),
-      renderQuickAddBar(),
+      renderQuickAddBar({
+        placeholder: '输入今日待办标题，回车新建…',
+        overrides: () => ({ due: formatDate(new Date()), dueHasTime: false }),
+      }),
     );
 
     if (actionableTodos.length === 0) {
@@ -1756,6 +2119,34 @@
   }
 
   /* ==================== View 3: Unified Tasks & Parcels ==================== */
+  function renderInteractiveRow({
+    className,
+    leading = null,
+    triggerClassName = '',
+    triggerContent = [],
+    trailing = null,
+    isSelected = false,
+    fallbackLabel = null,
+    onActivate,
+  }) {
+    const triggerAttrs = {
+      type: 'button',
+      className: `row-trigger${triggerClassName ? ` ${triggerClassName}` : ''}`,
+      'aria-expanded': isSelected ? 'true' : 'false',
+      'aria-current': isSelected ? 'true' : null,
+      'aria-label': fallbackLabel,
+      onClick: onActivate,
+    };
+    const trigger = el('button', triggerAttrs, ...triggerContent);
+    return el(
+      'div',
+      { className: `interactive-row ${className}${isSelected ? ' is-selected' : ''}` },
+      leading,
+      trigger,
+      trailing,
+    );
+  }
+
   function renderParcelSection(parcels, heading = '待取快递') {
     const activeCount = parcels.filter((p) => !p.done && !p.dropped).length;
     const section = el(
@@ -1773,6 +2164,7 @@
     for (const task of parcels) {
       const meta = getParcelMeta(task);
       const isDone = Boolean(task.done || task.dropped);
+      const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
       const winText = meta.windowStart && meta.windowEnd ? `${meta.windowStart}–${meta.windowEnd}` : '';
 
       const checkBtn = el(
@@ -1790,9 +2182,8 @@
       );
 
       const mainInfo = el(
-        'div',
+        'span',
         { className: 'parcel-main' },
-        checkBtn,
         icon('parcel', 'ic-18'),
         renderHighlightedPlace(meta.place, task.id),
         meta.company ? el('span', { className: 'label-md text-muted', text: `· ${meta.company}` }) : null,
@@ -1817,43 +2208,81 @@
         }
       }
 
-      const row = el(
-        'div',
-        {
-          className: `parcel-row${isDone ? ' is-done' : ''}`,
-          onClick: () => openTaskInspector(task),
-        },
-        mainInfo,
-        actions,
-      );
+      const fallbackLabel =
+        !meta.place && !meta.company && !winText
+          ? meta.code
+            ? `查看快递 ${meta.code}`
+            : '查看快递详情'
+          : null;
+
+      const row = renderInteractiveRow({
+        className: `parcel-row${isDone ? ' is-done' : ''}`,
+        leading: checkBtn,
+        triggerClassName: 'parcel-row-trigger',
+        triggerContent: [mainInfo],
+        trailing: actions,
+        isSelected,
+        fallbackLabel,
+        onActivate: () => openTaskInspector(task),
+      });
       card.appendChild(row);
     }
     section.appendChild(card);
     return section;
   }
 
-  function renderQuickAddBar() {
+  function renderQuickAddBar(options = {}) {
+    const placeholder = options.placeholder || '输入待办标题，回车新建…';
+    let submitting = false;
     const input = el('input', {
       id: 'quick-add-input',
       type: 'text',
-      placeholder: '输入待办标题，回车新建…',
+      placeholder,
       onKeydown: async (e) => {
-        if (e.key === 'Enter' && input.value.trim()) {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter' && !submitting) {
           const title = input.value.trim();
+          if (!title) return;
+          e.preventDefault();
+          submitting = true;
           input.value = '';
-          const newTask = createBlankTask({ title });
+          const resolvedOverrides =
+            typeof options.overrides === 'function' ? options.overrides() : (options.overrides || {});
+          const taskOverrides = Object.assign({}, resolvedOverrides, {
+            title,
+            extra: Object.assign({}, resolvedOverrides.extra || {}),
+          });
+          const newTask = createBlankTask(taskOverrides);
           const wire = buildWireRecord('task', 'Task', newTask);
-          await pushWireRecords([wire], `已新建「${title}」`);
+          try {
+            const ok = await pushWireRecords([wire], `已新建「${title}」`);
+            if (ok) {
+              if (!state.inspector) {
+                const nextInput = document.getElementById('quick-add-input');
+                if (nextInput) nextInput.focus();
+              }
+            } else {
+              input.value = title;
+            }
+          } finally {
+            submitting = false;
+          }
         }
       },
     });
-    return el('div', { className: 'quick-add' }, icon('plus', 'ic-18'), input);
+    return el(
+      'div',
+      { className: 'quick-add' },
+      el('label', { className: 'sr-only', for: 'quick-add-input', text: '快速新建待办' }),
+      icon('plus', 'ic-18'),
+      input,
+    );
   }
 
   function renderTaskRow(task) {
     const isDropped = Boolean(task.dropped);
     const isDone = Boolean(task.done && !isDropped);
-    const isSelected = state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id;
+    const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
     const course = task.courseId ? state.courses.get(task.courseId) : null;
     const courseWeek = task.extra && task.extra.courseWeek ? task.extra.courseWeek : '';
     const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === task.id);
@@ -1874,10 +2303,9 @@
     );
 
     const left = el(
-      'div',
+      'span',
       { className: 'todo-left' },
-      checkBtn,
-      task.priority > 0 ? el('span', { className: 'priority-dot', dataset: { priority: task.priority } }) : null,
+      task.priority > 0 ? renderPriorityIndicator(task.priority) : null,
       el('span', {
         className: 'todo-title body-lg truncate',
         text: isDropped ? `${task.title} · 已标记不做了` : task.title,
@@ -1901,7 +2329,7 @@
       left.appendChild(icon('bell', 'ic-16'));
     }
 
-    const right = el('div', { className: 'todo-right tabular' });
+    const right = el('span', { className: 'todo-right tabular' });
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       right.appendChild(
         el('span', { className: 'meta-pill', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
@@ -1915,15 +2343,15 @@
       right.appendChild(el('span', { className: 'label-md text-muted', text: dueStr }));
     }
 
-    return el(
-      'div',
-      {
-        className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}${isSelected ? ' is-selected' : ''}`,
-        onClick: () => openTaskInspector(task),
-      },
-      left,
-      right,
-    );
+    return renderInteractiveRow({
+      className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}`,
+      leading: checkBtn,
+      triggerClassName: 'todo-row-trigger',
+      triggerContent: right.childNodes.length > 0 ? [left, right] : [left],
+      isSelected,
+      fallbackLabel: task.title ? null : '查看任务详情',
+      onActivate: () => openTaskInspector(task),
+    });
   }
 
   function renderTasksView(stage) {
@@ -1993,6 +2421,7 @@
             icon('parcel', 'ic-24'),
             el('div', { className: 'title-md', text: '暂无快递记录' }),
             el('button', {
+              id: 'empty-new-parcel-btn',
               type: 'button',
               className: 'btn btn-tonal btn-pill',
               text: '+ 添加快递取件',
@@ -2027,6 +2456,20 @@
         });
 
       const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length;
+      let quickAddBar = null;
+      if (state.taskFilter === 'exam') {
+        quickAddBar = renderQuickAddBar({
+          placeholder: '输入考试或倒计时标题，回车新建…',
+          overrides: () => ({ extra: { kind: 'EXAM' } }),
+        });
+      } else if (state.taskFilter === 'today') {
+        quickAddBar = renderQuickAddBar({
+          placeholder: '输入今日待办标题，回车新建…',
+          overrides: () => ({ due: formatDate(new Date()), dueHasTime: false }),
+        });
+      } else if (state.taskFilter !== 'done' && state.taskFilter !== 'dropped') {
+        quickAddBar = renderQuickAddBar();
+      }
       const todoSec = el(
         'section',
         { className: 'section-block' },
@@ -2036,7 +2479,7 @@
           el('h2', { className: 'title-md', text: state.taskFilter === 'dropped' ? '不做了的任务' : '待办与提醒' }),
           el('span', { className: 'label-md text-muted tabular', text: `${state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项` }),
         ),
-        renderQuickAddBar(),
+        quickAddBar,
       );
 
       if (visibleTodos.length === 0) {
@@ -2074,24 +2517,23 @@
       onChange: (e) => {
         const v = Math.max(0, parseFloat(e.target.value) || 0);
         state.hourlyWage = v;
-        state.wsPrefsTouched = true;
-        localStorage.setItem(STORAGE.wage, String(v));
+        state.wsWageTouched = true;
+        writeLocalStorage(STORAGE.wage, String(v));
         renderMainStage();
       },
     });
 
-    const p1hBtn = el(
-      'button',
+    const p1hBtn = renderToggleButton(
       {
-        type: 'button',
-        className: `chip${state.onePeriodOneHour ? ' is-active' : ''}`,
+        className: 'chip',
         onClick: () => {
           state.onePeriodOneHour = !state.onePeriodOneHour;
-          state.wsPrefsTouched = true;
-          localStorage.setItem(STORAGE.onePeriodOneHour, String(state.onePeriodOneHour));
+          state.wsOnePeriodOneHourTouched = true;
+          writeLocalStorage(STORAGE.onePeriodOneHour, String(state.onePeriodOneHour));
           renderMainStage();
         },
       },
+      state.onePeriodOneHour,
       state.onePeriodOneHour ? '1 节 = 1 小时：开' : '按实际分钟折算',
     );
 
@@ -2123,6 +2565,7 @@
           icon('workstudy', 'ic-24'),
           el('div', { className: 'title-md', text: '本月暂无排班' }),
           el('button', {
+            id: 'empty-new-shift-btn',
             type: 'button',
             className: 'btn btn-tonal btn-pill',
             text: '+ 新增排班',
@@ -2158,6 +2601,7 @@
               {
                 type: 'button',
                 className: 'shift-row',
+                dataset: { courseId: s.course.id, shiftDate: s.dateStr },
                 onClick: () => openCourseInspector(s.course, s.week),
               },
               el(
@@ -2239,22 +2683,55 @@
           ['dark', '深色'],
           ['system', '跟随系统'],
         ].map(([val, lbl]) =>
-          el('button', {
+          renderToggleButton(
+            {
+              className: 'theme-seg-btn',
+              dataset: { themeChoice: val },
+              text: lbl,
+              onClick: () => applyTheme(val),
+            },
+            state.theme === val,
+          ),
+        ),
+      ),
+      el(
+        'div',
+        { className: 'switch-row' },
+        el(
+          'div',
+          { className: 'brand-text' },
+          el('span', { className: 'label-lg', text: '单键快捷键' }),
+          el('span', { className: 'label-md text-muted', text: '关闭后停用 1–5、N、/、[、]、?，Esc 保持可用' }),
+        ),
+        el(
+          'button',
+          {
+            id: 'shortcuts-toggle-btn',
             type: 'button',
-            className: `theme-seg-btn${state.theme === val ? ' is-active' : ''}`,
-            dataset: { themeChoice: val },
-            text: lbl,
-            onClick: () => applyTheme(val),
-          }),
+            role: 'switch',
+            'aria-label': '单键快捷键',
+            'aria-checked': String(state.shortcutsEnabled),
+            className: 'switch-btn',
+            dataset: { shortcutsToggle: 'true' },
+            onClick: () => setShortcutsEnabled(!state.shortcutsEnabled),
+          },
+          el('span', { className: 'switch-knob' }),
         ),
       ),
       el(
         'div',
         { className: 'kv-list' },
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '新建课程 / 待办' }), el('span', { className: 'kbd', text: 'N' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '搜索任务与快递' }), el('span', { className: 'kbd', text: '/' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '切换上一周 / 下一周' }), el('span', { className: 'kbd', text: '[ / ]' })),
-        el('div', { className: 'kv-row' }, el('span', { className: 'label-md text-muted', text: '关闭右侧检查器' }), el('span', { className: 'kbd', text: 'Esc' })),
+        SHORTCUT_ITEMS.map(([desc, keyText, kind]) =>
+          el(
+            'div',
+            {
+              className: `kv-row${kind !== 'escape' && !state.shortcutsEnabled ? ' is-disabled' : ''}`,
+              dataset: { shortcutKind: kind },
+            },
+            el('span', { className: 'label-md text-muted', text: desc }),
+            el('span', { className: 'kbd', text: keyText }),
+          ),
+        ),
       ),
     );
 
@@ -2377,28 +2854,289 @@
   }
 
   /* ==================== Right Inspector (Course & Task Editors) ==================== */
-  function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = 'NORMAL') {
+  function defaultWeeksForKind(kind, contextWeek, totalWeeks) {
+    const clampedWeek = Math.min(Math.max(Number(contextWeek) || 1, 1), totalWeeks);
+    if (kind === 'EXAM' || kind === 'SHIFT') {
+      return [clampedWeek];
+    }
+    return Array.from({ length: Math.min(totalWeeks, 16) }, (_, i) => i + 1);
+  }
+
+  const MOBILE_INSPECTOR_MQ = window.matchMedia('(max-width: 1023px)');
+  const INSPECTOR_FOCUSABLE_SELECTOR = [
+    'a[href]',
+    'button:not([disabled])',
+    'input:not([disabled]):not([type="hidden"])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(', ');
+  const INSPECTOR_INITIAL_INPUT_SELECTOR = [
+    'input:not([disabled]):not([type="hidden"])',
+    'textarea:not([disabled])',
+    'select:not([disabled])',
+  ].join(', ');
+
+  function isElementFocusable(node) {
+    if (!node || !(node instanceof Element)) return false;
+    if (node.closest('.hidden') || node.hasAttribute('disabled') || node.hasAttribute('inert')) return false;
+    if (typeof node.matches !== 'function') return false;
+    return node.matches(INSPECTOR_FOCUSABLE_SELECTOR) && (node.getClientRects().length > 0 || node === document.activeElement);
+  }
+
+  function createInspectorFocusController() {
+    let triggerDescriptor = null;
+    let trapBound = false;
+
+    const getPanel = () => document.getElementById('inspector');
+    const getScrim = () => document.getElementById('drawer-scrim');
+    const getBackgroundContainers = () => [
+      document.getElementById('skip-to-main'),
+      document.querySelector('.nav-rail'),
+      document.querySelector('.topbar'),
+      document.getElementById('main-stage'),
+    ].filter(Boolean);
+
+    const isOpen = () => Boolean(state.inspector);
+    const isModalViewport = () => MOBILE_INSPECTOR_MQ.matches;
+    const isModalOpen = () => isOpen() && isModalViewport();
+
+    function getFocusableInside(panel) {
+      if (!panel) return [];
+      return Array.from(panel.querySelectorAll(INSPECTOR_FOCUSABLE_SELECTOR)).filter(isElementFocusable);
+    }
+
+    function focusInitial() {
+      const panel = getPanel();
+      if (!panel || panel.classList.contains('hidden')) return;
+      const bodyEl = document.getElementById('inspector-body');
+      const closeBtn = document.getElementById('inspector-close-btn');
+      const primaryInput = bodyEl
+        ? Array.from(bodyEl.querySelectorAll('[data-inspector-primary="true"]')).find(isElementFocusable)
+        : null;
+      const firstInput = bodyEl
+        ? Array.from(bodyEl.querySelectorAll(INSPECTOR_INITIAL_INPUT_SELECTOR)).find(isElementFocusable)
+        : null;
+      const target = primaryInput || firstInput || (isElementFocusable(closeBtn) ? closeBtn : null) || getFocusableInside(panel)[0];
+      if (target) target.focus();
+    }
+
+    function handleTrapKeydown(e) {
+      if (e.key !== 'Tab' || !isModalOpen()) return;
+      const panel = getPanel();
+      if (!panel) return;
+      const focusables = getFocusableInside(panel);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !panel.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !panel.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+
+    function setTrapActive(active) {
+      if (active && !trapBound) {
+        document.addEventListener('keydown', handleTrapKeydown, true);
+        trapBound = true;
+      } else if (!active && trapBound) {
+        document.removeEventListener('keydown', handleTrapKeydown, true);
+        trapBound = false;
+      }
+    }
+
+    function syncModalState() {
+      const panel = getPanel();
+      const scrim = getScrim();
+      const modal = isModalOpen();
+
+      if (panel) {
+        if (modal) {
+          panel.setAttribute('role', 'dialog');
+          panel.setAttribute('aria-modal', 'true');
+          panel.setAttribute('aria-labelledby', 'inspector-title');
+          panel.removeAttribute('aria-label');
+        } else {
+          panel.removeAttribute('role');
+          panel.removeAttribute('aria-modal');
+          panel.removeAttribute('aria-labelledby');
+          panel.setAttribute('aria-label', '详情检查器');
+        }
+      }
+
+      if (scrim) {
+        scrim.classList.toggle('hidden', !modal);
+      }
+
+      for (const container of getBackgroundContainers()) {
+        container.inert = modal;
+        if (modal) container.setAttribute('inert', '');
+        else container.removeAttribute('inert');
+      }
+
+      setTrapActive(modal);
+
+      if (modal && panel && !panel.contains(document.activeElement)) {
+        focusInitial();
+      }
+    }
+
+    function captureTrigger(meta = {}) {
+      const panel = getPanel();
+      const active = document.activeElement instanceof Element ? document.activeElement : null;
+      const activeOutsideInspector = active && (!panel || !panel.contains(active)) && active !== document.body && active !== document.documentElement
+        ? active
+        : null;
+
+      triggerDescriptor = {
+        controlId: activeOutsideInspector && activeOutsideInspector.id ? activeOutsideInspector.id : null,
+        itemKind: meta.itemKind || null,
+        itemId: meta.itemId || null,
+        day: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.day || null : null,
+        start: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.start || null : null,
+        shiftDate: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.shiftDate || null : null,
+        navView: activeOutsideInspector && activeOutsideInspector.closest('#nav-list') && activeOutsideInspector.dataset
+          ? activeOutsideInspector.dataset.view || null
+          : null,
+      };
+    }
+
+    function resolveTriggerElement() {
+      const desc = triggerDescriptor;
+      const stage = document.getElementById('main-stage');
+      if (!desc) return stage;
+
+      if (desc.controlId) {
+        const byId = document.getElementById(desc.controlId);
+        if (isElementFocusable(byId)) return byId;
+      }
+
+      if (stage && desc.itemKind === 'course' && desc.itemId) {
+        const candidates = Array.from(stage.querySelectorAll('[data-course-id]')).filter(
+          (node) => node.dataset.courseId === desc.itemId,
+        );
+        const exact = candidates.find((node) => {
+          if (desc.shiftDate && node.dataset.shiftDate === desc.shiftDate) return true;
+          if (desc.day && desc.start && node.dataset.day === desc.day && node.dataset.start === desc.start) return true;
+          return false;
+        });
+        const match = exact || candidates[0];
+        if (match) {
+          if (isElementFocusable(match)) return match;
+          const nestedBtn = match.querySelector('button:not([disabled])');
+          if (isElementFocusable(nestedBtn)) return nestedBtn;
+        }
+      }
+
+      if (stage && desc.itemKind === 'task' && desc.itemId) {
+        const match = Array.from(stage.querySelectorAll('[data-task-id]')).find(
+          (node) => node.dataset.taskId === desc.itemId,
+        );
+        if (match) {
+          if (isElementFocusable(match)) return match;
+          const nestedBtn = match.querySelector('button:not([disabled])');
+          if (isElementFocusable(nestedBtn)) return nestedBtn;
+        }
+      }
+
+      if (desc.navView) {
+        const navBtn = Array.from(document.querySelectorAll('#nav-list .nav-item')).find(
+          (node) => node.dataset.view === desc.navView,
+        );
+        if (isElementFocusable(navBtn)) return navBtn;
+      }
+
+      return stage;
+    }
+
+    function restoreFocus() {
+      const target = resolveTriggerElement();
+      triggerDescriptor = null;
+      if (target && typeof target.focus === 'function') {
+        target.focus();
+      }
+    }
+
+    function clearTrigger() {
+      triggerDescriptor = null;
+    }
+
+    function bindViewportListener() {
+      const onViewportChange = () => syncModalState();
+      if (typeof MOBILE_INSPECTOR_MQ.addEventListener === 'function') {
+        MOBILE_INSPECTOR_MQ.addEventListener('change', onViewportChange);
+      } else if (typeof MOBILE_INSPECTOR_MQ.addListener === 'function') {
+        MOBILE_INSPECTOR_MQ.addListener(onViewportChange);
+      }
+    }
+
+    return {
+      captureTrigger,
+      clearTrigger,
+      focusInitial,
+      isModalOpen,
+      restoreFocus,
+      syncModalState,
+      bindViewportListener,
+    };
+  }
+
+  const inspectorFocus = createInspectorFocusController();
+
+  // direct grid creation entry uses defaultKind = null so the timetable filter decides the kind
+  function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = null, slotDefaults = null) {
+    inspectorFocus.captureTrigger({ itemKind: 'course', itemId: course ? course.id : null });
     const sem = getActiveSemester();
     const totalWeeks = (sem && sem.totalWeeks) || 20;
+    const resolvedWeek = Math.min(Math.max(Number(contextWeek) || state.currentWeek || 1, 1), totalWeeks);
+    const resolvedKind =
+      defaultKind ||
+      (state.timetableFilter === 'NORMAL' || state.timetableFilter === 'EXAM' || state.timetableFilter === 'SHIFT'
+        ? state.timetableFilter
+        : 'NORMAL');
+    const slotDay =
+      slotDefaults && Number(slotDefaults.dayOfWeek) >= 1 && Number(slotDefaults.dayOfWeek) <= 7
+        ? Number(slotDefaults.dayOfWeek)
+        : isoDayOfWeek(new Date());
+    const slotStart =
+      slotDefaults && Number(slotDefaults.startPeriod) >= 1 && Number(slotDefaults.startPeriod) <= 12
+        ? Number(slotDefaults.startPeriod)
+        : 1;
+    const slotEnd =
+      slotDefaults && Number(slotDefaults.endPeriod) >= 1 && Number(slotDefaults.endPeriod) <= 12
+        ? Math.max(slotStart, Number(slotDefaults.endPeriod))
+        : slotDefaults && slotDefaults.startPeriod
+          ? slotStart
+          : 2;
+
     const base = course
       ? JSON.parse(JSON.stringify(course))
       : {
           id: uuid(),
           semesterId: sem ? sem.id : 'default',
-          name: defaultKind === 'SHIFT' ? '排班' : '',
+          name: resolvedKind === 'SHIFT' ? '排班' : '',
           teacher: '',
           room: '',
-          dayOfWeek: isoDayOfWeek(new Date()),
-          startPeriod: 1,
-          endPeriod: 2,
-          weeks: Array.from({ length: Math.min(totalWeeks, 16) }, (_, i) => i + 1),
-          colorIndex: defaultKind === 'SHIFT' ? 5 : defaultKind === 'EXAM' ? 6 : 1,
+          dayOfWeek: slotDay,
+          startPeriod: slotStart,
+          endPeriod: slotEnd,
+          weeks: defaultWeeksForKind(resolvedKind, resolvedWeek, totalWeeks),
+          colorIndex: resolvedKind === 'SHIFT' ? 5 : resolvedKind === 'EXAM' ? 6 : 1,
           remindMinutes: null,
           remindMinutesList: [15],
           remindPersistent: false,
-          kind: defaultKind,
-          startTime: defaultKind === 'SHIFT' ? '14:30' : null,
-          endTime: defaultKind === 'SHIFT' ? '17:30' : null,
+          kind: resolvedKind,
+          startTime: resolvedKind === 'SHIFT' && !slotDefaults ? '14:30' : null,
+          endTime: resolvedKind === 'SHIFT' && !slotDefaults ? '17:30' : null,
           note: '',
           source: 'MANUAL',
           updatedAt: 0,
@@ -2412,10 +3150,17 @@
     state.inspector = {
       kind: 'course',
       id: course ? course.id : null,
-      contextWeek,
+      contextWeek: resolvedWeek,
       draft: base,
+      shouldFocusPrimary: true,
+      errors: {},
+      weeksTouched: Boolean(course),
+      customTimeEnabled: Boolean(base.startTime || base.endTime || base.kind === 'SHIFT' || base.kind === 'EXAM'),
+      showRescheduleForm: false,
+      rescheduleDraft: null,
+      submitting: false,
     };
-    renderInspector();
+    renderInspector({ focusInitial: true });
     renderMainStage();
   }
 
@@ -2455,6 +3200,7 @@
   }
 
   function openTaskInspector(task, asParcel = false) {
+    inspectorFocus.captureTrigger({ itemKind: 'task', itemId: task ? task.id : null });
     const base = task
       ? JSON.parse(JSON.stringify(task))
       : createBlankTask(
@@ -2472,75 +3218,177 @@
       kind: 'task',
       id: task ? task.id : null,
       draft: base,
+      titleEdited: Boolean(task && task.title && task.title.trim()),
+      shouldFocusPrimary: true,
+      errors: {},
+      submitting: false,
     };
-    renderInspector();
+    renderInspector({ focusInitial: true });
     renderMainStage();
   }
 
-  function closeInspector(rerender = true) {
-    state.inspector = null;
-    document.getElementById('inspector').classList.add('hidden');
-    document.getElementById('drawer-scrim').classList.add('hidden');
-    if (rerender) renderMainStage();
+  function applyFieldError(controlEl, errorEl, message) {
+    if (controlEl) {
+      controlEl.classList.add('is-invalid');
+      controlEl.setAttribute('aria-invalid', 'true');
+      if (errorEl && errorEl.id) controlEl.setAttribute('aria-describedby', errorEl.id);
+    }
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.classList.remove('hidden');
+    }
   }
 
-  function renderInspector() {
+  function clearFieldError(controlEl, errorEl) {
+    if (controlEl) {
+      controlEl.classList.remove('is-invalid');
+      controlEl.removeAttribute('aria-invalid');
+      controlEl.removeAttribute('aria-describedby');
+    }
+    if (errorEl) {
+      errorEl.textContent = '';
+      errorEl.classList.add('hidden');
+    }
+  }
+
+  function syncInspectorActionButtons(inspector) {
+    if (!inspector || state.inspector !== inspector) return;
     const panel = document.getElementById('inspector');
-    const scrim = document.getElementById('drawer-scrim');
+    if (!panel) return;
+    const disabled = Boolean(inspector.submitting);
+    panel.querySelectorAll('[data-inspector-action]').forEach((btn) => {
+      btn.disabled = disabled;
+    });
+  }
+
+  async function runInspectorSubmit(taskFn) {
+    const inspector = state.inspector;
+    if (!inspector || inspector.submitting) return false;
+    inspector.submitting = true;
+    syncInspectorActionButtons(inspector);
+    try {
+      const ok = await taskFn();
+      if (ok && state.inspector === inspector) {
+        closeInspector();
+      }
+      return ok;
+    } finally {
+      inspector.submitting = false;
+      syncInspectorActionButtons(inspector);
+    }
+  }
+
+  function closeInspector(rerender = true, restoreFocus = rerender) {
+    state.inspector = null;
+    const formEl = document.getElementById('inspector-form');
+    if (formEl) formEl.onsubmit = null;
+    document.getElementById('inspector').classList.add('hidden');
+    inspectorFocus.syncModalState();
+    if (rerender) renderMainStage();
+    if (restoreFocus) inspectorFocus.restoreFocus();
+    else inspectorFocus.clearTrigger();
+  }
+
+  function renderInspector(options = {}) {
+    const panel = document.getElementById('inspector');
+    const formEl = document.getElementById('inspector-form');
     const titleEl = document.getElementById('inspector-title');
     const bodyEl = document.getElementById('inspector-body');
     const footerEl = document.getElementById('inspector-footer');
 
     if (!state.inspector) {
+      if (formEl) formEl.onsubmit = null;
       panel.classList.add('hidden');
-      scrim.classList.add('hidden');
+      inspectorFocus.syncModalState();
       return;
     }
 
+    const prevActive = bodyEl.contains(document.activeElement) ? document.activeElement : null;
+    const prevActiveId = prevActive && prevActive.id ? prevActive.id : null;
+    const prevActiveLabelledBy = prevActive ? prevActive.getAttribute('aria-labelledby') : null;
+    const wasFocusedInsideBody = Boolean(prevActive);
     panel.classList.remove('hidden');
-    if (window.innerWidth < 1024) scrim.classList.remove('hidden');
     bodyEl.replaceChildren();
     footerEl.replaceChildren();
 
     if (state.inspector.kind === 'course') {
-      renderCourseInspectorContent(titleEl, bodyEl, footerEl);
+      renderCourseInspectorContent(titleEl, bodyEl, footerEl, formEl);
     } else {
-      renderTaskInspectorContent(titleEl, bodyEl, footerEl);
+      renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl);
     }
+
+    const shouldFocusPrimary = Boolean(state.inspector.shouldFocusPrimary || options.focusInitial);
+    state.inspector.shouldFocusPrimary = false;
+
+    if (shouldFocusPrimary) {
+      inspectorFocus.focusInitial();
+    } else if (wasFocusedInsideBody && !panel.contains(document.activeElement)) {
+      const sameControl =
+        (prevActiveId && document.getElementById(prevActiveId)) ||
+        (prevActiveLabelledBy &&
+          Array.from(bodyEl.querySelectorAll('[aria-labelledby]')).find(
+            (node) => node.getAttribute('aria-labelledby') === prevActiveLabelledBy,
+          ));
+      if (sameControl && typeof sameControl.focus === 'function') {
+        sameControl.focus();
+      } else {
+        inspectorFocus.focusInitial();
+      }
+    }
+
+    inspectorFocus.syncModalState();
   }
 
-  function renderCourseInspectorContent(titleEl, bodyEl, footerEl) {
+  function renderCourseInspectorContent(titleEl, bodyEl, footerEl, formEl) {
     const isNew = !state.inspector.id;
     const d = state.inspector.draft;
+    const errors = state.inspector.errors || {};
     const sem = getActiveSemester();
     const totalWeeks = (sem && sem.totalWeeks) || 20;
 
     titleEl.textContent = isNew ? '新建课程 / 排班' : '课程详情 / 快捷编辑';
+
+    const nameErrorEl = el('p', {
+      id: 'inspector-course-name-error',
+      className: `field-error${errors.name ? '' : ' hidden'}`,
+      role: 'alert',
+      text: errors.name || '',
+    });
+    const nameInput = el('input', {
+      id: 'inspector-course-name',
+      className: `tonal-input${errors.name ? ' is-invalid' : ''}`,
+      type: 'text',
+      placeholder: '课程、考试或排班名称',
+      value: d.name || '',
+      dataset: { inspectorPrimary: 'true' },
+      'aria-invalid': errors.name ? 'true' : null,
+      'aria-describedby': errors.name ? 'inspector-course-name-error' : null,
+      onInput: (e) => {
+        d.name = e.target.value;
+        if (state.inspector && state.inspector.errors && state.inspector.errors.name && e.target.value.trim()) {
+          delete state.inspector.errors.name;
+          clearFieldError(nameInput, nameErrorEl);
+        }
+      },
+    });
 
     // Basic fields tray
     bodyEl.appendChild(
       el(
         'div',
         { className: 'tonal-tray' },
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', text: '名称' }),
-          el('input', {
-            className: 'tonal-input',
-            type: 'text',
-            placeholder: '课程、考试或排班名称',
-            value: d.name || '',
-            onInput: (e) => { d.name = e.target.value; },
-          }),
+        renderLabeledField(
+          'inspector-course-name',
+          '名称',
+          nameInput,
+          nameErrorEl,
         ),
         el(
           'div',
           { className: 'field-row' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '地点' }),
+          renderLabeledField(
+            'inspector-course-room',
+            '地点',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2549,10 +3397,9 @@
               onInput: (e) => { d.room = e.target.value; },
             }),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '教师 / 备注人' }),
+          renderLabeledField(
+            'inspector-course-teacher',
+            '教师 / 备注人',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2579,117 +3426,197 @@
             ['EXAM', '考试'],
             ['SHIFT', '勤工'],
           ].map(([val, lbl]) =>
-            el('button', {
-              type: 'button',
-              className: `seg-grid-btn${d.kind === val ? ' is-active' : ''}`,
-              text: lbl,
-              onClick: () => {
-                d.kind = val;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'seg-grid-btn',
+                text: lbl,
+                onClick: () => {
+                  d.kind = val;
+                  if (isNew && !state.inspector.weeksTouched) {
+                    d.weeks = defaultWeeksForKind(val, state.inspector.contextWeek || state.currentWeek, totalWeeks);
+                  }
+                  if (val === 'EXAM' || val === 'SHIFT') {
+                    state.inspector.customTimeEnabled = true;
+                  }
+                  renderInspector();
+                },
               },
-            }),
+              d.kind === val,
+            ),
           ),
         ),
       ),
     );
 
     // Day & Periods
-    bodyEl.appendChild(
-      el(
-        'div',
-        { className: 'tonal-tray' },
-        el(
-          'div',
-          { className: 'field-row-3' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '星期' }),
-            el(
-              'select',
-              {
-                className: 'tonal-select',
-                onChange: (e) => { d.dayOfWeek = Number(e.target.value); },
-              },
-              [1, 2, 3, 4, 5, 6, 7].map((day) =>
-                el('option', { value: String(day), selected: d.dayOfWeek === day, text: DAY_NAMES[day] }),
-              ),
-            ),
-          ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '起始节' }),
-            el(
-              'select',
-              {
-                className: 'tonal-select tabular',
-                onChange: (e) => {
-                  d.startPeriod = Number(e.target.value);
-                  if (d.endPeriod < d.startPeriod) d.endPeriod = d.startPeriod;
-                  renderInspector();
-                },
-              },
-              Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
-                el('option', { value: String(p), selected: d.startPeriod === p, text: `第 ${p} 节` }),
-              ),
-            ),
-          ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '结束节' }),
-            el(
-              'select',
-              {
-                className: 'tonal-select tabular',
-                onChange: (e) => { d.endPeriod = Number(e.target.value); },
-              },
-              Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
-                el('option', { value: String(p), selected: d.endPeriod === p, text: `第 ${p} 节` }),
-              ),
-            ),
-          ),
-        ),
-        d.kind === 'SHIFT' || d.startTime || d.endTime
-          ? el(
-              'div',
-              { className: 'field-row' },
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '自定义开始时间' }),
-                el('input', {
-                  className: 'tonal-input tabular',
-                  type: 'time',
-                  value: (d.startTime || '').slice(0, 5),
-                  onChange: (e) => { d.startTime = e.target.value || null; },
-                }),
-              ),
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '自定义结束时间' }),
-                el('input', {
-                  className: 'tonal-input tabular',
-                  type: 'time',
-                  value: (d.endTime || '').slice(0, 5),
-                  onChange: (e) => { d.endTime = e.target.value || null; },
-                }),
-              ),
-            )
-          : null,
+    let endSelect;
+    const startSelect = el(
+      'select',
+      {
+        className: 'tonal-select tabular',
+        onChange: (e) => {
+          d.startPeriod = Number(e.target.value);
+          if (d.endPeriod < d.startPeriod) {
+            d.endPeriod = d.startPeriod;
+            endSelect.value = String(d.endPeriod);
+          }
+        },
+      },
+      Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
+        el('option', { value: String(p), selected: d.startPeriod === p, text: `第 ${p} 节` }),
       ),
     );
 
-    // Weeks Grid
+    endSelect = el(
+      'select',
+      {
+        className: 'tonal-select tabular',
+        onChange: (e) => {
+          const nextEnd = Number(e.target.value);
+          if (nextEnd < d.startPeriod) {
+            d.endPeriod = d.startPeriod;
+            endSelect.value = String(d.endPeriod);
+          } else {
+            d.endPeriod = nextEnd;
+          }
+        },
+      },
+      Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
+        el('option', { value: String(p), selected: d.endPeriod === p, text: `第 ${p} 节` }),
+      ),
+    );
+
+    const showCustomTimeSection = d.kind === 'SHIFT' || d.kind === 'EXAM' || Boolean(d.startTime) || Boolean(d.endTime);
+    const customTimeStartInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'time',
+      value: (d.startTime || '').slice(0, 5),
+      onChange: (e) => { d.startTime = e.target.value || null; },
+    });
+    const customTimeEndInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'time',
+      value: (d.endTime || '').slice(0, 5),
+      onChange: (e) => { d.endTime = e.target.value || null; },
+    });
+    const customTimeInputsRow = el(
+      'div',
+      { className: `field-row${state.inspector.customTimeEnabled ? '' : ' hidden'}` },
+      renderLabeledField('inspector-course-start-time', '自定义开始时间', customTimeStartInput),
+      renderLabeledField('inspector-course-end-time', '自定义结束时间', customTimeEndInput),
+    );
+
+    const timeTray = el(
+      'div',
+      { className: 'tonal-tray' },
+      el(
+        'div',
+        { className: 'field-row-3' },
+        renderLabeledField(
+          'inspector-course-day',
+          '星期',
+          el(
+            'select',
+            {
+              className: 'tonal-select',
+              onChange: (e) => { d.dayOfWeek = Number(e.target.value); },
+            },
+            [1, 2, 3, 4, 5, 6, 7].map((day) =>
+              el('option', { value: String(day), selected: d.dayOfWeek === day, text: DAY_NAMES[day] }),
+            ),
+          ),
+        ),
+        renderLabeledField('inspector-course-start-period', '起始节', startSelect),
+        renderLabeledField('inspector-course-end-period', '结束节', endSelect),
+      ),
+    );
+
+    if (showCustomTimeSection) {
+      const toggleBtn = el(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': String(Boolean(state.inspector.customTimeEnabled)),
+          'aria-label': '自定义起止时间',
+          className: 'switch-btn',
+          onClick: () => {
+            const next = !state.inspector.customTimeEnabled;
+            state.inspector.customTimeEnabled = next;
+            toggleBtn.setAttribute('aria-checked', String(next));
+            customTimeInputsRow.classList.toggle('hidden', !next);
+            if (!next) {
+              d.startTime = null;
+              d.endTime = null;
+              customTimeStartInput.value = '';
+              customTimeEndInput.value = '';
+            }
+          },
+        },
+        el('span', { className: 'switch-knob' }),
+      );
+      timeTray.appendChild(
+        el(
+          'div',
+          { className: 'custom-time-toggle' },
+          el('span', { className: 'label-md text-muted', text: '自定义起止时间' }),
+          toggleBtn,
+        ),
+      );
+      timeTray.appendChild(customTimeInputsRow);
+    }
+
+    bodyEl.appendChild(timeTray);
+
+    // Weeks Grid (in-place DOM patching, Shift-click range selection, fast presets)
     const weekSet = new Set(d.weeks || []);
+    const weekErrorEl = el('p', {
+      id: 'inspector-course-weeks-error',
+      className: `field-error${errors.weeks ? '' : ' hidden'}`,
+      role: 'alert',
+      text: errors.weeks || '',
+    });
+    const weekButtons = new Map();
+    const ctxWeek = Math.min(Math.max(Number(state.inspector.contextWeek || state.currentWeek) || 1, 1), totalWeeks);
+    const halfWeek = Math.ceil(totalWeeks / 2);
+    let lastClickedWeek = null;
+    let lastClickedState = null;
+
+    const weekCountLabel = el('span', { className: 'label-md text-muted tabular', text: `已选 ${weekSet.size} 周` });
+
+    function syncWeekGridDom() {
+      d.weeks = Array.from(weekSet).sort((a, b) => a - b);
+      state.inspector.weeksTouched = true;
+      weekCountLabel.textContent = `已选 ${weekSet.size} 周`;
+      for (const [w, btn] of weekButtons.entries()) {
+        const active = weekSet.has(w);
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    }
+
+    function applyWeekPreset(nextWeeks) {
+      weekSet.clear();
+      for (const w of nextWeeks) weekSet.add(w);
+      lastClickedWeek = null;
+      lastClickedState = null;
+      syncWeekGridDom();
+      if (weekSet.size > 0) {
+        if (state.inspector && state.inspector.errors) delete state.inspector.errors.weeks;
+        clearFieldError(wGrid, weekErrorEl);
+      }
+    }
     const weekSection = el('div', { className: 'field' });
     weekSection.appendChild(
       el(
         'div',
         { className: 'week-picker-head' },
-        el('span', { className: 'label-md text-muted', text: '上课周次' }),
+        el(
+          'div',
+          { className: 'week-picker-title-row' },
+          el('span', { className: 'label-md text-muted', text: '上课周次' }),
+          weekCountLabel,
+        ),
         el(
           'div',
           { className: 'chip-row' },
@@ -2697,49 +3624,87 @@
             type: 'button',
             className: 'chip',
             text: '全周',
-            onClick: () => {
-              d.weeks = Array.from({ length: totalWeeks }, (_, i) => i + 1);
-              renderInspector();
-            },
+            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1)),
           }),
           el('button', {
             type: 'button',
             className: 'chip',
             text: '单周',
-            onClick: () => {
-              d.weeks = Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 1);
-              renderInspector();
-            },
+            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 1)),
           }),
           el('button', {
             type: 'button',
             className: 'chip',
             text: '双周',
-            onClick: () => {
-              d.weeks = Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 0);
-              renderInspector();
-            },
+            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 0)),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'chip',
+            text: '前半学期',
+            onClick: () => applyWeekPreset(Array.from({ length: halfWeek }, (_, i) => i + 1)),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'chip',
+            text: '后半学期',
+            onClick: () => applyWeekPreset(Array.from({ length: Math.max(0, totalWeeks - halfWeek) }, (_, i) => halfWeek + i + 1)),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'chip',
+            text: '仅本周',
+            onClick: () => applyWeekPreset([ctxWeek]),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'chip',
+            text: '清空',
+            onClick: () => applyWeekPreset([]),
           }),
         ),
       ),
     );
-    const wGrid = el('div', { className: 'week-grid tabular' });
+    const wGrid = el('div', {
+      className: `week-grid tabular${errors.weeks ? ' is-invalid' : ''}`,
+      'aria-invalid': errors.weeks ? 'true' : null,
+      'aria-describedby': errors.weeks ? 'inspector-course-weeks-error' : null,
+    });
     for (let w = 1; w <= totalWeeks; w += 1) {
-      wGrid.appendChild(
-        el('button', {
-          type: 'button',
-          className: `week-cell${weekSet.has(w) ? ' is-active' : ''}`,
-          text: String(w),
-          onClick: () => {
-            if (weekSet.has(w)) weekSet.delete(w);
-            else weekSet.add(w);
-            d.weeks = Array.from(weekSet).sort((a, b) => a - b);
-            renderInspector();
-          },
-        }),
-      );
+      const btn = el('button', {
+        type: 'button',
+        className: `week-cell${weekSet.has(w) ? ' is-active' : ''}`,
+        'aria-pressed': weekSet.has(w) ? 'true' : 'false',
+        text: String(w),
+        onClick: (e) => {
+          if (e.shiftKey && lastClickedWeek != null) {
+            const lo = Math.min(lastClickedWeek, w);
+            const hi = Math.max(lastClickedWeek, w);
+            const targetState = lastClickedState !== null ? lastClickedState : true;
+            for (let k = lo; k <= hi; k += 1) {
+              if (targetState) weekSet.add(k);
+              else weekSet.delete(k);
+            }
+            lastClickedWeek = w;
+          } else {
+            const nextActive = !weekSet.has(w);
+            if (nextActive) weekSet.add(w);
+            else weekSet.delete(w);
+            lastClickedWeek = w;
+            lastClickedState = nextActive;
+          }
+          syncWeekGridDom();
+          if (weekSet.size > 0) {
+            if (state.inspector && state.inspector.errors) delete state.inspector.errors.weeks;
+            clearFieldError(wGrid, weekErrorEl);
+          }
+        },
+      });
+      weekButtons.set(w, btn);
+      wGrid.appendChild(btn);
     }
     weekSection.appendChild(wGrid);
+    weekSection.appendChild(weekErrorEl);
     bodyEl.appendChild(weekSection);
 
     // 8 Botanical Color Dots
@@ -2752,17 +3717,19 @@
           'div',
           { className: 'color-dots' },
           COLOR_NAMES.map((name, idx) =>
-            el('button', {
-              type: 'button',
-              className: `color-dot${((d.colorIndex || 0) % 8) === idx ? ' is-active' : ''}`,
-              dataset: { color: idx },
-              'aria-label': name,
-              title: name,
-              onClick: () => {
-                d.colorIndex = idx;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'color-dot',
+                dataset: { color: idx },
+                'aria-label': name,
+                title: name,
+                onClick: () => {
+                  d.colorIndex = idx;
+                  renderInspector();
+                },
               },
-            }),
+              ((d.colorIndex || 0) % 8) === idx,
+            ),
           ),
         ),
       ),
@@ -2779,36 +3746,43 @@
           'div',
           { className: 'chip-row tabular' },
           REMIND_PRESETS.map((min) =>
-            el('button', {
-              type: 'button',
-              className: `chip${remSet.has(min) ? ' is-active' : ''}`,
-              text: `${min} 分钟`,
-              onClick: () => {
-                if (remSet.has(min)) remSet.delete(min);
-                else remSet.add(min);
-                d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
-                d.remindMinutes = d.remindMinutesList[0] ?? null;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'chip',
+                text: `${min} 分钟`,
+                onClick: () => {
+                  if (remSet.has(min)) remSet.delete(min);
+                  else remSet.add(min);
+                  d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
+                  d.remindMinutes = d.remindMinutesList[0] ?? null;
+                  renderInspector();
+                },
               },
-            }),
+              remSet.has(min),
+            ),
           ),
         ),
       ),
     );
 
     bodyEl.appendChild(
-      renderSwitchRow('持续提醒', '响铃直到手动确认或稍后提醒', Boolean(d.remindPersistent), (next) => {
-        d.remindPersistent = next;
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '持续提醒',
+        '响铃直到手动确认或稍后提醒',
+        Boolean(d.remindPersistent),
+        (next) => {
+          d.remindPersistent = next;
+          renderInspector();
+        },
+        'inspector-course-remind-persistent',
+      ),
     );
 
     // Note
     bodyEl.appendChild(
-      el(
-        'div',
-        { className: 'field' },
-        el('label', { className: 'label-md text-muted', text: '备注' }),
+      renderLabeledField(
+        'inspector-course-note',
+        '备注',
         el('textarea', {
           className: 'tonal-textarea tonal-input-flat',
           placeholder: '补充课程要求、教室变动说明…',
@@ -2818,51 +3792,330 @@
       ),
     );
 
-    // Single-week cancel exception shortcut
-    if (!isNew && state.inspector.contextWeek) {
-      bodyEl.appendChild(
+    // Exception management section for saved courses
+    if (!isNew) {
+      const courseExceptions = Array.from(state.courseExceptions.values())
+        .filter((ex) => ex.courseId === d.id)
+        .sort((a, b) => (a.week || 0) - (b.week || 0));
+      const existingCtxEx = courseExceptions.find((ex) => ex.week === ctxWeek) || null;
+
+      const exSection = el('div', { className: 'tonal-tray exception-section' });
+      exSection.appendChild(
         el(
-          'button',
-          {
-            type: 'button',
-            className: 'btn btn-soft btn-sm',
-            text: `仅第 ${state.inspector.contextWeek} 周停课（单周例外）`,
-            onClick: async () => {
-              const ex = {
-                id: uuid(),
-                courseId: d.id,
-                week: state.inspector.contextWeek,
-                type: 'CANCEL',
-                updatedAt: 0,
-              };
-              const ok = await pushWireRecords([buildWireRecord('courseException', 'CourseException', ex)], `已添加第 ${state.inspector.contextWeek} 周停课例外`);
-              if (ok) closeInspector();
-            },
-          },
+          'div',
+          { className: 'exception-head' },
+          el('span', { className: 'label-md text-muted', text: '单周例外（停课 / 调课）' }),
+          el('span', { className: 'label-md text-muted tabular', text: `第 ${ctxWeek} 周` }),
         ),
       );
+
+      if (courseExceptions.length > 0) {
+        const exListEl = el('div', { className: 'exception-list' });
+        for (const ex of courseExceptions) {
+          const isReschedule = ex.type === 'RESCHEDULE';
+          const targetWeek = ex.newWeek != null ? ex.newWeek : ex.week;
+          const targetDay = ex.newDayOfWeek || d.dayOfWeek;
+          const targetStart = ex.newStartPeriod || d.startPeriod;
+          const targetEnd = ex.newEndPeriod || d.endPeriod;
+          const detailText = isReschedule
+            ? `调至第 ${targetWeek} 周 ${DAY_NAMES[targetDay] || ''} ${targetStart}-${targetEnd}节${ex.newRoom ? ` · ${ex.newRoom}` : ''}`
+            : '停课';
+          exListEl.appendChild(
+            el(
+              'div',
+              { className: 'exception-row' },
+              el(
+                'div',
+                { className: 'exception-info' },
+                el('span', { className: `meta-pill${isReschedule ? ' is-reschedule' : ' is-cancel'}`, text: `第 ${ex.week} 周` }),
+                el('span', { className: 'body-md exception-desc', text: detailText }),
+              ),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-sm',
+                text: '恢复',
+                onClick: async () => {
+                  await pushWireRecords(
+                    [buildWireRecord('courseException', 'CourseException', ex, Date.now())],
+                    `已恢复第 ${ex.week} 周原排课`,
+                  );
+                },
+              }),
+            ),
+          );
+        }
+        exSection.appendChild(exListEl);
+      } else {
+        exSection.appendChild(el('p', { className: 'label-md text-muted exception-empty', text: '暂无单周例外记录' }));
+      }
+
+      exSection.appendChild(
+        el(
+          'div',
+          { className: 'exception-actions' },
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-sm',
+            text: `第 ${ctxWeek} 周停课`,
+            onClick: async () => {
+              const ex = {
+                id: existingCtxEx ? existingCtxEx.id : uuid(),
+                courseId: d.id,
+                week: ctxWeek,
+                type: 'CANCEL',
+                newWeek: null,
+                newDayOfWeek: null,
+                newStartPeriod: null,
+                newEndPeriod: null,
+                newRoom: null,
+                updatedAt: existingCtxEx ? existingCtxEx.updatedAt || 0 : 0,
+              };
+              const ok = await pushWireRecords(
+                [buildWireRecord('courseException', 'CourseException', ex)],
+                `已添加第 ${ctxWeek} 周停课例外`,
+              );
+              if (ok) {
+                state.inspector.showRescheduleForm = false;
+                state.inspector.rescheduleDraft = null;
+                renderInspector();
+              }
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: `btn btn-soft btn-sm${state.inspector.showRescheduleForm ? ' is-active' : ''}`,
+            text: `第 ${ctxWeek} 周调课`,
+            onClick: () => {
+              state.inspector.showRescheduleForm = !state.inspector.showRescheduleForm;
+              if (state.inspector.showRescheduleForm && !state.inspector.rescheduleDraft) {
+                const init = existingCtxEx && existingCtxEx.type === 'RESCHEDULE' ? existingCtxEx : null;
+                state.inspector.rescheduleDraft = {
+                  newWeek: init && init.newWeek != null ? init.newWeek : ctxWeek,
+                  newDayOfWeek: (init && init.newDayOfWeek) || d.dayOfWeek,
+                  newStartPeriod: (init && init.newStartPeriod) || d.startPeriod,
+                  newEndPeriod: Math.max((init && init.newStartPeriod) || d.startPeriod, (init && init.newEndPeriod) || d.endPeriod),
+                  newRoom: (init && init.newRoom) || d.room || '',
+                };
+              }
+              renderInspector();
+            },
+          }),
+        ),
+      );
+
+      if (state.inspector.showRescheduleForm) {
+        const rd = state.inspector.rescheduleDraft || {
+          newWeek: ctxWeek,
+          newDayOfWeek: d.dayOfWeek,
+          newStartPeriod: d.startPeriod,
+          newEndPeriod: d.endPeriod,
+          newRoom: d.room || '',
+        };
+        state.inspector.rescheduleDraft = rd;
+
+        let rdEndSelect;
+        const rdStartSelect = el(
+          'select',
+          {
+            className: 'tonal-select tabular',
+            onChange: (e) => {
+              rd.newStartPeriod = Number(e.target.value);
+              if (rd.newEndPeriod < rd.newStartPeriod) {
+                rd.newEndPeriod = rd.newStartPeriod;
+                rdEndSelect.value = String(rd.newEndPeriod);
+              }
+            },
+          },
+          Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
+            el('option', { value: String(p), selected: rd.newStartPeriod === p, text: `第 ${p} 节` }),
+          ),
+        );
+        rdEndSelect = el(
+          'select',
+          {
+            className: 'tonal-select tabular',
+            onChange: (e) => {
+              const nextEnd = Number(e.target.value);
+              if (nextEnd < rd.newStartPeriod) {
+                rd.newEndPeriod = rd.newStartPeriod;
+                rdEndSelect.value = String(rd.newEndPeriod);
+              } else {
+                rd.newEndPeriod = nextEnd;
+              }
+            },
+          },
+          Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
+            el('option', { value: String(p), selected: rd.newEndPeriod === p, text: `第 ${p} 节` }),
+          ),
+        );
+
+        exSection.appendChild(
+          el(
+            'div',
+            { className: 'reschedule-form' },
+            el(
+              'div',
+              { className: 'field-row' },
+              el(
+                'div',
+                { className: 'field' },
+                el('label', { className: 'label-md text-muted', text: '调至周次' }),
+                el(
+                  'select',
+                  {
+                    className: 'tonal-select tabular',
+                    onChange: (e) => { rd.newWeek = Number(e.target.value); },
+                  },
+                  Array.from({ length: totalWeeks }, (_, i) => i + 1).map((w) =>
+                    el('option', { value: String(w), selected: rd.newWeek === w, text: `第 ${w} 周` }),
+                  ),
+                ),
+              ),
+              el(
+                'div',
+                { className: 'field' },
+                el('label', { className: 'label-md text-muted', text: '调至星期' }),
+                el(
+                  'select',
+                  {
+                    className: 'tonal-select',
+                    onChange: (e) => { rd.newDayOfWeek = Number(e.target.value); },
+                  },
+                  [1, 2, 3, 4, 5, 6, 7].map((day) =>
+                    el('option', { value: String(day), selected: rd.newDayOfWeek === day, text: DAY_NAMES[day] }),
+                  ),
+                ),
+              ),
+            ),
+            el(
+              'div',
+              { className: 'field-row' },
+              el('div', { className: 'field' }, el('label', { className: 'label-md text-muted', text: '新起始节' }), rdStartSelect),
+              el('div', { className: 'field' }, el('label', { className: 'label-md text-muted', text: '新结束节' }), rdEndSelect),
+            ),
+            el(
+              'div',
+              { className: 'field' },
+              el('label', { className: 'label-md text-muted', text: '新地点' }),
+              el('input', {
+                className: 'tonal-input',
+                type: 'text',
+                placeholder: '留空沿用原地点',
+                value: rd.newRoom || '',
+                onInput: (e) => { rd.newRoom = e.target.value; },
+              }),
+            ),
+            el(
+              'div',
+              { className: 'exception-actions' },
+              el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                text: '确认调课',
+                onClick: async () => {
+                  if (Number(rd.newEndPeriod) < Number(rd.newStartPeriod)) {
+                    toast('调课结束节不能早于起始节', true);
+                    return;
+                  }
+                  const trimmedRoom = (rd.newRoom || '').trim();
+                  const ex = {
+                    id: existingCtxEx ? existingCtxEx.id : uuid(),
+                    courseId: d.id,
+                    week: ctxWeek,
+                    type: 'RESCHEDULE',
+                    newWeek: Number(rd.newWeek),
+                    newDayOfWeek: Number(rd.newDayOfWeek),
+                    newStartPeriod: Number(rd.newStartPeriod),
+                    newEndPeriod: Number(rd.newEndPeriod),
+                    newRoom: trimmedRoom || null,
+                    updatedAt: existingCtxEx ? existingCtxEx.updatedAt || 0 : 0,
+                  };
+                  const ok = await pushWireRecords(
+                    [buildWireRecord('courseException', 'CourseException', ex)],
+                    `已将第 ${ctxWeek} 周调课并同步`,
+                  );
+                  if (ok) {
+                    state.inspector.showRescheduleForm = false;
+                    state.inspector.rescheduleDraft = null;
+                    renderInspector();
+                  }
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-sm',
+                text: '取消',
+                onClick: () => {
+                  state.inspector.showRescheduleForm = false;
+                  renderInspector();
+                },
+              }),
+            ),
+          ),
+        );
+      }
+
+      bodyEl.appendChild(exSection);
     }
 
-    // Footer actions
+    // Form submit & Footer actions
+    const submitCourse = async (e) => {
+      if (e) e.preventDefault();
+      if (Number(d.endPeriod) < Number(d.startPeriod)) {
+        toast('结束节不能早于起始节', true);
+        return;
+      }
+      const nextErrors = {};
+      if (!d.name || !d.name.trim()) {
+        nextErrors.name = '请填写名称';
+      }
+      if (!d.weeks || d.weeks.length === 0) {
+        nextErrors.weeks = '请至少选择一个上课周次';
+      }
+      if (Object.keys(nextErrors).length > 0) {
+        state.inspector.errors = nextErrors;
+        if (nextErrors.name) applyFieldError(nameInput, nameErrorEl, nextErrors.name);
+        else clearFieldError(nameInput, nameErrorEl);
+        if (nextErrors.weeks) applyFieldError(wGrid, weekErrorEl, nextErrors.weeks);
+        else clearFieldError(wGrid, weekErrorEl);
+
+        if (nextErrors.name) {
+          nameInput.focus();
+        } else if (nextErrors.weeks) {
+          const firstWeekBtn = wGrid.querySelector('button');
+          if (firstWeekBtn) firstWeekBtn.focus();
+        }
+        return;
+      }
+      state.inspector.errors = {};
+      clearFieldError(nameInput, nameErrorEl);
+      clearFieldError(wGrid, weekErrorEl);
+      if (d.endPeriod < d.startPeriod) {
+        toast('结束节不能早于起始节', true);
+        return;
+      }
+      d.name = d.name.trim();
+      d.remindMinutes = d.remindMinutesList[0] ?? null;
+      return runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d)]));
+    };
+    if (formEl) formEl.onsubmit = submitCourse;
+
     footerEl.appendChild(
       el(
         'button',
         {
-          type: 'button',
+          type: 'submit',
           className: 'btn btn-primary btn-pill btn-block',
-          onClick: async () => {
-            if (!d.name || !d.name.trim()) {
-              toast('请填写名称', true);
-              return;
+          disabled: Boolean(state.inspector.submitting),
+          dataset: { inspectorAction: '1' },
+          onClick: (e) => {
+            e.preventDefault();
+            if (formEl) {
+              if (typeof formEl.requestSubmit === 'function') formEl.requestSubmit();
+              else formEl.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+            } else {
+              submitCourse();
             }
-            if (!d.weeks || d.weeks.length === 0) {
-              toast('请至少选择一个上课周次', true);
-              return;
-            }
-            d.name = d.name.trim();
-            d.remindMinutes = d.remindMinutesList[0] ?? null;
-            const ok = await pushWireRecords([buildWireRecord('course', 'Course', d)]);
-            if (ok) closeInspector();
           },
         },
         icon('sync', 'ic-16'),
@@ -2877,10 +4130,9 @@
           {
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
-            onClick: async () => {
-              const ok = await pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机');
-              if (ok) closeInspector();
-            },
+            disabled: Boolean(state.inspector.submitting),
+            dataset: { inspectorAction: '1' },
+            onClick: () => runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机')),
           },
           icon('trash', 'ic-16'),
           '删除课程',
@@ -2891,33 +4143,52 @@
     footerEl.appendChild(el('span', { className: 'label-md text-muted gate-hint', text: '手机端可一键撤销本次修改' }));
   }
 
-  function renderTaskInspectorContent(titleEl, bodyEl, footerEl) {
+  function renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl) {
     const isNew = !state.inspector.id;
     const d = state.inspector.draft;
+    const errors = state.inspector.errors || {};
     const isParcel = isParcelTask(d);
     titleEl.textContent = isNew ? (isParcel ? '新建快递取件' : '新建待办') : '任务详情 / 编辑';
+
+    const titleErrorEl = el('p', {
+      id: 'inspector-task-title-error',
+      className: `field-error${errors.title ? '' : ' hidden'}`,
+      role: 'alert',
+      text: errors.title || '',
+    });
+    const titleInput = el('input', {
+      id: 'inspector-task-title',
+      className: `tonal-input${errors.title ? ' is-invalid' : ''}`,
+      type: 'text',
+      placeholder: isParcel ? '例如：西区菜鸟驿站快递' : '输入待办标题',
+      value: d.title || '',
+      dataset: { inspectorPrimary: 'true' },
+      'aria-invalid': errors.title ? 'true' : null,
+      'aria-describedby': errors.title ? 'inspector-task-title-error' : null,
+      onInput: (e) => {
+        d.title = e.target.value;
+        state.inspector.titleEdited = Boolean(e.target.value.trim());
+        if (state.inspector && state.inspector.errors && state.inspector.errors.title && e.target.value.trim()) {
+          delete state.inspector.errors.title;
+          clearFieldError(titleInput, titleErrorEl);
+        }
+      },
+    });
 
     // Title & Note
     bodyEl.appendChild(
       el(
         'div',
         { className: 'tonal-tray' },
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', text: '标题' }),
-          el('input', {
-            className: 'tonal-input',
-            type: 'text',
-            placeholder: isParcel ? '例如：西区菜鸟驿站快递' : '输入待办标题',
-            value: d.title || '',
-            onInput: (e) => { d.title = e.target.value; },
-          }),
+        renderLabeledField(
+          'inspector-task-title',
+          '标题',
+          titleInput,
+          titleErrorEl,
         ),
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', text: '备注' }),
+        renderLabeledField(
+          'inspector-task-note',
+          '备注',
           el('textarea', {
             className: 'tonal-textarea',
             placeholder: '补充详情…',
@@ -2930,16 +4201,22 @@
 
     // Parcel fields (if parcel or toggled)
     bodyEl.appendChild(
-      renderSwitchRow('快递取件卡片', '高亮取件点并提供一键复制取件码', isParcel, (next) => {
-        d.source = next ? 'PARCEL' : 'MANUAL';
-        if (!d.extra) d.extra = {};
-        if (next && !d.extra.code) d.extra.code = '';
-        if (!next) {
-          delete d.extra.code;
-          delete d.extra.pickupCode;
-        }
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '快递取件卡片',
+        '高亮取件点并提供一键复制取件码',
+        isParcel,
+        (next) => {
+          d.source = next ? 'PARCEL' : 'MANUAL';
+          if (!d.extra) d.extra = {};
+          if (next && !d.extra.code) d.extra.code = '';
+          if (!next) {
+            delete d.extra.code;
+            delete d.extra.pickupCode;
+          }
+          renderInspector();
+        },
+        'inspector-task-parcel',
+      ),
     );
 
     if (isParcel) {
@@ -2951,10 +4228,9 @@
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件码' }),
+            renderLabeledField(
+              'inspector-parcel-code',
+              '取件码',
               el('input', {
                 className: 'tonal-input mono',
                 type: 'text',
@@ -2963,10 +4239,9 @@
                 onInput: (e) => { d.extra.code = e.target.value; },
               }),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '快递公司' }),
+            renderLabeledField(
+              'inspector-parcel-company',
+              '快递公司',
               el('input', {
                 className: 'tonal-input',
                 type: 'text',
@@ -2976,10 +4251,9 @@
               }),
             ),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '取件地点' }),
+          renderLabeledField(
+            'inspector-parcel-place',
+            '取件地点',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2987,17 +4261,23 @@
               value: meta.place,
               onInput: (e) => {
                 d.extra.place = e.target.value;
-                if (!d.title) d.title = e.target.value;
+                if (!state.inspector.titleEdited) {
+                  d.title = e.target.value;
+                  titleInput.value = e.target.value;
+                  if (state.inspector && state.inspector.errors && state.inspector.errors.title && e.target.value.trim()) {
+                    delete state.inspector.errors.title;
+                    clearFieldError(titleInput, titleErrorEl);
+                  }
+                }
               },
             }),
           ),
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件窗开始' }),
+            renderLabeledField(
+              'inspector-parcel-window-start',
+              '取件窗开始',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'time',
@@ -3005,10 +4285,9 @@
                 onChange: (e) => { d.extra.windowStart = e.target.value; },
               }),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件窗结束' }),
+            renderLabeledField(
+              'inspector-parcel-window-end',
+              '取件窗结束',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'time',
@@ -3036,25 +4315,67 @@
             [2, '中'],
             [3, '高'],
           ].map(([p, lbl]) =>
-            el('button', {
-              type: 'button',
-              className: `seg-grid-btn${(d.priority || 0) === p ? ' is-active' : ''}`,
-              text: lbl,
-              onClick: () => {
-                d.priority = p;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'seg-grid-btn',
+                text: lbl,
+                onClick: () => {
+                  d.priority = p;
+                  renderInspector();
+                },
               },
-            }),
+              (d.priority || 0) === p,
+            ),
           ),
         ),
       ),
     );
 
     // Due Date & Time + List
-    const dueDt = parseLocalDateTime(d.due);
-    const dueDateVal = dueDt ? formatDate(dueDt) : '';
-    const dueTimeVal = dueDt && d.dueHasTime ? `${pad2(dueDt.getHours())}:${pad2(dueDt.getMinutes())}` : '';
+    const readDueParts = () => {
+      const dt = parseLocalDateTime(d.due);
+      return {
+        dateVal: dt ? formatDate(dt) : '',
+        timeVal: dt && d.dueHasTime ? `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}` : '',
+      };
+    };
+    const initialDue = readDueParts();
     const lists = Array.from(state.taskLists.values()).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+
+    let dueTimeInput;
+    const dueDateInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'date',
+      value: initialDue.dateVal,
+      onChange: (e) => {
+        if (!e.target.value) {
+          d.due = null;
+          d.dueHasTime = false;
+          if (dueTimeInput) dueTimeInput.value = '';
+        } else {
+          const { timeVal } = readDueParts();
+          const t = timeVal || '23:59';
+          d.due = `${e.target.value}T${t}`;
+        }
+      },
+    });
+    dueTimeInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'time',
+      value: initialDue.timeVal,
+      onChange: (e) => {
+        const { dateVal } = readDueParts();
+        if (e.target.value) {
+          const datePart = dateVal || formatDate(new Date());
+          d.due = `${datePart}T${e.target.value}`;
+          d.dueHasTime = true;
+          dueDateInput.value = datePart;
+        } else {
+          d.dueHasTime = false;
+          if (dateVal) d.due = `${dateVal}T00:00`;
+        }
+      },
+    });
 
     bodyEl.appendChild(
       el(
@@ -3063,51 +4384,21 @@
         el(
           'div',
           { className: 'field-row' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '截止日期' }),
-            el('input', {
-              className: 'tonal-input tabular',
-              type: 'date',
-              value: dueDateVal,
-              onChange: (e) => {
-                if (!e.target.value) {
-                  d.due = null;
-                  d.dueHasTime = false;
-                } else {
-                  const t = dueTimeVal || '23:59';
-                  d.due = `${e.target.value}T${t}`;
-                }
-              },
-            }),
+          renderLabeledField(
+            'inspector-task-due-date',
+            '截止日期',
+            dueDateInput,
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '截止时刻（可选）' }),
-            el('input', {
-              className: 'tonal-input tabular',
-              type: 'time',
-              value: dueTimeVal,
-              onChange: (e) => {
-                const datePart = dueDateVal || formatDate(new Date());
-                if (e.target.value) {
-                  d.due = `${datePart}T${e.target.value}`;
-                  d.dueHasTime = true;
-                } else {
-                  d.dueHasTime = false;
-                  if (dueDateVal) d.due = `${dueDateVal}T00:00`;
-                }
-              },
-            }),
+          renderLabeledField(
+            'inspector-task-due-time',
+            '截止时刻（可选）',
+            dueTimeInput,
           ),
         ),
         lists.length > 0
-          ? el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '所属清单' }),
+          ? renderLabeledField(
+              'inspector-task-list',
+              '所属清单',
               el(
                 'select',
                 {
@@ -3122,9 +4413,55 @@
       ),
     );
 
-    // Course Link + courseWeek
+    // Course Link + courseWeek (grouped by semester, active semester first)
     const allCourses = Array.from(state.courses.values());
     if (allCourses.length > 0) {
+      const activeSem = getActiveSemester();
+      const coursesBySemId = new Map();
+      const ungroupedCourses = [];
+      for (const c of allCourses) {
+        if (c.semesterId && state.semesters.has(c.semesterId)) {
+          if (!coursesBySemId.has(c.semesterId)) coursesBySemId.set(c.semesterId, []);
+          coursesBySemId.get(c.semesterId).push(c);
+        } else {
+          ungroupedCourses.push(c);
+        }
+      }
+
+      const courseGroups = [];
+      if (activeSem && coursesBySemId.has(activeSem.id)) {
+        courseGroups.push(
+          el(
+            'optgroup',
+            { label: `${activeSem.name}（当前学期）` },
+            coursesBySemId.get(activeSem.id).map((c) =>
+              el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` }),
+            ),
+          ),
+        );
+      }
+      for (const sem of state.semesters.values()) {
+        if (activeSem && sem.id === activeSem.id) continue;
+        const list = coursesBySemId.get(sem.id);
+        if (!list || list.length === 0) continue;
+        courseGroups.push(
+          el(
+            'optgroup',
+            { label: sem.name },
+            list.map((c) => el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` })),
+          ),
+        );
+      }
+      if (ungroupedCourses.length > 0) {
+        courseGroups.push(
+          el(
+            'optgroup',
+            { label: '其他学期' },
+            ungroupedCourses.map((c) => el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` })),
+          ),
+        );
+      }
+
       bodyEl.appendChild(
         el(
           'div',
@@ -3132,10 +4469,9 @@
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '关联课程' }),
+            renderLabeledField(
+              'inspector-task-course',
+              '关联课程',
               el(
                 'select',
                 {
@@ -3150,13 +4486,12 @@
                   },
                 },
                 el('option', { value: '', selected: !d.courseId, text: '不关联课程' }),
-                allCourses.map((c) => el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` })),
+                courseGroups,
               ),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '绑定课次周数' }),
+            renderLabeledField(
+              'inspector-task-course-week',
+              '绑定课次周数',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'number',
@@ -3188,43 +4523,57 @@
           'div',
           { className: 'chip-row tabular' },
           REMIND_PRESETS.map((min) =>
-            el('button', {
-              type: 'button',
-              className: `chip${remSet.has(min) ? ' is-active' : ''}`,
-              text: `${min} 分钟`,
-              onClick: () => {
-                if (remSet.has(min)) remSet.delete(min);
-                else remSet.add(min);
-                d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
-                d.remindMinutes = d.remindMinutesList[0] ?? null;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'chip',
+                text: `${min} 分钟`,
+                onClick: () => {
+                  if (remSet.has(min)) remSet.delete(min);
+                  else remSet.add(min);
+                  d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
+                  d.remindMinutes = d.remindMinutesList[0] ?? null;
+                  renderInspector();
+                },
               },
-            }),
+              remSet.has(min),
+            ),
           ),
         ),
       ),
     );
 
     bodyEl.appendChild(
-      renderSwitchRow('持续提醒', '通知铃声持续循环直到完成或稍后', Boolean(d.remindPersistent), (next) => {
-        d.remindPersistent = next;
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '持续提醒',
+        '通知铃声持续循环直到完成或稍后',
+        Boolean(d.remindPersistent),
+        (next) => {
+          d.remindPersistent = next;
+          renderInspector();
+        },
+        'inspector-task-remind-persistent',
+      ),
     );
 
     // Dropped ("不做了") toggle
     bodyEl.appendChild(
-      renderSwitchRow('标记为「不做了」', '放弃此任务（退灰加删除线，归入不做了）', Boolean(d.dropped), (next) => {
-        d.dropped = next;
-        if (next) {
-          d.done = true;
-          d.doneAt = d.doneAt || Date.now();
-        } else {
-          d.done = false;
-          d.doneAt = null;
-        }
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '标记为「不做了」',
+        '放弃此任务（退灰加删除线，归入不做了）',
+        Boolean(d.dropped),
+        (next) => {
+          d.dropped = next;
+          if (next) {
+            d.done = true;
+            d.doneAt = d.doneAt || Date.now();
+          } else {
+            d.done = false;
+            d.doneAt = null;
+          }
+          renderInspector();
+        },
+        'inspector-task-dropped',
+      ),
     );
 
     // Subtasks (for existing tasks)
@@ -3265,20 +4614,32 @@
         );
       }
       const subInput = el('input', {
+        id: 'inspector-task-subtask-input',
         className: 'tonal-input tonal-input-flat',
         type: 'text',
         placeholder: '添加子任务，回车提交…',
         onKeydown: async (e) => {
-          if (e.key === 'Enter' && subInput.value.trim()) {
-            const child = createBlankTask({ title: subInput.value.trim(), parentId: d.id });
-            subInput.value = '';
-            await pushWireRecords([buildWireRecord('task', 'Task', child)], '已添加子任务');
-            renderInspector();
+          if (e.isComposing || e.keyCode === 229) return;
+          if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            if (subInput.value.trim()) {
+              const child = createBlankTask({ title: subInput.value.trim(), parentId: d.id });
+              subInput.value = '';
+              await pushWireRecords([buildWireRecord('task', 'Task', child)], '已添加子任务');
+              renderInspector();
+            }
           }
         },
       });
       subWrap.appendChild(subList);
-      subWrap.appendChild(el('div', { className: 'subtask-add-row' }, subInput));
+      subWrap.appendChild(
+        el(
+          'div',
+          { className: 'subtask-add-row' },
+          el('label', { className: 'sr-only', for: 'inspector-task-subtask-input', text: '添加子任务' }),
+          subInput,
+        ),
+      );
       bodyEl.appendChild(subWrap);
     }
 
@@ -3297,25 +4658,43 @@
       bodyEl.appendChild(attBox);
     }
 
-    // Footer actions
+    // Form submit & Footer actions
+    const submitTask = async (e) => {
+      if (e) e.preventDefault();
+      if (!d.title || !d.title.trim()) {
+        if (isParcel && d.extra && d.extra.place && d.extra.place.trim()) {
+          d.title = d.extra.place.trim();
+        } else {
+          state.inspector.errors = { title: '请填写待办标题' };
+          applyFieldError(titleInput, titleErrorEl, state.inspector.errors.title);
+          titleInput.focus();
+          return;
+        }
+      }
+      state.inspector.errors = {};
+      clearFieldError(titleInput, titleErrorEl);
+      d.title = d.title.trim();
+      d.remindMinutes = d.remindMinutesList[0] ?? null;
+      return runInspectorSubmit(() => pushWireRecords([buildWireRecord('task', 'Task', d)]));
+    };
+    if (formEl) formEl.onsubmit = submitTask;
+
     footerEl.appendChild(
       el(
         'button',
         {
-          type: 'button',
+          type: 'submit',
           className: 'btn btn-primary btn-pill btn-block',
-          onClick: async () => {
-            if (!d.title || !d.title.trim()) {
-              if (isParcel && d.extra && d.extra.place) d.title = d.extra.place.trim();
-              else {
-                toast('请填写待办标题', true);
-                return;
-              }
+          disabled: Boolean(state.inspector.submitting),
+          dataset: { inspectorAction: '1' },
+          onClick: (e) => {
+            e.preventDefault();
+            if (formEl) {
+              if (typeof formEl.requestSubmit === 'function') formEl.requestSubmit();
+              else formEl.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+            } else {
+              submitTask();
             }
-            d.title = d.title.trim();
-            d.remindMinutes = d.remindMinutesList[0] ?? null;
-            const ok = await pushWireRecords([buildWireRecord('task', 'Task', d)]);
-            if (ok) closeInspector();
           },
         },
         icon('sync', 'ic-16'),
@@ -3330,10 +4709,9 @@
           {
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
-            onClick: async () => {
-              const ok = await pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机');
-              if (ok) closeInspector();
-            },
+            disabled: Boolean(state.inspector.submitting),
+            dataset: { inspectorAction: '1' },
+            onClick: () => runInspectorSubmit(() => pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机')),
           },
           icon('trash', 'ic-16'),
           '删除任务',
@@ -3344,26 +4722,31 @@
     footerEl.appendChild(el('span', { className: 'label-md text-muted gate-hint', text: '手机端可一键撤销本次修改' }));
   }
 
-  function renderSwitchRow(title, subtitle, checked, onChange) {
+  function renderSwitchRow(title, subtitle, checked, onChange, id) {
+    const baseId = id || `switch-${Array.from(title).map((ch) => ch.codePointAt(0).toString(36)).join('')}`;
+    const titleId = `${baseId}-title`;
+    const descId = subtitle ? `${baseId}-desc` : null;
     return el(
       'div',
       { className: 'switch-row' },
       el(
         'div',
         { className: 'brand-text' },
-        el('span', { className: 'label-lg', text: title }),
-        subtitle ? el('span', { className: 'label-md text-muted', text: subtitle }) : null,
+        el('span', { id: titleId, className: 'label-lg', text: title }),
+        subtitle ? el('span', { id: descId, className: 'label-md text-muted', text: subtitle }) : null,
       ),
       el(
         'button',
         {
           type: 'button',
           role: 'switch',
-          'aria-checked': String(checked),
+          'aria-checked': String(Boolean(checked)),
+          'aria-labelledby': titleId,
+          'aria-describedby': descId,
           className: 'switch-btn',
           onClick: () => onChange(!checked),
         },
-        el('span', { className: 'switch-knob' }),
+        el('span', { className: 'switch-knob', 'aria-hidden': 'true' }),
       ),
     );
   }
@@ -3399,7 +4782,8 @@
   function hydrateStaticIcons() {
     document.querySelectorAll('[data-icon-slot]').forEach((slot) => {
       const name = slot.dataset.iconSlot;
-      slot.replaceChildren(icon(name, 'ic-20'));
+      const size = slot.dataset.iconSize || 'ic-20';
+      slot.replaceChildren(icon(name, size));
     });
   }
 
@@ -3414,6 +4798,19 @@
 
     document.getElementById('sidebar-theme-btn').addEventListener('click', cycleTheme);
     document.getElementById('sidebar-logout-btn').addEventListener('click', doLogout);
+    const topbarShortcutsBtn = document.getElementById('topbar-shortcuts-btn');
+    if (topbarShortcutsBtn) topbarShortcutsBtn.addEventListener('click', toggleShortcutHelp);
+    const topbarThemeBtn = document.getElementById('topbar-theme-btn');
+    if (topbarThemeBtn) topbarThemeBtn.addEventListener('click', cycleTheme);
+    const topbarLogoutBtn = document.getElementById('topbar-logout-btn');
+    if (topbarLogoutBtn) topbarLogoutBtn.addEventListener('click', doLogout);
+    const skipLink = document.getElementById('skip-to-main');
+    if (skipLink) {
+      skipLink.addEventListener('click', () => {
+        const mainStage = document.getElementById('main-stage');
+        if (mainStage) mainStage.focus();
+      });
+    }
     document.getElementById('sync-status-btn').addEventListener('click', () => pullSync(false));
     document.getElementById('connection-retry-btn').addEventListener('click', () => pullSync(false));
     document.getElementById('gate-retry-btn').addEventListener('click', async () => {
@@ -3485,43 +4882,108 @@
       }
     });
 
+    const shortcutModal = document.getElementById('shortcut-help-modal');
+    if (shortcutModal) {
+      shortcutModal.addEventListener('click', (e) => {
+        if (e.target === shortcutModal) closeShortcutHelp();
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (state.weekPopoverOpen && !(e.target && e.target.closest && e.target.closest('.week-switcher'))) {
+        closeWeekPopover(true);
+      }
+    });
+
     document.getElementById('primary-create-btn').addEventListener('click', () => {
       if (state.view === 'timetable') openCourseInspector(null);
       else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
       else if (state.view === 'mcp') fetchMcpStatus(false);
-      else openTaskInspector(null, state.taskFilter === 'parcel');
+      else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
     });
+
+    inspectorFocus.bindViewportListener();
 
     // Desktop keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (!state.token) return;
-      const tag = (e.target && e.target.tagName) || '';
-      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const target = e.target;
+      const tag = (target && target.tagName) || '';
+      const inEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target && target.isContentEditable);
+
       if (e.key === 'Escape') {
+        if (state.shortcutHelpOpen) {
+          closeShortcutHelp();
+          return;
+        }
+        if (state.weekPopoverOpen) {
+          closeWeekPopover(true);
+          return;
+        }
         if (state.inspector) closeInspector();
         return;
       }
-      if (inInput) return;
-      if (e.key === 'n' || e.key === 'N') {
+      if (state.inspector && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        const panel = document.getElementById('inspector');
+        const form = document.getElementById('inspector-form');
+        if (panel && !panel.classList.contains('hidden') && form && (panel.contains(target) || !inEditable)) {
+          e.preventDefault();
+          if (typeof form.requestSubmit === 'function') {
+            form.requestSubmit();
+          } else {
+            form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+          }
+        }
+        return;
+      }
+      if (inspectorFocus.isModalOpen()) return;
+      if (!state.shortcutsEnabled || inEditable || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+
+      if (VIEW_SHORTCUT_MAP[e.key]) {
         e.preventDefault();
+        closeShortcutHelp();
+        switchView(VIEW_SHORTCUT_MAP[e.key]);
+      } else if (e.key === '?') {
+        e.preventDefault();
+        toggleShortcutHelp();
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        closeShortcutHelp();
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
-        else openTaskInspector(null);
-      } else if (e.key === '/') {
+        else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
+      } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        closeShortcutHelp();
         if (state.view !== 'tasks') switchView('tasks');
         const search = document.getElementById('task-search-input');
         if (search) search.focus();
-      } else if (e.key === '[' && state.view === 'timetable') {
-        if (state.currentWeek > 1) {
-          state.currentWeek -= 1;
+      } else if (e.key === '[') {
+        if (state.view === 'timetable') {
+          if (state.currentWeek > 1) {
+            state.currentWeek -= 1;
+            state.weekPopoverOpen = false;
+            renderAll();
+          }
+        } else if (state.view === 'workstudy') {
+          state.workStudyMonth = shiftYearMonth(state.workStudyMonth, -1);
           renderAll();
         }
-      } else if (e.key === ']' && state.view === 'timetable') {
-        const sem = getActiveSemester();
-        const maxW = (sem && sem.totalWeeks) || 20;
-        if (state.currentWeek < maxW) {
-          state.currentWeek += 1;
+      } else if (e.key === ']') {
+        if (state.view === 'timetable') {
+          const sem = getActiveSemester();
+          const maxW = (sem && sem.totalWeeks) || 20;
+          if (state.currentWeek < maxW) {
+            state.currentWeek += 1;
+            state.weekPopoverOpen = false;
+            renderAll();
+          }
+        } else if (state.view === 'workstudy') {
+          state.workStudyMonth = shiftYearMonth(state.workStudyMonth, 1);
           renderAll();
         }
       }
