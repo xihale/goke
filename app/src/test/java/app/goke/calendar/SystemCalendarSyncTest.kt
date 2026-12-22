@@ -1,0 +1,628 @@
+package app.goke.calendar
+
+import android.Manifest
+import android.content.ContentProvider
+import android.content.ContentProviderOperation
+import android.content.ContentProviderResult
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.OperationApplicationException
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.RemoteException
+import android.provider.CalendarContract
+import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
+import app.goke.SmokeTestApp
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
+import app.goke.core.change.Edits
+import app.goke.core.model.Course
+import app.goke.core.model.Source
+import app.goke.core.model.Task
+import app.goke.core.sync.CourseExportLink
+import app.goke.core.util.Ids
+import app.goke.core.util.MintJson
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.builtins.ListSerializer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = SmokeTestApp::class)
+class SystemCalendarSyncTest {
+    private val app get() = ApplicationProvider.getApplicationContext<GokeApp>()
+    private lateinit var provider: FakeCalendarProvider
+    private lateinit var testScope: CoroutineScope
+
+    @Before
+    fun setUp() {
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.READ_CALENDAR,
+            Manifest.permission.WRITE_CALENDAR,
+        )
+        provider =
+            Robolectric
+                .buildContentProvider(FakeCalendarProvider::class.java)
+                .create(CalendarContract.AUTHORITY)
+                .get()
+        provider.addCalendar(id = 1L, displayName = "Goke", writable = true)
+        provider.addCalendar(id = 2L, displayName = "ReadOnly", writable = false)
+        testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    }
+
+    @After
+    fun tearDown() {
+        testScope.cancel()
+    }
+
+    @Test
+    fun semesterCourseExportUsesChunkedApplyBatchAndSkipsReminderDeleteOnInsert() =
+        runBlocking {
+            app.repo.load()
+            val today = LocalDate.now()
+            val snap0 = app.repo.snapshot.value
+            val sem0 = snap0.currentSemester!!
+            val sem = sem0.copy(week1Monday = today.with(DayOfWeek.MONDAY), totalWeeks = 16)
+            val ts = System.currentTimeMillis()
+            app.repo.commit(ChangeSet("sem", "sem", Source.MANUAL, ts, listOf(Change.Modify(sem0, sem))))
+
+            // 10 courses * 16 weeks = 160 occurrences, each with 1 reminder (320 batch ops total)
+            val courses =
+                (0 until 10).map { idx ->
+                    val day = (idx % 5) + 1
+                    val startPeriod = (idx / 5) * 2 + 1
+                    Course(
+                        id = "course_$idx",
+                        semesterId = sem.id,
+                        name = "Course $idx",
+                        room = "Room $idx",
+                        teacher = "Teacher $idx",
+                        dayOfWeek = day,
+                        startPeriod = startPeriod,
+                        endPeriod = startPeriod + 1,
+                        weeks = (1..16).toSet(),
+                        remindMinutes = 15,
+                    )
+                }
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, courses, "seed-courses", ts))
+
+            val store = CalendarSyncStore(app, "cal_batch_export_${UUID.randomUUID()}")
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = true,
+                ),
+            )
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope)
+
+            val changed = sync.syncNow()
+
+            assertEquals(160, changed)
+            assertEquals(160, store.loadCourseLinks().size)
+            assertEquals(160, provider.events.size)
+            assertEquals(160, provider.reminders.size)
+            assertTrue(provider.reminders.values.all { it == listOf(15) })
+
+            // 160 events * 2 ops = 320 ops -> ceil(320 / 100) = 4 applyBatch calls (<= 8), 0 direct single-item writes
+            assertEquals(4, provider.applyBatchCalls.get())
+            assertTrue("Expected <= 8 applyBatch calls, got ${provider.applyBatchCalls.get()}", provider.applyBatchCalls.get() <= 8)
+            assertEquals(0, provider.directInsertCalls.get())
+            assertEquals(0, provider.directUpdateCalls.get())
+            assertEquals(0, provider.directDeleteCalls.get())
+            assertEquals(0, provider.batchReminderDeleteOps.get())
+            assertTrue(provider.batchMaxChunkOps.get() <= SystemCalendarSync.MAX_BATCH_OPS)
+            assertEquals(160, provider.batchEventYieldAllowedOps.get())
+        }
+
+    @Test
+    fun updateOnlyWritesRemindersWhenNormalizedRemindersDiffer() =
+        runBlocking {
+            app.repo.load()
+            val today = LocalDate.now()
+            val snap0 = app.repo.snapshot.value
+            val sem0 = snap0.currentSemester!!
+            val sem = sem0.copy(week1Monday = today.with(DayOfWeek.MONDAY), totalWeeks = 1)
+            val ts = System.currentTimeMillis()
+            app.repo.commit(ChangeSet("sem", "sem", Source.MANUAL, ts, listOf(Change.Modify(sem0, sem))))
+
+            val course =
+                Course(
+                    id = "course_upd",
+                    semesterId = sem.id,
+                    name = "Linear Algebra",
+                    room = "B101",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1),
+                    remindMinutes = 10,
+                )
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(course), "seed-course", ts))
+
+            val store = CalendarSyncStore(app, "cal_update_rem_${UUID.randomUUID()}")
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = true,
+                ),
+            )
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope)
+            assertEquals(1, sync.syncNow())
+            provider.resetCounters()
+
+            // Update course room only (reminders unchanged: [10]) -> no reminder ops in batch
+            val sameRemCourse = course.copy(room = "B202")
+            app.repo.commit(ChangeSet("upd1", "upd1", Source.MANUAL, ts + 1, listOf(Change.Modify(course, sameRemCourse))))
+            assertEquals(1, sync.syncNow())
+            assertEquals(1, provider.applyBatchCalls.get())
+            assertEquals(0, provider.batchReminderDeleteOps.get())
+            assertEquals(0, provider.batchReminderInsertOps.get())
+            assertEquals(listOf(10), provider.reminders.values.single())
+
+            provider.resetCounters()
+
+            // Update reminders [10] -> [5, 20] -> batch includes 1 reminder delete + 2 reminder inserts
+            val changedRemCourse = sameRemCourse.copy(remindMinutes = 5, remindMinutesList = listOf(5, 20))
+            app.repo.commit(ChangeSet("upd2", "upd2", Source.MANUAL, ts + 2, listOf(Change.Modify(sameRemCourse, changedRemCourse))))
+            assertEquals(1, sync.syncNow())
+            assertEquals(1, provider.applyBatchCalls.get())
+            assertEquals(1, provider.batchReminderDeleteOps.get())
+            assertEquals(2, provider.batchReminderInsertOps.get())
+            assertEquals(listOf(5, 20), provider.reminders.values.single())
+        }
+
+    @Test
+    fun bidirectionalTaskSyncUsesApplyBatchAndPreservesTaskLinks() =
+        runBlocking {
+            app.repo.load()
+            val today = LocalDate.now()
+            val ts = System.currentTimeMillis()
+            val task1 =
+                Task(
+                    id = Ids.next(),
+                    title = "Submit OS Lab",
+                    due = today.plusDays(1).atTime(18, 0),
+                    dueHasTime = true,
+                    remindMinutes = 30,
+                )
+            val task2 =
+                Task(
+                    id = Ids.next(),
+                    title = "Prepare Presentation",
+                    due = today.plusDays(2).atTime(10, 0),
+                    dueHasTime = true,
+                    remindMinutes = 15,
+                )
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(task1, task2), "seed-tasks", ts))
+
+            val store = CalendarSyncStore(app, "cal_bidir_${UUID.randomUUID()}")
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L, 2L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope)
+
+            // Initial insert of 2 tasks in one batch
+            val changed1 = sync.syncNow()
+            assertEquals(2, changed1)
+            assertEquals(1, provider.applyBatchCalls.get())
+            assertEquals(0, provider.directInsertCalls.get())
+            assertEquals(2, store.loadTaskLinks().size)
+
+            // Second run with no changes -> 0 writes (eventHash read-back matched!)
+            provider.resetCounters()
+            assertEquals(0, sync.syncNow())
+            assertEquals(0, provider.applyBatchCalls.get())
+
+            // Modify task1 and delete task2 -> 1 batch with 1 delete + 1 update
+            val currentSnap = app.repo.snapshot.value
+            val liveT1 = currentSnap.tasks.first { it.id == task1.id }
+            val liveT2 = currentSnap.tasks.first { it.id == task2.id }
+            app.repo.commit(
+                ChangeSet(
+                    "mod-del",
+                    "mod-del",
+                    Source.MANUAL,
+                    ts + 1000,
+                    listOf(
+                        Change.Modify(liveT1, liveT1.copy(title = "Submit OS Lab v2")),
+                        Change.Remove(liveT2),
+                    ),
+                ),
+            )
+            val changed2 = sync.syncNow()
+            assertEquals(2, changed2)
+            assertEquals(1, provider.applyBatchCalls.get())
+            assertEquals(0, provider.directUpdateCalls.get())
+            assertEquals(0, provider.directDeleteCalls.get())
+            assertEquals(1, store.loadTaskLinks().size)
+            assertEquals(task1.id, store.loadTaskLinks().single().taskId)
+        }
+
+    @Test
+    fun chunkFailureFallsBackToPerItemWritesAndPreservesLinks() =
+        runBlocking {
+            app.repo.load()
+            val today = LocalDate.now()
+            val snap0 = app.repo.snapshot.value
+            val sem0 = snap0.currentSemester!!
+            val sem = sem0.copy(week1Monday = today.with(DayOfWeek.MONDAY), totalWeeks = 16)
+            val ts = System.currentTimeMillis()
+            app.repo.commit(ChangeSet("sem", "sem", Source.MANUAL, ts, listOf(Change.Modify(sem0, sem))))
+
+            // 8 courses * 16 weeks = 128 occurrences (256 ops -> 3 chunks: 50, 50, 28 items)
+            val courses =
+                (0 until 8).map { idx ->
+                    Course(
+                        id = "fb_course_$idx",
+                        semesterId = sem.id,
+                        name = "Fallback Course $idx",
+                        dayOfWeek = (idx % 5) + 1,
+                        startPeriod = (idx / 5) * 2 + 1,
+                        endPeriod = (idx / 5) * 2 + 2,
+                        weeks = (1..16).toSet(),
+                        remindMinutes = 10,
+                    )
+                }
+            val task =
+                Task(
+                    id = "fb_task_1",
+                    title = "Fallback Task",
+                    due = today.plusDays(1).atTime(15, 0),
+                    dueHasTime = true,
+                    remindMinutes = 20,
+                )
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, courses + task, "seed-fallback", ts))
+
+            // Fail batch call #1 (task batch) with RuntimeException, #3 (2nd course chunk) with OperationApplicationException,
+            // and #4 (3rd course chunk) with RemoteException
+            provider.failBatchOnCalls[1] = { RuntimeException("Simulated OEM provider error") }
+            provider.failBatchOnCalls[3] = { OperationApplicationException("Simulated chunk failure") }
+            provider.failBatchOnCalls[4] = { RemoteException("Simulated binder failure") }
+
+            val store = CalendarSyncStore(app, "cal_fallback_${UUID.randomUUID()}")
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = true,
+                ),
+            )
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope)
+
+            val changed = sync.syncNow()
+
+            assertEquals(129, changed)
+            assertEquals(1, store.loadTaskLinks().size)
+            assertEquals(128, store.loadCourseLinks().size)
+            assertEquals(129, provider.events.size)
+            // 1 task batch + 3 course batches = 4 applyBatch attempts
+            assertEquals(4, provider.applyBatchCalls.get())
+            // Fallback executed per-item inserts for 1 task (2 inserts) + chunk 2 (50 * 2) + chunk 3 (28 * 2) = 158 direct inserts
+            assertEquals(158, provider.directInsertCalls.get())
+        }
+
+    @Test
+    fun requestSyncDoesZeroJsonDecodesAndSyncNowDecodesCourseLinksOnce() =
+        runBlocking {
+            app.repo.load()
+            val prefsName = "cal_decode_count_${UUID.randomUUID()}"
+            val seedCourseLinks = listOf(CourseExportLink("c1:w1:2026-09-07:1-2", 1L, 999L, "h1"))
+            app
+                .getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("course_links", MintJson.encodeToString(ListSerializer(CourseExportLink.serializer()), seedCourseLinks))
+                .commit()
+
+            val courseDecodes = AtomicInteger(0)
+            val store =
+                CalendarSyncStore(
+                    context = app,
+                    prefsName = prefsName,
+                    courseLinksDecoder = { raw ->
+                        courseDecodes.incrementAndGet()
+                        MintJson.decodeFromString(ListSerializer(CourseExportLink.serializer()), raw)
+                    },
+                )
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = false,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+
+            // Use a scope that won't execute immediately when requestSync schedules delay
+            val lazyScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val sync = SystemCalendarSync(app, app.repo, app.settings, store, lazyScope)
+                sync.requestSync(delayMs = 60_000L)
+                // Main-thread requestSync must not decode JSON
+                assertEquals(0, courseDecodes.get())
+
+                // First syncNow() decodes course_links once on cold start
+                sync.syncNow()
+                assertEquals(1, courseDecodes.get())
+
+                // Subsequent syncNow() hits cache (0 additional decodes)
+                sync.syncNow()
+                assertEquals(1, courseDecodes.get())
+            } finally {
+                lazyScope.cancel()
+            }
+        }
+}
+
+class FakeCalendarProvider : ContentProvider() {
+    data class CalRow(
+        val id: Long,
+        val displayName: String,
+        val writable: Boolean,
+    )
+
+    data class EventRow(
+        val id: Long,
+        val values: ContentValues,
+    )
+
+    val calendars = LinkedHashMap<Long, CalRow>()
+    val events = LinkedHashMap<Long, EventRow>()
+    val reminders = LinkedHashMap<Long, MutableList<Int>>()
+
+    val applyBatchCalls = AtomicInteger(0)
+    val directInsertCalls = AtomicInteger(0)
+    val directUpdateCalls = AtomicInteger(0)
+    val directDeleteCalls = AtomicInteger(0)
+    val batchMaxChunkOps = AtomicInteger(0)
+    val batchEventYieldAllowedOps = AtomicInteger(0)
+    val batchReminderDeleteOps = AtomicInteger(0)
+    val batchReminderInsertOps = AtomicInteger(0)
+
+    val failBatchOnCalls = mutableMapOf<Int, () -> Throwable>()
+
+    private val nextEventId = AtomicLong(1000L)
+    private val nextReminderId = AtomicLong(1L)
+    private val inBatch = ThreadLocal.withInitial { false }
+
+    fun addCalendar(
+        id: Long,
+        displayName: String,
+        writable: Boolean,
+    ) {
+        calendars[id] = CalRow(id, displayName, writable)
+    }
+
+    fun resetCounters() {
+        applyBatchCalls.set(0)
+        directInsertCalls.set(0)
+        directUpdateCalls.set(0)
+        directDeleteCalls.set(0)
+        batchMaxChunkOps.set(0)
+        batchEventYieldAllowedOps.set(0)
+        batchReminderDeleteOps.set(0)
+        batchReminderInsertOps.set(0)
+    }
+
+    override fun onCreate(): Boolean = true
+
+    override fun applyBatch(operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> {
+        val callNum = applyBatchCalls.incrementAndGet()
+        batchMaxChunkOps.accumulateAndGet(operations.size, ::maxOf)
+        for (op in operations) {
+            val isEventsUri = op.uri.toString().startsWith(CalendarContract.Events.CONTENT_URI.toString())
+            val isRemindersUri = op.uri.toString().startsWith(CalendarContract.Reminders.CONTENT_URI.toString())
+            if (isEventsUri && op.isYieldAllowed) {
+                batchEventYieldAllowedOps.incrementAndGet()
+            }
+            if (isRemindersUri && op.isDelete) {
+                batchReminderDeleteOps.incrementAndGet()
+            }
+            if (isRemindersUri && op.isInsert) {
+                batchReminderInsertOps.incrementAndGet()
+            }
+        }
+        failBatchOnCalls[callNum]?.let { factory ->
+            when (val err = factory()) {
+                is OperationApplicationException -> throw err
+                is RemoteException -> throw err
+                is RuntimeException -> throw err
+                else -> throw RuntimeException(err)
+            }
+        }
+        inBatch.set(true)
+        return try {
+            super.applyBatch(operations)
+        } finally {
+            inBatch.set(false)
+        }
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val cols = projection ?: emptyArray()
+        val cursor = MatrixCursor(cols)
+        when {
+            uri == CalendarContract.Calendars.CONTENT_URI -> {
+                for (cal in calendars.values) {
+                    val row =
+                        cols.map { col ->
+                            when (col) {
+                                CalendarContract.Calendars._ID -> {
+                                    cal.id
+                                }
+
+                                CalendarContract.Calendars.CALENDAR_DISPLAY_NAME -> {
+                                    cal.displayName
+                                }
+
+                                CalendarContract.Calendars.ACCOUNT_NAME -> {
+                                    "Goke"
+                                }
+
+                                CalendarContract.Calendars.ACCOUNT_TYPE -> {
+                                    CalendarContract.ACCOUNT_TYPE_LOCAL
+                                }
+
+                                CalendarContract.Calendars.CALENDAR_COLOR -> {
+                                    0xFF2B6CB0.toInt()
+                                }
+
+                                CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL -> {
+                                    if (cal.writable) CalendarContract.Calendars.CAL_ACCESS_OWNER else CalendarContract.Calendars.CAL_ACCESS_READ
+                                }
+
+                                else -> {
+                                    null
+                                }
+                            }
+                        }
+                    cursor.addRow(row)
+                }
+            }
+
+            uri == CalendarContract.Events.CONTENT_URI -> {
+                val filterIds =
+                    if (selection != null && selection.startsWith("${CalendarContract.Events._ID} IN")) {
+                        selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet()
+                    } else {
+                        null
+                    }
+                for (ev in events.values) {
+                    if (filterIds != null && ev.id !in filterIds) continue
+                    val row =
+                        cols.map { col ->
+                            when (col) {
+                                CalendarContract.Events._ID -> ev.id
+                                CalendarContract.Events.DELETED -> 0
+                                else -> ev.values.get(col)
+                            }
+                        }
+                    cursor.addRow(row)
+                }
+            }
+
+            uri == CalendarContract.Reminders.CONTENT_URI -> {
+                val filterIds = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet()
+                for ((eventId, mins) in reminders) {
+                    if (filterIds != null && eventId !in filterIds) continue
+                    for (min in mins) {
+                        val row =
+                            cols.map { col ->
+                                when (col) {
+                                    CalendarContract.Reminders.EVENT_ID -> eventId
+                                    CalendarContract.Reminders.MINUTES -> min
+                                    else -> null
+                                }
+                            }
+                        cursor.addRow(row)
+                    }
+                }
+            }
+        }
+        return cursor
+    }
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? {
+        if (inBatch.get() != true) directInsertCalls.incrementAndGet()
+        val cv = ContentValues(values)
+        return when (uri) {
+            CalendarContract.Events.CONTENT_URI -> {
+                val id = nextEventId.incrementAndGet()
+                events[id] = EventRow(id, cv)
+                ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
+            }
+
+            CalendarContract.Reminders.CONTENT_URI -> {
+                val eventId = cv.getAsLong(CalendarContract.Reminders.EVENT_ID) ?: return null
+                val minutes = cv.getAsInteger(CalendarContract.Reminders.MINUTES) ?: return null
+                reminders.getOrPut(eventId) { mutableListOf() }.add(minutes)
+                ContentUris.withAppendedId(CalendarContract.Reminders.CONTENT_URI, nextReminderId.incrementAndGet())
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int {
+        if (inBatch.get() != true) directUpdateCalls.incrementAndGet()
+        if (uri.toString().startsWith(CalendarContract.Events.CONTENT_URI.toString())) {
+            val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
+            if (id in events) {
+                events[id] = EventRow(id, ContentValues(values))
+                return 1
+            }
+        }
+        return 0
+    }
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int {
+        if (inBatch.get() != true) directDeleteCalls.incrementAndGet()
+        return when {
+            uri.toString().startsWith(CalendarContract.Events.CONTENT_URI.toString()) -> {
+                val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
+                reminders.remove(id)
+                if (events.remove(id) != null) 1 else 0
+            }
+
+            uri == CalendarContract.Reminders.CONTENT_URI -> {
+                val eventId = selectionArgs?.firstOrNull()?.toLongOrNull() ?: return 0
+                val removed = reminders.remove(eventId)?.size ?: 0
+                removed
+            }
+
+            else -> {
+                0
+            }
+        }
+    }
+
+    override fun getType(uri: Uri): String? = null
+}
