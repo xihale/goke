@@ -1,11 +1,16 @@
 package app.goke.core
 
+import app.goke.core.change.Change
+import app.goke.core.change.apply
 import app.goke.core.importer.IcsImporter
 import app.goke.core.importer.IcsParser
 import app.goke.core.importer.IcsWriter
+import app.goke.core.importer.ImportPlanner
 import app.goke.core.importer.XlsxTimetableImporter
 import app.goke.core.model.Course
 import app.goke.core.model.Event
+import app.goke.core.model.GdutPeriods
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.util.SequentialIds
@@ -135,5 +140,78 @@ class ImportTest {
         val courseCal = IcsParser.parse(text, zone).value!!
         val reCourses = IcsImporter.toCourses(courseCal, sem, 0L).value!!.courses
         assertNotNull(reCourses.firstOrNull { it.name == snap.courses[0].name })
+    }
+
+    @Test fun `ics import with empty snapshot auto-creates active semester from suggested monday`() {
+        val emptySnap = Snapshot()
+        assertEquals(null, emptySnap.currentSemester)
+
+        val text = String(TestUtil.resource("/samples/gdut.ics"), Charsets.UTF_8)
+        val cal = IcsParser.parse(text).value!!
+        val fallbackMonday = LocalDate.of(2026, 3, 4) // Wednesday -> normalized to Monday 2026-03-02
+        val suggested = IcsImporter.suggestWeek1Monday(cal)
+        assertEquals(LocalDate.of(2026, 8, 31), suggested)
+
+        val ids = SequentialIds()
+        val autoSem =
+            ImportPlanner.defaultSemester(
+                name = "新学期",
+                week1Monday = suggested ?: fallbackMonday,
+                now = 100L,
+                id = ids.next(),
+            )
+        val res = IcsImporter.toCourses(cal, autoSem, now = 100L, ids = ids)
+        assertTrue(res.ok, res.errors.toString())
+        val imported = res.value!!
+        val planned = ImportPlanner.planCourses(emptySnap, autoSem, imported.courses, now = 100L, description = "导入 gdut.ics", ids = ids)
+        val finalCs = ImportPlanner.withAutoSemester(planned, autoSem, imported.maxWeek)
+
+        val firstChange = finalCs.changes.first() as Change.Add
+        val addedSem = firstChange.after as Semester
+        assertTrue(addedSem.isCurrent)
+        assertEquals(GdutPeriods.default, addedSem.periods)
+        assertEquals(LocalDate.of(2026, 8, 31), addedSem.week1Monday)
+        assertEquals(20, addedSem.totalWeeks)
+
+        val afterSnap = emptySnap.apply(finalCs, 0L).live()
+        assertEquals(addedSem.id, afterSnap.currentSemester?.id)
+        assertEquals(imported.courses.size, afterSnap.courses.size)
+        assertTrue(afterSnap.courses.all { it.semesterId == addedSem.id })
+    }
+
+    @Test fun `xlsx import with empty snapshot uses fallback monday and expands totalWeeks beyond 20`() {
+        val emptySnap = Snapshot()
+        assertEquals(null, emptySnap.currentSemester)
+
+        val fallbackDate = LocalDate.of(2026, 3, 4) // Wednesday -> Monday 2026-03-02
+        val ids = SequentialIds()
+        val autoSem =
+            ImportPlanner.defaultSemester(
+                name = "新学期",
+                week1Monday = fallbackDate,
+                now = 200L,
+                id = ids.next(),
+            )
+        assertEquals(LocalDate.of(2026, 3, 2), autoSem.week1Monday)
+
+        val res = XlsxTimetableImporter.import(TestUtil.resource("/samples/timetable.xlsx"), autoSem, now = 200L, ids = ids)
+        assertTrue(res.ok, res.errors.toString())
+        val imported = res.value!!
+        val planned = ImportPlanner.planCourses(emptySnap, autoSem, imported.courses, now = 200L, description = "导入 timetable.xlsx", ids = ids)
+        // Simulate maxWeek > 20 to verify totalWeeks expansion
+        val finalCs = ImportPlanner.withAutoSemester(planned, autoSem, maxWeek = 24)
+
+        val firstChange = finalCs.changes.first() as Change.Add
+        val addedSem = firstChange.after as Semester
+        assertTrue(addedSem.isCurrent)
+        assertEquals(GdutPeriods.default, addedSem.periods)
+        assertEquals(LocalDate.of(2026, 3, 2), addedSem.week1Monday)
+        assertEquals(24, addedSem.totalWeeks)
+
+        val afterSnap = emptySnap.apply(finalCs, 0L).live()
+        assertEquals(addedSem.id, afterSnap.currentSemester?.id)
+        assertEquals(24, afterSnap.currentSemester?.totalWeeks)
+        assertEquals(imported.courses.size, afterSnap.courses.size)
+        assertTrue(afterSnap.courses.all { it.semesterId == addedSem.id })
     }
 }
