@@ -203,13 +203,14 @@
     return node;
   }
 
-  function renderLabeledField(id, labelText, control) {
+  function renderLabeledField(id, labelText, control, errorEl = null) {
     control.id = id;
     return el(
       'div',
       { className: 'field' },
       el('label', { className: 'label-md text-muted', for: id, text: labelText }),
       control,
+      errorEl,
     );
   }
 
@@ -1858,7 +1859,10 @@
         el('h2', { className: 'title-md', text: '今日待办' }),
         el('span', { className: 'label-md text-muted tabular', text: `${actionableTodos.length} 项` }),
       ),
-      renderQuickAddBar(),
+      renderQuickAddBar({
+        placeholder: '输入今日待办标题，回车新建…',
+        overrides: () => ({ due: formatDate(new Date()), dueHasTime: false }),
+      }),
     );
 
     if (actionableTodos.length === 0) {
@@ -1994,18 +1998,42 @@
     return section;
   }
 
-  function renderQuickAddBar() {
+  function renderQuickAddBar(options = {}) {
+    const placeholder = options.placeholder || '输入待办标题，回车新建…';
+    let submitting = false;
     const input = el('input', {
       id: 'quick-add-input',
       type: 'text',
-      placeholder: '输入待办标题，回车新建…',
+      placeholder,
       onKeydown: async (e) => {
-        if (e.key === 'Enter' && input.value.trim()) {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter' && !submitting) {
           const title = input.value.trim();
+          if (!title) return;
+          e.preventDefault();
+          submitting = true;
           input.value = '';
-          const newTask = createBlankTask({ title });
+          const resolvedOverrides =
+            typeof options.overrides === 'function' ? options.overrides() : (options.overrides || {});
+          const taskOverrides = Object.assign({}, resolvedOverrides, {
+            title,
+            extra: Object.assign({}, resolvedOverrides.extra || {}),
+          });
+          const newTask = createBlankTask(taskOverrides);
           const wire = buildWireRecord('task', 'Task', newTask);
-          await pushWireRecords([wire], `已新建「${title}」`);
+          try {
+            const ok = await pushWireRecords([wire], `已新建「${title}」`);
+            if (ok) {
+              if (!state.inspector) {
+                const nextInput = document.getElementById('quick-add-input');
+                if (nextInput) nextInput.focus();
+              }
+            } else {
+              input.value = title;
+            }
+          } finally {
+            submitting = false;
+          }
         }
       },
     });
@@ -2195,6 +2223,20 @@
         });
 
       const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length;
+      let quickAddBar = null;
+      if (state.taskFilter === 'exam') {
+        quickAddBar = renderQuickAddBar({
+          placeholder: '输入考试或倒计时标题，回车新建…',
+          overrides: () => ({ extra: { kind: 'EXAM' } }),
+        });
+      } else if (state.taskFilter === 'today') {
+        quickAddBar = renderQuickAddBar({
+          placeholder: '输入今日待办标题，回车新建…',
+          overrides: () => ({ due: formatDate(new Date()), dueHasTime: false }),
+        });
+      } else if (state.taskFilter !== 'done' && state.taskFilter !== 'dropped') {
+        quickAddBar = renderQuickAddBar();
+      }
       const todoSec = el(
         'section',
         { className: 'section-block' },
@@ -2204,7 +2246,7 @@
           el('h2', { className: 'title-md', text: state.taskFilter === 'dropped' ? '不做了的任务' : '待办与提醒' }),
           el('span', { className: 'label-md text-muted tabular', text: `${state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项` }),
         ),
-        renderQuickAddBar(),
+        quickAddBar,
       );
 
       if (visibleTodos.length === 0) {
@@ -2636,10 +2678,13 @@
       if (!panel || panel.classList.contains('hidden')) return;
       const bodyEl = document.getElementById('inspector-body');
       const closeBtn = document.getElementById('inspector-close-btn');
+      const primaryInput = bodyEl
+        ? Array.from(bodyEl.querySelectorAll('[data-inspector-primary="true"]')).find(isElementFocusable)
+        : null;
       const firstInput = bodyEl
         ? Array.from(bodyEl.querySelectorAll(INSPECTOR_INITIAL_INPUT_SELECTOR)).find(isElementFocusable)
         : null;
-      const target = firstInput || (isElementFocusable(closeBtn) ? closeBtn : null) || getFocusableInside(panel)[0];
+      const target = primaryInput || firstInput || (isElementFocusable(closeBtn) ? closeBtn : null) || getFocusableInside(panel)[0];
       if (target) target.focus();
     }
 
@@ -2874,6 +2919,8 @@
       id: course ? course.id : null,
       contextWeek: resolvedWeek,
       draft: base,
+      shouldFocusPrimary: true,
+      errors: {},
       weeksTouched: Boolean(course),
       customTimeEnabled: Boolean(base.startTime || base.endTime || base.kind === 'SHIFT' || base.kind === 'EXAM'),
       showRescheduleForm: false,
@@ -2938,10 +2985,37 @@
       kind: 'task',
       id: task ? task.id : null,
       draft: base,
+      titleEdited: Boolean(task && task.title && task.title.trim()),
+      shouldFocusPrimary: true,
+      errors: {},
       submitting: false,
     };
     renderInspector({ focusInitial: true });
     renderMainStage();
+  }
+
+  function applyFieldError(controlEl, errorEl, message) {
+    if (controlEl) {
+      controlEl.classList.add('is-invalid');
+      controlEl.setAttribute('aria-invalid', 'true');
+      if (errorEl && errorEl.id) controlEl.setAttribute('aria-describedby', errorEl.id);
+    }
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.classList.remove('hidden');
+    }
+  }
+
+  function clearFieldError(controlEl, errorEl) {
+    if (controlEl) {
+      controlEl.classList.remove('is-invalid');
+      controlEl.removeAttribute('aria-invalid');
+      controlEl.removeAttribute('aria-describedby');
+    }
+    if (errorEl) {
+      errorEl.textContent = '';
+      errorEl.classList.add('hidden');
+    }
   }
 
   function syncInspectorActionButtons(inspector) {
@@ -2973,6 +3047,8 @@
 
   function closeInspector(rerender = true, restoreFocus = rerender) {
     state.inspector = null;
+    const formEl = document.getElementById('inspector-form');
+    if (formEl) formEl.onsubmit = null;
     document.getElementById('inspector').classList.add('hidden');
     inspectorFocus.syncModalState();
     if (rerender) renderMainStage();
@@ -2982,40 +3058,86 @@
 
   function renderInspector(options = {}) {
     const panel = document.getElementById('inspector');
+    const formEl = document.getElementById('inspector-form');
     const titleEl = document.getElementById('inspector-title');
     const bodyEl = document.getElementById('inspector-body');
     const footerEl = document.getElementById('inspector-footer');
 
     if (!state.inspector) {
+      if (formEl) formEl.onsubmit = null;
       panel.classList.add('hidden');
       inspectorFocus.syncModalState();
       return;
     }
 
-    const wasFocusedInsideBody = bodyEl.contains(document.activeElement);
+    const prevActive = bodyEl.contains(document.activeElement) ? document.activeElement : null;
+    const prevActiveId = prevActive && prevActive.id ? prevActive.id : null;
+    const prevActiveLabelledBy = prevActive ? prevActive.getAttribute('aria-labelledby') : null;
+    const wasFocusedInsideBody = Boolean(prevActive);
     panel.classList.remove('hidden');
     bodyEl.replaceChildren();
     footerEl.replaceChildren();
 
     if (state.inspector.kind === 'course') {
-      renderCourseInspectorContent(titleEl, bodyEl, footerEl);
+      renderCourseInspectorContent(titleEl, bodyEl, footerEl, formEl);
     } else {
-      renderTaskInspectorContent(titleEl, bodyEl, footerEl);
+      renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl);
+    }
+
+    const shouldFocusPrimary = Boolean(state.inspector.shouldFocusPrimary || options.focusInitial);
+    state.inspector.shouldFocusPrimary = false;
+
+    if (shouldFocusPrimary) {
+      inspectorFocus.focusInitial();
+    } else if (wasFocusedInsideBody && !panel.contains(document.activeElement)) {
+      const sameControl =
+        (prevActiveId && document.getElementById(prevActiveId)) ||
+        (prevActiveLabelledBy &&
+          Array.from(bodyEl.querySelectorAll('[aria-labelledby]')).find(
+            (node) => node.getAttribute('aria-labelledby') === prevActiveLabelledBy,
+          ));
+      if (sameControl && typeof sameControl.focus === 'function') {
+        sameControl.focus();
+      } else {
+        inspectorFocus.focusInitial();
+      }
     }
 
     inspectorFocus.syncModalState();
-    if (options.focusInitial || (wasFocusedInsideBody && !panel.contains(document.activeElement))) {
-      inspectorFocus.focusInitial();
-    }
   }
 
-  function renderCourseInspectorContent(titleEl, bodyEl, footerEl) {
+  function renderCourseInspectorContent(titleEl, bodyEl, footerEl, formEl) {
     const isNew = !state.inspector.id;
     const d = state.inspector.draft;
+    const errors = state.inspector.errors || {};
     const sem = getActiveSemester();
     const totalWeeks = (sem && sem.totalWeeks) || 20;
 
     titleEl.textContent = isNew ? '新建课程 / 排班' : '课程详情 / 快捷编辑';
+
+    const nameErrorEl = el('p', {
+      id: 'inspector-course-name-error',
+      className: `field-error${errors.name ? '' : ' hidden'}`,
+      role: 'alert',
+      text: errors.name || '',
+    });
+    const nameInput = el('input', {
+      id: 'inspector-course-name',
+      className: `tonal-input${errors.name ? ' is-invalid' : ''}`,
+      type: 'text',
+      placeholder: '课程、考试或排班名称',
+      value: d.name || '',
+      dataset: { inspectorPrimary: 'true' },
+      'aria-invalid': errors.name ? 'true' : null,
+      'aria-describedby': errors.name ? 'inspector-course-name-error' : null,
+      onInput: (e) => {
+        d.name = e.target.value;
+        if (state.inspector && state.inspector.errors && state.inspector.errors.name && e.target.value.trim()) {
+          delete state.inspector.errors.name;
+          clearFieldError(nameInput, nameErrorEl);
+        }
+      },
+    });
 
     // Basic fields tray
     bodyEl.appendChild(
@@ -3025,13 +3147,8 @@
         renderLabeledField(
           'inspector-course-name',
           '名称',
-          el('input', {
-            className: 'tonal-input',
-            type: 'text',
-            placeholder: '课程、考试或排班名称',
-            value: d.name || '',
-            onInput: (e) => { d.name = e.target.value; },
-          }),
+          nameInput,
+          nameErrorEl,
         ),
         el(
           'div',
@@ -3220,6 +3337,12 @@
 
     // Weeks Grid (in-place DOM patching, Shift-click range selection, fast presets)
     const weekSet = new Set(d.weeks || []);
+    const weekErrorEl = el('p', {
+      id: 'inspector-course-weeks-error',
+      className: `field-error${errors.weeks ? '' : ' hidden'}`,
+      role: 'alert',
+      text: errors.weeks || '',
+    });
     const weekButtons = new Map();
     const ctxWeek = Math.min(Math.max(Number(state.inspector.contextWeek || state.currentWeek) || 1, 1), totalWeeks);
     const halfWeek = Math.ceil(totalWeeks / 2);
@@ -3245,8 +3368,11 @@
       lastClickedWeek = null;
       lastClickedState = null;
       syncWeekGridDom();
+      if (weekSet.size > 0) {
+        if (state.inspector && state.inspector.errors) delete state.inspector.errors.weeks;
+        clearFieldError(wGrid, weekErrorEl);
+      }
     }
-
     const weekSection = el('div', { className: 'field' });
     weekSection.appendChild(
       el(
@@ -3306,7 +3432,11 @@
         ),
       ),
     );
-    const wGrid = el('div', { className: 'week-grid tabular' });
+    const wGrid = el('div', {
+      className: `week-grid tabular${errors.weeks ? ' is-invalid' : ''}`,
+      'aria-invalid': errors.weeks ? 'true' : null,
+      'aria-describedby': errors.weeks ? 'inspector-course-weeks-error' : null,
+    });
     for (let w = 1; w <= totalWeeks; w += 1) {
       const btn = el('button', {
         type: 'button',
@@ -3331,12 +3461,17 @@
             lastClickedState = nextActive;
           }
           syncWeekGridDom();
+          if (weekSet.size > 0) {
+            if (state.inspector && state.inspector.errors) delete state.inspector.errors.weeks;
+            clearFieldError(wGrid, weekErrorEl);
+          }
         },
       });
       weekButtons.set(w, btn);
       wGrid.appendChild(btn);
     }
     weekSection.appendChild(wGrid);
+    weekSection.appendChild(weekErrorEl);
     bodyEl.appendChild(weekSection);
 
     // 8 Botanical Color Dots
@@ -3690,31 +3825,64 @@
       bodyEl.appendChild(exSection);
     }
 
-    // Footer actions
+    // Form submit & Footer actions
+    const submitCourse = async (e) => {
+      if (e) e.preventDefault();
+      if (Number(d.endPeriod) < Number(d.startPeriod)) {
+        toast('结束节不能早于起始节', true);
+        return;
+      }
+      const nextErrors = {};
+      if (!d.name || !d.name.trim()) {
+        nextErrors.name = '请填写名称';
+      }
+      if (!d.weeks || d.weeks.length === 0) {
+        nextErrors.weeks = '请至少选择一个上课周次';
+      }
+      if (Object.keys(nextErrors).length > 0) {
+        state.inspector.errors = nextErrors;
+        if (nextErrors.name) applyFieldError(nameInput, nameErrorEl, nextErrors.name);
+        else clearFieldError(nameInput, nameErrorEl);
+        if (nextErrors.weeks) applyFieldError(wGrid, weekErrorEl, nextErrors.weeks);
+        else clearFieldError(wGrid, weekErrorEl);
+
+        if (nextErrors.name) {
+          nameInput.focus();
+        } else if (nextErrors.weeks) {
+          const firstWeekBtn = wGrid.querySelector('button');
+          if (firstWeekBtn) firstWeekBtn.focus();
+        }
+        return;
+      }
+      state.inspector.errors = {};
+      clearFieldError(nameInput, nameErrorEl);
+      clearFieldError(wGrid, weekErrorEl);
+      if (d.endPeriod < d.startPeriod) {
+        toast('结束节不能早于起始节', true);
+        return;
+      }
+      d.name = d.name.trim();
+      d.remindMinutes = d.remindMinutesList[0] ?? null;
+      return runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d)]));
+    };
+    if (formEl) formEl.onsubmit = submitCourse;
+
     footerEl.appendChild(
       el(
         'button',
         {
-          type: 'button',
+          type: 'submit',
           className: 'btn btn-primary btn-pill btn-block',
           disabled: Boolean(state.inspector.submitting),
           dataset: { inspectorAction: '1' },
-          onClick: () => {
-            if (!d.name || !d.name.trim()) {
-              toast('请填写名称', true);
-              return;
+          onClick: (e) => {
+            e.preventDefault();
+            if (formEl) {
+              if (typeof formEl.requestSubmit === 'function') formEl.requestSubmit();
+              else formEl.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+            } else {
+              submitCourse();
             }
-            if (Number(d.endPeriod) < Number(d.startPeriod)) {
-              toast('结束节不能早于起始节', true);
-              return;
-            }
-            if (!d.weeks || d.weeks.length === 0) {
-              toast('请至少选择一个上课周次', true);
-              return;
-            }
-            d.name = d.name.trim();
-            d.remindMinutes = d.remindMinutesList[0] ?? null;
-            return runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d)]));
           },
         },
         icon('sync', 'ic-16'),
@@ -3742,11 +3910,37 @@
     footerEl.appendChild(el('span', { className: 'label-md text-muted gate-hint', text: '手机端可一键撤销本次修改' }));
   }
 
-  function renderTaskInspectorContent(titleEl, bodyEl, footerEl) {
+  function renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl) {
     const isNew = !state.inspector.id;
     const d = state.inspector.draft;
+    const errors = state.inspector.errors || {};
     const isParcel = isParcelTask(d);
     titleEl.textContent = isNew ? (isParcel ? '新建快递取件' : '新建待办') : '任务详情 / 编辑';
+
+    const titleErrorEl = el('p', {
+      id: 'inspector-task-title-error',
+      className: `field-error${errors.title ? '' : ' hidden'}`,
+      role: 'alert',
+      text: errors.title || '',
+    });
+    const titleInput = el('input', {
+      id: 'inspector-task-title',
+      className: `tonal-input${errors.title ? ' is-invalid' : ''}`,
+      type: 'text',
+      placeholder: isParcel ? '例如：西区菜鸟驿站快递' : '输入待办标题',
+      value: d.title || '',
+      dataset: { inspectorPrimary: 'true' },
+      'aria-invalid': errors.title ? 'true' : null,
+      'aria-describedby': errors.title ? 'inspector-task-title-error' : null,
+      onInput: (e) => {
+        d.title = e.target.value;
+        state.inspector.titleEdited = Boolean(e.target.value.trim());
+        if (state.inspector && state.inspector.errors && state.inspector.errors.title && e.target.value.trim()) {
+          delete state.inspector.errors.title;
+          clearFieldError(titleInput, titleErrorEl);
+        }
+      },
+    });
 
     // Title & Note
     bodyEl.appendChild(
@@ -3756,13 +3950,8 @@
         renderLabeledField(
           'inspector-task-title',
           '标题',
-          el('input', {
-            className: 'tonal-input',
-            type: 'text',
-            placeholder: isParcel ? '例如：西区菜鸟驿站快递' : '输入待办标题',
-            value: d.title || '',
-            onInput: (e) => { d.title = e.target.value; },
-          }),
+          titleInput,
+          titleErrorEl,
         ),
         renderLabeledField(
           'inspector-task-note',
@@ -3839,7 +4028,14 @@
               value: meta.place,
               onInput: (e) => {
                 d.extra.place = e.target.value;
-                if (!d.title) d.title = e.target.value;
+                if (!state.inspector.titleEdited) {
+                  d.title = e.target.value;
+                  titleInput.value = e.target.value;
+                  if (state.inspector && state.inspector.errors && state.inspector.errors.title && e.target.value.trim()) {
+                    delete state.inspector.errors.title;
+                    clearFieldError(titleInput, titleErrorEl);
+                  }
+                }
               },
             }),
           ),
@@ -4190,11 +4386,15 @@
         type: 'text',
         placeholder: '添加子任务，回车提交…',
         onKeydown: async (e) => {
-          if (e.key === 'Enter' && subInput.value.trim()) {
-            const child = createBlankTask({ title: subInput.value.trim(), parentId: d.id });
-            subInput.value = '';
-            await pushWireRecords([buildWireRecord('task', 'Task', child)], '已添加子任务');
-            renderInspector();
+          if (e.isComposing || e.keyCode === 229) return;
+          if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            if (subInput.value.trim()) {
+              const child = createBlankTask({ title: subInput.value.trim(), parentId: d.id });
+              subInput.value = '';
+              await pushWireRecords([buildWireRecord('task', 'Task', child)], '已添加子任务');
+              renderInspector();
+            }
           }
         },
       });
@@ -4225,26 +4425,43 @@
       bodyEl.appendChild(attBox);
     }
 
-    // Footer actions
+    // Form submit & Footer actions
+    const submitTask = async (e) => {
+      if (e) e.preventDefault();
+      if (!d.title || !d.title.trim()) {
+        if (isParcel && d.extra && d.extra.place && d.extra.place.trim()) {
+          d.title = d.extra.place.trim();
+        } else {
+          state.inspector.errors = { title: '请填写待办标题' };
+          applyFieldError(titleInput, titleErrorEl, state.inspector.errors.title);
+          titleInput.focus();
+          return;
+        }
+      }
+      state.inspector.errors = {};
+      clearFieldError(titleInput, titleErrorEl);
+      d.title = d.title.trim();
+      d.remindMinutes = d.remindMinutesList[0] ?? null;
+      return runInspectorSubmit(() => pushWireRecords([buildWireRecord('task', 'Task', d)]));
+    };
+    if (formEl) formEl.onsubmit = submitTask;
+
     footerEl.appendChild(
       el(
         'button',
         {
-          type: 'button',
+          type: 'submit',
           className: 'btn btn-primary btn-pill btn-block',
           disabled: Boolean(state.inspector.submitting),
           dataset: { inspectorAction: '1' },
-          onClick: () => {
-            if (!d.title || !d.title.trim()) {
-              if (isParcel && d.extra && d.extra.place) d.title = d.extra.place.trim();
-              else {
-                toast('请填写待办标题', true);
-                return;
-              }
+          onClick: (e) => {
+            e.preventDefault();
+            if (formEl) {
+              if (typeof formEl.requestSubmit === 'function') formEl.requestSubmit();
+              else formEl.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+            } else {
+              submitTask();
             }
-            d.title = d.title.trim();
-            d.remindMinutes = d.remindMinutesList[0] ?? null;
-            return runInspectorSubmit(() => pushWireRecords([buildWireRecord('task', 'Task', d)]));
           },
         },
         icon('sync', 'ic-16'),
@@ -4382,7 +4599,7 @@
       if (state.view === 'timetable') openCourseInspector(null);
       else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
       else if (state.view === 'mcp') fetchMcpStatus(false);
-      else openTaskInspector(null, state.taskFilter === 'parcel');
+      else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
     });
 
     inspectorFocus.bindViewportListener();
@@ -4410,6 +4627,19 @@
         if (state.inspector) closeInspector();
         return;
       }
+      if (state.inspector && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        const panel = document.getElementById('inspector');
+        const form = document.getElementById('inspector-form');
+        if (panel && !panel.classList.contains('hidden') && form && (panel.contains(target) || !inEditable)) {
+          e.preventDefault();
+          if (typeof form.requestSubmit === 'function') {
+            form.requestSubmit();
+          } else {
+            form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+          }
+        }
+        return;
+      }
       if (inspectorFocus.isModalOpen()) return;
       if (!state.shortcutsEnabled || inEditable || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
 
@@ -4425,8 +4655,8 @@
         closeShortcutHelp();
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
-        else openTaskInspector(null);
-      } else if (e.key === '/') {
+        else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
+      } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         closeShortcutHelp();
         if (state.view !== 'tasks') switchView('tasks');
