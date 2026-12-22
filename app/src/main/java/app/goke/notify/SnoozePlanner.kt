@@ -49,6 +49,11 @@ object SnoozePlanner {
     const val CLOSE_THRESHOLD_MINUTES = 120
     const val MAX_CUSTOM_MINUTES = 10080
     const val DEFAULT_ACTION_SNOOZE_MS = 60 * 60 * 1000L
+    private const val PREFS = "snooze"
+    private const val KEY_ACTIVE_TASK_IDS = "active_task_ids"
+    private const val SNOOZE_SCHEME = "goke"
+    private const val SNOOZE_HOST = "snooze"
+    private val prefsLock = Any()
     private val ALL_DAY_REMIND_AT = LocalTime.of(9, 0)
     private val STANDARD_DELAYS = listOf(10, 30, 60, 180)
     private val SHORT_FALLBACK_DELAYS = listOf(5, 10, 30)
@@ -237,6 +242,7 @@ object SnoozePlanner {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
             }
         }
+        recordActiveSnooze(ctx, taskId)
         ReminderAlertService.stop(ctx, notifId)
         if (notifId != 0) {
             runCatching { ctx.getSystemService(NotificationManager::class.java)?.cancel(notifId) }
@@ -260,7 +266,48 @@ object SnoozePlanner {
             runCatching { ctx.getSystemService(AlarmManager::class.java)?.cancel(pi) }
             pi.cancel()
         }
+        markSnoozeFired(ctx, taskId)
     }
 
-    private fun snoozeUri(taskId: String): Uri = Uri.parse("goke://snooze/${Uri.encode(taskId)}")
+    /** 读取当前已排期且尚未触发/取消的稍后提醒待办 ID 集合（返回独立副本，避免修改 SharedPreferences 实时集合）。 */
+    fun activeSnoozeTaskIds(ctx: Context): Set<String> =
+        synchronized(prefsLock) {
+            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            HashSet(sp.getStringSet(KEY_ACTIVE_TASK_IDS, null).orEmpty())
+        }
+
+    /** 稍后提醒已触发或已取消时从持久化集合中移除对应待办 ID。 */
+    fun markSnoozeFired(
+        ctx: Context,
+        taskId: String,
+    ) {
+        synchronized(prefsLock) {
+            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val current = sp.getStringSet(KEY_ACTIVE_TASK_IDS, null) ?: return
+            if (taskId !in current) return
+            val updated = HashSet(current)
+            updated.remove(taskId)
+            sp.edit().putStringSet(KEY_ACTIVE_TASK_IDS, updated).apply()
+        }
+    }
+
+    internal fun isSnoozeIntent(intent: Intent): Boolean {
+        val uri = intent.data ?: return false
+        return uri.scheme == SNOOZE_SCHEME && uri.host == SNOOZE_HOST
+    }
+
+    private fun recordActiveSnooze(
+        ctx: Context,
+        taskId: String,
+    ) {
+        synchronized(prefsLock) {
+            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val updated = HashSet(sp.getStringSet(KEY_ACTIVE_TASK_IDS, null).orEmpty())
+            if (updated.add(taskId)) {
+                sp.edit().putStringSet(KEY_ACTIVE_TASK_IDS, updated).apply()
+            }
+        }
+    }
+
+    private fun snoozeUri(taskId: String): Uri = Uri.parse("$SNOOZE_SCHEME://$SNOOZE_HOST/${Uri.encode(taskId)}")
 }
