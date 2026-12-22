@@ -563,11 +563,6 @@ fun PreferencesScreen(onBack: () -> Unit) {
         ) {
             ExpressiveGroup(title = stringResource(R.string.prefs_section_schedule)) {
                 item {
-                    SwitchRow(stringResource(R.string.show_teacher), null, st.showTeacher) { v ->
-                        app.settings.update { it.copy(showTeacher = v) }
-                    }
-                }
-                item {
                     SwitchRow(stringResource(R.string.week_starts_monday), null, st.weekStartsMonday) { v ->
                         app.settings.update { it.copy(weekStartsMonday = v) }
                     }

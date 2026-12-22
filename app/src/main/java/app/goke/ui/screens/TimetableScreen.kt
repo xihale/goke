@@ -179,6 +179,7 @@ import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.CourseNoteBox
 import app.goke.ui.components.CourseProgressAxis
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.InlineTabStrip
@@ -187,6 +188,7 @@ import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
+import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TaskRow
 import app.goke.ui.components.TimetableDiffSheet
@@ -221,6 +223,7 @@ import app.goke.ui.icons.Link
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.icons.StickyNote2
+import app.goke.ui.icons.Tune
 import app.goke.ui.icons.UploadFile
 import app.goke.ui.icons.Visibility
 import app.goke.ui.icons.VisibilityOff
@@ -480,6 +483,7 @@ fun TimetableScreen() {
     var showImportSheet by remember { mutableStateOf(false) }
     var showShiftImport by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
+    var showQuickSettingsSheet by remember { mutableStateOf(false) }
     var showWeekPicker by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     val noFocusPopup = rememberNoFocusPopup()
@@ -516,7 +520,7 @@ fun TimetableScreen() {
         }
 
     // 抽屉展开时隐藏底栏与撤销条，避免与应用内轻量抽屉重叠
-    val sheetOpen = selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null || showImportSheet || showExportSheet || showWeekPicker || showSyncDiffList
+    val sheetOpen = selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null || showImportSheet || showExportSheet || showQuickSettingsSheet || showWeekPicker || showSyncDiffList
     DisposableEffect(sheetOpen) {
         if (sheetOpen) nav.composerOpen = true
         onDispose { if (sheetOpen) nav.composerOpen = false }
@@ -709,7 +713,7 @@ fun TimetableScreen() {
                     IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                     IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
                     IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
-                    IconButton(onClick = { nav.push(Route.EditTimetable) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.edit_timetable)) }
+                    IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                 } else {
                     if (topBarLayout != TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
                         IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
@@ -729,6 +733,14 @@ fun TimetableScreen() {
                                     },
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_quick_settings)) },
+                                leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showQuickSettingsSheet = true
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.timetable_import_sheet_title)) },
                                 leadingIcon = { Icon(Icons.Rounded.IosImport, null) },
@@ -928,6 +940,7 @@ fun TimetableScreen() {
                                 val off = (pager.currentPage - page) + pager.currentPageOffsetFraction
                                 translationX = off * 12.dp.toPx()
                             },
+                        showWeekend = settings.showWeekend,
                         periods = periods,
                         cardStyle = settings.timetableCardStyle,
                         otherWeekCourses = otherWeekCourses,
@@ -1073,6 +1086,26 @@ fun TimetableScreen() {
                     nav.push(Route.TimetableShare)
                 }
             },
+        )
+        TimetableQuickSettingsSheet(
+            visible = showQuickSettingsSheet,
+            settings = settings,
+            onToggleWeekend = { v -> app.settings.update { it.copy(showWeekend = v) } },
+            onToggleTeacher = { v -> app.settings.update { it.copy(showTeacher = v) } },
+            onToggleWeekStartsMonday = { v -> app.settings.update { it.copy(weekStartsMonday = v) } },
+            onOpenStyle = {
+                showQuickSettingsSheet = false
+                nav.push(Route.TimetableStyle)
+            },
+            onOpenPeriods = {
+                showQuickSettingsSheet = false
+                nav.push(Route.Periods)
+            },
+            onOpenEditTimetable = {
+                showQuickSettingsSheet = false
+                nav.push(Route.EditTimetable)
+            },
+            onDismiss = { showQuickSettingsSheet = false },
         )
         WeekPickerSheet(
             visible = showWeekPicker,
@@ -1492,6 +1525,7 @@ internal fun WeekGrid(
     gridWidth: Dp,
     scroll: androidx.compose.foundation.ScrollState,
     modifier: Modifier = Modifier,
+    showWeekend: Boolean = true,
     periods: List<PeriodTime> = remember(sem) { sem.periods.sortedBy { it.index } },
     cardStyle: TimetableCardStyle = TimetableCardStyle.Default,
     showRoom: Boolean = cardStyle.showRoom,
@@ -1515,9 +1549,10 @@ internal fun WeekGrid(
     val ctx = LocalContext.current
     val gridDensity = LocalDensity.current
     val fontScale = gridDensity.fontScale.coerceIn(1f, 1.35f)
+    val dayCount = if (showWeekend) 7 else 5
     val rowH = cardStyle.rowHeightDp.dp * fontScale
     val timeColW = BaseTimeColW * fontScale
-    val colW = (gridWidth - timeColW) / 7
+    val colW = (gridWidth - timeColW) / dayCount
 
     fun periodTop(
         p: Int,
@@ -1559,11 +1594,16 @@ internal fun WeekGrid(
     val courseRoomStyleNarrow = cardTextStyles.roomNarrow
     val taskTimeStyle = cardTextStyles.taskTime
     val titleMeasurer = rememberTextMeasurer()
+    val visibleCells =
+        remember(cells, dayCount) {
+            if (dayCount == 7) cells else cells.filter { it.occ.date.dayOfWeek.value in 1..dayCount }
+        }
     // 主网格只画真正占住专注时间的块：无具体时刻、取件待办、跨度 >3 小时的柔性时间窗一律不拉色柱
     val gridBlocks =
-        remember(blocks, defaultBlockMinutes) {
+        remember(blocks, defaultBlockMinutes, dayCount) {
             blocks.filter { b ->
-                b.timed && b.task.parcelCode() == null && (b.task.blockMinutes ?: defaultBlockMinutes) <= 180
+                b.start.dayOfWeek.value in 1..dayCount &&
+                    b.timed && b.task.parcelCode() == null && (b.task.blockMinutes ?: defaultBlockMinutes) <= 180
             }
         }
     val parcelsByDay =
@@ -1580,9 +1620,9 @@ internal fun WeekGrid(
     // 再窄就叠放：课程优先当正面卡，其余只在右侧露一道边，底栏写「N 项」，
     // 点开列出这段时间的全部安排自己挑——Google 日历 / Outlook 在窄列里也是这么收敛的。
     val geoms =
-        remember(cells, gridBlocks, n, rowH, vInset) {
+        remember(visibleCells, gridBlocks, n, rowH, vInset) {
             val courseBoxes =
-                cells.map { c ->
+                visibleCells.map { c ->
                     val o = c.occ
                     LaneBox(
                         o.date.dayOfWeek.value,
@@ -1605,21 +1645,21 @@ internal fun WeekGrid(
     val slotLayout = remember(geoms, colW, outerInset) { layoutSlots(geoms.first + geoms.second.map { it.second }, colW, outerInset) }
     // 冲突簇的成员清单：点正面卡时列出来，用户自己挑要看哪条
     val slotEntries =
-        remember(cells, geoms, slotLayout) {
-            val courseCount = cells.size
+        remember(visibleCells, geoms, slotLayout) {
+            val courseCount = visibleCells.size
             buildMap {
                 slotLayout.groups.forEach { g ->
                     val items =
                         g.map { i ->
                             if (i < courseCount) {
-                                val o = cells[i].occ
+                                val o = visibleCells[i].occ
                                 val kindName = ctx.getString(if (o.course.isExam) R.string.kind_exam else R.string.entity_course)
                                 SlotEntry(
                                     o.course.name,
                                     "${o.start.hm()}–${o.end.hm()} · $kindName",
                                     o.course.colorIndex,
                                     o.start,
-                                    cells[i],
+                                    visibleCells[i],
                                     null,
                                 )
                             } else {
@@ -1642,7 +1682,7 @@ internal fun WeekGrid(
     Column(modifier.fillMaxSize()) {
         // 星期头：今天垫一块 primaryContainer 并换强调色文字；有待取快递的日期在列顶渲染紧凑胶囊。
         Row(Modifier.fillMaxWidth().heightIn(min = HeaderH).padding(start = timeColW)) {
-            for (d in 1..7) {
+            for (d in 1..dayCount) {
                 val date = cal.dateOf(week, d)
                 val isToday = date == today
                 val dayTextColor = if (isToday) onPrimaryContainer else variantColor
@@ -1718,15 +1758,15 @@ internal fun WeekGrid(
             var box by remember { mutableStateOf<BoxSel?>(null) }
             val tapModifier =
                 if (interactive) {
-                    Modifier.pointerInput(n, timeColW, rowH, cells, gridBlocks, outerInset) {
+                    Modifier.pointerInput(n, dayCount, timeColW, rowH, visibleCells, gridBlocks, outerInset) {
                         val timeColPx = timeColW.toPx()
-                        val colPx = (size.width - timeColPx) / 7f
+                        val colPx = (size.width - timeColPx) / dayCount.toFloat()
                         val rowPx = rowH.toPx()
                         val blockInsetPx = outerInset.toPx()
                         val shiftXPx = minOf(StackFrontShiftX, outerInset).toPx()
                         val cardWPx = (colPx - blockInsetPx * 2f).coerceAtLeast(16.dp.toPx())
 
-                        fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, 6)) + 1
+                        fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, dayCount - 1)) + 1
 
                         fun slotOf(y: Float): Int {
                             for (p in 1..n) {
@@ -1759,7 +1799,7 @@ internal fun WeekGrid(
                                         }
                                         return@detectTapGestures
                                     }
-                                    val hasCourse = cells.any { it.occ.date.dayOfWeek.value == d && p in it.occ.startPeriod..it.occ.endPeriod }
+                                    val hasCourse = visibleCells.any { it.occ.date.dayOfWeek.value == d && p in it.occ.startPeriod..it.occ.endPeriod }
                                     val hasTask =
                                         gridBlocks.any { b ->
                                             val s = b.start
@@ -1778,12 +1818,12 @@ internal fun WeekGrid(
                 }
             val dragModifier =
                 if (interactive) {
-                    Modifier.pointerInput(n, timeColW, rowH) {
+                    Modifier.pointerInput(n, dayCount, timeColW, rowH) {
                         val timeColPx = timeColW.toPx()
-                        val colPx = (size.width - timeColPx) / 7f
+                        val colPx = (size.width - timeColPx) / dayCount.toFloat()
                         val rowPx = rowH.toPx()
 
-                        fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, 6)) + 1
+                        fun colOf(x: Float): Int = (((x - timeColPx) / colPx).toInt().coerceIn(0, dayCount - 1)) + 1
 
                         fun slotOf(y: Float): Int {
                             for (p in 1..n) {
@@ -1857,7 +1897,7 @@ internal fun WeekGrid(
                                 strokeWidth = gridStroke,
                             )
                             val colWPx = colW.toPx()
-                            for (d in 0..6) {
+                            for (d in 0 until dayCount) {
                                 val x = startX + colWPx * d
                                 drawLine(
                                     color = vGridColor,
@@ -1883,14 +1923,14 @@ internal fun WeekGrid(
                             val cardWDp = (colW - activeOuterInset * 2).coerceAtLeast(16.dp)
                             val cardW = cardWDp.toPx()
                             val scrimColor = scheme.scrim
-                            val courseCount = cells.size
+                            val courseCount = visibleCells.size
                             val wk = currentWeekRef
                             val curWk = currentCurrentWeek
                             val nowDt = currentNow
 
                             fun isPeekFinished(itemIdx: Int): Boolean =
                                 if (itemIdx < courseCount) {
-                                    val o = cells[itemIdx].occ
+                                    val o = visibleCells[itemIdx].occ
                                     wk < curWk || (wk == curWk && nowDt != null && CourseProgress.phase(o.start, o.end, nowDt) == TimePhase.FINISHED)
                                 } else {
                                     val b = geoms.second[itemIdx - courseCount].first
@@ -2026,8 +2066,8 @@ internal fun WeekGrid(
                     )
                 }
                 val todayColIndex =
-                    remember(week, currentWeek, today, cal) {
-                        if (week == currentWeek) (1..7).firstOrNull { cal.dateOf(week, it) == today } else null
+                    remember(week, currentWeek, today, cal, dayCount) {
+                        if (week == currentWeek) (1..dayCount).firstOrNull { cal.dateOf(week, it) == today } else null
                     }
                 val nowTimeY =
                     remember(now, periods, rowH, todayColIndex) {
@@ -2100,7 +2140,7 @@ internal fun WeekGrid(
                     val ghostBorder = scheme.outlineVariant.copy(alpha = 0.65f)
                     val ghostFg = scheme.onSurfaceVariant.copy(alpha = 0.78f)
                     otherWeekCourses.forEach { course ->
-                        if (course.dayOfWeek !in 1..7) return@forEach
+                        if (course.dayOfWeek !in 1..dayCount) return@forEach
                         val sp = course.startPeriod.coerceIn(1, n)
                         val ep = course.endPeriod.coerceIn(sp, n)
                         val top = periodTop(sp, n) + vInset
@@ -2143,7 +2183,7 @@ internal fun WeekGrid(
                     }
                 }
                 // 课程块
-                cells.forEachIndexed { ci, cell ->
+                visibleCells.forEachIndexed { ci, cell ->
                     val slot = slotLayout.slots[ci]
                     if (slot.hidden) return@forEachIndexed
                     val o = cell.occ
@@ -2219,6 +2259,7 @@ internal fun WeekGrid(
                         interactive = interactive,
                         allowDrag = interactive && !reschedulePicking && !inPreview && cell.kind == CellKind.NORMAL,
                         periodCount = n,
+                        maxDay = dayCount,
                         colWidthPx = colWPx,
                         rowHeightPx = rowHPx,
                         onDragCommit = { targetDow, targetStart, targetEnd ->
@@ -2278,7 +2319,7 @@ internal fun WeekGrid(
                 // 待办时间块:排入日历的按时长,普通待办画在截止时刻所在的节次;与课程或其它待办重叠时按上面的规则并排或叠放
                 geoms.second.forEachIndexed { di, entry ->
                     val (b, tbox) = entry
-                    val slot = slotLayout.slots[cells.size + di]
+                    val slot = slotLayout.slots[visibleCells.size + di]
                     if (slot.hidden) return@forEachIndexed
                     val t = b.task
                     val s = b.start
@@ -2348,7 +2389,7 @@ internal fun WeekGrid(
                                 val firstPeriod = Agenda.blockRows(periods, s.toLocalTime(), blockEnd.toLocalTime())?.first ?: 1
                                 onEmptySlotClick(s.dayOfWeek.value, firstPeriod)
                             } else if (slot.overlap > 1) {
-                                onSlotClick(slotEntries[cells.size + di].orEmpty())
+                                onSlotClick(slotEntries[visibleCells.size + di].orEmpty())
                             } else {
                                 onOpenTask(t.id)
                             }
@@ -3076,6 +3117,7 @@ private fun CourseBlock(
     interactive: Boolean = true,
     allowDrag: Boolean = false,
     periodCount: Int = 12,
+    maxDay: Int = 7,
     colWidthPx: Float = 0f,
     rowHeightPx: Float = 0f,
     onDragCommit: (targetDow: Int, targetStartPeriod: Int, targetEndPeriod: Int) -> Unit = { _, _, _ -> },
@@ -3203,7 +3245,7 @@ private fun CourseBlock(
         }
     val dragGestureMod =
         if (allowDrag && colWidthPx > 0f && stepRowPx > 0f) {
-            Modifier.pointerInput(origDow, origStart, origEnd, periodCount, colWidthPx, stepRowPx, allowDrag) {
+            Modifier.pointerInput(origDow, origStart, origEnd, periodCount, maxDay, colWidthPx, stepRowPx, allowDrag) {
                 val minResizePx = 48.dp.toPx()
                 val edgePx = minOf(16.dp.toPx(), hPx * 0.25f)
                 var accX = 0f
@@ -3231,7 +3273,7 @@ private fun CourseBlock(
                         accY += amount.y
                         val nextDay =
                             if (dragMode == 1) {
-                                (accX / colWidthPx).roundToInt().coerceIn(1 - origDow, 7 - origDow)
+                                (accX / colWidthPx).roundToInt().coerceIn(1 - origDow, maxDay - origDow)
                             } else {
                                 0
                             }
@@ -4582,6 +4624,82 @@ private fun StepperCircleButton(
                 fontWeight = FontWeight.Medium,
                 color = scheme.onSurface,
             )
+        }
+    }
+}
+
+@Composable
+private fun TimetableQuickSettingsSheet(
+    visible: Boolean,
+    settings: Settings,
+    onToggleWeekend: (Boolean) -> Unit,
+    onToggleTeacher: (Boolean) -> Unit,
+    onToggleWeekStartsMonday: (Boolean) -> Unit,
+    onOpenStyle: () -> Unit,
+    onOpenPeriods: () -> Unit,
+    onOpenEditTimetable: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (!visible) return
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                stringResource(R.string.timetable_quick_settings),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            ExpressiveGroup(title = stringResource(R.string.timetable_quick_display_section)) {
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.timetable_show_weekend),
+                        checked = settings.showWeekend,
+                        onChange = onToggleWeekend,
+                    )
+                }
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.timetable_show_teacher),
+                        checked = settings.showTeacher,
+                        onChange = onToggleTeacher,
+                    )
+                }
+                item {
+                    SwitchRow(
+                        title = stringResource(R.string.timetable_week_starts_monday),
+                        checked = settings.weekStartsMonday,
+                        onChange = onToggleWeekStartsMonday,
+                    )
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.timetable_quick_links_section)) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_card_style),
+                        icon = Icons.Rounded.CalendarViewWeek,
+                        onClick = onOpenStyle,
+                    )
+                }
+                item {
+                    NavRow(
+                        title = stringResource(R.string.edit_periods),
+                        icon = Icons.Rounded.Schedule,
+                        onClick = onOpenPeriods,
+                    )
+                }
+                item {
+                    NavRow(
+                        title = stringResource(R.string.edit_timetable),
+                        icon = Icons.Rounded.Edit,
+                        onClick = onOpenEditTimetable,
+                    )
+                }
+            }
         }
     }
 }

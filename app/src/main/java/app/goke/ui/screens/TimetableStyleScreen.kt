@@ -380,6 +380,7 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                     blocks = emptyList(),
                     defaultBlockMinutes = st.defaultBlockMinutes,
                     showTeacher = st.showTeacher,
+                    showWeekend = st.showWeekend,
                     gridWidth = maxWidth,
                     scroll = gridScroll,
                     periods = previewData.periods,
