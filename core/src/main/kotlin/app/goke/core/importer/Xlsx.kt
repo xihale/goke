@@ -3,6 +3,7 @@ package app.goke.core.importer
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
@@ -38,19 +39,35 @@ data class XlsxSheet(
 
 /** 轻量 xlsx 解析：java.util.zip + XML，不引入 POI。 */
 object XlsxReader {
+    internal const val MAX_ENTRIES = 256
+    internal const val MAX_ENTRY_BYTES = 16 * 1024 * 1024
+    internal const val MAX_TOTAL_BYTES = 32 * 1024 * 1024
+
+    private class XlsxTooLargeException : Exception()
+
     fun read(bytes: ByteArray): ImportResult<List<XlsxSheet>> = read(ByteArrayInputStream(bytes))
 
     fun read(input: InputStream): ImportResult<List<XlsxSheet>> {
         val files = HashMap<String, ByteArray>()
         try {
             ZipInputStream(input).use { zip ->
+                var entryCount = 0
+                var totalBytes = 0
                 var e = zip.nextEntry
                 while (e != null) {
-                    if (!e.isDirectory && (e.name.endsWith(".xml") || e.name.endsWith(".rels"))) files[e.name] = zip.readBytes()
+                    entryCount += 1
+                    if (entryCount > MAX_ENTRIES) throw XlsxTooLargeException()
+                    if (!e.isDirectory && (e.name.endsWith(".xml") || e.name.endsWith(".rels"))) {
+                        val bytes = readEntryBounded(zip, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES - totalBytes)
+                        totalBytes += bytes.size
+                        files[e.name] = bytes
+                    }
                     e = zip.nextEntry
                 }
             }
-        } catch (ex: Exception) {
+        } catch (_: XlsxTooLargeException) {
+            return ImportResult.failure("xlsx_too_large")
+        } catch (_: Exception) {
             return ImportResult.failure("not_xlsx")
         }
         val wb = files["xl/workbook.xml"] ?: return ImportResult.failure("not_xlsx")
@@ -76,6 +93,25 @@ object XlsxReader {
         } catch (ex: Exception) {
             ImportResult.failure("bad_xlsx:${ex.message}")
         }
+    }
+
+    private fun readEntryBounded(
+        zip: ZipInputStream,
+        maxEntryBytes: Int,
+        remainingTotalBytes: Int,
+    ): ByteArray {
+        val limit = minOf(maxEntryBytes, remainingTotalBytes)
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = zip.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > limit) throw XlsxTooLargeException()
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     private fun doc(bytes: ByteArray) =
