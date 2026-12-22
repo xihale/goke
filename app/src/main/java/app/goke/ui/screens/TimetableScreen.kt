@@ -221,6 +221,7 @@ import app.goke.ui.icons.Link
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.icons.StickyNote2
+import app.goke.ui.icons.SwapHoriz
 import app.goke.ui.icons.UploadFile
 import app.goke.ui.icons.Visibility
 import app.goke.ui.icons.VisibilityOff
@@ -440,7 +441,18 @@ fun TimetableScreen() {
     val now = rememberNowGated()
     val today = remember(now) { now.toLocalDate() }
     val adv by app.advanced.state.collectAsState()
-    val sem = snap.currentSemester
+    val primarySem = snap.currentSemester
+    var viewedSemesterId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(viewedSemesterId, snap.semesters) {
+        val currentViewed = viewedSemesterId ?: return@LaunchedEffect
+        if (snap.semesters.none { it.id == currentViewed && it.deletedAt == null }) {
+            viewedSemesterId = null
+        }
+    }
+    val sem =
+        viewedSemesterId?.let { id -> snap.semesters.firstOrNull { it.id == id && it.deletedAt == null } }
+            ?: primarySem
+            ?: snap.semesters.firstOrNull { it.deletedAt == null }
     // 还没建学期：保留 64dp 头部骨架，给一个入口引导去课表设置
     if (sem == null) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -460,11 +472,20 @@ fun TimetableScreen() {
         }
         return
     }
+    val isViewingPrimary = primarySem != null && sem.id == primarySem.id
+    val isViewingReference = sem.isReference
     val cal = remember(sem) { SemesterCalendar(sem) }
     val periods = remember(sem) { sem.periods.sortedBy { it.index } }
     val currentWeek = cal.weekOf(today)
     val startPage = (currentWeek.coerceIn(1, sem.totalWeeks)) - 1
     val pager = rememberPagerState(initialPage = startPage, pageCount = { sem.totalWeeks })
+    var lastSemId by remember { mutableStateOf(sem.id) }
+    LaunchedEffect(sem.id) {
+        if (sem.id != lastSemId) {
+            lastSemId = sem.id
+            pager.scrollToPage(startPage)
+        }
+    }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     var selected by remember { mutableStateOf<TimetableCell?>(null) }
@@ -481,9 +502,11 @@ fun TimetableScreen() {
     var showShiftImport by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showWeekPicker by remember { mutableStateOf(false) }
+    var showSwitcherSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     val noFocusPopup = rememberNoFocusPopup()
     var emptyBannerDismissed by rememberSaveable { mutableStateOf(false) }
+    val hasSemesterCourses = remember(snap.courses, sem.id) { snap.courses.any { it.semesterId == sem.id && it.deletedAt == null } }
 
     // 启动后延迟开放预加载：初始为 0 避免冷/温启同步测量相邻周导致 TTID 回退；首屏稳定后切为 1 保障切周流畅度
     var beyondViewport by remember { mutableIntStateOf(0) }
@@ -492,9 +515,9 @@ fun TimetableScreen() {
         beyondViewport = 1
     }
 
-    // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比
-    val previewCs = if (adv.previewOnTimetable) adv.changeSet else null
-    val syncDiff = if (previewCs == null) adv.syncDiffPreview else null
+    // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比（参考课表屏蔽主课表专属覆盖层）
+    val previewCs = if (!isViewingReference && adv.previewOnTimetable) adv.changeSet else null
+    val syncDiff = if (isViewingPrimary && previewCs == null) adv.syncDiffPreview else null
     var showSyncDiffList by remember { mutableStateOf(false) }
     var highlightDiffTarget by remember { mutableStateOf<Pair<SyncDiffEntry, Long>?>(null) }
     LaunchedEffect(highlightDiffTarget) {
@@ -516,19 +539,23 @@ fun TimetableScreen() {
         }
 
     // 抽屉展开时隐藏底栏与撤销条，避免与应用内轻量抽屉重叠
-    val sheetOpen = selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null || showImportSheet || showExportSheet || showWeekPicker || showSyncDiffList
+    val sheetOpen = selected != null || slotPick != null || parcelSheet != null || reschedulePrefill != null || showImportSheet || showExportSheet || showWeekPicker || showSwitcherSheet || showSyncDiffList
     DisposableEffect(sheetOpen) {
         if (sheetOpen) nav.composerOpen = true
         onDispose { if (sheetOpen) nav.composerOpen = false }
     }
 
     // 缓存每周的课表差异与待办块，避免翻周与预加载时重复全学期计算
-    val weekDiffCache = remember(diffBefore, diffAfter) { mutableMapOf<Int, List<TimetableCell>>() }
+    val weekDiffCache = remember(diffBefore, diffAfter, sem.id) { mutableMapOf<Int, List<TimetableCell>>() }
     val listColor = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
     val weekBlocksCache = remember(snap, listColor, sem) { mutableMapOf<Int, List<BlockRow>>() }
     val courseTodoCounts =
-        remember(snap.tasks, snap.courses, snap.exceptions, sem, now) {
-            TaskLogic.occurrenceCounts(snap.tasks, sem, snap.courses, snap.exceptions, now)
+        remember(snap.tasks, snap.courses, snap.exceptions, sem, now, isViewingReference) {
+            if (isViewingReference) {
+                emptyMap()
+            } else {
+                TaskLogic.occurrenceCounts(snap.tasks, sem, snap.courses, snap.exceptions, now)
+            }
         }
 
     // 预览开启时跳到第一个有变化的周
@@ -706,26 +733,40 @@ fun TimetableScreen() {
                         Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
                     }
                 } else if (topBarLayout == TimetableTopBarLayout.EXPANDED) {
-                    IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                    IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
+                    IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                     IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
                     IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
                     IconButton(onClick = { nav.push(Route.EditTimetable) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.edit_timetable)) }
                 } else {
+                    if (topBarLayout == TimetableTopBarLayout.COMPACT_OVERFLOW) {
+                        IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
+                    }
                     if (topBarLayout != TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
-                        IconButton(onClick = { nav.push(Route.CourseEdit(null)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                        IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                     }
                     Box {
                         IconButton(onClick = { showMoreMenu = true }) {
                             Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
                         }
                         DropdownMenu(showMoreMenu, { showMoreMenu = false }, properties = noFocusPopup) {
+                            if (topBarLayout != TimetableTopBarLayout.COMPACT_OVERFLOW) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.timetable_switcher_title)) },
+                                    leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showSwitcherSheet = true
+                                    },
+                                )
+                            }
                             if (topBarLayout == TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.new_course)) },
                                     leadingIcon = { Icon(Icons.Rounded.Add, null) },
                                     onClick = {
                                         showMoreMenu = false
-                                        nav.push(Route.CourseEdit(null))
+                                        nav.push(Route.CourseEdit(null, semesterId = sem.id))
                                     },
                                 )
                             }
@@ -756,6 +797,19 @@ fun TimetableScreen() {
                         }
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = !isViewingPrimary,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            ) {
+                TimetableViewingBanner(
+                    semester = sem,
+                    hasPrimary = primarySem != null,
+                    onOpenSwitcher = { showSwitcherSheet = true },
+                    onReturnToPrimary = { viewedSemesterId = null },
+                )
             }
 
             AnimatedVisibility(
@@ -813,7 +867,7 @@ fun TimetableScreen() {
             }
 
             AnimatedVisibility(
-                visible = snap.courses.isEmpty() && previewCs == null && !emptyBannerDismissed,
+                visible = !hasSemesterCourses && previewCs == null && !emptyBannerDismissed && !isViewingReference,
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
@@ -824,7 +878,7 @@ fun TimetableScreen() {
                 )
             }
             AnimatedVisibility(
-                visible = snap.courses.isEmpty() && previewCs == null && emptyBannerDismissed,
+                visible = !hasSemesterCourses && previewCs == null && (emptyBannerDismissed || isViewingReference),
                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
@@ -849,32 +903,36 @@ fun TimetableScreen() {
             ) { page ->
                 val week = page + 1
                 val cells =
-                    remember(diffBefore, diffAfter, week) {
-                        weekDiffCache.getOrPut(week) { TimetableDiff.week(diffBefore, diffAfter, week) }
+                    remember(diffBefore, diffAfter, week, sem.id) {
+                        weekDiffCache.getOrPut(week) { TimetableDiff.week(diffBefore, diffAfter, week, semesterId = sem.id) }
                     }
                 val weekStart = remember(cal, week) { cal.weekStart(week) }
                 val weekEnd = remember(cal, week) { cal.weekEnd(week) }
-                // 重复的待办按周展开：同一时间块每周都画（结束日到了就停）
+                // 重复的待办按周展开：同一时间块每周都画（结束日到了就停）；参考课表不叠加个人待办与快递
                 val blocks =
-                    remember(snap, week, listColor, weekStart, weekEnd) {
-                        weekBlocksCache.getOrPut(week) {
-                            snap.tasks
-                                .filter { t -> t.parentId == null && (t.blockStart ?: t.due) != null }
-                                .flatMap { t ->
-                                    val at = t.blockStart ?: t.due!!
-                                    val days =
-                                        if (t.blockStart == null) {
-                                            listOf(at.toLocalDate())
-                                        } else {
-                                            repeatInstances(at.toLocalDate(), t.repeat?.freq, t.repeat?.until)
-                                        }
-                                    days
-                                        .filter { d -> !d.isBefore(weekStart) && !d.isAfter(weekEnd) }
-                                        .map { d ->
-                                            val colorIdx = if (t.listId == null && t.isExam) 2 else listColor[t.listId] ?: 1
-                                            BlockRow(t, colorIdx, LocalDateTime.of(d, at.toLocalTime()), t.blockStart != null)
-                                        }
-                                }
+                    if (isViewingReference) {
+                        emptyList()
+                    } else {
+                        remember(snap, week, listColor, weekStart, weekEnd) {
+                            weekBlocksCache.getOrPut(week) {
+                                snap.tasks
+                                    .filter { t -> t.parentId == null && (t.blockStart ?: t.due) != null }
+                                    .flatMap { t ->
+                                        val at = t.blockStart ?: t.due!!
+                                        val days =
+                                            if (t.blockStart == null) {
+                                                listOf(at.toLocalDate())
+                                            } else {
+                                                repeatInstances(at.toLocalDate(), t.repeat?.freq, t.repeat?.until)
+                                            }
+                                        days
+                                            .filter { d -> !d.isBefore(weekStart) && !d.isAfter(weekEnd) }
+                                            .map { d ->
+                                                val colorIdx = if (t.listId == null && t.isExam) 2 else listColor[t.listId] ?: 1
+                                                BlockRow(t, colorIdx, LocalDateTime.of(d, at.toLocalTime()), t.blockStart != null)
+                                            }
+                                    }
+                            }
                         }
                     }
                 // clipToBounds:视差 translationX 会把相邻页的内容拖进本页边缘(右侧露出邻页节次列),按页裁掉
@@ -999,7 +1057,7 @@ fun TimetableScreen() {
                             if (picking != null) {
                                 pickRescheduleTarget(picking, dow, period, null)
                             } else {
-                                nav.push(Route.CourseEdit(id = null, initialDow = dow, initialPeriod = period))
+                                nav.push(Route.CourseEdit(id = null, initialDow = dow, initialPeriod = period, semesterId = sem.id))
                             }
                         },
                     )
@@ -1089,6 +1147,21 @@ fun TimetableScreen() {
                 }
             },
             onDismiss = { showWeekPicker = false },
+        )
+        TimetableSwitcherSheet(
+            visible = showSwitcherSheet,
+            snap = snap,
+            primarySemester = primarySem,
+            viewedSemester = sem,
+            onSelect = { target ->
+                viewedSemesterId = if (primarySem != null && target.id == primarySem.id) null else target.id
+                showSwitcherSheet = false
+            },
+            onCreatedAndSelect = { created ->
+                viewedSemesterId = if (primarySem != null && created.id == primarySem.id) null else created.id
+                showSwitcherSheet = false
+            },
+            onDismiss = { showSwitcherSheet = false },
         )
         if (showSyncDiffList) {
             val sheetDensity = LocalDensity.current

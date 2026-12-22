@@ -63,6 +63,9 @@ data class Semester(
     override val updatedAt: Long = 0,
     override val deletedAt: Long? = null,
     override val userId: String? = null,
+    val isReference: Boolean = false,
+    val accentColorIndex: Int? = null,
+    val showWeekendOverride: Boolean? = null,
 ) : Record {
     override fun withMeta(
         updatedAt: Long,

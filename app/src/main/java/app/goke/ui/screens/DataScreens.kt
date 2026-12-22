@@ -64,6 +64,7 @@ import app.goke.core.importer.ShiftCsvImporter
 import app.goke.core.importer.XlsxTimetableImporter
 import app.goke.core.model.Semester
 import app.goke.core.time.SemesterCalendar
+import app.goke.core.util.Ids
 import app.goke.debug.DebugHooks
 import app.goke.share.Sharing
 import app.goke.ui.FeedbackEvent
@@ -76,6 +77,7 @@ import app.goke.ui.components.ChangeList
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.FieldText
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
@@ -370,6 +372,8 @@ fun ImportScreen(
     var fileName by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(IcsMode.COURSES) }
     var useSuggestedWeek1 by remember { mutableStateOf(false) }
+    var importAsReference by remember { mutableStateOf(false) }
+    var referenceName by remember { mutableStateOf("") }
 
     fun load(u: Uri) {
         state = ImportState.Loading
@@ -551,6 +555,14 @@ fun ImportScreen(
                     }
                     var committed by remember(s) { mutableStateOf(false) }
                     val now = System.currentTimeMillis()
+                    val refSemId = remember(s) { Ids.next() }
+                    val defaultRefName =
+                        remember(fileName) {
+                            fileName.substringBeforeLast('.').ifBlank { ctx.getString(R.string.timetable_badge_reference) }
+                        }
+                    LaunchedEffect(fileName) {
+                        if (referenceName.isBlank()) referenceName = defaultRefName
+                    }
                     val cal: IcsCalendar? =
                         remember(s) {
                             if (s.kind == ImportState.Kind.ICS) IcsParser.parse(s.text.orEmpty()).value else null
@@ -559,7 +571,24 @@ fun ImportScreen(
                     LaunchedEffect(cal) {
                         if (cal != null) mode = if (IcsImporter.looksLikeTimetable(cal)) IcsMode.COURSES else IcsMode.EVENTS
                     }
-                    val usedSem: Semester = if (useSuggestedWeek1 && suggested != null) sem.copy(week1Monday = suggested) else sem
+                    val isTimetableImport = s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES
+                    val effectiveRefName = referenceName.trim().ifBlank { defaultRefName }
+                    val usedSem: Semester =
+                        if (importAsReference && isTimetableImport) {
+                            Semester(
+                                id = refSemId,
+                                name = effectiveRefName,
+                                week1Monday = if (useSuggestedWeek1 && suggested != null) suggested else sem.week1Monday,
+                                totalWeeks = sem.totalWeeks,
+                                periods = sem.periods,
+                                isCurrent = false,
+                                isReference = true,
+                            )
+                        } else if (useSuggestedWeek1 && suggested != null) {
+                            sem.copy(week1Monday = suggested)
+                        } else {
+                            sem
+                        }
                     val desc = ctx.getString(R.string.import_op_desc, fileName)
                     // 计算变更集（预览与最终应用用同一个）；XLSX/ICS 解析放在后台，避免大文件卡主线程
                     var plan by remember { mutableStateOf<PlanResult?>(null) }
@@ -595,7 +624,10 @@ fun ImportScreen(
                     }
                     val finalCs: ChangeSet? =
                         plan?.cs?.let { cs ->
-                            if (usedSem != sem && (s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES)) {
+                            if (importAsReference && isTimetableImport) {
+                                val adjustedSem = usedSem.copy(totalWeeks = maxOf(usedSem.totalWeeks, plan?.maxWeek ?: usedSem.totalWeeks))
+                                cs.copy(changes = listOf<Change>(Change.Add(adjustedSem)) + cs.changes)
+                            } else if (usedSem != sem && isTimetableImport) {
                                 cs.copy(changes = listOf<Change>(Change.Modify(sem, usedSem)) + cs.changes)
                             } else {
                                 cs
@@ -613,7 +645,23 @@ fun ImportScreen(
                             { mode = it },
                         )
                     }
-                    if (suggested != null && suggested != sem.week1Monday && (s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES)) {
+                    if (isTimetableImport) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.import_as_reference_toggle), style = MaterialTheme.typography.bodyMedium)
+                                Text(stringResource(R.string.import_as_reference_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(importAsReference, { importAsReference = it })
+                        }
+                        if (importAsReference) {
+                            FieldText(
+                                label = stringResource(R.string.import_reference_name_label),
+                                value = referenceName,
+                                onChange = { referenceName = it },
+                            )
+                        }
+                    }
+                    if (suggested != null && suggested != sem.week1Monday && isTimetableImport) {
                         if (s.kind == ImportState.Kind.ICS) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
@@ -641,7 +689,7 @@ fun ImportScreen(
                         if (cs != null) {
                             if (cs.isEmpty) {
                                 Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
-                            } else if (s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES) {
+                            } else if (isTimetableImport && !importAsReference) {
                                 Text(
                                     stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount),
                                     style = MaterialTheme.typography.labelLarge,
@@ -670,7 +718,7 @@ fun ImportScreen(
                                         nav.clearToRoot()
                                     },
                                     modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.apply_changes)) }
+                                ) { Text(stringResource(if (importAsReference && isTimetableImport) R.string.import_reference_apply else R.string.apply_changes)) }
                             }
                         }
                     }

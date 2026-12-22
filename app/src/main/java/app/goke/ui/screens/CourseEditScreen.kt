@@ -170,6 +170,7 @@ fun CourseEditScreen(
     initialName: String? = null,
     initialRoom: String? = null,
     openSlotPicker: Boolean = false,
+    semesterId: String? = null,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -177,13 +178,16 @@ fun CourseEditScreen(
     val nav = LocalNav.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    val sem = snap.currentSemester
-    if (sem == null) {
+    val existing = remember(id) { id?.let { i -> snap.courses.firstOrNull { it.id == i } } }
+    if (id != null && existing == null) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val existing = remember(id) { id?.let { i -> snap.courses.firstOrNull { it.id == i } } }
-    if (id != null && existing == null) {
+    val sem =
+        existing?.let { c -> snap.semesters.firstOrNull { it.id == c.semesterId && it.deletedAt == null } }
+            ?: semesterId?.let { sid -> snap.semesters.firstOrNull { it.id == sid && it.deletedAt == null } }
+            ?: snap.currentSemester
+    if (sem == null) {
         LaunchedEffect(Unit) { onBack() }
         return
     }

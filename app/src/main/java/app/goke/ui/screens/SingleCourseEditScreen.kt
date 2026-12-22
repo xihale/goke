@@ -105,13 +105,13 @@ fun SingleCourseEditScreen(
     val nav = LocalNav.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    val sem = snap.currentSemester
-    if (sem == null) {
+    val target = remember(courseId, snap.courses) { snap.courses.firstOrNull { it.id == courseId && it.deletedAt == null } }
+    if (target == null) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val target = remember(courseId, snap.courses) { snap.courses.firstOrNull { it.id == courseId && it.deletedAt == null } }
-    if (target == null) {
+    val sem = snap.semesters.firstOrNull { it.id == target.semesterId && it.deletedAt == null } ?: snap.currentSemester
+    if (sem == null) {
         LaunchedEffect(Unit) { onBack() }
         return
     }

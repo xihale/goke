@@ -1033,6 +1033,7 @@ private fun RouteContent(
                     initialName = route.initialName,
                     initialRoom = route.initialRoom,
                     openSlotPicker = route.openSlotPicker,
+                    semesterId = route.semesterId,
                     onBack = onBack,
                 )
             }
