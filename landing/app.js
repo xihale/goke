@@ -90,15 +90,114 @@
     thumb.style.transform = 'translateX(' + (btn.offsetLeft - 4) + 'px)';
   }
 
+  /* Shared Helper: polite sr-only live region announcer */
+  var srStatusEl = null;
+  var srStatusTimer = null;
+
+  function ensureStatusRegion() {
+    if (srStatusEl && srStatusEl.isConnected) return srStatusEl;
+    srStatusEl = document.getElementById('srStatus');
+    if (!srStatusEl && document.body) {
+      srStatusEl = document.createElement('div');
+      srStatusEl.id = 'srStatus';
+      srStatusEl.className = 'sr-only';
+      srStatusEl.setAttribute('role', 'status');
+      srStatusEl.setAttribute('aria-live', 'polite');
+      srStatusEl.setAttribute('aria-atomic', 'true');
+      document.body.appendChild(srStatusEl);
+    }
+    return srStatusEl;
+  }
+
+  function mountStatusRegion(parent) {
+    var el = ensureStatusRegion();
+    if (el && parent && el.parentNode !== parent) {
+      parent.appendChild(el);
+    }
+  }
+
+  function announceStatus(message) {
+    if (!message) return;
+    var el = ensureStatusRegion();
+    if (!el) return;
+    if (srStatusTimer) {
+      clearTimeout(srStatusTimer);
+      srStatusTimer = null;
+    }
+    el.textContent = '';
+    srStatusTimer = setTimeout(function () {
+      el.textContent = message;
+      srStatusTimer = null;
+    }, 20);
+  }
+
+  ensureStatusRegion();
+
+  /* Shared Helper: accessible tablist with roving tabindex, ArrowLeft/Right, Home/End, and tabpanel linkage */
+  function initTablist(tablistEl, options) {
+    if (!tablistEl) return null;
+    var opts = options || {};
+    var tabs = Array.prototype.slice.call(tablistEl.querySelectorAll('[role="tab"]'));
+    if (!tabs.length) return null;
+    var panel = opts.panel || null;
+    var currentIdx = -1;
+
+    function activate(index, focusTab) {
+      var i = (index + tabs.length) % tabs.length;
+      var prevIdx = currentIdx;
+      var activeTab = tabs[i];
+
+      tabs.forEach(function (btn, idx) {
+        var on = idx === i;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        btn.tabIndex = on ? 0 : -1;
+      });
+
+      var targetPanel = panel;
+      if (!targetPanel) {
+        var controlsId = activeTab.getAttribute('aria-controls');
+        if (controlsId) targetPanel = document.getElementById(controlsId);
+      }
+      if (targetPanel && activeTab.id) {
+        targetPanel.setAttribute('aria-labelledby', activeTab.id);
+      }
+
+      if (typeof opts.onSelect === 'function') {
+        opts.onSelect(activeTab, i, prevIdx);
+      }
+
+      currentIdx = i;
+      if (focusTab) activeTab.focus();
+    }
+
+    tabs.forEach(function (btn, idx) {
+      btn.addEventListener('click', function () { activate(idx, false); });
+      btn.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight') { e.preventDefault(); activate(idx + 1, true); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); activate(idx - 1, true); }
+        else if (e.key === 'Home') { e.preventDefault(); activate(0, true); }
+        else if (e.key === 'End') { e.preventDefault(); activate(tabs.length - 1, true); }
+      });
+    });
+
+    var initial = tabs.findIndex(function (b) { return b.getAttribute('aria-selected') === 'true'; });
+    activate(initial >= 0 ? initial : 0, false);
+
+    return {
+      tabs: tabs,
+      activate: activate,
+      getIndex: function () { return currentIdx; }
+    };
+  }
+
   /* 2. Hero 5-tab switcher and 18-deg diagonal blade dark wipe */
   var tablist = document.getElementById('heroTabs');
   var screen = document.getElementById('heroScreen');
   if (tablist && screen) {
-    var tabs = Array.prototype.slice.call(tablist.querySelectorAll('[role="tab"]'));
     var imgs = Array.prototype.slice.call(screen.querySelectorAll('.screen-img'));
     var hotspots = Array.prototype.slice.call(screen.querySelectorAll('.phone-nav-hotspot button'));
     var thumb = tablist.querySelector('.seg-thumb');
-    var currentIdx = -1;
     var slideTimer = null;
 
     function clearSlideClasses() {
@@ -108,86 +207,67 @@
       });
     }
 
-    function activateTab(index, focusTab) {
-      var i = (index + tabs.length) % tabs.length;
-      var prevIdx = currentIdx;
-      var key = tabs[i].getAttribute('data-tab');
+    var heroTablist = initTablist(tablist, {
+      panel: screen,
+      onSelect: function (activeTab, i, prevIdx) {
+        var key = activeTab.getAttribute('data-tab');
 
-      tabs.forEach(function (btn, idx) {
-        var on = idx === i;
-        btn.classList.toggle('is-active', on);
-        btn.setAttribute('aria-selected', on ? 'true' : 'false');
-        btn.tabIndex = on ? 0 : -1;
-      });
-
-      if (slideTimer) {
-        clearTimeout(slideTimer);
-        slideTimer = null;
-      }
-
-      if (prevIdx >= 0 && prevIdx !== i && !reduceMotion) {
-        var dir = i > prevIdx ? 1 : -1;
-        var oldKey = tabs[prevIdx].getAttribute('data-tab');
-        clearSlideClasses();
-        imgs.forEach(function (img) {
-          var tab = img.getAttribute('data-tab');
-          if (tab === oldKey) {
-            img.classList.remove('is-active');
-            img.classList.add('is-leaving');
-          } else if (tab === key) {
-            img.classList.add('is-active');
-            img.style.transform = 'translateX(' + (dir * 100) + '%)';
-          } else {
-            img.classList.remove('is-active');
-          }
-        });
-        void screen.offsetWidth;
-        imgs.forEach(function (img) {
-          var tab = img.getAttribute('data-tab');
-          if (tab === oldKey) {
-            img.classList.add('is-animating');
-            img.style.transform = 'translateX(' + (-dir * 26) + '%)';
-          } else if (tab === key) {
-            img.classList.add('is-animating');
-            img.style.transform = 'translateX(0%)';
-          }
-        });
-        slideTimer = setTimeout(function () {
-          clearSlideClasses();
+        if (slideTimer) {
+          clearTimeout(slideTimer);
           slideTimer = null;
-        }, 360);
-      } else {
-        clearSlideClasses();
-        imgs.forEach(function (img) {
-          img.classList.toggle('is-active', img.getAttribute('data-tab') === key);
-        });
+        }
+
+        if (prevIdx >= 0 && prevIdx !== i && !reduceMotion) {
+          var dir = i > prevIdx ? 1 : -1;
+          var oldKey = heroTablist.tabs[prevIdx].getAttribute('data-tab');
+          clearSlideClasses();
+          imgs.forEach(function (img) {
+            var tab = img.getAttribute('data-tab');
+            if (tab === oldKey) {
+              img.classList.remove('is-active');
+              img.classList.add('is-leaving');
+            } else if (tab === key) {
+              img.classList.add('is-active');
+              img.style.transform = 'translateX(' + (dir * 100) + '%)';
+            } else {
+              img.classList.remove('is-active');
+            }
+          });
+          void screen.offsetWidth;
+          imgs.forEach(function (img) {
+            var tab = img.getAttribute('data-tab');
+            if (tab === oldKey) {
+              img.classList.add('is-animating');
+              img.style.transform = 'translateX(' + (-dir * 26) + '%)';
+            } else if (tab === key) {
+              img.classList.add('is-animating');
+              img.style.transform = 'translateX(0%)';
+            }
+          });
+          slideTimer = setTimeout(function () {
+            clearSlideClasses();
+            slideTimer = null;
+          }, 360);
+        } else {
+          clearSlideClasses();
+          imgs.forEach(function (img) {
+            img.classList.toggle('is-active', img.getAttribute('data-tab') === key);
+          });
+        }
+
+        if (thumb) thumb.style.transform = 'translateX(' + (i * 100) + '%)';
       }
+    });
 
-      currentIdx = i;
-      if (thumb) thumb.style.transform = 'translateX(' + (i * 100) + '%)';
-      if (focusTab) tabs[i].focus();
+    if (heroTablist) {
+      hotspots.forEach(function (btn, idx) {
+        btn.addEventListener('click', function () {
+          var key = btn.getAttribute('data-tab');
+          var targetIdx = heroTablist.tabs.findIndex(function (t) { return t.getAttribute('data-tab') === key; });
+          heroTablist.activate(targetIdx >= 0 ? targetIdx : idx, false);
+        });
+      });
     }
-
-    tabs.forEach(function (btn, idx) {
-      btn.addEventListener('click', function () { activateTab(idx, false); });
-      btn.addEventListener('keydown', function (e) {
-        if (e.key === 'ArrowRight') { e.preventDefault(); activateTab(idx + 1, true); }
-        else if (e.key === 'ArrowLeft') { e.preventDefault(); activateTab(idx - 1, true); }
-        else if (e.key === 'Home') { e.preventDefault(); activateTab(0, true); }
-        else if (e.key === 'End') { e.preventDefault(); activateTab(tabs.length - 1, true); }
-      });
-    });
-
-    var initial = tabs.findIndex(function (b) { return b.getAttribute('aria-selected') === 'true'; });
-    activateTab(initial >= 0 ? initial : 0, false);
-
-    hotspots.forEach(function (btn, idx) {
-      btn.addEventListener('click', function () {
-        var key = btn.getAttribute('data-tab');
-        var targetIdx = tabs.findIndex(function (t) { return t.getAttribute('data-tab') === key; });
-        activateTab(targetIdx >= 0 ? targetIdx : idx, false);
-      });
-    });
 
     var heroThemeBtn = document.getElementById('heroThemeToggle');
     var heroThemeLabel = document.getElementById('heroThemeLabel');
@@ -236,25 +316,61 @@
     widgetMatrix.addEventListener('mouseleave', function () { focusWidget(null); });
   }
 
-  /* 4. Interactive 1:1 BoxSel Playground (auto-demo + real drag over Thu P6-P7) */
+  /* 4. Interactive 1:1 BoxSel Playground (auto-demo + native buttons + pointer drag over Thu P6-P7) */
   var pgLoupe = document.getElementById('pgLoupe');
   var pgRipple = document.getElementById('pgRipple');
   var pgBoxSel = document.getElementById('pgBoxSel');
   var pgPill = document.getElementById('pgPill');
   var pgReplay = document.getElementById('pgReplayBtn');
+  var pgSelect1 = document.getElementById('pgSelect1Btn');
+  var pgSelect2 = document.getElementById('pgSelect2Btn');
   var pgStatus = document.getElementById('pgStatus');
 
   if (pgLoupe && pgBoxSel && pgPill) {
     var pgTimer = null;
+    var pgPlayed = false;
+
+    function syncSlotButtons(slots) {
+      if (pgSelect1) pgSelect1.setAttribute('aria-pressed', slots === 1 ? 'true' : 'false');
+      if (pgSelect2) pgSelect2.setAttribute('aria-pressed', slots === 2 ? 'true' : 'false');
+    }
+
     function resetBoxSel() {
-      if (pgTimer) clearTimeout(pgTimer);
+      if (pgTimer) {
+        clearTimeout(pgTimer);
+        pgTimer = null;
+      }
       pgBoxSel.classList.remove('is-active', 'is-manual');
       pgBoxSel.style.height = '0%';
       pgPill.classList.remove('is-shown');
       if (pgRipple) pgRipple.classList.remove('is-pop');
+      syncSlotButtons(0);
+    }
+
+    function selectSlots(slots, statusText) {
+      var twoSlots = slots === 2;
+      pgPlayed = true;
+      if (pgTimer) {
+        clearTimeout(pgTimer);
+        pgTimer = null;
+      }
+      pgBoxSel.classList.remove('is-manual');
+      pgBoxSel.classList.add('is-active');
+      pgBoxSel.style.height = twoSlots ? '11.7%' : '5.9%';
+      pgPill.textContent = twoSlots
+        ? '+ 教3-101 · 周四 6–7 节 · 14:40–16:15'
+        : '+ 教3-101 · 周四 第 6 节 · 14:40–15:25';
+      pgPill.classList.add('is-shown');
+      syncSlotButtons(twoSlots ? 2 : 1);
+      if (pgStatus) {
+        pgStatus.textContent = statusText || (twoSlots
+          ? '已选定：教3-101 · 周四 6–7 节 · 14:40–16:15'
+          : '已选定：教3-101 · 周四 第 6 节 · 14:40–15:25');
+      }
     }
 
     function playBoxSelDemo() {
+      pgPlayed = true;
       resetBoxSel();
       if (pgStatus) pgStatus.textContent = '长按周四第 6 节空白…';
       if (pgRipple) {
@@ -266,8 +382,7 @@
         pgBoxSel.style.height = '11.7%';
         if (pgStatus) pgStatus.textContent = '向下拖拽选定 6–7 节…';
         pgTimer = setTimeout(function () {
-          pgPill.classList.add('is-shown');
-          if (pgStatus) pgStatus.textContent = '已生成：教3-101 · 14:40–16:15';
+          selectSlots(2, '已生成：教3-101 · 14:40–16:15');
         }, 420);
       }, 280);
     }
@@ -275,11 +390,22 @@
     if (pgReplay) {
       pgReplay.addEventListener('click', playBoxSelDemo);
     }
+    if (pgSelect1) {
+      pgSelect1.addEventListener('click', function () {
+        selectSlots(1);
+      });
+    }
+    if (pgSelect2) {
+      pgSelect2.addEventListener('click', function () {
+        selectSlots(2);
+      });
+    }
 
     var dragging = false;
     var startY = 0;
     pgLoupe.addEventListener('pointerdown', function (e) {
       dragging = true;
+      pgPlayed = true;
       startY = e.clientY;
       pgLoupe.setPointerCapture(e.pointerId);
       resetBoxSel();
@@ -300,33 +426,24 @@
     function finishDrag() {
       if (!dragging) return;
       dragging = false;
-      pgBoxSel.classList.remove('is-manual');
       var h = parseFloat(pgBoxSel.style.height || '5.8');
       var twoSlots = h >= 8.5;
-      pgBoxSel.style.height = twoSlots ? '11.7%' : '5.9%';
-      pgPill.textContent = twoSlots
-        ? '+ 教3-101 · 周四 6–7 节 · 14:40–16:15'
-        : '+ 教3-101 · 周四 第 6 节 · 14:40–15:25';
-      pgPill.classList.add('is-shown');
-      if (pgStatus) pgStatus.textContent = '松手确认：已填入时间与教室';
+      selectSlots(twoSlots ? 2 : 1, '松手确认：已填入时间与教室');
     }
     pgLoupe.addEventListener('pointerup', finishDrag);
     pgLoupe.addEventListener('pointercancel', finishDrag);
 
     if ('IntersectionObserver' in window && !reduceMotion) {
-      var pgPlayed = false;
       var pgIo = new IntersectionObserver(function (entries) {
         if (entries[0] && entries[0].isIntersecting && !pgPlayed) {
           pgPlayed = true;
-          setTimeout(playBoxSelDemo, 320);
+          pgTimer = setTimeout(playBoxSelDemo, 320);
           pgIo.disconnect();
         }
       }, { threshold: 0.4 });
       pgIo.observe(pgLoupe);
     } else {
-      pgBoxSel.classList.add('is-active');
-      pgBoxSel.style.height = '11.7%';
-      pgPill.classList.add('is-shown');
+      selectSlots(2, '已选定：教3-101 · 周四 6–7 节 · 14:40–16:15');
     }
   }
 
@@ -357,21 +474,14 @@
     }
 
     if (filterWrap) {
-      var filterBtns = Array.prototype.slice.call(filterWrap.querySelectorAll('[data-cat]'));
-      filterBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
+      initTablist(filterWrap, {
+        panel: shotGrid,
+        onSelect: function (btn) {
           var cat = btn.getAttribute('data-cat') || 'all';
-          filterBtns.forEach(function (b) {
-            var on = b === btn;
-            b.classList.toggle('is-active', on);
-            b.setAttribute('aria-selected', on ? 'true' : 'false');
-          });
           positionSmallThumb(filterWrap, btn);
           applyFilter(cat);
-        });
+        }
       });
-      var activeFilter = filterWrap.querySelector('.is-active') || filterBtns[0];
-      positionSmallThumb(filterWrap, activeFilter);
     }
 
     if (modeWrap) {
@@ -434,11 +544,19 @@
         lbImg.setAttribute('src', img.getAttribute('src') || '');
         lbImg.setAttribute('alt', img.getAttribute('alt') || '');
       }
-      if (lbTitle) lbTitle.textContent = card.getAttribute('data-title') || '';
-      if (lbDesc) lbDesc.textContent = card.getAttribute('data-desc') || '';
+      var title = card.getAttribute('data-title') || '';
+      var desc = card.getAttribute('data-desc') || '';
+      if (lbTitle) lbTitle.textContent = title;
+      if (lbDesc) lbDesc.textContent = desc;
       if (!lightbox.open && typeof lightbox.showModal === 'function') {
+        mountStatusRegion(lightbox);
         lightbox.showModal();
       }
+      var list = getVisibleCards();
+      var idx = list.indexOf(card);
+      var prefix = idx >= 0 ? ('第 ' + (idx + 1) + '/' + list.length + ' 张：') : '';
+      var announcement = prefix + title + (desc ? '，' + desc : '');
+      announceStatus(announcement);
     }
 
     function stepLightbox(delta) {
@@ -460,6 +578,7 @@
         if (e.target === lightbox) lightbox.close();
       });
       lightbox.addEventListener('close', function () {
+        mountStatusRegion(document.body);
         if (activeCard) {
           var trigger = activeCard.querySelector('.shot-btn');
           if (trigger) trigger.focus();
@@ -498,6 +617,7 @@
       if (copyResetTimer) clearTimeout(copyResetTimer);
       copySourceBtn.textContent = '已复制源地址';
       copySourceBtn.classList.add('is-copied');
+      announceStatus('已复制 SideStore 源地址');
       copyResetTimer = setTimeout(function () {
         copySourceBtn.textContent = defaultCopyLabel;
         copySourceBtn.classList.remove('is-copied');

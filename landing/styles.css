@@ -754,10 +754,15 @@ code {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px 12px;
   margin-top: 22px;
 }
+.pg-slot-btn[aria-pressed="true"] {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
 .pg-status {
+  flex: 1 0 100%;
   font-size: 12.5px;
   color: var(--primary);
   font-weight: 500;
@@ -1324,6 +1329,17 @@ code {
   color: var(--ink);
   min-width: 72px;
   text-align: right;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .sr-copy-buf {
   position: fixed;
