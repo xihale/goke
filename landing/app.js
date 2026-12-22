@@ -30,7 +30,9 @@
   function syncThemeAwareMedia(dark, fromToggle) {
     if (pgImg) {
       var nextSrc = dark ? pgImg.getAttribute('data-dark') : pgImg.getAttribute('data-light');
-      if (nextSrc) pgImg.setAttribute('src', nextSrc);
+      if (nextSrc && pgImg.getAttribute('src') !== nextSrc) {
+        pgImg.setAttribute('src', nextSrc);
+      }
     }
     if (siteThemeBtn) {
       siteThemeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
@@ -196,9 +198,49 @@
   var screen = document.getElementById('heroScreen');
   if (tablist && screen) {
     var imgs = Array.prototype.slice.call(screen.querySelectorAll('.screen-img'));
+    var lightLayer = screen.querySelector('.hero-layer--light');
+    var darkLayer = screen.querySelector('.hero-layer--dark');
     var hotspots = Array.prototype.slice.call(screen.querySelectorAll('.phone-nav-hotspot button'));
     var thumb = tablist.querySelector('.seg-thumb');
     var slideTimer = null;
+
+    function hydrateHeroImg(img, highPriority) {
+      if (!img) return;
+      var deferredSrc = img.getAttribute('data-src');
+      if (!deferredSrc) return;
+      if (highPriority) {
+        img.setAttribute('fetchpriority', 'high');
+      }
+      img.removeAttribute('loading');
+      img.setAttribute('src', deferredSrc);
+      img.removeAttribute('data-src');
+    }
+
+    function getActiveTabKey() {
+      var tabs = heroTablist ? heroTablist.tabs : Array.prototype.slice.call(tablist.querySelectorAll('[role="tab"]'));
+      var idx = heroTablist ? heroTablist.getIndex() : -1;
+      if (idx >= 0 && tabs[idx]) {
+        return tabs[idx].getAttribute('data-tab');
+      }
+      var activeTab = tabs.find(function (t) { return t.getAttribute('aria-selected') === 'true'; });
+      return activeTab ? activeTab.getAttribute('data-tab') : (tabs[0] && tabs[0].getAttribute('data-tab'));
+    }
+
+    function hydrateHeroTab(tabKey, dark, highPriority) {
+      if (!tabKey) return;
+      var layer = dark ? darkLayer : lightLayer;
+      if (!layer) return;
+      hydrateHeroImg(layer.querySelector('.screen-img[data-tab="' + tabKey + '"]'), highPriority);
+    }
+
+    function preloadHeroLayer(dark) {
+      var layer = dark ? darkLayer : lightLayer;
+      if (!layer) return;
+      var deferred = layer.querySelectorAll('.screen-img[data-src]');
+      Array.prototype.forEach.call(deferred, function (img) {
+        hydrateHeroImg(img, false);
+      });
+    }
 
     function clearSlideClasses() {
       imgs.forEach(function (img) {
@@ -211,6 +253,8 @@
       panel: screen,
       onSelect: function (activeTab, i, prevIdx) {
         var key = activeTab.getAttribute('data-tab');
+
+        hydrateHeroTab(key, screen.classList.contains('is-dark'), false);
 
         if (slideTimer) {
           clearTimeout(slideTimer);
@@ -274,6 +318,7 @@
     var bladeTimer = null;
 
     function setHeroPreviewDark(dark, animate) {
+      hydrateHeroTab(getActiveTabKey(), dark, !animate);
       if (heroThemeBtn) heroThemeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
       if (heroThemeLabel) heroThemeLabel.textContent = dark ? '深色预览' : '浅色预览';
       if (bladeTimer) clearTimeout(bladeTimer);
@@ -298,6 +343,32 @@
         var isDark = heroThemeBtn.getAttribute('aria-pressed') === 'true';
         setHeroPreviewDark(!isDark, true);
       });
+      var preloadOppositeTheme = function () {
+        var nextDark = !screen.classList.contains('is-dark');
+        hydrateHeroTab(getActiveTabKey(), nextDark, false);
+        preloadHeroLayer(nextDark);
+      };
+      heroThemeBtn.addEventListener('pointerenter', preloadOppositeTheme, { once: true });
+      heroThemeBtn.addEventListener('focusin', preloadOppositeTheme, { once: true });
+    }
+
+    var preloadActiveTheme = function () {
+      preloadHeroLayer(screen.classList.contains('is-dark'));
+    };
+    tablist.addEventListener('pointerenter', preloadActiveTheme, { once: true });
+    tablist.addEventListener('focusin', preloadActiveTheme, { once: true });
+
+    function scheduleIdlePreload() {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(preloadActiveTheme, { timeout: 2000 });
+      } else {
+        setTimeout(preloadActiveTheme, 1000);
+      }
+    }
+    if (document.readyState === 'complete') {
+      scheduleIdlePreload();
+    } else {
+      window.addEventListener('load', scheduleIdlePreload, { once: true });
     }
   }
 

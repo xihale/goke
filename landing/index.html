@@ -97,18 +97,18 @@
           <div class="phone-shell">
             <div class="phone-frame" id="heroScreen" role="tabpanel" aria-labelledby="heroTabTimetable">
               <div class="hero-layer hero-layer--light">
-                <img class="screen-img" data-tab="today" src="./assets/shot-today.webp" width="1233" height="2673" alt="今日视图">
-                <img class="screen-img is-active" data-tab="timetable" src="./assets/shot-timetable.webp" width="1233" height="2673" alt="课表视图">
-                <img class="screen-img" data-tab="calendar" src="./assets/shot-calendar.webp" width="1233" height="2673" alt="日历视图">
-                <img class="screen-img" data-tab="todo" src="./assets/shot-todo.webp" width="1233" height="2673" alt="待办视图">
-                <img class="screen-img" data-tab="settings" src="./assets/shot-settings.webp" width="1233" height="2673" alt="我的与设置">
+                <img class="screen-img" data-tab="today" data-src="./assets/shot-today.webp" width="1233" height="2673" alt="今日视图" loading="lazy" decoding="async">
+                <img class="screen-img is-active" data-tab="timetable" src="./assets/shot-timetable.webp" width="1233" height="2673" alt="课表视图" fetchpriority="high">
+                <img class="screen-img" data-tab="calendar" data-src="./assets/shot-calendar.webp" width="1233" height="2673" alt="日历视图" loading="lazy" decoding="async">
+                <img class="screen-img" data-tab="todo" data-src="./assets/shot-todo.webp" width="1233" height="2673" alt="待办视图" loading="lazy" decoding="async">
+                <img class="screen-img" data-tab="settings" data-src="./assets/shot-settings.webp" width="1233" height="2673" alt="我的与设置" loading="lazy" decoding="async">
               </div>
               <div class="hero-layer hero-layer--dark" aria-hidden="true">
-                <img class="screen-img" data-tab="today" src="./assets/shot-today-dark.webp" width="1233" height="2673" alt="">
-                <img class="screen-img is-active" data-tab="timetable" src="./assets/shot-timetable-dark.webp" width="1233" height="2673" alt="">
-                <img class="screen-img" data-tab="calendar" src="./assets/shot-calendar-dark.webp" width="1233" height="2673" alt="">
-                <img class="screen-img" data-tab="todo" src="./assets/shot-todo-dark.webp" width="1233" height="2673" alt="">
-                <img class="screen-img" data-tab="settings" src="./assets/shot-settings-dark.webp" width="1233" height="2673" alt="">
+                <img class="screen-img" data-tab="today" data-src="./assets/shot-today-dark.webp" width="1233" height="2673" alt="" loading="lazy" decoding="async">
+                <img class="screen-img is-active" data-tab="timetable" data-src="./assets/shot-timetable-dark.webp" width="1233" height="2673" alt="" loading="lazy" decoding="async">
+                <img class="screen-img" data-tab="calendar" data-src="./assets/shot-calendar-dark.webp" width="1233" height="2673" alt="" loading="lazy" decoding="async">
+                <img class="screen-img" data-tab="todo" data-src="./assets/shot-todo-dark.webp" width="1233" height="2673" alt="" loading="lazy" decoding="async">
+                <img class="screen-img" data-tab="settings" data-src="./assets/shot-settings-dark.webp" width="1233" height="2673" alt="" loading="lazy" decoding="async">
               </div>
               <div class="hero-blade" aria-hidden="true"></div>
 
@@ -157,19 +157,19 @@
 
           <div class="widget-matrix" id="widgetMatrix">
             <button type="button" class="w-card w-card--next" data-widget="next" aria-label="查看 下一日程 小组件">
-              <img src="./assets/widget-next.webp" width="1020" height="204" alt="下一日程小组件">
+              <img src="./assets/widget-next.webp" width="1020" height="204" alt="下一日程小组件" loading="lazy" decoding="async">
             </button>
             <button type="button" class="w-card w-card--schedule" data-widget="schedule" aria-label="查看 今日课表 小组件">
-              <img src="./assets/widget-schedule.webp" width="960" height="630" alt="今日课表小组件">
+              <img src="./assets/widget-schedule.webp" width="960" height="630" alt="今日课表小组件" loading="lazy" decoding="async">
             </button>
             <button type="button" class="w-card w-card--today" data-widget="today" aria-label="查看 今日安排 小组件">
-              <img src="./assets/widget-today.webp" width="960" height="810" alt="今日安排小组件">
+              <img src="./assets/widget-today.webp" width="960" height="810" alt="今日安排小组件" loading="lazy" decoding="async">
             </button>
             <button type="button" class="w-card w-card--parcel" data-widget="parcel" aria-label="查看 待取快递 小组件">
-              <img src="./assets/widget-parcel.webp" width="780" height="555" alt="待取快递小组件">
+              <img src="./assets/widget-parcel.webp" width="780" height="555" alt="待取快递小组件" loading="lazy" decoding="async">
             </button>
             <button type="button" class="w-card w-card--todo" data-widget="todo" aria-label="查看 待办清单 小组件">
-              <img src="./assets/widget-todo.webp" width="780" height="705" alt="待办清单小组件">
+              <img src="./assets/widget-todo.webp" width="780" height="705" alt="待办清单小组件" loading="lazy" decoding="async">
             </button>
           </div>
         </div>
@@ -203,7 +203,7 @@
             <div class="pg-stage">
               <div class="pg-loupe" id="pgLoupe" role="region" aria-label="教室周课表拖拽框选交互区">
                 <div class="pg-loupe-canvas" id="pgCanvas">
-                  <img src="./assets/shot-classroom-grid.webp" data-light="./assets/shot-classroom-grid.webp" data-dark="./assets/shot-classroom-grid-dark.webp" width="1233" height="2673" alt="教3-101 教室周课表放大区域" draggable="false">
+                  <img src="./assets/shot-classroom-grid.webp" data-light="./assets/shot-classroom-grid.webp" data-dark="./assets/shot-classroom-grid-dark.webp" width="1233" height="2673" alt="教3-101 教室周课表放大区域" draggable="false" loading="lazy" decoding="async">
                   <div class="pg-ripple" id="pgRipple" aria-hidden="true"></div>
                   <div class="pg-boxsel" id="pgBoxSel" aria-hidden="true"></div>
                 </div>
@@ -689,7 +689,7 @@
   <footer class="footer">
     <div class="wrap footer-in">
       <div class="footer-brand">
-        <img src="./assets/logo.svg" alt="" width="20" height="20">
+        <img src="./assets/logo.svg" alt="" width="20" height="20" loading="lazy" decoding="async">
         <span>工课 Goke</span>
         <span class="footer-sep" aria-hidden="true">/</span>
         <span class="footer-note">轻量原生 · 非商业半开源（Goke-NC-SA-2.0）</span>
