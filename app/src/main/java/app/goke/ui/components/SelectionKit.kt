@@ -2,18 +2,11 @@ package app.goke.ui.components
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -40,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -889,96 +881,6 @@ fun <T> HoldDragMenu(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * 单行轻触发器 + [HoldDragMenu]：替代散浮胶囊堆砌，展示「当前值 ▾」，
- * 支持按住直接滑选或轻点展开选择。
- */
-@Composable
-fun <T> HoldDragValueTrigger(
-    options: List<HoldDragOption<T>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier,
-    placeholder: String = "",
-) {
-    val scheme = MaterialTheme.colorScheme
-    val reduce = LocalReduceMotion.current
-    val nudgePx = with(LocalDensity.current) { 4.dp.roundToPx() }
-    val fastEffectsFloat = MintTheme.fastEffects<Float>()
-    val pressIntOffset = MintTheme.press<IntOffset>()
-    val current = options.firstOrNull { it.value == selected }
-    HoldDragMenu(
-        options = options,
-        selected = selected,
-        onSelect = onSelect,
-        modifier = modifier,
-    ) { expanded ->
-        val fg by animateColorAsState(
-            if (expanded) scheme.primary else scheme.onSurface,
-            MintTheme.fastEffects(),
-            label = "hold-drag-trigger-fg",
-        )
-        val chevronTint by animateColorAsState(
-            if (expanded) scheme.primary else scheme.onSurfaceVariant,
-            MintTheme.fastEffects(),
-            label = "hold-drag-trigger-chevron",
-        )
-        val chevronRot by animateFloatAsState(
-            if (expanded) 180f else 0f,
-            MintTheme.spec(),
-            label = "hold-drag-chevron-rot",
-        )
-        Row(
-            Modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (current?.dotColor != null) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(current.dotColor))
-            }
-            AnimatedContent(
-                targetState = current?.label ?: placeholder,
-                transitionSpec = {
-                    if (reduce) {
-                        fadeIn(snap()) togetherWith fadeOut(snap())
-                    } else {
-                        (
-                            fadeIn(fastEffectsFloat) +
-                                slideInVertically(pressIntOffset) { nudgePx }
-                        ) togetherWith
-                            (
-                                fadeOut(fastEffectsFloat) +
-                                    slideOutVertically(pressIntOffset) { -nudgePx }
-                            )
-                    }
-                },
-                label = "hold-drag-trigger-label",
-            ) { labelText ->
-                Text(
-                    labelText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = fg,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                modifier =
-                    Modifier
-                        .size(18.dp)
-                        .graphicsLayer { rotationZ = chevronRot },
-                tint = chevronTint,
-            )
         }
     }
 }

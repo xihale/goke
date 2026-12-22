@@ -1,0 +1,77 @@
+name: Sync AltStore Manifest
+
+# Receives repository_dispatch from xihale/goke-ios on ios-v* releases (or manual dispatch),
+# fetches the latest altstore.json, validates JSON schema, and idempotently commits to main.
+on:
+  repository_dispatch:
+    types: [sync-altstore]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional ios-v* release tag to fetch altstore.json from (defaults to goke-ios main)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-altstore
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch and validate altstore.json from xihale/goke-ios
+        id: fetch
+        env:
+          DISPATCH_TAG: ${{ github.event.client_payload.tag || inputs.tag || '' }}
+          SOURCE_REPO: xihale/goke-ios
+        run: |
+          set -euo pipefail
+          TMP_JSON="$RUNNER_TEMP/altstore.json"
+          MAIN_RAW_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/main/altstore.json"
+
+          if [ -n "$DISPATCH_TAG" ]; then
+            if [[ ! "$DISPATCH_TAG" =~ ^ios-v[0-9A-Za-z._-]+$ ]]; then
+              echo "::error::Invalid iOS release tag format: ${DISPATCH_TAG}"
+              exit 1
+            fi
+            RELEASE_ASSET_URL="https://github.com/${SOURCE_REPO}/releases/download/${DISPATCH_TAG}/altstore.json"
+            echo "Fetching AltStore manifest from release asset: ${RELEASE_ASSET_URL}"
+            if ! curl -fsSL --retry 3 --retry-delay 2 "$RELEASE_ASSET_URL" -o "$TMP_JSON"; then
+              echo "::warning::Release asset not reachable, falling back to ${MAIN_RAW_URL}"
+              curl -fsSL --retry 3 --retry-delay 2 "$MAIN_RAW_URL" -o "$TMP_JSON"
+            fi
+          else
+            echo "Fetching AltStore manifest from ${MAIN_RAW_URL}"
+            curl -fsSL --retry 3 --retry-delay 2 "$MAIN_RAW_URL" -o "$TMP_JSON"
+          fi
+
+          python3 scripts/validate_altstore.py "$TMP_JSON" --output landing/altstore.json
+          echo "tag=${DISPATCH_TAG:-main}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push updated landing/altstore.json
+        env:
+          SYNC_TAG: ${{ steps.fetch.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git add landing/altstore.json
+          if git diff --cached --quiet -- landing/altstore.json; then
+            echo "landing/altstore.json is already up to date; skipping commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(landing): sync altstore.json (${SYNC_TAG})"
+          git pull --rebase origin main
+          git push origin main
+          echo "Synced landing/altstore.json to main (${SYNC_TAG})."

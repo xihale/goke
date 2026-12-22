@@ -58,6 +58,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.net.HttpURLConnection
+import java.net.Socket
 import java.net.URL
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -995,6 +996,63 @@ class LocalMcpServerTest {
         val (qcErr, qcRes) = callTool("query_free_classrooms")
         assertFalse(qcErr)
         assertFalse(qcRes["supported"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun chunkedBodyRejectsOverflowNegativeAndMalformedSizes() {
+        fun sendRaw(rawRequest: String): String =
+            Socket("127.0.0.1", server.boundPort).use { sock ->
+                sock.soTimeout = 5_000
+                val out = sock.getOutputStream()
+                out.write(rawRequest.toByteArray(Charsets.US_ASCII))
+                out.flush()
+                sock
+                    .getInputStream()
+                    .bufferedReader(Charsets.UTF_8)
+                    .readLine()
+                    .orEmpty()
+            }
+
+        for (chunkBody in listOf(
+            "3\r\nabc\r\n7ffffffd\r\n",
+            "1\r\na\r\n7fffffff\r\n",
+            "ffffffff\r\n",
+            "10000000000000000\r\n",
+        )) {
+            val raw = "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n$chunkBody"
+            val statusLine = sendRaw(raw)
+            assertTrue("Expected 413 for chunk body [$chunkBody] but got: $statusLine", statusLine.contains(" 413 "))
+        }
+
+        for (chunkBody in listOf("-1\r\n", "+1\r\n", "xyz\r\n")) {
+            val raw = "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n$chunkBody"
+            val statusLine = sendRaw(raw)
+            assertTrue("Expected 400 for chunk body [$chunkBody] but got: $statusLine", statusLine.contains(" 400 "))
+        }
+
+        // Valid chunked JSON-RPC request with chunk extension, leading zeros, and trailer still succeeds
+        val part1 = """{"jsonrpc":"2.0","id":1,"""
+        val part2 = """"method":"ping"}"""
+        val validChunked =
+            buildString {
+                append("POST /mcp HTTP/1.1\r\n")
+                append("Host: 127.0.0.1\r\n")
+                append("Authorization: Bearer $token\r\n")
+                append("Content-Type: application/json\r\n")
+                append("Transfer-Encoding: chunked\r\n")
+                append("\r\n")
+                append("00${part1.length.toString(16)};ext=val\r\n")
+                append(part1)
+                append("\r\n")
+                append("${part2.length.toString(16)}\r\n")
+                append(part2)
+                append("\r\n")
+                append("0;final=1\r\n")
+                append("X-Trailer: ok\r\n")
+                append("\r\n")
+            }
+        val validStatus = sendRaw(validChunked)
+        assertTrue("Expected 200 for valid chunked MCP request but got: $validStatus", validStatus.contains(" 200 "))
     }
 
     private fun testEvalItem(
