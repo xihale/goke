@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -133,7 +134,7 @@ internal fun jxfwErrorText(
         JxfwException.Kind.CAPTCHA -> stringResource(R.string.jxfw_err_captcha)
         JxfwException.Kind.SMS -> stringResource(R.string.jxfw_err_sms)
         JxfwException.Kind.BLOCKED -> stringResource(R.string.jxfw_err_blocked)
-        JxfwException.Kind.NETWORK -> raw?.takeIf { it.isNotBlank() } ?: stringResource(R.string.jxfw_err_network)
+        JxfwException.Kind.NETWORK -> stringResource(R.string.jxfw_err_network)
         JxfwException.Kind.UNSUPPORTED -> stringResource(R.string.jxfw_err_unsupported)
         else -> raw
     }
@@ -142,6 +143,8 @@ internal fun jxfwErrorText(
 internal fun JxfwErrorGuidance(
     kind: JxfwException.Kind?,
     raw: String?,
+    onRetry: (() -> Unit)? = null,
+    retryEnabled: Boolean = true,
     onStartCaptcha: (() -> Unit)? = null,
     captchaActionColor: Color = Color.Unspecified,
 ) {
@@ -150,7 +153,6 @@ internal fun JxfwErrorGuidance(
     val app = LocalApp.current
     val isUnexpected =
         kind == null ||
-            kind == JxfwException.Kind.NETWORK ||
             kind == JxfwException.Kind.PROTOCOL ||
             kind == JxfwException.Kind.OTHER
     val host = app.jxfw.portalHost
@@ -187,6 +189,17 @@ internal fun JxfwErrorGuidance(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
+        }
+        if (kind == JxfwException.Kind.NETWORK && onRetry != null) {
+            TextButton(
+                onClick = onRetry,
+                enabled = retryEnabled,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.jxfw_retry))
+            }
         }
         if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
             TextButton(
@@ -285,24 +298,31 @@ private fun LoginPanel(
             onChange = { password = it },
             secret = true,
         )
-        JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+        val submitLogin: () -> Unit = {
+            localBusy = true
+            app.scope.launch {
+                try {
+                    val needsCaptcha = captcha.probe()
+                    if (!needsCaptcha) {
+                        // 无需验证码（或准备失败降级）：直接登录，保持今天的行为
+                        runLogin()
+                    }
+                } finally {
+                    localBusy = false
+                }
+            }
+        }
+        val canSubmitLogin = !busy && !captcha.visible && user.isNotBlank() && password.isNotEmpty()
+        JxfwErrorGuidance(
+            kind = state.lastErrorKind,
+            raw = state.lastError,
+            onRetry = submitLogin,
+            retryEnabled = canSubmitLogin,
+        )
         Spacer(Modifier.height(4.dp))
         Button(
-            enabled = !busy && !captcha.visible && user.isNotBlank() && password.isNotEmpty(),
-            onClick = {
-                localBusy = true
-                app.scope.launch {
-                    try {
-                        val needsCaptcha = captcha.probe()
-                        if (!needsCaptcha) {
-                            // 无需验证码（或准备失败降级）：直接登录，保持今天的行为
-                            runLogin()
-                        }
-                    } finally {
-                        localBusy = false
-                    }
-                }
-            },
+            enabled = canSubmitLogin,
+            onClick = submitLogin,
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
         ) {
             if (busy) {
@@ -425,6 +445,8 @@ private fun AccountPanel(
             JxfwErrorGuidance(
                 kind = state.lastErrorKind,
                 raw = state.lastError,
+                onRetry = { scope.launch { runSync(pendingFullSync) } },
+                retryEnabled = !state.busy,
                 onStartCaptcha = captcha::start,
                 captchaActionColor = heroFg,
             )

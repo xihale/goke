@@ -261,6 +261,7 @@ internal fun GradesContent(
                     GradesErrorBanner(
                         gradesState = gradesState,
                         onOpenJxfw = onOpenJxfw,
+                        onRetry = onRefresh,
                         onStartCaptcha = onStartCaptcha,
                     )
                 }
@@ -527,15 +528,18 @@ private fun GradesSummaryCard(
 }
 
 @Composable
-private fun GradesErrorBanner(
+internal fun GradesErrorBanner(
     gradesState: JxfwGradesState,
     onOpenJxfw: () -> Unit,
+    onRetry: () -> Unit,
     onStartCaptcha: (() -> Unit)? = null,
 ) {
     MintCard(color = MintTheme.colors.conflictBg) {
         JxfwErrorGuidance(
             kind = gradesState.lastErrorKind,
             raw = gradesState.lastError,
+            onRetry = onRetry,
+            retryEnabled = !gradesState.busy,
             onStartCaptcha = onStartCaptcha,
         )
         if (gradesState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {

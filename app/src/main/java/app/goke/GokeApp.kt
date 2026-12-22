@@ -555,6 +555,11 @@ open class GokeApp : Application() {
             workStudyNotice.value = notice
             return
         }
+        val networkReason = ErrorReporter.transientNetworkReason(throwable)
+        if (networkReason != null) {
+            errors.breadcrumb(tag, "network unavailable ($networkReason)")
+            return
+        }
         errors.record(tag, throwable)
     }
 
