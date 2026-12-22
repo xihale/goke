@@ -245,6 +245,7 @@
     <string name="edit_timetable">编辑课表</string>
     <string name="timetable_empty_title">还没有课表</string>
     <string name="timetable_import_jxfw">登录教务</string>
+    <string name="today_import_jxfw">导入教务课表</string>
     <string name="timetable_create_semester">手动建学期</string>
     <string name="edit_semester_desc">修改学期信息</string>
     <string name="courses_count">%1$d 门</string>

@@ -805,6 +805,7 @@ private fun TodayDayPage(
         }
         if (dayEmpty) {
             item(key = "empty") {
+                val needsTimetableImport = snap.currentSemester == null || snap.courses.isEmpty()
                 // 空状态放视口中间，而不是顶着标题留一大片空白
                 Box(Modifier.fillParentMaxHeight(0.6f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     EmptyState(
@@ -814,6 +815,8 @@ private fun TodayDayPage(
                         icon = Icons.Rounded.WbSunny,
                         actionLabel = stringResource(R.string.shortcut_add_task),
                         onAction = onOpenQuickAdd,
+                        secondaryLabel = if (needsTimetableImport) stringResource(R.string.today_import_jxfw) else null,
+                        onSecondary = if (needsTimetableImport) ({ nav.push(Route.Jxfw) }) else null,
                     )
                 }
             }
