@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.goke.data.DarkMode
 import app.goke.notify.LiveClassNotifier
+import app.goke.notify.Notifications
 import app.goke.notify.ReminderAlertService
 import app.goke.ui.GokeRoot
 import app.goke.ui.theme.GokeTheme
@@ -91,7 +92,7 @@ class MainActivity : ComponentActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
             event.action == KeyEvent.ACTION_DOWN &&
             event.repeatCount == 0 &&
-            ReminderAlertService.stopActiveIfRunning(this)
+            Notifications.dismissActiveReminders(this)
         ) {
             return true
         }

@@ -1273,4 +1273,103 @@ class NotifyFixesTest {
         assertNull(shadowOf(nm).getNotification(888))
         controller.destroy()
     }
+
+    @Test
+    fun volumeUpBroadcastDismissesCourseExamAndDigestRemindersAndKeepsOtherChannels() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Notifications.ensureChannels(app)
+        Notifications.resetAlertCooldownForTest()
+        Notifications.resetVolumeDismissForTest(app)
+
+        // 其他渠道通知（如取件码通知）不应被音量加误关
+        Notifications.post(
+            ctx = app,
+            id = 9100,
+            channel = Notifications.CHANNEL_PARCEL,
+            title = "取件码 1-2-3456",
+            text = "菜鸟驿站",
+        )
+        Notifications.post(
+            ctx = app,
+            id = 9101,
+            channel = Notifications.CHANNEL_REMINDER,
+            title = "高等数学",
+            text = "08:30 · A101",
+            courseId = "c-math",
+        )
+        Notifications.post(
+            ctx = app,
+            id = 9102,
+            channel = Notifications.CHANNEL_EXAM,
+            title = "考试：线性代数",
+            text = "14:00 · B202",
+            important = true,
+        )
+        Notifications.post(
+            ctx = app,
+            id = 9103,
+            channel = Notifications.CHANNEL_DIGEST,
+            title = "今日安排",
+            text = "3 节课 · 2 待办",
+        )
+        assertNotNull(shadowOf(nm).getNotification(9100))
+        assertNotNull(shadowOf(nm).getNotification(9101))
+        assertNotNull(shadowOf(nm).getNotification(9102))
+        assertNotNull(shadowOf(nm).getNotification(9103))
+
+        // 音量减不关闭提醒
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
+                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 5)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 4),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertNotNull(shadowOf(nm).getNotification(9100))
+        assertNotNull(shadowOf(nm).getNotification(9101))
+        assertNotNull(shadowOf(nm).getNotification(9102))
+        assertNotNull(shadowOf(nm).getNotification(9103))
+
+        // 音量加关闭所有活跃提醒，但保留其他渠道通知
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
+                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 4)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 5),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertNull(shadowOf(nm).getNotification(9101))
+        assertNull(shadowOf(nm).getNotification(9102))
+        assertNull(shadowOf(nm).getNotification(9103))
+        assertNotNull(shadowOf(nm).getNotification(9100))
+
+        // 无活跃提醒时返回 false，避免吞掉正常音量加按键
+        assertFalse(Notifications.dismissActiveReminders(app))
+        Notifications.resetVolumeDismissForTest(app)
+    }
+
+    @Test
+    fun dismissActiveRemindersReturnsTrueForCourseReminderAndFalseWhenEmpty() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Notifications.ensureChannels(app)
+        Notifications.resetAlertCooldownForTest()
+        Notifications.resetVolumeDismissForTest(app)
+
+        assertFalse(Notifications.dismissActiveReminders(app))
+
+        Notifications.post(
+            ctx = app,
+            id = 9201,
+            channel = Notifications.CHANNEL_REMINDER,
+            title = "大学物理",
+            text = "10:00 · C303",
+            courseId = "c-phys",
+        )
+        assertNotNull(shadowOf(nm).getNotification(9201))
+        assertTrue(Notifications.dismissActiveReminders(app))
+        assertNull(shadowOf(nm).getNotification(9201))
+        assertFalse(Notifications.dismissActiveReminders(app))
+    }
 }

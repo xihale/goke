@@ -148,6 +148,7 @@ import app.goke.core.todo.TodoWidgetRange
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.gokeApp
+import app.goke.notify.Notifications
 import app.goke.notify.ReminderAlertService
 import app.goke.notify.ReminderReceiver
 import app.goke.notify.SnoozeOption
@@ -337,7 +338,7 @@ class WidgetOverlayActivity : ComponentActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
             event.action == KeyEvent.ACTION_DOWN &&
             event.repeatCount == 0 &&
-            ReminderAlertService.stopActiveIfRunning(this)
+            Notifications.dismissActiveReminders(this)
         ) {
             return true
         }

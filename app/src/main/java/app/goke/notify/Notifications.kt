@@ -5,14 +5,19 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -24,12 +29,14 @@ import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.widget.WidgetOverlayActivity
+import java.util.concurrent.ConcurrentHashMap
 
 /** 通知渠道与发送。 */
 object Notifications {
     const val CHANNEL_REMINDER = "reminder_v3"
     const val CHANNEL_DIGEST = "digest_reminder"
     const val CHANNEL_EXAM = "exam_reminder_v4"
+    internal val REMINDER_CHANNELS = setOf(CHANNEL_REMINDER, CHANNEL_EXAM, CHANNEL_DIGEST)
     private val LEGACY_CHANNELS = listOf("reminder", "reminder_v2", "exam_reminder", "exam_reminder_v2", "exam_reminder_v3")
     const val CHANNEL_PARCEL = "parcel"
     const val CHANNEL_HOT_WATER = "hot_water"
@@ -42,9 +49,21 @@ object Notifications {
     const val NOTIFY_QUICK_ID = 9002
     const val NOTIFY_LAN_WEB_ID = 9003
     private const val BURST_COOLDOWN_MS = 3_000L
+    private const val VOLUME_DISMISS_WINDOW_MS = 10 * 60_000L
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val postedReminderIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
     @Volatile
     private var lastOrdinaryAlertAtMs: Long = 0L
+
+    @Volatile
+    private var activeFallbackRingtone: Ringtone? = null
+
+    @Volatile
+    private var volumeDismissReceiver: BroadcastReceiver? = null
+
+    private var volumeDismissTimeout: Runnable? = null
 
     fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -608,13 +627,139 @@ object Notifications {
                 targetAtMs = targetAtMs,
             )
         runCatching { NotificationManagerCompat.from(ctx).notify(id, built) }
+        if (channel in REMINDER_CHANNELS) {
+            postedReminderIds += id
+            registerVolumeDismissReceiver(ctx.applicationContext ?: ctx)
+        }
         if (!insistent && !throttled) {
             playFallbackSoundIfChannelSilenced(ctx, channel, important)
         }
     }
 
+    /** 通知栏主动划掉或点按完成/关闭后移除记录，无活跃提醒时释放音量键监听。 */
+    fun onReminderDismissed(
+        ctx: Context,
+        id: Int,
+    ) {
+        if (id != 0) postedReminderIds.remove(id)
+        if (!hasActiveReminderNotifications(ctx) && activeFallbackRingtone?.isPlaying != true) {
+            unregisterVolumeDismissReceiver(ctx.applicationContext ?: ctx)
+        }
+    }
+
+    /** 关闭当前所有活跃提醒（包括持续响铃闹钟、兜底铃声与课程/考试/待办/日程等提醒通知），有实际关闭时返回 true。 */
+    fun dismissActiveReminders(ctx: Context): Boolean {
+        val alertStopped = ReminderAlertService.stopActiveIfRunning(ctx)
+        val ringtoneStopped = stopFallbackRingtone()
+        val ids = activeReminderIds(ctx)
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        for (id in ids) {
+            runCatching { nm?.cancel(id) }
+        }
+        postedReminderIds.clear()
+        unregisterVolumeDismissReceiver(ctx.applicationContext ?: ctx)
+        return alertStopped || ringtoneStopped || ids.isNotEmpty()
+    }
+
+    private fun activeReminderIds(ctx: Context): Set<Int> {
+        val out = HashSet<Int>(postedReminderIds)
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        runCatching {
+            nm?.activeNotifications?.forEach { sbn ->
+                if (sbn.notification.channelId in REMINDER_CHANNELS) {
+                    out += sbn.id
+                }
+            }
+        }
+        return out
+    }
+
+    private fun hasActiveReminderNotifications(ctx: Context): Boolean = activeReminderIds(ctx).isNotEmpty()
+
+    private fun stopFallbackRingtone(): Boolean {
+        val r = activeFallbackRingtone ?: return false
+        activeFallbackRingtone = null
+        val wasPlaying = runCatching { r.isPlaying }.getOrDefault(false)
+        runCatching { r.stop() }
+        return wasPlaying
+    }
+
+    private fun registerVolumeDismissReceiver(appCtx: Context) {
+        val registerBlock = {
+            volumeDismissTimeout?.let { mainHandler.removeCallbacks(it) }
+            val timeout =
+                Runnable {
+                    unregisterVolumeDismissReceiver(appCtx)
+                }
+            volumeDismissTimeout = timeout
+            mainHandler.postDelayed(timeout, VOLUME_DISMISS_WINDOW_MS)
+            if (volumeDismissReceiver == null) {
+                val receiver =
+                    object : BroadcastReceiver() {
+                        override fun onReceive(
+                            context: Context,
+                            intent: Intent,
+                        ) {
+                            if (intent.action != ReminderAlertService.ACTION_VOLUME_CHANGED || isInitialStickyBroadcast) return
+                            // 若持续响铃服务正在运行，交由其自身的广播接收器按 audioPlaying 规则判断
+                            if (ReminderAlertService.activeNotifId != 0) return
+                            if (!hasActiveReminderNotifications(appCtx) && activeFallbackRingtone?.isPlaying != true) {
+                                postedReminderIds.clear()
+                                unregisterVolumeDismissReceiver(appCtx)
+                                return
+                            }
+                            val streamType = intent.getIntExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, -1)
+                            val newVolume = intent.getIntExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, -1)
+                            val prevVolume = intent.getIntExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
+                            val maxVolume =
+                                runCatching {
+                                    appCtx.getSystemService(AudioManager::class.java)?.getStreamMaxVolume(streamType) ?: -1
+                                }.getOrDefault(-1)
+                            if (
+                                ReminderAlertService.shouldDismissOnVolumeChange(
+                                    streamType = streamType,
+                                    newVolume = newVolume,
+                                    prevVolume = prevVolume,
+                                    maxVolume = maxVolume,
+                                    audioPlaying = false,
+                                )
+                            ) {
+                                dismissActiveReminders(appCtx)
+                            }
+                        }
+                    }
+                volumeDismissReceiver = receiver
+                val filter = IntentFilter(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                runCatching {
+                    ContextCompat.registerReceiver(appCtx, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+                }.onFailure {
+                    volumeDismissReceiver = null
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            registerBlock()
+        } else {
+            mainHandler.post(registerBlock)
+        }
+    }
+
+    private fun unregisterVolumeDismissReceiver(appCtx: Context) {
+        volumeDismissTimeout?.let { mainHandler.removeCallbacks(it) }
+        volumeDismissTimeout = null
+        val receiver = volumeDismissReceiver ?: return
+        volumeDismissReceiver = null
+        runCatching { appCtx.unregisterReceiver(receiver) }
+    }
+
     internal fun resetAlertCooldownForTest() {
         lastOrdinaryAlertAtMs = 0L
+    }
+
+    internal fun resetVolumeDismissForTest(ctx: Context) {
+        postedReminderIds.clear()
+        stopFallbackRingtone()
+        unregisterVolumeDismissReceiver(ctx.applicationContext ?: ctx)
     }
 
     private fun playFallbackSoundIfChannelSilenced(
@@ -632,9 +777,11 @@ object Notifications {
         val dndBlocked = nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL && !ch.canBypassDnd()
         if (dndBlocked) return
         val uri = soundForChannel(ctx, channel, important)
+        stopFallbackRingtone()
         runCatching {
             RingtoneManager.getRingtone(ctx, uri)?.apply {
                 audioAttributes = if (important) alarmAudioAttributes() else notifAudioAttributes()
+                activeFallbackRingtone = this
                 play()
             }
         }

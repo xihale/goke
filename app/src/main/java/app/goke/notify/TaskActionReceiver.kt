@@ -21,6 +21,7 @@ class TaskActionReceiver : BroadcastReceiver() {
         if (intent.action == ACTION_DISMISS) {
             ReminderAlertService.stop(context, nid)
             if (nid != 0) context.getSystemService(android.app.NotificationManager::class.java).cancel(nid)
+            Notifications.onReminderDismissed(context, nid)
             return
         }
         val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return
@@ -67,6 +68,7 @@ class TaskActionReceiver : BroadcastReceiver() {
         }
         ReminderAlertService.stop(context, nid)
         if (nid != 0) context.getSystemService(android.app.NotificationManager::class.java).cancel(nid)
+        Notifications.onReminderDismissed(context, nid)
     }
 
     companion object {
