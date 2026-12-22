@@ -476,7 +476,7 @@
     });
   }
 
-  /* 6. Hydrate latest Android (v*) & iOS (ios-v*) release info */
+  /* 6. Hydrate latest Android (v*) & iOS (ios-v*) release info from same-origin manifests */
   function formatMiB(bytes) {
     return (bytes / (1024 * 1024)).toFixed(2) + ' MiB';
   }
@@ -485,8 +485,44 @@
     if (el) el.textContent = text;
   }
 
-  var androidHydratedFromMirror = false;
-  var iosHydratedFromGitHub = false;
+  /* SideStore custom URL scheme fallback tip when SideStore is not installed */
+  var sideStoreBtn = document.getElementById('dlSideStoreSourceBtn');
+  var sideStoreFallback = document.getElementById('dlSideStoreFallback');
+  if (sideStoreBtn && sideStoreFallback) {
+    var sideStoreTimer = null;
+
+    sideStoreBtn.addEventListener('click', function () {
+      if (sideStoreTimer) clearTimeout(sideStoreTimer);
+      var switchedAway = false;
+
+      function onLeave() {
+        switchedAway = true;
+        cleanup();
+      }
+      function onVisibilityChange() {
+        if (document.hidden) onLeave();
+      }
+      function cleanup() {
+        window.removeEventListener('blur', onLeave);
+        window.removeEventListener('pagehide', onLeave);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+
+      window.addEventListener('blur', onLeave);
+      window.addEventListener('pagehide', onLeave);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
+      sideStoreTimer = setTimeout(function () {
+        cleanup();
+        sideStoreTimer = null;
+        if (!switchedAway && !document.hidden) {
+          sideStoreFallback.textContent =
+            '未检测到 SideStore：请先按下方第 1 步安装 SideStore，或点击「复制源地址」在 SideStore / AltStore 内手动添加，也可直接下载 IPA。';
+          sideStoreFallback.classList.add('is-alert');
+        }
+      }, 850);
+    });
+  }
 
   /* Copy SideStore / AltStore source URL button */
   var copySourceBtn = document.getElementById('dlCopySourceBtn');
@@ -538,11 +574,12 @@
 
   function applyAndroidRelease(info) {
     if (!info || !info.apkName || !info.href) return;
-    var ver = info.tag || 'latest';
+    var ver = info.tag || '最新版本';
     var sizeBytes = Number(info.size);
     var sizeStr = isFinite(sizeBytes) && sizeBytes > 0 ? formatMiB(sizeBytes) : '';
 
     setText('heroVer', ver);
+    setText('dlAndroidVer', ver);
     setText('dlApkName', info.apkName);
 
     if (sizeStr) {
@@ -579,28 +616,21 @@
     });
 
     var shaEl = document.getElementById('dlSha');
-    if (shaEl) {
-      if (info.sha256) {
-        shaEl.textContent = 'SHA-256: ' + info.sha256;
-      } else if (info.source) {
-        shaEl.textContent = info.source;
-      }
+    if (shaEl && info.sha256) {
+      shaEl.textContent = 'SHA-256: ' + info.sha256;
     }
   }
 
   function applyIosRelease(info) {
     if (!info || !info.ipaUrl) return;
     var ver = info.tag || '';
-    var sizeStr = info.size ? formatMiB(info.size) : '';
+    var sizeBytes = Number(info.size);
+    var sizeStr = isFinite(sizeBytes) && sizeBytes > 0 ? formatMiB(sizeBytes) : '';
 
     if (ver) {
       setText('heroIosVer', ver);
       setText('dlIosVer', ver);
     }
-    if (info.ipaName) {
-      setText('dlIosName', info.ipaName);
-    }
-    setText('dlIosNote', '推荐先「添加到 SideStore 源」，一次订阅即可在 SideStore 内一键更新；也可直接下载未签名 IPA。');
 
     var sizeEl = document.getElementById('dlIosSize');
     if (sizeEl && sizeStr) {
@@ -615,41 +645,17 @@
     }
   }
 
-  function pickApkAsset(assets) {
-    if (!Array.isArray(assets)) return null;
-    var apks = assets.filter(function (a) {
-      return a && typeof a.name === 'string' && /\.apk$/i.test(a.name) && a.browser_download_url;
-    });
-    if (!apks.length) return null;
-    for (var i = 0; i < apks.length; i++) {
-      if (/arm64-v8a/i.test(apks[i].name)) return apks[i];
-    }
-    return apks[0];
-  }
-
-  function pickIpaAsset(assets) {
-    if (!Array.isArray(assets)) return null;
-    for (var i = 0; i < assets.length; i++) {
-      var a = assets[i];
-      if (a && typeof a.name === 'string' && /\.ipa$/i.test(a.name) && a.browser_download_url) {
-        return a;
-      }
-    }
-    return null;
-  }
-
   if (typeof fetch === 'function' && (document.getElementById('dlApkBtn') || document.getElementById('heroApkBtn'))) {
     fetch('./downloads/latest.json', { cache: 'no-cache' })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
-        if (!data || !data.apk_name) return;
-        var latest = data.stable || data;
-        androidHydratedFromMirror = true;
+        var latest = (data && data.stable) || data;
+        if (!latest || !latest.apk_name) return;
         applyAndroidRelease({
-          tag: latest.tag_name || ('v' + latest.version),
+          tag: latest.tag_name || (latest.version ? ('v' + latest.version) : '最新版本'),
           apkName: latest.apk_name,
           size: latest.apk_size,
-          href: './downloads/' + latest.apk_name,
+          href: latest.download_url || ('./downloads/' + latest.apk_name),
           sha256: latest.apk_sha256
         });
       })
@@ -658,98 +664,17 @@
     fetch('./altstore.json', { cache: 'no-cache' })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
-        if (iosHydratedFromGitHub || !data || !Array.isArray(data.apps) || !data.apps.length) return;
+        if (!data || !Array.isArray(data.apps) || !data.apps.length) return;
         var versions = data.apps[0] && data.apps[0].versions;
         if (!Array.isArray(versions) || !versions.length) return;
         var latest = versions[0];
         if (!latest || !latest.downloadURL) return;
-        var urlParts = latest.downloadURL.split('/');
-        var ipaName = urlParts[urlParts.length - 1] || '';
         var tagMatch = latest.downloadURL.match(/\/releases\/download\/([^/]+)\//);
         applyIosRelease({
           tag: tagMatch ? decodeURIComponent(tagMatch[1]) : ('v' + latest.version),
-          ipaName: ipaName,
           size: latest.size,
           ipaUrl: latest.downloadURL
         });
-      })
-      .catch(function () {});
-
-    var iosHydratedFromNewRepo = false;
-
-    function applyIosReleaseList(releases, fromNewRepo) {
-      if (!Array.isArray(releases)) return false;
-      for (var i = 0; i < releases.length; i++) {
-        var rel = releases[i];
-        if (!rel || rel.draft || typeof rel.tag_name !== 'string') continue;
-        if (!/^ios-v/.test(rel.tag_name) && !/^v/.test(rel.tag_name)) continue;
-        if (!fromNewRepo && !/^ios-v/.test(rel.tag_name)) continue;
-        var ipa = pickIpaAsset(rel.assets);
-        if (ipa) {
-          iosHydratedFromGitHub = true;
-          if (fromNewRepo) iosHydratedFromNewRepo = true;
-          applyIosRelease({
-            tag: rel.tag_name,
-            ipaName: ipa.name,
-            size: ipa.size,
-            ipaUrl: ipa.browser_download_url
-          });
-          return true;
-        }
-      }
-      return false;
-    }
-
-    fetch('https://api.github.com/repos/xihale/goke-ios/releases?per_page=20', {
-      headers: { Accept: 'application/vnd.github+json' }
-    })
-      .then(function (res) { return res.ok ? res.json() : null; })
-      .then(function (releases) { applyIosReleaseList(releases, true); })
-      .catch(function () {});
-
-    fetch('https://api.github.com/repos/xihale/goke/releases?per_page=20', {
-      headers: { Accept: 'application/vnd.github+json' }
-    })
-      .then(function (res) { return res.ok ? res.json() : null; })
-      .then(function (releases) {
-        if (!Array.isArray(releases)) return;
-        var androidFound = false;
-
-        for (var i = 0; i < releases.length; i++) {
-          var rel = releases[i];
-          if (!rel || rel.draft || typeof rel.tag_name !== 'string') continue;
-
-          if (!androidFound && /^v/.test(rel.tag_name)) {
-            var apk = pickApkAsset(rel.assets);
-            if (apk) {
-              androidFound = true;
-              if (!androidHydratedFromMirror) {
-                applyAndroidRelease({
-                  tag: rel.tag_name,
-                  apkName: apk.name,
-                  size: apk.size,
-                  href: apk.browser_download_url,
-                  source: 'GitHub Releases · ' + rel.tag_name
-                });
-              }
-            }
-          }
-
-          if (!iosHydratedFromNewRepo && !iosHydratedFromGitHub && /^ios-v/.test(rel.tag_name)) {
-            var ipa = pickIpaAsset(rel.assets);
-            if (ipa) {
-              iosHydratedFromGitHub = true;
-              applyIosRelease({
-                tag: rel.tag_name,
-                ipaName: ipa.name,
-                size: ipa.size,
-                ipaUrl: ipa.browser_download_url
-              });
-            }
-          }
-
-          if (androidFound && (iosHydratedFromNewRepo || iosHydratedFromGitHub)) break;
-        }
       })
       .catch(function () {});
   }

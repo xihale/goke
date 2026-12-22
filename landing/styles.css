@@ -1251,6 +1251,19 @@ code {
 .dl-row:last-child  { border-radius: var(--radius-xs) var(--radius-xs) var(--radius-lg) var(--radius-lg); }
 .dl-row:only-child  { border-radius: var(--radius-lg); }
 .dl-row:hover { background: var(--surface-container-highest); }
+.dl-row--ios {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+}
+.dl-row--ios:hover { background: var(--surface); }
+.dl-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.dl-info { min-width: 0; }
 
 .dl-title {
   display: flex;
@@ -1258,8 +1271,8 @@ code {
   flex-wrap: wrap;
   gap: 8px 10px;
 }
-.abi-name {
-  font-size: 16px;
+.dl-platform, .abi-name {
+  font-size: 16.5px;
   font-weight: 600;
   color: var(--ink);
   word-break: break-word;
@@ -1293,7 +1306,7 @@ code {
 }
 .dl-info p a:hover { text-decoration: underline; }
 .dl-info .dl-meta {
-  margin-top: 10px;
+  margin-top: 8px;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   background: var(--bg);
@@ -1301,6 +1314,126 @@ code {
   color: var(--ink-muted);
   word-break: break-all;
 }
+.dl-details {
+  margin-top: 10px;
+}
+.dl-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  list-style: none;
+  user-select: none;
+  transition: color 150ms var(--ease);
+}
+.dl-details summary::-webkit-details-marker { display: none; }
+.dl-details summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 180ms var(--ease);
+}
+.dl-details[open] summary::before {
+  transform: rotate(45deg);
+}
+.dl-details summary:hover {
+  color: var(--primary);
+}
+.dl-details-body {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dl-details-body .dl-meta {
+  margin-top: 0;
+}
+.sidestore-fallback {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-container-low);
+  border: 1px solid var(--outline-variant);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+  transition: background-color 200ms var(--ease), border-color 200ms var(--ease), color 200ms var(--ease);
+}
+.sidestore-fallback.is-alert {
+  background: var(--primary-container);
+  border-color: var(--primary);
+  color: var(--on-primary-container);
+  font-weight: 500;
+}
+.sidestore-guide {
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--outline-variant);
+}
+.sidestore-guide-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+.sidestore-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.sidestore-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.step-num {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 1px;
+}
+.step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.step-body strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.step-body span {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+.step-body a {
+  color: var(--primary);
+  text-decoration: none;
+  font-weight: 500;
+}
+.step-body a:hover { text-decoration: underline; }
 .dl-act {
   display: flex;
   align-items: center;
@@ -1633,6 +1766,9 @@ code {
     font-size: 13px;
   }
   .doc-toc-contact { display: none; }
+  .dl-row-head { flex-direction: column; align-items: flex-start; gap: 14px; }
+  .dl-act--ios { justify-content: flex-start; }
+  .sidestore-steps { grid-template-columns: 1fr; gap: 12px; }
 }
 
 @media (max-width: 600px) {
