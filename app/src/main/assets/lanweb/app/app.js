@@ -1519,6 +1519,34 @@
   }
 
   /* ==================== View 3: Unified Tasks & Parcels ==================== */
+  function renderInteractiveRow({
+    className,
+    leading = null,
+    triggerClassName = '',
+    triggerContent = [],
+    trailing = null,
+    isSelected = false,
+    fallbackLabel = null,
+    onActivate,
+  }) {
+    const triggerAttrs = {
+      type: 'button',
+      className: `row-trigger${triggerClassName ? ` ${triggerClassName}` : ''}`,
+      'aria-expanded': isSelected ? 'true' : 'false',
+      'aria-current': isSelected ? 'true' : null,
+      'aria-label': fallbackLabel,
+      onClick: onActivate,
+    };
+    const trigger = el('button', triggerAttrs, ...triggerContent);
+    return el(
+      'div',
+      { className: `interactive-row ${className}${isSelected ? ' is-selected' : ''}` },
+      leading,
+      trigger,
+      trailing,
+    );
+  }
+
   function renderParcelSection(parcels, heading = '待取快递') {
     const activeCount = parcels.filter((p) => !p.done && !p.dropped).length;
     const section = el(
@@ -1536,6 +1564,7 @@
     for (const task of parcels) {
       const meta = getParcelMeta(task);
       const isDone = Boolean(task.done || task.dropped);
+      const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
       const winText = meta.windowStart && meta.windowEnd ? `${meta.windowStart}–${meta.windowEnd}` : '';
 
       const checkBtn = el(
@@ -1553,9 +1582,8 @@
       );
 
       const mainInfo = el(
-        'div',
+        'span',
         { className: 'parcel-main' },
-        checkBtn,
         icon('parcel', 'ic-18'),
         renderHighlightedPlace(meta.place, task.id),
         meta.company ? el('span', { className: 'label-md text-muted', text: `· ${meta.company}` }) : null,
@@ -1580,15 +1608,23 @@
         }
       }
 
-      const row = el(
-        'div',
-        {
-          className: `parcel-row${isDone ? ' is-done' : ''}`,
-          onClick: () => openTaskInspector(task),
-        },
-        mainInfo,
-        actions,
-      );
+      const fallbackLabel =
+        !meta.place && !meta.company && !winText
+          ? meta.code
+            ? `查看快递 ${meta.code}`
+            : '查看快递详情'
+          : null;
+
+      const row = renderInteractiveRow({
+        className: `parcel-row${isDone ? ' is-done' : ''}`,
+        leading: checkBtn,
+        triggerClassName: 'parcel-row-trigger',
+        triggerContent: [mainInfo],
+        trailing: actions,
+        isSelected,
+        fallbackLabel,
+        onActivate: () => openTaskInspector(task),
+      });
       card.appendChild(row);
     }
     section.appendChild(card);
@@ -1616,7 +1652,7 @@
   function renderTaskRow(task) {
     const isDropped = Boolean(task.dropped);
     const isDone = Boolean(task.done && !isDropped);
-    const isSelected = state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id;
+    const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
     const course = task.courseId ? state.courses.get(task.courseId) : null;
     const courseWeek = task.extra && task.extra.courseWeek ? task.extra.courseWeek : '';
     const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === task.id);
@@ -1637,9 +1673,8 @@
     );
 
     const left = el(
-      'div',
+      'span',
       { className: 'todo-left' },
-      checkBtn,
       task.priority > 0 ? el('span', { className: 'priority-dot', dataset: { priority: task.priority } }) : null,
       el('span', {
         className: 'todo-title body-lg truncate',
@@ -1664,7 +1699,7 @@
       left.appendChild(icon('bell', 'ic-16'));
     }
 
-    const right = el('div', { className: 'todo-right tabular' });
+    const right = el('span', { className: 'todo-right tabular' });
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       right.appendChild(
         el('span', { className: 'meta-pill', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
@@ -1678,15 +1713,15 @@
       right.appendChild(el('span', { className: 'label-md text-muted', text: dueStr }));
     }
 
-    return el(
-      'div',
-      {
-        className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}${isSelected ? ' is-selected' : ''}`,
-        onClick: () => openTaskInspector(task),
-      },
-      left,
-      right,
-    );
+    return renderInteractiveRow({
+      className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}`,
+      leading: checkBtn,
+      triggerClassName: 'todo-row-trigger',
+      triggerContent: right.childNodes.length > 0 ? [left, right] : [left],
+      isSelected,
+      fallbackLabel: task.title ? null : '查看任务详情',
+      onActivate: () => openTaskInspector(task),
+    });
   }
 
   function renderTasksView(stage) {

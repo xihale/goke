@@ -1299,6 +1299,42 @@ textarea:focus-visible {
 }
 .shift-row:hover { background: var(--surface-high); }
 
+/* Shared Interactive Row & Sibling Trigger Button */
+.interactive-row {
+  position: relative;
+}
+
+.row-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  border-radius: var(--r-xs);
+}
+
+.row-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-sm);
+  z-index: 1;
+}
+
+.row-trigger:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.interactive-row > .mint-check,
+.interactive-row .parcel-actions button {
+  position: relative;
+  z-index: 2;
+}
+
 /* Parcels */
 .parcel-list {
   background: var(--surface);
@@ -1314,8 +1350,19 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 4px;
+  padding: 10px 8px;
   border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.parcel-row:hover {
+  background: var(--surface-high);
+}
+
+.parcel-row.is-selected {
+  background: var(--surface-high);
+  box-shadow: 0 0 0 1.5px var(--primary-container);
 }
 
 .parcel-row.is-done {
