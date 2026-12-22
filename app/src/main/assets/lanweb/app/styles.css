@@ -1552,6 +1552,16 @@ textarea:focus-visible {
   padding: 8px 12px;
   border-radius: var(--r-sm);
   background: var(--surface-high);
+  transition: opacity 0.16s ease;
+}
+
+.kv-row.is-disabled {
+  opacity: 0.55;
+}
+
+.kv-row.is-disabled .kbd {
+  text-decoration: line-through;
+  color: var(--on-surface-variant);
 }
 
 .code-panel {
