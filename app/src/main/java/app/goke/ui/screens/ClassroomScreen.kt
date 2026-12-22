@@ -1,5 +1,7 @@
 package app.goke.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -131,6 +134,7 @@ import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
@@ -141,6 +145,7 @@ import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.parcelCode
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.hm
 import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.School
@@ -469,6 +474,11 @@ fun ClassroomScreen(
     var overlayPersonal by rememberSaveable { mutableStateOf(true) }
     var detailOccupancy by remember { mutableStateOf<ClassroomOccupancy?>(null) }
     var reloadToken by remember { mutableIntStateOf(0) }
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = jxfwState.username.orEmpty(),
+            onRetry = { reloadToken++ },
+        )
 
     fun weekStartFor(week: Int): LocalDate = cal?.weekStart(week) ?: GdutPeriods.week1Monday.plusWeeks((week - 1).toLong())
 
@@ -694,6 +704,7 @@ fun ClassroomScreen(
                             reloadToken++
                         },
                         onOpenJxfw = { nav.push(Route.Jxfw) },
+                        onStartCaptcha = captchaRecovery::start,
                         onTapOccupancy = { detailOccupancy = it },
                         onSelectBox = { boxWeekStart, days, firstP, lastP, occByDay, personalByDay ->
                             val sel =
@@ -774,6 +785,7 @@ fun ClassroomScreen(
                             reloadToken++
                         },
                         onOpenJxfw = { nav.push(Route.Jxfw) },
+                        onStartCaptcha = captchaRecovery::start,
                         onSelectRoom = { r -> selectedRoomCode = r.code },
                     )
                 }
@@ -800,6 +812,8 @@ fun ClassroomScreen(
             onDismiss = { detailOccupancy = null },
         )
     }
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -831,6 +845,7 @@ private fun ClassroomFinderView(
     errorKind: JxfwException.Kind?,
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
+    onStartCaptcha: () -> Unit,
     onSelectRoom: (ClassroomRoom) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -871,6 +886,7 @@ private fun ClassroomFinderView(
                         errorKind = errorKind,
                         onRetry = onRetry,
                         onOpenJxfw = onOpenJxfw,
+                        onStartCaptcha = onStartCaptcha,
                     )
                 }
             }
@@ -2073,6 +2089,7 @@ private fun ClassroomRoomScheduleView(
     onWeekChange: (Int) -> Unit,
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
+    onStartCaptcha: () -> Unit,
     onTapOccupancy: (ClassroomOccupancy) -> Unit,
     onSelectBox: (
         boxWeekStart: LocalDate,
@@ -2155,6 +2172,7 @@ private fun ClassroomRoomScheduleView(
                     errorKind = errorKind,
                     onRetry = onRetry,
                     onOpenJxfw = onOpenJxfw,
+                    onStartCaptcha = onStartCaptcha,
                 )
             }
         }
@@ -2719,6 +2737,7 @@ private fun ClassroomErrorBanner(
     errorKind: JxfwException.Kind?,
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
     val message = ErrorMessageMapper.mapJxfwMessage(errorKind, error)
@@ -2745,20 +2764,43 @@ private fun ClassroomErrorBanner(
         onPrimaryAction = onRetry,
         secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
         onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
-        trailingAction =
-            if (isUnexpected && error.isNotBlank()) {
-                {
-                    CopyErrorButton(
-                        errorSummary = error,
-                        reports = reports,
-                        extraContext = extraContext,
-                        reporter = app.errors,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    )
+        trailingAction = {
+            if (errorKind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
+                TextButton(
+                    onClick = onStartCaptcha,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                ) {
+                    Text(stringResource(R.string.jxfw_captcha_action))
                 }
-            } else {
-                null
-            },
+            }
+            if (errorKind == JxfwException.Kind.SMS && host.isNotBlank()) {
+                val ctx = LocalContext.current
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(host))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                ) {
+                    Text(host.removePrefix("https://"))
+                }
+            }
+            if (isUnexpected && error.isNotBlank()) {
+                CopyErrorButton(
+                    errorSummary = error,
+                    reports = reports,
+                    extraContext = extraContext,
+                    reporter = app.errors,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        },
     )
 }
 

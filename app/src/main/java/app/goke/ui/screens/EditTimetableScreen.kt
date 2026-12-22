@@ -335,7 +335,9 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .mintClickable(pressedScale = 0.98f) {
-                                    if (!isCur) {
+                                    if (target.isReference) {
+                                        actions.toast(ctx.getString(R.string.timetable_reference_primary_blocked))
+                                    } else if (!isCur) {
                                         val (updatedSnap, _) = flushPendingSemesterEdit()
                                         skipDisposeFlush = true
                                         val nowMs = System.currentTimeMillis()
@@ -348,8 +350,10 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                                             val desc = ctx.getString(R.string.semester_switched_toast, target.name)
                                             actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, nowMs, changes), desc)
                                         }
+                                        switchDlg = false
+                                    } else {
+                                        switchDlg = false
                                     }
-                                    switchDlg = false
                                 }.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -366,6 +370,12 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                                     stringResource(R.string.semester_current_tag),
                                     MaterialTheme.colorScheme.primaryContainer,
                                     MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            } else if (target.isReference) {
+                                Tag(
+                                    stringResource(R.string.timetable_badge_reference),
+                                    MaterialTheme.colorScheme.tertiaryContainer,
+                                    MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
                             }
                             if (allSemesters.size > 1) {
@@ -402,8 +412,8 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                 val targetCourseIds = targetCourses.map { it.id }.toSet()
                 targetCourses.forEach { changes += Change.Remove(it) }
                 snap.exceptions.filter { it.courseId in targetCourseIds }.forEach { changes += Change.Remove(it) }
-                if (target.isCurrent) {
-                    val nextCurrent = snap.semesters.filter { it.id != target.id }.maxByOrNull { it.week1Monday }
+                if (target.isCurrent && !target.isReference) {
+                    val nextCurrent = snap.semesters.filter { it.id != target.id && !it.isReference }.maxByOrNull { it.week1Monday }
                     if (nextCurrent != null && !nextCurrent.isCurrent) {
                         changes += Change.Modify(nextCurrent, nextCurrent.copy(isCurrent = true))
                     }
@@ -534,25 +544,30 @@ private fun JxfwSyncCard(sem: Semester) {
                     Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            val runFullSync: () -> Unit = {
+                scope.launch {
+                    try {
+                        app.jxfw.fullSync()
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.toast(ctx.getString(R.string.jxfw_done_toast))
+                    } catch (_: JxfwException) {
+                        // 错误已写入 state.lastError / lastErrorKind 并在卡片内联展示
+                    }
+                }
+            }
             if (!state.lastError.isNullOrBlank() || state.lastErrorKind != null) {
                 Spacer(Modifier.height(6.dp))
-                JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+                JxfwErrorGuidance(
+                    kind = state.lastErrorKind,
+                    raw = state.lastError,
+                    onRetry = if (!state.busy) runFullSync else null,
+                )
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(
                     enabled = !state.busy,
-                    onClick = {
-                        scope.launch {
-                            try {
-                                app.jxfw.fullSync()
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(ctx.getString(R.string.jxfw_done_toast))
-                            } catch (_: JxfwException) {
-                                // 错误已写入 state.lastError / lastErrorKind 并在卡片内联展示
-                            }
-                        }
-                    },
+                    onClick = runFullSync,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.jxfw_card_sync_now))

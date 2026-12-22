@@ -187,44 +187,6 @@ fun MintScreen(
     }
 }
 
-/** 暂未开放功能的统一占位页骨架：沿用 [MintScreen] 顶栏与居中图标说明。 */
-@Composable
-fun ComingSoonScreen(
-    title: String,
-    icon: ImageVector,
-    onBack: () -> Unit,
-) {
-    MintScreen(title = title, onBack = onBack) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(48.dp),
-            )
-            Text(
-                text = stringResource(R.string.feature_coming_soon),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stringResource(R.string.feature_coming_soon_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
 @Composable
 fun MintCard(
     modifier: Modifier = Modifier,
@@ -1385,6 +1347,8 @@ fun EmptyState(
     onAction: (() -> Unit)? = null,
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    tertiaryLabel: String? = null,
+    onTertiary: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
@@ -1402,6 +1366,9 @@ fun EmptyState(
                 // 用 primary 实心按钮：secondaryContainer 在本主题里偏棕，和整体强调色不是一家
                 Button(onClick = onAction) { Text(actionLabel) }
                 TextButton(onClick = onSecondary) { Text(secondaryLabel) }
+                if (tertiaryLabel != null && onTertiary != null) {
+                    TextButton(onClick = onTertiary) { Text(tertiaryLabel) }
+                }
             } else {
                 TextButton(onClick = onAction) { Text(actionLabel) }
             }

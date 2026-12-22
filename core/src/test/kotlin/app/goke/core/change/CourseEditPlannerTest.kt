@@ -62,6 +62,7 @@ class CourseEditPlannerTest {
         kind: EventKind = c.kind,
         note: String = c.note,
         syncOther: Boolean = false,
+        weeks: Set<Int>? = null,
     ) = SingleCoursePatch(
         name = name,
         teacher = teacher,
@@ -77,6 +78,7 @@ class CourseEditPlannerTest {
         startTime = c.startTime,
         endTime = c.endTime,
         syncNameColorToOtherSlots = syncOther,
+        weeks = weeks,
     )
 
     @Test
@@ -242,5 +244,129 @@ class CourseEditPlannerTest {
         val afterDel = afterEdit.apply(ChangeSet("cs2", changes = cDel), 2000L)
         val remaining = afterDel.courses.single { it.deletedAt == null && it.id == math.id }
         assertEquals(setOf(1, 4), remaining.weeks)
+    }
+
+    @Test
+    fun editAllSimilarUpdatesWeekSetAtomicallyAndMigratesTasksAndExceptions() {
+        val seg1 = baseCourse(id = "c1", room = "教1-101", weeks = (1..8).toSet(), source = Source.IMPORT)
+        val seg2 = baseCourse(id = "c2", room = "教2-202", weeks = (9..16).toSet(), source = Source.MANUAL)
+        val exKept = CourseException(id = "ex-kept", courseId = seg2.id, week = 10, type = ExceptionType.CANCEL)
+        val exDropped = CourseException(id = "ex-drop", courseId = seg2.id, week = 15, type = ExceptionType.CANCEL)
+        val taskKept = Task(id = "t-kept", title = "第10周作业").withCourseLink(seg2.id, 10)
+        val taskGeneral = Task(id = "t-gen", title = "课程总作业").withCourseLink(seg2.id, null)
+        val snap =
+            Snapshot(
+                semesters = listOf(sem),
+                courses = listOf(seg1, seg2),
+                exceptions = listOf(exKept, exDropped),
+                tasks = listOf(taskKept, taskGeneral),
+            )
+
+        val desiredWeeks = (1..12).toSet() + setOf(18)
+        val changes =
+            CourseEditPlanner.planSave(
+                snap = snap,
+                targetId = seg1.id,
+                focusWeek = 4,
+                scope = CourseEditScope.ALL_SIMILAR,
+                patch = patchOf(seg1, room = "教3-303", weeks = desiredWeeks),
+                ids = seqIds("wk"),
+            )
+        val after = snap.apply(ChangeSet("cs-wk", changes = changes), 1000L)
+
+        val liveCourses = after.courses.filter { it.deletedAt == null }
+        assertEquals(1, liveCourses.size)
+        val merged = liveCourses.single()
+        assertEquals(seg1.id, merged.id)
+        assertEquals("教3-303", merged.room)
+        assertEquals(desiredWeeks, merged.weeks)
+        assertTrue(merged.userModified)
+
+        // 保留周次的异常随课程合并迁移，被移除周次的异常自动清理
+        val liveExceptions = after.exceptions.filter { it.deletedAt == null }
+        assertEquals(1, liveExceptions.size)
+        assertEquals("ex-kept", liveExceptions.single().id)
+        assertEquals(seg1.id, liveExceptions.single().courseId)
+
+        // 关联待办随合并迁移到保留课程
+        assertEquals(seg1.id, after.tasks.single { it.id == "t-kept" }.courseId)
+        assertEquals(10, after.tasks.single { it.id == "t-kept" }.courseWeek)
+        assertEquals(seg1.id, after.tasks.single { it.id == "t-gen" }.courseId)
+    }
+
+    @Test
+    fun customWeeksIgnoredOnSplittingScopesAndAllowedOnSingleWeekCourse() {
+        val multi = baseCourse(id = "c1", weeks = (1..8).toSet())
+        val snapMulti = Snapshot(semesters = listOf(sem), courses = listOf(multi))
+
+        // 多周课程在 THIS_WEEK 作用域下忽略自定义 weeks，保持单周切分不冲突
+        val splitChanges =
+            CourseEditPlanner.planSave(
+                snap = snapMulti,
+                targetId = multi.id,
+                focusWeek = 3,
+                scope = CourseEditScope.THIS_WEEK,
+                patch = patchOf(multi, room = "教9-901", weeks = (1..16).toSet()),
+                ids = seqIds("sp"),
+            )
+        val afterSplit = snapMulti.apply(ChangeSet("cs-sp", changes = splitChanges), 1000L)
+        val liveMulti = afterSplit.courses.filter { it.deletedAt == null }
+        assertEquals(2, liveMulti.size)
+        assertEquals((1..8).toSet() - 3, liveMulti.single { it.id == multi.id }.weeks)
+        assertEquals(setOf(3), liveMulti.single { it.id == "sp-1" }.weeks)
+
+        // 空周次集合安全返回空变更
+        val emptyChanges =
+            CourseEditPlanner.planSave(
+                snap = snapMulti,
+                targetId = multi.id,
+                focusWeek = 3,
+                scope = CourseEditScope.ALL_SIMILAR,
+                patch = patchOf(multi, weeks = emptySet()),
+            )
+        assertTrue(emptyChanges.isEmpty())
+
+        // 单周课程允许直接扩展周次集合而不新建分片
+        val single = baseCourse(id = "s1", weeks = setOf(5))
+        val snapSingle = Snapshot(semesters = listOf(sem), courses = listOf(single))
+        val expandChanges =
+            CourseEditPlanner.planSave(
+                snap = snapSingle,
+                targetId = single.id,
+                focusWeek = 5,
+                scope = CourseEditScope.THIS_WEEK,
+                patch = patchOf(single, weeks = setOf(5, 6, 7)),
+            )
+        val afterExpand = snapSingle.apply(ChangeSet("cs-exp", changes = expandChanges), 2000L)
+        val liveSingle = afterExpand.courses.filter { it.deletedAt == null }
+        assertEquals(1, liveSingle.size)
+        assertEquals(single.id, liveSingle.single().id)
+        assertEquals(setOf(5, 6, 7), liveSingle.single().weeks)
+    }
+
+    @Test
+    fun editAllSimilarCustomWeeksCoalescesWithIdenticalNonOverlappingCourse() {
+        val c1 = baseCourse(id = "c1", room = "教1-101", dow = 1, weeks = setOf(1, 2), source = Source.IMPORT)
+        val c2 = baseCourse(id = "c2", room = "教1-101", dow = 2, weeks = setOf(5, 6), source = Source.MANUAL)
+        val taskC2 = Task(id = "t5", title = "第5周作业").withCourseLink(c2.id, 5)
+        val exC2 = CourseException(id = "ex5", courseId = c2.id, week = 5, type = ExceptionType.CANCEL)
+        val snap = Snapshot(semesters = listOf(sem), courses = listOf(c1, c2), exceptions = listOf(exC2), tasks = listOf(taskC2))
+
+        // 把 c2 移到周一并调整周次为 3..5，与 c1（周一 1..2 周）属性一致且周次不重叠，应自动合并保留 IMPORT id
+        val changes =
+            CourseEditPlanner.planSave(
+                snap = snap,
+                targetId = c2.id,
+                focusWeek = 5,
+                scope = CourseEditScope.ALL_SIMILAR,
+                patch = patchOf(c2, dow = 1, weeks = setOf(3, 4, 5)),
+            )
+        val after = snap.apply(ChangeSet("cs-coal", changes = changes), 1000L)
+        val live = after.courses.filter { it.deletedAt == null }
+        assertEquals(1, live.size)
+        assertEquals(c1.id, live.single().id)
+        assertEquals(setOf(1, 2, 3, 4, 5), live.single().weeks)
+        assertEquals(c1.id, after.exceptions.single { it.deletedAt == null }.courseId)
+        assertEquals(c1.id, after.tasks.single { it.id == "t5" }.courseId)
     }
 }

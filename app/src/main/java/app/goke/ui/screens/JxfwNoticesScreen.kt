@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,11 +57,13 @@ import app.goke.ui.Route
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
 import kotlinx.coroutines.launch
@@ -72,6 +76,7 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
+    val jxfwState by app.jxfw.state.collectAsState()
     val state by app.jxfw.noticesState.collectAsState()
 
     LaunchedEffect(Unit) { app.jxfw.hydrateNotices() }
@@ -83,6 +88,14 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
             }
         }
     }
+
+    val captchaUsername = jxfwState.username?.trim().orEmpty()
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = captchaUsername,
+            onRetry = onRefresh,
+        )
+    val onStartCaptcha: (() -> Unit)? = if (captchaUsername.isNotEmpty()) captchaRecovery::start else null
 
     JxfwNoticesContent(
         state = state,
@@ -105,7 +118,10 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
                 }
             }
         },
+        onStartCaptcha = onStartCaptcha,
     )
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 private enum class NoticeFilter {
@@ -122,6 +138,7 @@ internal fun JxfwNoticesContent(
     onMarkAllRead: () -> Unit,
     onNoticeClick: (JxfwNotice) -> Unit,
     onOpenJxfw: (() -> Unit)? = null,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     val defaultFilter =
         when {
@@ -213,6 +230,7 @@ internal fun JxfwNoticesContent(
                             state = state,
                             onRetry = onRefresh,
                             onOpenJxfw = onOpenJxfw,
+                            onStartCaptcha = onStartCaptcha,
                         )
                     }
                     EmptyState(
@@ -248,6 +266,7 @@ internal fun JxfwNoticesContent(
                                     state = state,
                                     onRetry = onRefresh,
                                     onOpenJxfw = onOpenJxfw,
+                                    onStartCaptcha = onStartCaptcha,
                                 )
                             }
                         }
@@ -273,6 +292,7 @@ private fun JxfwNoticesErrorBanner(
     state: JxfwNoticesState,
     onRetry: () -> Unit,
     onOpenJxfw: (() -> Unit)?,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
     val kind = state.lastErrorKind
@@ -302,20 +322,43 @@ private fun JxfwNoticesErrorBanner(
         primaryActionEnabled = !state.busy && (state.publicEnabled || state.internalEnabled),
         secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
         onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
-        trailingAction =
-            if (isUnexpected && !raw.isNullOrBlank()) {
-                {
-                    CopyErrorButton(
-                        errorSummary = raw,
-                        reports = reports,
-                        extraContext = extraContext,
-                        reporter = app.errors,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    )
+        trailingAction = {
+            if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
+                TextButton(
+                    onClick = onStartCaptcha,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                ) {
+                    Text(stringResource(R.string.jxfw_captcha_action))
                 }
-            } else {
-                null
-            },
+            }
+            if (kind == JxfwException.Kind.SMS && host.isNotBlank()) {
+                val ctx = LocalContext.current
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(host))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                ) {
+                    Text(host.removePrefix("https://"))
+                }
+            }
+            if (isUnexpected && !raw.isNullOrBlank()) {
+                CopyErrorButton(
+                    errorSummary = raw,
+                    reports = reports,
+                    extraContext = extraContext,
+                    reporter = app.errors,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        },
     )
 }
 

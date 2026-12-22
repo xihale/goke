@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.DeadSystemException
 import android.util.Log
 import app.goke.BuildConfig
+import app.goke.jxfw.JxfwException
+import app.goke.jxfw.TzcsException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,11 +18,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.PortUnreachableException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import javax.net.ssl.SSLException
 
 @Serializable
 data class ErrorReport(
@@ -120,6 +129,10 @@ class ErrorReporter(
         threadName: String = Thread.currentThread().name,
     ) {
         if (throwable is CancellationException || isSystemProcessDeath(throwable)) return
+        if (!fatal && isExpectedNetworkFailure(throwable)) {
+            breadcrumb(source, "network failure: ${buildSummary(throwable)}")
+            return
+        }
         val now = clock()
         val summary = buildSummary(throwable)
         val detail = formatDetail(source = source, throwable = throwable, fatal = fatal, timestampMs = now, threadName = threadName)
@@ -349,6 +362,26 @@ class ErrorReporter(
             return false
         }
 
+        /** 识别离线/校园网不可达等非致命连接异常链（含包装 cause），命中时返回简短异常名。 */
+        internal fun transientNetworkReason(throwable: Throwable): String? {
+            var current: Throwable? = throwable
+            var depth = 0
+            while (current != null && depth < MAX_CAUSE_DEPTH) {
+                if (current is UnknownHostException ||
+                    current is ConnectException ||
+                    current is SocketTimeoutException ||
+                    current is NoRouteToHostException
+                ) {
+                    return current.javaClass.simpleName.ifBlank { "IOException" }
+                }
+                current = current.cause
+                depth++
+            }
+            return null
+        }
+
+        internal fun isTransientNetworkError(throwable: Throwable): Boolean = transientNetworkReason(throwable) != null
+
         /**
          * 压缩面包屑：同 `[tag] 消息` 只保留首次出现，并只取最近 [MAX_DETAIL_BREADCRUMBS] 条，
          * 让报告聚焦异常发生前的关键步骤，而不是被重复重试与无关模块刷屏。
@@ -539,6 +572,30 @@ class ErrorReporter(
             }
             return detail.contains("$key=$value") || detail.contains("$key: $value", ignoreCase = true)
         }
+
+        /**
+         * 判定异常是否属于预期内的网络不可达 / DNS / 超时 / 连接中断故障（含校园适配器 `Kind.NETWORK`）。
+         * 命中时仅记录面包屑，不触发阻断式 [ErrorReportDialog] 弹窗或错误遥测上报。
+         */
+        fun isExpectedNetworkFailure(throwable: Throwable): Boolean =
+            generateSequence(throwable) { it.cause }.any { cause ->
+                when (cause) {
+                    is UnknownHostException,
+                    is ConnectException,
+                    is SocketTimeoutException,
+                    is NoRouteToHostException,
+                    is PortUnreachableException,
+                    is SocketException,
+                    is SSLException,
+                    -> true
+
+                    is JxfwException -> cause.kind == JxfwException.Kind.NETWORK
+
+                    is TzcsException -> cause.kind == TzcsException.Kind.NETWORK
+
+                    else -> false
+                }
+            }
 
         private fun extractNormalizedCandidates(text: String): List<String> =
             buildList {
