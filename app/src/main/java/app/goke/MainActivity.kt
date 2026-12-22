@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.goke.data.DarkMode
 import app.goke.notify.LiveClassNotifier
@@ -103,7 +104,6 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    @Suppress("DEPRECATION")
     private fun handleIntent(intent: android.content.Intent?) {
         intent ?: return
         if (intent.hasExtra(ReminderAlertService.EXTRA_STOP_ALERT_ID)) {
@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
         val uri: Uri? =
             when (intent.action) {
                 android.content.Intent.ACTION_VIEW -> intent.data
-                android.content.Intent.ACTION_SEND -> intent.getParcelableExtra(android.content.Intent.EXTRA_STREAM)
+                android.content.Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, android.content.Intent.EXTRA_STREAM, Uri::class.java)
                 else -> null
             }
         if (uri != null) incoming.value = uri
