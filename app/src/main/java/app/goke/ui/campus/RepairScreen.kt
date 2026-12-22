@@ -137,6 +137,7 @@ private const val PHOTO_JPEG_QUALITY = 80
 private const val REMOTE_PHOTO_MAX_BYTES = 5 * 1024 * 1024
 private const val REMOTE_PHOTO_MAX_EDGE_PX = 1080
 private const val REMOTE_BITMAP_CACHE_MAX_BYTES = 4 * 1024 * 1024
+private const val REPAIR_WEB_PORTAL_URL = "http://hqgl.gdut.edu.cn/wechat/"
 
 private data class CachedRemoteBitmap(
     val image: ImageBitmap,
@@ -458,6 +459,11 @@ private fun dialPhone(
     runCatching { context.startActivity(intent) }
 }
 
+private fun openRepairWebPortal(context: Context) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(REPAIR_WEB_PORTAL_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
 /** 总务报修（极速自动记忆报修 + 我的报修单 + 时间线 + 取消/评价）页面。仅在前台主动进入时请求后勤系统。 */
 @Composable
 fun RepairScreen(onBack: () -> Unit) {
@@ -480,9 +486,26 @@ fun RepairScreen(onBack: () -> Unit) {
     var detailOrder by remember { mutableStateOf<RepairOrder?>(null) }
     var cancelTarget by remember { mutableStateOf<RepairOrder?>(null) }
     var rateTarget by remember { mutableStateOf<RepairOrder?>(null) }
+    var showCleartextConsentDialog by remember { mutableStateOf(false) }
+    var pendingConsentedAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var sessionAuthenticated by remember { mutableStateOf(app.repair.isSessionAuthenticated) }
 
     val isBusy = repairState.phase == RepairPhase.LOADING || repairState.phase == RepairPhase.SUBMITTING
     val locallyCompletedIds = settings.repairDraftPrefs.locallyCompletedOrderIds
+
+    LaunchedEffect(repairState.phase, repairState.lastSyncAt, repairState.message) {
+        sessionAuthenticated = app.repair.isSessionAuthenticated
+    }
+
+    fun requireCleartextSessionThen(action: () -> Unit) {
+        if (app.repair.isSessionAuthenticated) {
+            sessionAuthenticated = true
+            action()
+        } else {
+            pendingConsentedAction = action
+            showCleartextConsentDialog = true
+        }
+    }
 
     fun openNewRepairFlow() {
         submitSeed = null
@@ -517,22 +540,25 @@ fun RepairScreen(onBack: () -> Unit) {
         if (!app.repair.isSupported) return
         scope.launch {
             app.repair.clearError()
-            app.repair.refreshOrders().onSuccess {
-                if (showToast) {
-                    actions.feedback(FeedbackEvent.SUCCESS)
-                    actions.toast(ctx.getString(R.string.repair_refreshed_toast))
+            app.repair
+                .refreshOrders()
+                .onSuccess {
+                    sessionAuthenticated = app.repair.isSessionAuthenticated
+                    if (showToast) {
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.toast(ctx.getString(R.string.repair_refreshed_toast))
+                    }
+                }.onFailure {
+                    sessionAuthenticated = app.repair.isSessionAuthenticated
                 }
-            }
         }
     }
 
-    // 前台按需加载：仅用户进入本页面时拉取报修单，绝不后台静默登录明文 HTTP
-    LaunchedEffect(app.repair.isSupported, jxfwState.loggedIn) {
+    // 仅从本地缓存恢复历史工单，严禁打开页面时静默发起明文 HTTP 登录
+    LaunchedEffect(app.repair.isSupported) {
         if (!app.repair.isSupported) return@LaunchedEffect
         app.repair.hydrate()
-        if (jxfwState.loggedIn) {
-            refreshNow(showToast = false)
-        }
+        sessionAuthenticated = app.repair.isSessionAuthenticated
     }
 
     val activeOrders =
@@ -559,7 +585,7 @@ fun RepairScreen(onBack: () -> Unit) {
                 }
                 IconButton(
                     enabled = !isBusy,
-                    onClick = { refreshNow(showToast = true) },
+                    onClick = { requireCleartextSessionThen { refreshNow(showToast = true) } },
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.repair_refresh_action))
                 }
@@ -603,6 +629,34 @@ fun RepairScreen(onBack: () -> Unit) {
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
+                    if (jxfwState.loggedIn && !sessionAuthenticated) {
+                        item(key = "cleartext_gate") {
+                            MintCard(
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.repair_cleartext_offline_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilledTonalButton(
+                                            enabled = !isBusy,
+                                            onClick = { requireCleartextSessionThen { refreshNow(showToast = true) } },
+                                        ) {
+                                            Text(stringResource(R.string.repair_connect_action))
+                                        }
+                                        TextButton(
+                                            onClick = { openRepairWebPortal(ctx) },
+                                        ) {
+                                            Text(stringResource(R.string.repair_open_portal_action))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (isBusy) {
                         item(key = "loading") {
                             LinearProgressIndicator(
@@ -630,8 +684,17 @@ fun RepairScreen(onBack: () -> Unit) {
                                 title = stringResource(R.string.repair_empty_title),
                                 hint = stringResource(R.string.repair_empty_hint),
                                 icon = Icons.Rounded.Build,
-                                actionLabel = stringResource(R.string.repair_new_action),
-                                onAction = { openNewRepairFlow() },
+                                actionLabel =
+                                    stringResource(
+                                        if (sessionAuthenticated) R.string.repair_new_action else R.string.repair_connect_action,
+                                    ),
+                                onAction = {
+                                    if (sessionAuthenticated) {
+                                        openNewRepairFlow()
+                                    } else {
+                                        requireCleartextSessionThen { refreshNow(showToast = true) }
+                                    }
+                                },
                             )
                         }
                     } else {
@@ -652,8 +715,8 @@ fun RepairScreen(onBack: () -> Unit) {
                                     onClick = { detailOrder = order },
                                     onDial = { dialPhone(ctx, order.workerPhone) },
                                     onMarkComplete = { setOrderLocallyCompleted(order.id, completed = true) },
-                                    onCancel = { cancelTarget = order },
-                                    onRate = { rateTarget = order },
+                                    onCancel = { requireCleartextSessionThen { cancelTarget = order } },
+                                    onRate = { requireCleartextSessionThen { rateTarget = order } },
                                 )
                             }
                         }
@@ -676,8 +739,8 @@ fun RepairScreen(onBack: () -> Unit) {
                                     onClick = { detailOrder = order },
                                     onDial = { dialPhone(ctx, order.workerPhone) },
                                     onMarkComplete = null,
-                                    onCancel = { cancelTarget = order },
-                                    onRate = { rateTarget = order },
+                                    onCancel = { requireCleartextSessionThen { cancelTarget = order } },
+                                    onRate = { requireCleartextSessionThen { rateTarget = order } },
                                 )
                             }
                         }
@@ -687,7 +750,7 @@ fun RepairScreen(onBack: () -> Unit) {
 
             MintFab(
                 visible = app.repair.isSupported && jxfwState.loggedIn,
-                onClick = { openNewRepairFlow() },
+                onClick = { requireCleartextSessionThen { openNewRepairFlow() } },
                 description = stringResource(R.string.repair_new_action),
                 modifier =
                     Modifier
@@ -829,24 +892,44 @@ fun RepairScreen(onBack: () -> Unit) {
             },
             onRepeat = {
                 detailOrder = null
-                submitSeed =
-                    RepairSubmitSeed(
-                        schoolName = order.schoolName,
-                        buildingName = order.buildingName,
-                        address = order.address,
-                        phone = order.phone,
-                        faultName = order.smallName,
-                        acBrand = sniffAcBrandFromContent(order.content),
-                    )
-                showSubmitSheet = true
+                requireCleartextSessionThen {
+                    submitSeed =
+                        RepairSubmitSeed(
+                            schoolName = order.schoolName,
+                            buildingName = order.buildingName,
+                            address = order.address,
+                            phone = order.phone,
+                            faultName = order.smallName,
+                            acBrand = sniffAcBrandFromContent(order.content),
+                        )
+                    showSubmitSheet = true
+                }
             },
             onCancel = {
                 detailOrder = null
-                cancelTarget = order
+                requireCleartextSessionThen { cancelTarget = order }
             },
             onRate = {
                 detailOrder = null
-                rateTarget = order
+                requireCleartextSessionThen { rateTarget = order }
+            },
+        )
+    }
+
+    if (showCleartextConsentDialog) {
+        ConfirmDialog(
+            title = stringResource(R.string.repair_cleartext_consent_title),
+            text = stringResource(R.string.repair_cleartext_consent_body),
+            confirm = stringResource(R.string.repair_cleartext_consent_confirm),
+            onConfirm = {
+                val action = pendingConsentedAction
+                pendingConsentedAction = null
+                app.repair.grantCleartextLoginConsent()
+                action?.invoke()
+            },
+            onDismiss = {
+                showCleartextConsentDialog = false
+                pendingConsentedAction = null
             },
         )
     }
@@ -1100,6 +1183,10 @@ private fun RepairOrderDetailSheet(
     var loading by remember(order.id) { mutableStateOf(true) }
 
     LaunchedEffect(order.id) {
+        if (!app.repair.isSessionAuthenticated) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         detail = app.repair.fetchOrderDetail(order.id).getOrNull()
         loading = false
@@ -1376,6 +1463,7 @@ private fun RepairRatingSheet(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(order.id) {
+        if (!app.repair.isSessionAuthenticated) return@LaunchedEffect
         existingRatings = app.repair.fetchRatings(order.id).getOrDefault(emptyList())
     }
 

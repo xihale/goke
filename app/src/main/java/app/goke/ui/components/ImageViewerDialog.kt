@@ -331,14 +331,14 @@ internal fun ImageViewerDialog(
 
 @Composable
 private fun ZoomableImagePage(
-    file: File,
+    file: File?,
     name: String,
     resetTrigger: Int,
     onScaleChanged: (Float) -> Unit,
     onTap: () -> Unit,
 ) {
     val decoded by produceState<DecodedImage?>(null, file) {
-        value = withContext(Dispatchers.IO) { decodeImageWithMeta(file, 2560) }
+        value = if (file != null) withContext(Dispatchers.IO) { decodeImageWithMeta(file, 2560) } else null
     }
     val scope = rememberCoroutineScope()
     val scaleAnim = remember(file) { Animatable(1f) }
@@ -512,7 +512,7 @@ private fun shareImage(
     actions: Actions,
 ) {
     val file = Attachments.path(ctx, a)
-    if (!file.exists()) {
+    if (file == null || !file.exists()) {
         actions.toast(ctx.getString(R.string.attachment_missing))
         return
     }

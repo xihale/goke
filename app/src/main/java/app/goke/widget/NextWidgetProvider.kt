@@ -1,6 +1,5 @@
 package app.goke.widget
 
-import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -29,7 +28,6 @@ import app.goke.ui.EmptyPoetry
 import app.goke.ui.hm
 import app.goke.ui.monthDay
 import java.time.LocalDateTime
-import java.time.ZoneId
 
 /** 「下一件事」紧凑 4×1 胶囊小组件：下一节课 / 日程块 / 待取快递 / 今日待办 + 一键开启专注与新建。 */
 class NextWidgetProvider : AppWidgetProvider() {
@@ -142,47 +140,8 @@ class NextWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime = LocalDateTime.now(),
         ) {
-            val dayItems = Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
-            val hasOngoing =
-                dayItems.any { item ->
-                    when (item) {
-                        is CourseItem -> WidgetKit.timePhase(item.occ.start, item.occ.end, now) == WidgetKit.TimePhase.ONGOING
-                        is BlockItem -> !item.task.done && WidgetKit.timePhase(item.start, item.end, now) == WidgetKit.TimePhase.ONGOING
-                        is EventItem -> !item.allDay && WidgetKit.timePhase(item.start, item.end, now) == WidgetKit.TimePhase.ONGOING
-                        else -> false
-                    }
-                }
-            val nextTransition =
-                dayItems
-                    .flatMap { item ->
-                        when (item) {
-                            is CourseItem -> listOf(item.occ.start, item.occ.end)
-                            is BlockItem -> if (!item.task.done) listOf(item.start, item.end) else emptyList()
-                            is EventItem -> if (!item.allDay) listOf(item.start, item.end) else emptyList()
-                            else -> emptyList()
-                        }
-                    }.filter { it.isAfter(now) }
-                    .minOrNull()
-                    ?: now
-                        .toLocalDate()
-                        .plusDays(1)
-                        .atStartOfDay()
-                        .plusMinutes(1)
-            val next =
-                if (hasOngoing) {
-                    minOf(nextTransition, now.plusMinutes(WidgetKit.ONGOING_TICK_MINUTES))
-                } else {
-                    nextTransition
-                }
-            val pi =
-                PendingIntent.getBroadcast(
-                    ctx,
-                    27,
-                    Intent(ctx, NextWidgetProvider::class.java).setAction(ACTION_TICK),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            am.set(AlarmManager.RTC, next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
+            val intervals = WidgetKit.timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes))
+            WidgetKit.scheduleTick(ctx, NextWidgetProvider::class.java, ACTION_TICK, 27, intervals, now)
         }
 
         private fun timeRange(
@@ -665,26 +624,7 @@ class NextWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.next_end, View.GONE)
                 }
             }
-            val padStart =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.isTallSingleRow -> 18
-                        else -> 14
-                    },
-                )
-            val padEnd =
-                WidgetKit.dp(
-                    ctx,
-                    when {
-                        size.ultraCompactWidth -> 8
-                        size.isTallSingleRow -> 16
-                        else -> 12
-                    },
-                )
-            val padV = WidgetKit.dp(ctx, if (size.isTallSingleRow) 14 else 8)
-            views.setViewPadding(R.id.next_content, padStart, padV, padEnd, padV)
+            WidgetKit.applyMiniPadding(ctx, views, size, viewId = R.id.next_content)
             val promoteParcelCode = s.badgeTone == BadgeTone.CODE && s.badge.isNotEmpty() && !size.ultraCompactWidth
             val displayTitle = if (promoteParcelCode) s.badge else s.title
             val displayBadge =
