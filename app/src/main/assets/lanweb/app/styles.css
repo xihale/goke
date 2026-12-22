@@ -62,6 +62,11 @@
 
   --today-tint: rgba(43, 108, 176, 0.08);
   --scrim: rgba(17, 19, 23, 0.36);
+
+  /* Two-Color Focus Ring (WCAG 2.2 C40 / G195) */
+  --focus-ring-color: #2B6CB0;
+  --focus-ring-inner: #FFFFFF;
+  --focus-ring-shadow: 0 0 0 2px var(--focus-ring-inner), 0 0 0 4px var(--focus-ring-color);
 }
 
 :root[data-theme="dark"] {
@@ -105,6 +110,11 @@
 
   --today-tint: rgba(143, 184, 238, 0.12);
   --scrim: rgba(0, 0, 0, 0.56);
+
+  /* Two-Color Focus Ring (WCAG 2.2 C40 / G195) */
+  --focus-ring-color: #8FB8EE;
+  --focus-ring-inner: #1D2026;
+  --focus-ring-shadow: 0 0 0 2px var(--focus-ring-inner), 0 0 0 4px var(--focus-ring-color);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -149,6 +159,11 @@
 
     --today-tint: rgba(143, 184, 238, 0.12);
     --scrim: rgba(0, 0, 0, 0.56);
+
+    /* Two-Color Focus Ring (WCAG 2.2 C40 / G195) */
+    --focus-ring-color: #8FB8EE;
+    --focus-ring-inner: #1D2026;
+    --focus-ring-shadow: 0 0 0 2px var(--focus-ring-inner), 0 0 0 4px var(--focus-ring-color);
   }
 }
 
@@ -185,8 +200,25 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
+  box-shadow: var(--focus-ring-shadow);
+}
+
+.search-box:focus-within,
+.wage-input-wrap:focus-within,
+.quick-add:focus-within {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring-shadow);
+}
+
+.search-box:focus-within input:focus-visible,
+.wage-input-wrap:focus-within .wage-input:focus-visible,
+.quick-add:focus-within input:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 0;
+  box-shadow: none;
 }
 
 .hidden {
@@ -650,7 +682,6 @@ textarea:focus-visible {
   border: 0;
   background: transparent;
   width: 100%;
-  outline: none;
   color: var(--on-surface);
   font-size: 13px;
 }
@@ -1276,7 +1307,6 @@ textarea:focus-visible {
   background: transparent;
   text-align: right;
   font-weight: 600;
-  outline: none;
 }
 
 .shift-date-group {
@@ -1378,7 +1408,6 @@ textarea:focus-visible {
   border: 0;
   background: transparent;
   font-size: 15px;
-  outline: none;
 }
 
 .todo-list {
