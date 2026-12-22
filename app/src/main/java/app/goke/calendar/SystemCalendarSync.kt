@@ -1,14 +1,17 @@
 package app.goke.calendar
 
 import android.Manifest
+import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.OperationApplicationException
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.RemoteException
 import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
 import app.goke.R
@@ -226,7 +229,7 @@ class SystemCalendarSync(
 
     fun requestSync(delayMs: Long = 1_500L) {
         val prefs = _state.value.prefs
-        if (!prefs.enabled && store.loadCourseLinks().isEmpty()) return
+        if (!prefs.enabled && !store.hasCourseLinks()) return
         debounceJob?.cancel()
         debounceJob =
             scope.launch {
@@ -239,10 +242,16 @@ class SystemCalendarSync(
         lock.withLock {
             if (!hasPermissions()) return@withLock 0
             val prefs = store.readPrefs()
-            if (!prefs.enabled && store.loadCourseLinks().isEmpty()) return@withLock 0
+            if (!prefs.enabled && !store.hasCourseLinks()) return@withLock 0
             _state.value = _state.value.copy(syncing = true, lastError = null)
             try {
                 withContext(Dispatchers.IO) {
+                    val prevCourseLinks = store.loadCourseLinks()
+                    if (!prefs.enabled && prevCourseLinks.isEmpty()) {
+                        _state.value = _state.value.copy(syncing = false, lastError = null)
+                        return@withContext 0
+                    }
+
                     val cals = queryCalendars()
                     val validIds = cals.map { it.id }.toSet()
                     val writableIds = cals.filter { it.writable }.map { it.id }.toSet()
@@ -256,9 +265,9 @@ class SystemCalendarSync(
                     val snap = repo.snapshot.value
                     val st = settings.value
 
-                    val queryIds = (selectedIds + store.loadCourseLinks().map { it.calendarId }).distinct()
+                    val queryIds = (selectedIds + prevCourseLinks.map { it.calendarId }).distinct()
                     val remotes = if (queryIds.isEmpty()) emptyList() else queryEvents(queryIds, now)
-                    val prevCourseLinks = store.loadCourseLinks()
+                    val remotesById = remotes.associateBy { it.eventId }
                     val wantCourses = prefs.enabled && prefs.exportCourses && primaryId != null
 
                     var changedCount = 0
@@ -287,22 +296,35 @@ class SystemCalendarSync(
 
                         val nextLinks = ArrayList<CalendarTaskLink>(plan.retainedAndPulledLinks)
                         val pendingUpserts = mutableListOf<Triple<String, Long, Pair<String, SystemEventDraft>>>()
-                        for (del in plan.remoteDeletes) {
-                            if (del.calendarId in writableIds && deleteRemoteEvent(del.eventId)) changedCount++
+                        val taskDeletes = plan.remoteDeletes.filter { it.calendarId in writableIds }
+                        val taskUpdates = plan.remoteUpdates.filter { it.calendarId in writableIds }
+                        val taskInserts = plan.remoteInserts.filter { it.draft.calendarId in writableIds }
+                        val taskWriteOps =
+                            buildList<RemoteWriteOp>(taskDeletes.size + taskUpdates.size + taskInserts.size) {
+                                for (del in taskDeletes) add(RemoteWriteOp.Delete(del.eventId))
+                                for (upd in taskUpdates) {
+                                    val curReminders = remotesById[upd.eventId]?.effectiveRemindMinutes
+                                    val updateReminders = curReminders == null || curReminders != upd.draft.effectiveRemindMinutes
+                                    add(RemoteWriteOp.Update(upd.eventId, upd.draft, updateReminders))
+                                }
+                                for (ins in taskInserts) add(RemoteWriteOp.Insert(ins.draft))
+                            }
+                        val taskResults = executeRemoteWrites(taskWriteOps)
+                        var resultIdx = 0
+                        for (del in taskDeletes) {
+                            if ((taskResults[resultIdx++] as RemoteWriteResult.Deleted).success) changedCount++
                         }
-                        for (upd in plan.remoteUpdates) {
-                            if (upd.calendarId in writableIds && updateRemoteEvent(upd.eventId, upd.draft)) {
+                        for (upd in taskUpdates) {
+                            if ((taskResults[resultIdx++] as RemoteWriteResult.Updated).success) {
                                 changedCount++
                                 pendingUpserts += Triple(upd.taskId, upd.eventId, upd.taskHash to upd.draft)
                             }
                         }
-                        for (ins in plan.remoteInserts) {
-                            if (ins.draft.calendarId in writableIds) {
-                                val newId = insertRemoteEvent(ins.draft)
-                                if (newId != null) {
-                                    changedCount++
-                                    pendingUpserts += Triple(ins.taskId, newId, ins.taskHash to ins.draft)
-                                }
+                        for (ins in taskInserts) {
+                            val newId = (taskResults[resultIdx++] as RemoteWriteResult.Inserted).eventId
+                            if (newId != null) {
+                                changedCount++
+                                pendingUpserts += Triple(ins.taskId, newId, ins.taskHash to ins.draft)
                             }
                         }
                         if (pendingUpserts.isNotEmpty()) {
@@ -337,17 +359,29 @@ class SystemCalendarSync(
                                 excludedRemoteKeys = excludedTaskKeys,
                             )
                         val nextCourseLinks = ArrayList<CourseExportLink>(cPlan.unchangedLinks)
+                        val courseWriteOps =
+                            buildList<RemoteWriteOp>(cPlan.deletes.size + cPlan.updates.size + cPlan.inserts.size) {
+                                for (del in cPlan.deletes) add(RemoteWriteOp.Delete(del.eventId))
+                                for (upd in cPlan.updates) {
+                                    val curReminders = remotesById[upd.eventId]?.effectiveRemindMinutes
+                                    val updateReminders = curReminders == null || curReminders != upd.draft.effectiveRemindMinutes
+                                    add(RemoteWriteOp.Update(upd.eventId, upd.draft, updateReminders))
+                                }
+                                for (ins in cPlan.inserts) add(RemoteWriteOp.Insert(ins.draft))
+                            }
+                        val courseResults = executeRemoteWrites(courseWriteOps)
+                        var cResultIdx = 0
                         for (del in cPlan.deletes) {
-                            if (deleteRemoteEvent(del.eventId)) changedCount++
+                            if ((courseResults[cResultIdx++] as RemoteWriteResult.Deleted).success) changedCount++
                         }
                         for (upd in cPlan.updates) {
-                            if (updateRemoteEvent(upd.eventId, upd.draft)) {
+                            if ((courseResults[cResultIdx++] as RemoteWriteResult.Updated).success) {
                                 changedCount++
                                 nextCourseLinks += CourseExportLink(upd.slotKey, upd.calendarId, upd.eventId, upd.slotHash)
                             }
                         }
                         for (ins in cPlan.inserts) {
-                            val newId = insertRemoteEvent(ins.draft)
+                            val newId = (courseResults[cResultIdx++] as RemoteWriteResult.Inserted).eventId
                             if (newId != null) {
                                 changedCount++
                                 nextCourseLinks += CourseExportLink(ins.slotKey, ins.draft.calendarId, newId, ins.slotHash)
@@ -569,22 +603,193 @@ class SystemCalendarSync(
             put(CalendarContract.Events.CUSTOM_APP_URI, draft.customAppUri)
         }
 
+    private sealed interface RemoteWriteOp {
+        val opCount: Int
+
+        data class Delete(
+            val eventId: Long,
+        ) : RemoteWriteOp {
+            override val opCount: Int = 1
+        }
+
+        data class Update(
+            val eventId: Long,
+            val draft: SystemEventDraft,
+            val updateReminders: Boolean,
+        ) : RemoteWriteOp {
+            override val opCount: Int =
+                1 + if (updateReminders) 1 + draft.effectiveRemindMinutes.size else 0
+        }
+
+        data class Insert(
+            val draft: SystemEventDraft,
+        ) : RemoteWriteOp {
+            override val opCount: Int = 1 + draft.effectiveRemindMinutes.size
+        }
+    }
+
+    private sealed interface RemoteWriteResult {
+        data class Deleted(
+            val success: Boolean,
+        ) : RemoteWriteResult
+
+        data class Updated(
+            val success: Boolean,
+        ) : RemoteWriteResult
+
+        data class Inserted(
+            val eventId: Long?,
+        ) : RemoteWriteResult
+    }
+
+    private fun executeRemoteWrites(items: List<RemoteWriteOp>): List<RemoteWriteResult> {
+        if (items.isEmpty()) return emptyList()
+        val out = ArrayList<RemoteWriteResult>(items.size)
+        var currentChunk = mutableListOf<RemoteWriteOp>()
+        var currentOpCount = 0
+        for (item in items) {
+            if (currentChunk.isNotEmpty() && currentOpCount + item.opCount > MAX_BATCH_OPS) {
+                out += executeBatchChunk(currentChunk)
+                currentChunk = mutableListOf()
+                currentOpCount = 0
+            }
+            currentChunk += item
+            currentOpCount += item.opCount
+        }
+        if (currentChunk.isNotEmpty()) {
+            out += executeBatchChunk(currentChunk)
+        }
+        return out
+    }
+
+    private fun executeBatchChunk(chunk: List<RemoteWriteOp>): List<RemoteWriteResult> {
+        val operations = ArrayList<ContentProviderOperation>(chunk.sumOf { it.opCount })
+        val eventOpIndices = IntArray(chunk.size)
+        for ((idx, item) in chunk.withIndex()) {
+            val eventOpIndex = operations.size
+            eventOpIndices[idx] = eventOpIndex
+            when (item) {
+                is RemoteWriteOp.Delete -> {
+                    val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, item.eventId)
+                    operations +=
+                        ContentProviderOperation
+                            .newDelete(uri)
+                            .withYieldAllowed(true)
+                            .build()
+                }
+
+                is RemoteWriteOp.Update -> {
+                    val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, item.eventId)
+                    operations +=
+                        ContentProviderOperation
+                            .newUpdate(uri)
+                            .withValues(draftToContentValues(item.draft))
+                            .withYieldAllowed(true)
+                            .build()
+                    if (item.updateReminders) {
+                        operations +=
+                            ContentProviderOperation
+                                .newDelete(CalendarContract.Reminders.CONTENT_URI)
+                                .withSelection("${CalendarContract.Reminders.EVENT_ID} = ?", arrayOf(item.eventId.toString()))
+                                .build()
+                        for (remindMinutes in item.draft.effectiveRemindMinutes) {
+                            operations +=
+                                ContentProviderOperation
+                                    .newInsert(CalendarContract.Reminders.CONTENT_URI)
+                                    .withValue(CalendarContract.Reminders.EVENT_ID, item.eventId)
+                                    .withValue(CalendarContract.Reminders.MINUTES, remindMinutes)
+                                    .withValue(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                                    .build()
+                        }
+                    }
+                }
+
+                is RemoteWriteOp.Insert -> {
+                    operations +=
+                        ContentProviderOperation
+                            .newInsert(CalendarContract.Events.CONTENT_URI)
+                            .withValues(draftToContentValues(item.draft))
+                            .withYieldAllowed(true)
+                            .build()
+                    for (remindMinutes in item.draft.effectiveRemindMinutes) {
+                        operations +=
+                            ContentProviderOperation
+                                .newInsert(CalendarContract.Reminders.CONTENT_URI)
+                                .withValueBackReference(CalendarContract.Reminders.EVENT_ID, eventOpIndex)
+                                .withValue(CalendarContract.Reminders.MINUTES, remindMinutes)
+                                .withValue(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                                .build()
+                    }
+                }
+            }
+        }
+
+        val batchResults =
+            try {
+                context.contentResolver.applyBatch(CalendarContract.AUTHORITY, operations)
+            } catch (_: OperationApplicationException) {
+                null
+            } catch (_: RemoteException) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
+
+        if (batchResults == null || batchResults.size < operations.size) {
+            return executeChunkFallback(chunk)
+        }
+
+        return chunk.mapIndexed { idx, item ->
+            val result = batchResults[eventOpIndices[idx]]
+            when (item) {
+                is RemoteWriteOp.Delete -> {
+                    RemoteWriteResult.Deleted((result?.count ?: 0) >= 0)
+                }
+
+                is RemoteWriteOp.Update -> {
+                    RemoteWriteResult.Updated((result?.count ?: 0) >= 0)
+                }
+
+                is RemoteWriteOp.Insert -> {
+                    val eventId =
+                        result
+                            ?.uri
+                            ?.let { runCatching { ContentUris.parseId(it) }.getOrNull() }
+                            ?.takeIf { it >= 0L }
+                    RemoteWriteResult.Inserted(eventId)
+                }
+            }
+        }
+    }
+
+    private fun executeChunkFallback(chunk: List<RemoteWriteOp>): List<RemoteWriteResult> =
+        chunk.map { item ->
+            when (item) {
+                is RemoteWriteOp.Delete -> RemoteWriteResult.Deleted(deleteRemoteEvent(item.eventId))
+                is RemoteWriteOp.Update -> RemoteWriteResult.Updated(updateRemoteEvent(item.eventId, item.draft, item.updateReminders))
+                is RemoteWriteOp.Insert -> RemoteWriteResult.Inserted(insertRemoteEvent(item.draft))
+            }
+        }
+
     private fun insertRemoteEvent(draft: SystemEventDraft): Long? =
         runCatching {
             val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, draftToContentValues(draft)) ?: return null
             val eventId = ContentUris.parseId(uri).takeIf { it >= 0L } ?: return null
-            syncEventReminders(eventId, draft.effectiveRemindMinutes)
+            insertEventReminders(eventId, draft.effectiveRemindMinutes)
             eventId
         }.getOrNull()
 
     private fun updateRemoteEvent(
         eventId: Long,
         draft: SystemEventDraft,
+        updateReminders: Boolean = true,
     ): Boolean =
         runCatching {
             val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
             val updated = context.contentResolver.update(uri, draftToContentValues(draft), null, null)
-            syncEventReminders(eventId, draft.effectiveRemindMinutes)
+            if (updateReminders) {
+                syncEventReminders(eventId, draft.effectiveRemindMinutes)
+            }
             updated >= 0
         }.getOrDefault(false)
 
@@ -604,6 +809,15 @@ class SystemCalendarSync(
                 "${CalendarContract.Reminders.EVENT_ID} = ?",
                 arrayOf(eventId.toString()),
             )
+            insertEventReminders(eventId, reminders)
+        }
+    }
+
+    private fun insertEventReminders(
+        eventId: Long,
+        reminders: List<Int>,
+    ) {
+        runCatching {
             for (remindMinutes in Reminders.normalize(null, reminders)) {
                 val cv =
                     ContentValues().apply {
@@ -618,6 +832,7 @@ class SystemCalendarSync(
 
     companion object {
         const val LOCAL_ACCOUNT_NAME = "Goke"
+        internal const val MAX_BATCH_OPS = 100
         private const val DEFAULT_CALENDAR_COLOR = 0xFF2B6CB0.toInt()
     }
 }
