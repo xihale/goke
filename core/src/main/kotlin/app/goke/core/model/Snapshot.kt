@@ -17,8 +17,8 @@ data class Snapshot(
 ) {
     val currentSemester: Semester?
         get() =
-            semesters.firstOrNull { it.isCurrent && it.deletedAt == null }
-                ?: semesters.firstOrNull { it.deletedAt == null }
+            semesters.firstOrNull { it.isCurrent && !it.isReference && it.deletedAt == null }
+                ?: semesters.firstOrNull { !it.isReference && it.deletedAt == null }
 
     /** 无墓碑时 [live] 直接返回自身，避免每次调用都复制 6 个列表。按实例缓存（copy 后重算）。 */
     private val hasDeleted: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {

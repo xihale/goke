@@ -77,6 +77,7 @@ import app.goke.ui.components.ChangeList
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.FieldText
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
@@ -372,6 +373,8 @@ fun ImportScreen(
     var fileName by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(IcsMode.COURSES) }
     var useSuggestedWeek1 by remember { mutableStateOf(false) }
+    var importAsReference by remember { mutableStateOf(false) }
+    var referenceName by remember { mutableStateOf("") }
 
     fun load(u: Uri) {
         state = ImportState.Loading
@@ -553,6 +556,14 @@ fun ImportScreen(
                     }
                     var committed by remember(s) { mutableStateOf(false) }
                     val now = remember(s) { System.currentTimeMillis() }
+                    val refSemId = remember(s) { Ids.next() }
+                    val defaultRefName =
+                        remember(fileName) {
+                            fileName.substringBeforeLast('.').ifBlank { ctx.getString(R.string.timetable_badge_reference) }
+                        }
+                    LaunchedEffect(fileName) {
+                        if (referenceName.isBlank()) referenceName = defaultRefName
+                    }
                     val cal: IcsCalendar? =
                         remember(s) {
                             if (s.kind == ImportState.Kind.ICS) IcsParser.parse(s.text.orEmpty()).value else null
@@ -561,19 +572,31 @@ fun ImportScreen(
                     LaunchedEffect(cal) {
                         if (cal != null) mode = if (IcsImporter.looksLikeTimetable(cal)) IcsMode.COURSES else IcsMode.EVENTS
                     }
+                    val isTimetableImport = s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES
                     val defaultSemName = stringResource(R.string.semester_create_default_name)
                     val autoSemId = remember(s) { Ids.next() }
                     val todayMonday = remember { LocalDate.now().with(DayOfWeek.MONDAY) }
+                    val baseSem: Semester =
+                        sem ?: ImportPlanner.defaultSemester(
+                            name = defaultSemName,
+                            week1Monday = (if (s.kind == ImportState.Kind.ICS) suggested else null) ?: todayMonday,
+                            now = now,
+                            id = autoSemId,
+                        )
+                    val effectiveRefName = referenceName.trim().ifBlank { defaultRefName }
                     val usedSem: Semester =
-                        if (sem != null) {
-                            if (useSuggestedWeek1 && suggested != null) sem.copy(week1Monday = suggested) else sem
-                        } else {
-                            ImportPlanner.defaultSemester(
-                                name = defaultSemName,
-                                week1Monday = (if (s.kind == ImportState.Kind.ICS) suggested else null) ?: todayMonday,
-                                now = now,
-                                id = autoSemId,
+                        when {
+                            importAsReference && isTimetableImport -> Semester(
+                                id = refSemId,
+                                name = effectiveRefName,
+                                week1Monday = if (useSuggestedWeek1 && suggested != null) suggested else baseSem.week1Monday,
+                                totalWeeks = baseSem.totalWeeks,
+                                periods = baseSem.periods,
+                                isCurrent = false,
+                                isReference = true,
                             )
+                            useSuggestedWeek1 && suggested != null -> baseSem.copy(week1Monday = suggested)
+                            else -> baseSem
                         }
                     val desc = ctx.getString(R.string.import_op_desc, fileName)
                     // 计算变更集（预览与最终应用用同一个）；XLSX/ICS 解析放在后台，避免大文件卡主线程
@@ -608,7 +631,6 @@ fun ImportScreen(
                                 }.getOrElse { PlanResult(null, emptyList(), listOf(it.message.orEmpty()), emptyList(), 0) }
                             }
                     }
-                    val isTimetableImport = s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES
                     val effectiveSem: Semester =
                         if (sem == null) {
                             usedSem.copy(totalWeeks = maxOf(usedSem.totalWeeks, plan?.maxWeek ?: 0))
@@ -619,6 +641,10 @@ fun ImportScreen(
                         plan?.cs?.let { cs ->
                             when {
                                 !isTimetableImport -> cs
+                                importAsReference -> {
+                                    val adjustedSem = usedSem.copy(totalWeeks = maxOf(usedSem.totalWeeks, plan?.maxWeek ?: usedSem.totalWeeks))
+                                    cs.copy(changes = listOf<Change>(Change.Add(adjustedSem)) + cs.changes)
+                                }
                                 sem == null -> ImportPlanner.withAutoSemester(cs, usedSem, plan?.maxWeek ?: 0)
                                 usedSem != sem -> cs.copy(changes = listOf<Change>(Change.Modify(sem, usedSem)) + cs.changes)
                                 else -> cs
@@ -636,7 +662,23 @@ fun ImportScreen(
                             { mode = it },
                         )
                     }
-                    if (sem == null && isTimetableImport) {
+                    if (isTimetableImport) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.import_as_reference_toggle), style = MaterialTheme.typography.bodyMedium)
+                                Text(stringResource(R.string.import_as_reference_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(importAsReference, { importAsReference = it })
+                        }
+                        if (importAsReference) {
+                            FieldText(
+                                label = stringResource(R.string.import_reference_name_label),
+                                value = referenceName,
+                                onChange = { referenceName = it },
+                            )
+                        }
+                    }
+                    if (sem == null && isTimetableImport && !importAsReference) {
                         Text(
                             stringResource(R.string.import_auto_semester_hint, effectiveSem.name, ctx.fullDate(effectiveSem.week1Monday)),
                             style = MaterialTheme.typography.bodySmall,
@@ -670,7 +712,7 @@ fun ImportScreen(
                         if (cs != null) {
                             if (cs.isEmpty) {
                                 Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
-                            } else if (s.kind == ImportState.Kind.XLSX || mode == IcsMode.COURSES) {
+                            } else if (isTimetableImport && !importAsReference) {
                                 Text(
                                     stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount),
                                     style = MaterialTheme.typography.labelLarge,
@@ -699,7 +741,7 @@ fun ImportScreen(
                                         nav.clearToRoot()
                                     },
                                     modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.apply_changes)) }
+                                ) { Text(stringResource(if (importAsReference && isTimetableImport) R.string.import_reference_apply else R.string.apply_changes)) }
                             }
                         }
                     }

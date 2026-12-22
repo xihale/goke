@@ -2421,4 +2421,33 @@
     <string name="show_op_desc">演出日程</string>
     <string name="show_notif_captured_title">已新建演出日程</string>
     <string name="show_notif_captured_text">%1$s · %2$s 开演</string>
+    <!-- 课表切换与参考课表隔离 -->
+    <string name="timetable_switcher_title">切换课表</string>
+    <string name="timetable_switcher_subtitle">切换浏览不影响今日、小组件、提醒与教务同步</string>
+    <string name="timetable_badge_primary">主课表</string>
+    <string name="timetable_badge_reference">参考课表</string>
+    <string name="timetable_badge_archive">往期</string>
+    <string name="timetable_return_primary">返回主课表</string>
+    <string name="timetable_switcher_meta">%1$s · 共 %2$d 周 · %3$d 门课</string>
+    <string name="timetable_set_primary_action">设为主课表</string>
+    <string name="timetable_set_primary_confirm_title">设为当前主课表？</string>
+    <string name="timetable_set_primary_confirm_body">将把「%1$s」设为主课表，今日、小组件、提醒与教务同步将跟随此课表。</string>
+    <string name="timetable_convert_personal_action">转为个人课表</string>
+    <string name="timetable_convert_personal_toast">已将「%1$s」转为个人课表</string>
+    <string name="timetable_mark_reference_action">标记为参考课表</string>
+    <string name="timetable_mark_reference_toast">已将「%1$s」标记为参考课表</string>
+    <string name="timetable_create_new_action">新建课表</string>
+    <string name="timetable_reference_toggle">设为参考课表</string>
+    <string name="timetable_reference_toggle_desc">仅用于查看他人课表，不影响今日、小组件、提醒与教务同步</string>
+    <string name="timetable_accent_color_label">标识色</string>
+    <string name="timetable_accent_default">默认</string>
+    <string name="timetable_weekend_override_label">周末显示</string>
+    <string name="timetable_weekend_follow">跟随全局</string>
+    <string name="timetable_weekend_show">显示周末</string>
+    <string name="timetable_weekend_hide">隐藏周末</string>
+    <string name="timetable_reference_primary_blocked">参考课表需先转为个人课表后才能设为主课表</string>
+    <string name="import_as_reference_toggle">导入为独立参考课表</string>
+    <string name="import_as_reference_desc">新建独立的参考课表保存本次导入，不影响当前主课表</string>
+    <string name="import_reference_name_label">参考课表名称</string>
+    <string name="import_reference_apply">导入为参考课表</string>
 </resources>

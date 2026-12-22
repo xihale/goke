@@ -117,6 +117,8 @@ sealed interface Route {
         val openSlotPicker: Boolean = false,
         /** 聚焦到某一节具体课时的原教学周（`CourseOccurrence.originalWeek`）；非空且 [id] 非空时进入单课直接编辑。 */
         val focusWeek: Int? = null,
+        /** 目标课表 ID；新建课程时归属到当前浏览课表而非写死主课表。 */
+        val semesterId: String? = null,
         /** 进入单课直接编辑时是否自动滚动并聚焦到内联周次选择器。 */
         val focusWeekPicker: Boolean = false,
     ) : Route
