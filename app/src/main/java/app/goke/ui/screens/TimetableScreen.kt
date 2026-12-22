@@ -451,7 +451,11 @@ fun TimetableScreen() {
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
     val adv by app.advanced.state.collectAsState()
-    val sem = snap.currentSemester
+    // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比
+    val previewCs = if (adv.previewOnTimetable) adv.changeSet else null
+    val syncDiff = if (previewCs == null) adv.syncDiffPreview else null
+    val afterSnap = remember(previewCs, snap) { previewCs?.let { snap.apply(it, 0).live() } }
+    val sem = snap.currentSemester ?: afterSnap?.currentSemester
     // 还没建学期：保留 64dp 头部骨架，给一个入口引导去课表设置
     if (sem == null) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -467,6 +471,8 @@ fun TimetableScreen() {
                 onAction = { nav.push(Route.Jxfw) },
                 secondaryLabel = stringResource(R.string.timetable_create_semester),
                 onSecondary = { nav.push(Route.EditTimetable) },
+                tertiaryLabel = stringResource(R.string.import_file),
+                onTertiary = { nav.push(Route.Import(null)) },
             )
         }
         return
@@ -504,9 +510,6 @@ fun TimetableScreen() {
         beyondViewport = 1
     }
 
-    // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比
-    val previewCs = if (adv.previewOnTimetable) adv.changeSet else null
-    val syncDiff = if (previewCs == null) adv.syncDiffPreview else null
     var showSyncDiffList by remember { mutableStateOf(false) }
     var highlightDiffTarget by remember { mutableStateOf<Pair<SyncDiffEntry, Long>?>(null) }
     LaunchedEffect(highlightDiffTarget) {
@@ -519,7 +522,6 @@ fun TimetableScreen() {
         highlightDiffTarget = null
         app.advanced.clearSyncDiffPreview()
     }
-    val afterSnap = remember(previewCs, snap) { previewCs?.let { snap.apply(it, 0).live() } }
     val diffBefore = syncDiff?.before ?: snap
     val diffAfter = syncDiff?.after ?: afterSnap
     val previewConflicts =

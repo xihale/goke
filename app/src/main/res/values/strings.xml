@@ -486,6 +486,7 @@
     <string name="import_as_events">导入为待办</string>
     <string name="import_use_week1">将第 1 周周一设为 %1$s</string>
     <string name="import_current_week1">当前设置：%1$s</string>
+    <string name="import_auto_semester_hint">将自动创建学期「%1$s」（第 1 周 %2$s）</string>
     <string name="import_weeks_exceed">文件里最大周次是 %1$d，学期现在只有 %2$d 周，超出的周不会显示。</string>
     <string name="import_skipped">有 %1$d 条无法归入节次，已跳过：%2$s</string>
     <string name="import_nothing_new">没有新内容，数据已经是最新。</string>
