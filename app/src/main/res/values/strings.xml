@@ -423,6 +423,12 @@
     <string name="timetable_sample_room_other">实3-502</string>
     <string name="show_teacher">课表里显示教师</string>
     <string name="week_starts_monday">周一作为一周的开始</string>
+    <string name="timetable_quick_settings">课表设置</string>
+    <string name="timetable_quick_display_section">显示选项</string>
+    <string name="timetable_quick_links_section">课表与作息</string>
+    <string name="timetable_show_weekend">显示周末</string>
+    <string name="timetable_show_teacher">显示教师</string>
+    <string name="timetable_week_starts_monday">周一开头</string>
     <string name="swap_swipe">交换滑动方向</string>
     <string name="swap_swipe_desc">开启后：左滑完成，右滑改期</string>
     <string name="default_block_minutes">待办时间块默认时长</string>

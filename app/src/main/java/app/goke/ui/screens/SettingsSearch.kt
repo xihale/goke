@@ -359,10 +359,10 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "show_teacher",
             titleRes = R.string.show_teacher,
-            sectionRes = R.string.prefs_title,
+            sectionRes = R.string.timetable_card_style,
             keywordsRes = R.string.settings_search_kw_show_teacher,
-            icon = Icons.Rounded.Tune,
-            route = Route.Preferences,
+            icon = Icons.Rounded.CalendarViewWeek,
+            route = Route.TimetableStyle,
         ),
         SettingsSearchSpec(
             id = "week_starts_monday",
