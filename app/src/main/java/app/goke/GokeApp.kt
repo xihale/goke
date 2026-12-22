@@ -243,9 +243,10 @@ open class GokeApp : Application() {
                 DeepLinks.publishShortcuts(this@GokeApp)
             }
             jxfw.ensureAlarm()
-            // 首次进入前台时按周期静默检测更新（小组件 / 闹钟拉起的后台进程不碰网络）
+            // 首次进入前台且用户已确认首次提示后，按周期静默检测更新（小组件 / 闹钟拉起的后台进程不碰网络）
             launch(Dispatchers.IO) {
                 uiActive.first { it }
+                settings.flow.first { it.telemetryNoticeSeen }
                 if (!BuildConfig.STORE_BUILD) {
                     runCatching { updateChecker.maybeAutoCheck() }
                 }
