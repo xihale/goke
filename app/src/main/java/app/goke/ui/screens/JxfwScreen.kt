@@ -79,6 +79,7 @@ import app.goke.ui.icons.Grade
 import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
+import app.goke.ui.icons.RestartAlt
 import app.goke.ui.icons.Sync
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
@@ -455,20 +456,25 @@ private fun AccountPanel(
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     var showLogout by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
     val currentTerm = remember { app.jxfw.currentTerm() }
     val terms = remember(currentTerm, state.term) { app.jxfw.availableTerms(state.term) }
     var selectedTerm by remember(state.term) { mutableStateOf(state.term ?: currentTerm) }
     val captcha = remember { JxfwCaptchaSession(app, ctx) }
     var pendingFullSync by remember { mutableStateOf(true) }
+    var pendingForceReset by remember { mutableStateOf(false) }
     var lastSyncDiff by remember { mutableStateOf<Triple<Snapshot, Snapshot, SyncDiffReport>?>(null) }
 
-    /** 同步动作：完整同步或每周增量同步，完成后直接在课表视图上叠加展示变更预览。 */
-    suspend fun runSync(full: Boolean) {
+    /** 同步动作：完整同步、强制重置或每周增量同步，完成后直接在课表视图上叠加展示变更预览。 */
+    suspend fun runSync(
+        full: Boolean,
+        forceReset: Boolean = false,
+    ) {
         val beforeSnap = app.repo.snapshot.value
         try {
             val plan =
                 if (full) {
-                    app.jxfw.fullSync(selectedTerm)
+                    app.jxfw.fullSync(selectedTerm, forceReset = forceReset)
                 } else {
                     app.jxfw.weeklySync()
                 }
@@ -478,9 +484,17 @@ private fun AccountPanel(
                 val afterSnap = beforeSnap.apply(plan.changeSet, plan.changeSet.createdAt)
                 lastSyncDiff = Triple(beforeSnap, afterSnap, report)
                 app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report)
-                actions.toast(ctx.getString(R.string.sync_diff_done_toast, report.notificationSummary()))
+                actions.toast(
+                    if (forceReset) {
+                        ctx.getString(R.string.jxfw_reset_done_toast)
+                    } else {
+                        ctx.getString(R.string.sync_diff_done_toast, report.notificationSummary())
+                    },
+                )
                 nav.tab = Tab.TIMETABLE
                 nav.clearToRoot()
+            } else if (forceReset) {
+                actions.toast(ctx.getString(R.string.jxfw_reset_done_toast))
             } else if (full) {
                 actions.toast(ctx.getString(R.string.jxfw_done_toast))
             }
@@ -532,7 +546,7 @@ private fun AccountPanel(
                             if (prepared.isSuccess && prepared.getOrNull() == null) {
                                 // 服务端此刻不再要求验证码，直接重试上一次的同步
                                 captcha.visible = false
-                                runSync(pendingFullSync)
+                                runSync(pendingFullSync, pendingForceReset)
                             }
                         }
                     },
@@ -549,6 +563,7 @@ private fun AccountPanel(
                 enabled = !state.busy,
                 onClick = {
                     pendingFullSync = true
+                    pendingForceReset = false
                     scope.launch { runSync(true) }
                 },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -557,6 +572,7 @@ private fun AccountPanel(
                 enabled = !state.busy,
                 onClick = {
                     pendingFullSync = false
+                    pendingForceReset = false
                     scope.launch { runSync(false) }
                 },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -718,6 +734,16 @@ private fun AccountPanel(
             }
         }
     }
+    ExpressiveGroup {
+        item {
+            NavRow(
+                title = stringResource(R.string.jxfw_reset_timetable),
+                subtitle = stringResource(R.string.jxfw_reset_timetable_desc),
+                icon = Icons.Rounded.RestartAlt,
+                onClick = { if (!state.busy) showResetConfirm = true },
+            )
+        }
+    }
     Text(
         stringResource(R.string.jxfw_keystore_reassurance),
         style = MaterialTheme.typography.bodySmall,
@@ -726,6 +752,21 @@ private fun AccountPanel(
     )
     TextButton(onClick = { showLogout = true }) {
         Text(stringResource(R.string.jxfw_logout), color = MaterialTheme.colorScheme.error)
+    }
+
+    if (showResetConfirm) {
+        ConfirmDialog(
+            stringResource(R.string.jxfw_reset_timetable),
+            stringResource(R.string.jxfw_reset_timetable_confirm),
+            stringResource(R.string.jxfw_reset_timetable_action),
+            onConfirm = {
+                pendingFullSync = true
+                pendingForceReset = true
+                scope.launch { runSync(full = true, forceReset = true) }
+            },
+            onDismiss = { showResetConfirm = false },
+            danger = true,
+        )
     }
 
     if (showLogout) {
@@ -749,7 +790,7 @@ private fun AccountPanel(
                 if (captcha.verifying) return@SliderCaptchaSheet
                 scope.launch {
                     val ok = captcha.submit(state.username.orEmpty(), canvasLength, moveLength, tracks)
-                    if (ok) runSync(pendingFullSync)
+                    if (ok) runSync(pendingFullSync, pendingForceReset)
                 }
             },
             onRefresh = {

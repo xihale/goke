@@ -205,7 +205,10 @@ interface JxfwAdapter {
 
     fun setNoticeInternalEnabled(on: Boolean)
 
-    suspend fun fullSync(termCode: String? = null): JxfwPlan
+    suspend fun fullSync(
+        termCode: String? = null,
+        forceReset: Boolean = false,
+    ): JxfwPlan
 
     suspend fun weeklySync(auto: Boolean = false): JxfwPlan?
 

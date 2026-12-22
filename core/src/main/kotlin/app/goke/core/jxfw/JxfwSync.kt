@@ -330,14 +330,14 @@ object JxfwSync {
         wantCourses: List<Course>,
         legacyTaskPrefix: String? = null,
         legacyCoursePrefix: String? = null,
+        forceReset: Boolean = false,
     ): List<Change> {
         val out = mutableListOf<Change>()
         val expected = HashSet<String>(wantCourses.size)
         for (want in wantCourses) {
             expected += want.id
             val existing = snap.courses.firstOrNull { it.id == want.id }
-            if (existing != null && existing.deletedAt != null) continue
-            if (existing != null && existing.userModified) continue
+            if (!forceReset && existing != null && (existing.deletedAt != null || existing.userModified)) continue
             if (existing == null) {
                 out += Change.Add(want)
             } else {
@@ -356,6 +356,8 @@ object JxfwSync {
                         remindPersistent = if (want.kind == EventKind.EXAM) true else existing.remindPersistent,
                         startTime = want.startTime,
                         endTime = want.endTime,
+                        userModified = if (forceReset) false else existing.userModified,
+                        deletedAt = if (forceReset) null else existing.deletedAt,
                     )
                 if (merged != existing) out += Change.Modify(existing, merged)
             }
@@ -363,7 +365,7 @@ object JxfwSync {
         val removedIds = HashSet<String>()
         for (c in snap.courses) {
             if (c.deletedAt != null || c.source != Source.IMPORT || c.semesterId != semesterId) continue
-            if (c.userModified) continue
+            if (!forceReset && c.userModified) continue
             val isStaleScoped = c.id.startsWith(scopePrefix) && c.id !in expected
             val isLegacyCourse = legacyCoursePrefix != null && c.id.startsWith(legacyCoursePrefix)
             if (isStaleScoped || isLegacyCourse) {
