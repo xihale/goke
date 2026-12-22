@@ -18,7 +18,7 @@ app/src/main/java/app/goke/
 ├── ui/
 │   ├── GokeRoot.kt      # Tabs（5 个常驻 Tab）+ RouteStackHost（状态驱动返回栈）+ 撤销浮钮
 │   ├── Nav.kt              # Route sealed interface、BackEntry / Nav 返回栈、Actions（变更集）
-│   ├── Common.kt           # LocalTabVisible / gated / liveSnapshot / rememberNow
+│   ├── Common.kt           # LocalTabVisible / liveSnapshot / rememberNow
 │   ├── Format.kt
 │   ├── theme/Theme.kt      # ★ 全部设计 Token（详见 DESIGN.md）
 │   ├── components/         # ★ 可复用 UI 组件（Kit / Rows / FormKit / MonthPager / DialPickers …）
@@ -72,7 +72,7 @@ server/internal/server/web/app/   # Web 客户端（js/views + app.css）
 | 快速添加 | `QuickAddSheet(...)` | `QuickAddBar.kt` |
 | 课程编辑 | `CourseEditScreen(...)` | `CourseEditScreen.kt` |
 | 课表管理 / 节次 | `EditTimetableScreen()` / `PeriodsScreen()` | `EditTimetableScreen.kt` |
-| 外观 / 显示与交互 / 提醒与通知 / 权限 / 关于 | `AppearanceScreen` / `PreferencesScreen` / `RemindersScreen` / `PermissionScreen` / `AboutScreen` | `SettingsScreens.kt` |
+| 外观 / 显示与交互 / 提醒与通知 / 关于 | `AppearanceScreen` / `PreferencesScreen` / `RemindersScreen` / `AboutScreen` | `SettingsScreens.kt` |
 | 课表样式工作室 | `TimetableStyleScreen()`（自定义全屏 Studio 骨架，原因：需全屏 edge-to-edge 背景图预览、实时真课表网格与底部可收起抽屉控制栏，不能受 `MintScreen` 的 `680.dp` 限宽与不透明底色限制） | `TimetableStyleScreen.kt` |
 | 桌面小组件 | `WidgetsScreen()` | `WidgetsScreen.kt` |
 | 账号与同步 / 系统日历同步 / 教务系统 / 成绩与绩点 / 体测成绩 | `SyncScreen()` / `CalendarSyncScreen()` / `JxfwScreen()` / `GradesScreen()` / `PhysicalTestScreen()` | `SyncScreen.kt` / `JxfwScreen.kt` / `GradesScreen.kt` / `PhysicalTestScreen.kt` |

@@ -12,17 +12,23 @@ import app.goke.core.model.ExceptionType
 import app.goke.core.model.GdutPeriods
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.util.SequentialIds
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TimetableExportTest {
@@ -367,6 +373,70 @@ class TimetableExportTest {
     }
 
     @Test
+    fun `SharedTimetable toImport and planImport round-trip courses and exceptions`() {
+        val srcCourse =
+            Course(
+                id = "c-src",
+                semesterId = fallSem.id,
+                name = "操作系统",
+                teacher = "陈老师",
+                room = "教1-202",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2, 3, 4),
+                colorIndex = 5,
+                note = "实验课",
+                source = Source.MANUAL,
+            )
+        val srcEx =
+            CourseException(
+                id = "ex-src",
+                courseId = "c-src",
+                week = 2,
+                type = ExceptionType.RESCHEDULE,
+                newWeek = 5,
+                newDayOfWeek = 4,
+                newStartPeriod = 5,
+                newEndPeriod = 6,
+                newRoom = "教3-101",
+            )
+        val srcSnap = Snapshot(semesters = listOf(fallSem), courses = listOf(srcCourse), exceptions = listOf(srcEx))
+        val payload = SharedTimetable.fromSnapshot(srcSnap, displayName = "同学课表", code = "12345678")
+
+        val targetSem = fallSem.copy(id = "sem-target", week1Monday = LocalDate.of(2026, 8, 31), totalWeeks = 16)
+        val importedRes = SharedTimetable.toImport(payload, targetSem, now = 9000L)
+        assertTrue(importedRes.ok, "errors=${importedRes.errors}")
+        val imported = importedRes.value!!
+        assertEquals(1, imported.courses.size)
+        assertEquals(Source.IMPORT, imported.courses[0].source)
+        assertEquals(targetSem.id, imported.courses[0].semesterId)
+        assertEquals(1, imported.exceptions.size)
+        assertEquals(imported.courses[0].id, imported.exceptions[0].courseId)
+        assertEquals(ExceptionType.RESCHEDULE, imported.exceptions[0].type)
+        assertEquals(5, imported.exceptions[0].newWeek)
+        assertEquals(LocalDate.of(2026, 9, 7), imported.suggestedWeek1Monday)
+        assertEquals(18, imported.suggestedTotalWeeks)
+
+        val targetSnap = Snapshot(semesters = listOf(targetSem))
+        val cs =
+            SharedTimetable.planImport(
+                snapshot = targetSnap,
+                semester = targetSem,
+                imported = imported,
+                now = 9000L,
+                description = "导入分享课表",
+                applySemesterMetadata = true,
+            )
+        assertEquals(Source.IMPORT, cs.source)
+        assertEquals(1, cs.modifyCount) // Semester metadata updated
+        assertEquals(2, cs.addCount) // 1 course + 1 exception
+
+        val badSchema = SharedTimetable.toImport(payload.copy(schema = "goke.timetable.v99"), targetSem, now = 9000L)
+        assertFalse(badSchema.ok)
+    }
+
+    @Test
     fun `ShareExpiry computes fall, spring, 210d cap, and expired semester clamping`() {
         // 秋季学期: 2026-09-07 + 18w = 2027-01-11, +6w = 2027-02-22
         assertEquals(LocalDate.of(2027, 1, 11), ShareExpiry.semesterEnd(fallSem))
@@ -404,5 +474,60 @@ class TimetableExportTest {
         val presets = ShareExpiry.presets(fallSem, today = LocalDate.of(2026, 9, 1))
         assertEquals(listOf("1d", "7d", "30d", "semesterEnd", "nextSemesterStart"), presets.map { it.key })
         assertTrue(presets.all { it.date >= LocalDate.of(2026, 9, 2) && it.date <= LocalDate.of(2027, 2, 22) })
+    }
+
+    private fun writeCompressedZip(entries: List<Pair<String, Int>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            zos.setLevel(Deflater.BEST_COMPRESSION)
+            val chunk = ByteArray(64 * 1024) { ' '.code.toByte() }
+            for ((name, size) in entries) {
+                zos.putNextEntry(ZipEntry(name))
+                var remaining = size
+                while (remaining > 0) {
+                    val toWrite = minOf(remaining, chunk.size)
+                    zos.write(chunk, 0, toWrite)
+                    remaining -= toWrite
+                }
+                zos.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `XlsxReader rejects oversized single entry without exhausting memory`() {
+        val zipBytes = writeCompressedZip(listOf("xl/workbook.xml" to (XlsxReader.MAX_ENTRY_BYTES + 1)))
+        val result = XlsxReader.read(zipBytes)
+        assertFalse(result.ok)
+        assertNull(result.value)
+        assertEquals(listOf("xlsx_too_large"), result.errors)
+    }
+
+    @Test
+    fun `XlsxReader rejects archive exceeding cumulative decompressed byte limit`() {
+        val perEntry = 12 * 1024 * 1024 // each under 16 MiB, 3 * 12 MiB = 36 MiB > 32 MiB
+        val zipBytes =
+            writeCompressedZip(
+                listOf(
+                    "xl/workbook.xml" to perEntry,
+                    "xl/worksheets/sheet1.xml" to perEntry,
+                    "xl/worksheets/sheet2.xml" to perEntry,
+                ),
+            )
+        val result = XlsxReader.read(zipBytes)
+        assertFalse(result.ok)
+        assertNull(result.value)
+        assertEquals(listOf("xlsx_too_large"), result.errors)
+    }
+
+    @Test
+    fun `XlsxReader rejects archive exceeding maximum entry count including non-XML entries`() {
+        val entries = (1..XlsxReader.MAX_ENTRIES + 1).map { i -> "media/file$i.bin" to 1 }
+        val zipBytes = writeCompressedZip(entries)
+        val result = XlsxReader.read(zipBytes)
+        assertFalse(result.ok)
+        assertNull(result.value)
+        assertEquals(listOf("xlsx_too_large"), result.errors)
     }
 }

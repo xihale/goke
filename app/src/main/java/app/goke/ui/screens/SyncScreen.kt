@@ -51,8 +51,10 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintCheck
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.mintClickable
@@ -280,10 +282,10 @@ private fun SystemCalendarSection() {
                             InfoLine(stringResource(R.string.sync_last), syncStamp(ts))
                         }
                         state.lastError?.let { err ->
-                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+                            val mappedMessage = ErrorMessageMapper.mapMessage(err)
                             val reports by app.errors.reports.collectAsState()
                             val extraContext =
-                                remember(state.prefs.enabled, state.prefs.exportCourses, state.prefs.selectedCalendarIds.size) {
+                                remember(state.prefs.enabled, state.prefs.exportCourses, state.prefs.selectedCalendarIds.size, err) {
                                     buildMap {
                                         put("source", "SystemCalendarSync")
                                         put("enabled", state.prefs.enabled.toString())
@@ -293,13 +295,30 @@ private fun SystemCalendarSection() {
                                             state.prefs.selectedCalendarIds.size
                                                 .toString(),
                                         )
+                                        put("raw", err)
                                     }
                                 }
-                            CopyErrorButton(
-                                errorSummary = err,
-                                reports = reports,
-                                extraContext = extraContext,
-                                reporter = app.errors,
+                            MintErrorBanner(
+                                message = mappedMessage,
+                                modifier = Modifier.padding(top = 8.dp),
+                                primaryActionLabel = stringResource(R.string.error_banner_retry),
+                                onPrimaryAction = {
+                                    scope.launch {
+                                        val n = app.calendarSync.syncNow()
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                        actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                                    }
+                                },
+                                primaryActionEnabled = !state.syncing,
+                                trailingAction = {
+                                    CopyErrorButton(
+                                        errorSummary = err,
+                                        reports = reports,
+                                        extraContext = extraContext,
+                                        reporter = app.errors,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                },
                             )
                         }
                     }

@@ -172,4 +172,25 @@ class SettingsStoreTimetableStyleTest {
         assertEquals(1.0f, migratedSolid.cardOpacity, 0.001f)
         assertEquals(1.15f, migratedSolid.fontScale, 0.001f)
     }
+
+    @Test
+    fun persistsShowWeekendAndPreservesExistingDisplayKeys() {
+        val initial = SettingsStore(context)
+        assertTrue(initial.value.showWeekend)
+        assertTrue(initial.value.showTeacher)
+        assertTrue(initial.value.weekStartsMonday)
+
+        initial.update {
+            it.copy(
+                showWeekend = false,
+                showTeacher = false,
+                weekStartsMonday = false,
+            )
+        }
+
+        val reloaded = SettingsStore(context).value
+        assertFalse(reloaded.showWeekend)
+        assertFalse(reloaded.showTeacher)
+        assertFalse(reloaded.weekStartsMonday)
+    }
 }

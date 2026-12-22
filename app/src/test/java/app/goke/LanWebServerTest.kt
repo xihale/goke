@@ -499,6 +499,88 @@ class LanWebServerTest {
         assertEquals(24, runningObj["toolCount"]!!.jsonPrimitive.int)
     }
 
+    @Test
+    fun passiveSyncAndMcpStatusSkipActivityWhileActiveCallsRecordActivity() {
+        val token = login()
+        val baseline = activityCount.get()
+
+        // 被动轮询不刷新活跃时间
+        assertEquals(200, request("GET", "/api/v1/sync/pull?since=0&limit=50&passive=1", bearer = token).code)
+        assertEquals(baseline, activityCount.get())
+
+        assertEquals(200, request("GET", "/api/v1/sync/pull?since=0&limit=50&passive=true", bearer = token).code)
+        assertEquals(baseline, activityCount.get())
+
+        assertEquals(200, request("GET", "/api/v1/mcp/status?passive=1", bearer = token).code)
+        assertEquals(baseline, activityCount.get())
+
+        // 主动请求（手动同步、手动刷新 MCP、推送）刷新活跃时间，兼容旧版浏览器
+        assertEquals(200, request("GET", "/api/v1/sync/pull?since=0&limit=50", bearer = token).code)
+        assertEquals(baseline + 1, activityCount.get())
+
+        assertEquals(200, request("GET", "/api/v1/mcp/status", bearer = token).code)
+        assertEquals(baseline + 2, activityCount.get())
+
+        assertEquals(200, request("POST", "/api/v1/sync/push", """{"records":[]}""", bearer = token).code)
+        assertEquals(baseline + 3, activityCount.get())
+    }
+
+    @Test
+    fun chunkedBodyRejectsOverflowNegativeAndMalformedSizes() {
+        fun sendRaw(rawRequest: String): String =
+            Socket("127.0.0.1", server.boundPort).use { sock ->
+                sock.soTimeout = 5_000
+                val out = sock.getOutputStream()
+                out.write(rawRequest.toByteArray(Charsets.US_ASCII))
+                out.flush()
+                sock
+                    .getInputStream()
+                    .bufferedReader(Charsets.UTF_8)
+                    .readLine()
+                    .orEmpty()
+            }
+
+        for (chunkBody in listOf(
+            "3\r\nabc\r\n7ffffffd\r\n",
+            "1\r\na\r\n7fffffff\r\n",
+            "ffffffff\r\n",
+            "10000000000000000\r\n",
+        )) {
+            val raw = "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n$chunkBody"
+            val statusLine = sendRaw(raw)
+            assertTrue("Expected 413 for chunk body [$chunkBody] but got: $statusLine", statusLine.contains(" 413 "))
+        }
+
+        for (chunkBody in listOf("-1\r\n", "+1\r\n", "xyz\r\n")) {
+            val raw = "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n$chunkBody"
+            val statusLine = sendRaw(raw)
+            assertTrue("Expected 400 for chunk body [$chunkBody] but got: $statusLine", statusLine.contains(" 400 "))
+        }
+
+        // Valid chunked request with chunk extension, leading zeros, and trailer still succeeds
+        val part1 = """{"username":"lan","""
+        val part2 = """"password":"$currentPin"}"""
+        val validChunked =
+            buildString {
+                append("POST /api/v1/login HTTP/1.1\r\n")
+                append("Host: 127.0.0.1\r\n")
+                append("Content-Type: application/json\r\n")
+                append("Transfer-Encoding: chunked\r\n")
+                append("\r\n")
+                append("00${part1.length.toString(16)};ext=val\r\n")
+                append(part1)
+                append("\r\n")
+                append("${part2.length.toString(16)}\r\n")
+                append(part2)
+                append("\r\n")
+                append("0;final=1\r\n")
+                append("X-Trailer: ok\r\n")
+                append("\r\n")
+            }
+        val validStatus = sendRaw(validChunked)
+        assertTrue("Expected 200 for valid chunked login but got: $validStatus", validStatus.contains(" 200 "))
+    }
+
     private data class HttpResult(
         val code: Int,
         val headers: Map<String, List<String>>,

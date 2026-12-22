@@ -112,6 +112,7 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -120,6 +121,7 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
@@ -157,23 +159,32 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
         }
     }
 
+    val onRefresh: () -> Unit = {
+        scope.launch {
+            app.jxfw
+                .loadCourseSelection(
+                    searchKey = xkState.searchKey.ifBlank { "kcmc" },
+                    searchValue = xkState.searchValue,
+                    page = 1,
+                ).onSuccess {
+                    actions.feedback(FeedbackEvent.SUCCESS)
+                }
+        }
+    }
+
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = jxfwState.username.orEmpty(),
+            onRetry = onRefresh,
+        )
+
     CourseSelectionContent(
         loggedIn = jxfwState.loggedIn,
         xkState = xkState,
         onBack = onBack,
         onOpenJxfw = { nav.push(Route.Jxfw) },
-        onRefresh = {
-            scope.launch {
-                app.jxfw
-                    .loadCourseSelection(
-                        searchKey = xkState.searchKey.ifBlank { "kcmc" },
-                        searchValue = xkState.searchValue,
-                        page = 1,
-                    ).onSuccess {
-                        actions.feedback(FeedbackEvent.SUCCESS)
-                    }
-            }
-        },
+        onRefresh = onRefresh,
+        onStartCaptcha = captchaRecovery::start,
         onSearch = { key, value ->
             scope.launch {
                 app.jxfw.loadCourseSelection(
@@ -234,6 +245,8 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
             }
         },
     )
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -249,6 +262,7 @@ internal fun CourseSelectionContent(
     onLoadDetail: suspend (XkCourseItem) -> Result<XkCourseDetail>,
     onEnroll: (XkCourseItem) -> Unit,
     onDrop: (XkCourseItem) -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     var tab by rememberSaveable { mutableStateOf(XkTab.AVAILABLE) }
     var searchKey by rememberSaveable { mutableStateOf(xkState.searchKey.ifBlank { "kcmc" }) }
@@ -339,6 +353,7 @@ internal fun CourseSelectionContent(
                             xkState = xkState,
                             onRetry = onRefresh,
                             onOpenJxfw = onOpenJxfw,
+                            onStartCaptcha = onStartCaptcha,
                         )
                     }
                 }
@@ -608,17 +623,18 @@ private fun XkErrorBanner(
     xkState: JxfwCourseSelectionState,
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     MintCard(color = MaterialTheme.colorScheme.errorContainer) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            JxfwErrorGuidance(xkState.lastErrorKind, xkState.lastError)
+            JxfwErrorGuidance(
+                kind = xkState.lastErrorKind,
+                raw = xkState.lastError,
+                onRetry = onRetry,
+                onStartCaptcha = onStartCaptcha,
+                captchaActionColor = MaterialTheme.colorScheme.error,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.xk_retry), color = MaterialTheme.colorScheme.error)
-                }
                 TextButton(
                     onClick = onOpenJxfw,
                     modifier = Modifier.heightIn(min = 48.dp),

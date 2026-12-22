@@ -1,10 +1,24 @@
 package app.goke.core.export
 
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
+import app.goke.core.importer.ImportPlanner
+import app.goke.core.importer.ImportResult
+import app.goke.core.importer.Palette
+import app.goke.core.model.Course
+import app.goke.core.model.CourseException
+import app.goke.core.model.EventKind
+import app.goke.core.model.ExceptionType
+import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
+import app.goke.core.util.IdGenerator
+import app.goke.core.util.Ids
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -144,7 +158,238 @@ object SharedTimetable {
     fun toJson(payload: SharedTimetablePayload): String = json.encodeToString(payload)
 
     fun fromJson(raw: String): SharedTimetablePayload = json.decodeFromString(raw)
+
+    /** 将 `goke.timetable.v1` 分享载荷映射为可导入的课程、调停课例外与学期建议。 */
+    fun toImport(
+        payload: SharedTimetablePayload,
+        semester: Semester,
+        now: Long,
+        ids: IdGenerator = Ids,
+    ): ImportResult<SharedTimetableImport> {
+        if (payload.schema != SharedTimetablePayload.SCHEMA_V1) {
+            return ImportResult.failure("unsupported_schema")
+        }
+        val warnings = mutableListOf<String>()
+        val skipped = mutableListOf<String>()
+        val courses = mutableListOf<Course>()
+        val courseIdByIndex = HashMap<Int, String>()
+        var maxWeek = 0
+
+        for ((idx, sc) in payload.courses.withIndex()) {
+            val name = sc.name.trim()
+            if (name.isEmpty()) {
+                skipped += "#$idx"
+                warnings += "跳过无名称课程（#$idx）"
+                continue
+            }
+            if (sc.dayOfWeek !in 1..7 || sc.startPeriod < 1 || sc.endPeriod < sc.startPeriod) {
+                skipped += name
+                warnings += "跳过节次或星期无效的课程：$name"
+                continue
+            }
+            val validWeeks = sc.weeks.filter { it >= 1 }.toSortedSet()
+            if (validWeeks.isEmpty()) {
+                skipped += name
+                warnings += "跳过周次为空的课程：$name"
+                continue
+            }
+            val kind = runCatching { EventKind.valueOf(sc.kind.uppercase()) }.getOrDefault(EventKind.NORMAL)
+            val startTime =
+                sc.startTime
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+            val endTime =
+                sc.endTime
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+            val courseId = ids.next()
+            courseIdByIndex[idx] = courseId
+            maxWeek = maxOf(maxWeek, validWeeks.last())
+            courses +=
+                Course(
+                    id = courseId,
+                    semesterId = semester.id,
+                    name = name,
+                    teacher = sc.teacher.trim(),
+                    room = sc.room.trim(),
+                    dayOfWeek = sc.dayOfWeek,
+                    startPeriod = sc.startPeriod,
+                    endPeriod = sc.endPeriod,
+                    weeks = validWeeks,
+                    colorIndex = ((sc.colorIndex % Palette.SIZE) + Palette.SIZE) % Palette.SIZE,
+                    note = sc.note.trim(),
+                    source = Source.IMPORT,
+                    updatedAt = now,
+                    kind = kind,
+                    startTime = startTime,
+                    endTime = endTime,
+                )
+        }
+
+        val exceptions = mutableListOf<CourseException>()
+        for (ex in payload.exceptions) {
+            val mappedCourseId = courseIdByIndex[ex.courseIndex]
+            if (mappedCourseId == null) {
+                warnings += "跳过无法关联课程的调停课记录（courseIndex=${ex.courseIndex}）"
+                continue
+            }
+            if (ex.week < 1) {
+                warnings += "跳过周次无效的调停课记录（week=${ex.week}）"
+                continue
+            }
+            val type = runCatching { ExceptionType.valueOf(ex.type.uppercase()) }.getOrNull()
+            if (type == null) {
+                warnings += "跳过未知调停课类型（${ex.type}）"
+                continue
+            }
+            if (ex.newWeek != null) maxWeek = maxOf(maxWeek, ex.newWeek)
+            exceptions +=
+                CourseException(
+                    id = ids.next(),
+                    courseId = mappedCourseId,
+                    week = ex.week,
+                    type = type,
+                    newWeek = ex.newWeek,
+                    newDayOfWeek = ex.newDayOfWeek,
+                    newStartPeriod = ex.newStartPeriod,
+                    newEndPeriod = ex.newEndPeriod,
+                    newRoom = ex.newRoom?.trim()?.takeIf { it.isNotEmpty() },
+                    updatedAt = now,
+                )
+        }
+
+        val suggestedWeek1Monday =
+            runCatching { LocalDate.parse(payload.semester.week1Monday.trim()) }
+                .getOrNull()
+                ?.with(DayOfWeek.MONDAY)
+        val suggestedTotalWeeks = payload.semester.totalWeeks.takeIf { it in 1..30 }
+        val suggestedPeriods =
+            payload.semester.periods
+                .sortedBy { it.index }
+                .mapNotNull { p ->
+                    if (p.index < 1) return@mapNotNull null
+                    val s = runCatching { LocalTime.parse(p.start.trim()) }.getOrNull() ?: return@mapNotNull null
+                    val e = runCatching { LocalTime.parse(p.end.trim()) }.getOrNull() ?: return@mapNotNull null
+                    if (!e.isAfter(s)) return@mapNotNull null
+                    PeriodTime(index = p.index, start = s, end = e)
+                }
+
+        return ImportResult(
+            value =
+                SharedTimetableImport(
+                    courses = courses,
+                    exceptions = exceptions,
+                    suggestedWeek1Monday = suggestedWeek1Monday,
+                    suggestedTotalWeeks = suggestedTotalWeeks,
+                    suggestedPeriods = suggestedPeriods,
+                    semesterName = payload.semester.name.trim(),
+                    displayName = payload.name.trim(),
+                    maxWeek = maxWeek,
+                    skipped = skipped,
+                ),
+            warnings = warnings,
+        )
+    }
+
+    /**
+     * 使用 [ImportPlanner.planCourses] 生成可撤销的导入 [ChangeSet]，并同步处理课程关联的 [CourseException] 与可选学期设置。
+     */
+    fun planImport(
+        snapshot: Snapshot,
+        semester: Semester,
+        imported: SharedTimetableImport,
+        now: Long,
+        description: String,
+        applySemesterMetadata: Boolean = false,
+        replaceImported: Boolean = true,
+        ids: IdGenerator = Ids,
+    ): ChangeSet {
+        val targetSemester =
+            if (applySemesterMetadata) {
+                semester.copy(
+                    week1Monday = imported.suggestedWeek1Monday ?: semester.week1Monday,
+                    totalWeeks = imported.suggestedTotalWeeks ?: semester.totalWeeks,
+                    periods = imported.suggestedPeriods.ifEmpty { semester.periods },
+                    updatedAt = now,
+                )
+            } else {
+                semester
+            }
+
+        val coursePlan =
+            ImportPlanner.planCourses(
+                snapshot = snapshot,
+                semester = targetSemester,
+                imported = imported.courses,
+                now = now,
+                description = description,
+                replaceImported = replaceImported,
+                ids = ids,
+            )
+
+        // 当 ImportPlanner 将导入课程就地合并到已有课程 ID 时，把对应的 CourseException.courseId 也重映射过去
+        val idRemap = HashMap<String, String>()
+        val existingImported =
+            snapshot.courses.filter { it.deletedAt == null && it.semesterId == targetSemester.id && it.source == Source.IMPORT }
+        val pool = if (replaceImported) existingImported.toMutableList() else mutableListOf()
+        for (c in imported.courses) {
+            val match = pool.firstOrNull { it.name == c.name && it.dayOfWeek == c.dayOfWeek && it.startPeriod == c.startPeriod && it.endPeriod == c.endPeriod }
+            if (match != null) {
+                pool.remove(match)
+                idRemap[c.id] = match.id
+            } else {
+                idRemap[c.id] = c.id
+            }
+        }
+
+        val changes = mutableListOf<Change>()
+        if (targetSemester.withMeta(0, null) != semester.withMeta(0, null)) {
+            changes += Change.Modify(semester, targetSemester)
+        }
+        changes += coursePlan.changes
+
+        val affectedCourseIds =
+            buildSet {
+                addAll(idRemap.values)
+                for (left in pool) add(left.id)
+            }
+        if (replaceImported && affectedCourseIds.isNotEmpty()) {
+            for (ex in snapshot.exceptions) {
+                if (ex.deletedAt == null && ex.courseId in affectedCourseIds) {
+                    changes += Change.Remove(ex)
+                }
+            }
+        }
+
+        for (ex in imported.exceptions) {
+            val mappedId = idRemap[ex.courseId] ?: ex.courseId
+            changes += Change.Add(ex.copy(courseId = mappedId))
+        }
+
+        return ChangeSet(
+            id = ids.next(),
+            description = description,
+            source = Source.IMPORT,
+            createdAt = now,
+            changes = changes,
+        )
+    }
 }
+
+/** `goke.timetable.v1` 解析后的导入结构（含课程、调停课例外与学期建议）。 */
+data class SharedTimetableImport(
+    val courses: List<Course>,
+    val exceptions: List<CourseException>,
+    val suggestedWeek1Monday: LocalDate? = null,
+    val suggestedTotalWeeks: Int? = null,
+    val suggestedPeriods: List<PeriodTime> = emptyList(),
+    val semesterName: String = "",
+    val displayName: String = "",
+    val maxWeek: Int = 0,
+    val skipped: List<String> = emptyList(),
+)
 
 data class ShareExpiryPreset(
     val key: String,

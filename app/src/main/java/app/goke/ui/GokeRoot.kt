@@ -19,21 +19,28 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -89,6 +96,7 @@ import app.goke.ui.components.FloatingNavBar
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.ProvideMintModalScope
+import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Undo
 import app.goke.ui.screens.AboutScreen
@@ -99,6 +107,7 @@ import app.goke.ui.screens.ClassroomScreen
 import app.goke.ui.screens.CourseEditScreen
 import app.goke.ui.screens.CourseSelectionScreen
 import app.goke.ui.screens.DataScreen
+import app.goke.ui.screens.DeveloperToolsScreen
 import app.goke.ui.screens.EditTimetableScreen
 import app.goke.ui.screens.EvaluationScreen
 import app.goke.ui.screens.ExamsScreen
@@ -107,6 +116,7 @@ import app.goke.ui.screens.HistoryScreen
 import app.goke.ui.screens.HotWaterBillsScreen
 import app.goke.ui.screens.HotWaterScreen
 import app.goke.ui.screens.ImportScreen
+import app.goke.ui.screens.ImportShareScreen
 import app.goke.ui.screens.JxfwNoticesScreen
 import app.goke.ui.screens.JxfwScreen
 import app.goke.ui.screens.LanWebScreen
@@ -135,6 +145,7 @@ import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -265,6 +276,12 @@ fun GokeRoot(
                 nav.push(Route.Grades)
             }
 
+            is DeepLink.ShareImport -> {
+                if (!BuildConfig.STORE_BUILD) {
+                    nav.push(Route.ShareImport(l.input))
+                }
+            }
+
             is DeepLink.Add -> {
                 val lines = l.text.lines().count { it.isNotBlank() }
                 if (lines > 1) {
@@ -318,80 +335,58 @@ fun GokeRoot(
                 val needsTelemetryNotice = ready && !needsPrivacyConsent && !settings.telemetryNoticeSeen
                 val pendingError by app.errors.pendingModal.collectAsState()
                 val activeError = pendingError
-                if (needsPrivacyConsent) {
-                    val context = LocalContext.current
-                    MintAlertDialog(
-                        onDismissRequest = {},
-                        dismissOnBackPress = false,
-                        dismissOnClickOutside = false,
-                        title = { Text(stringResource(R.string.privacy_dialog_title)) },
-                        text = {
-                            androidx.compose.foundation.layout.Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    stringResource(R.string.privacy_dialog_body),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                androidx.compose.material3.TextButton(
-                                    onClick = { openExternalUrl(context, UpdateChecker.PRIVACY_URL) },
-                                ) {
-                                    Text(stringResource(R.string.privacy_dialog_read_full))
-                                }
+
+                AnimatedVisibility(
+                    visible = needsTelemetryNotice && !onRoute && !nav.composerOpen && !nav.sheetOpen && undoPrompt == null,
+                    enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
+                    exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(2.5f)
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = NavClearance + 8.dp)
+                            .widthIn(max = 480.dp),
+                ) {
+                    TelemetryNoticeBanner(
+                        onKeep = {
+                            app.settings.update {
+                                it.copy(telemetryEnabled = true, telemetryNoticeSeen = true)
+                            }
+                            app.scope.launch(Dispatchers.IO) {
+                                app.telemetry.maybePingDaily()
                             }
                         },
-                        confirmButton = {
-                            androidx.compose.material3.Button(
-                                onClick = { app.settings.update { it.copy(privacyAccepted = true) } },
-                            ) {
-                                Text(stringResource(R.string.privacy_dialog_agree))
-                            }
-                        },
-                        dismissButton = {
-                            androidx.compose.material3.TextButton(
-                                onClick = { (context as? android.app.Activity)?.finish() },
-                            ) {
-                                Text(stringResource(R.string.privacy_dialog_decline))
+                        onDisable = {
+                            app.settings.update {
+                                it.copy(telemetryEnabled = false, telemetryNoticeSeen = true)
                             }
                         },
                     )
-                } else if (needsTelemetryNotice) {
-                    MintAlertDialog(
-                        onDismissRequest = {},
-                        dismissOnBackPress = false,
-                        dismissOnClickOutside = false,
-                        title = { Text(stringResource(R.string.telemetry_notice_title)) },
-                        text = {
-                            Text(
-                                stringResource(R.string.telemetry_notice_body),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        },
-                        confirmButton = {
-                            androidx.compose.material3.Button(
-                                onClick = {
-                                    app.settings.update {
-                                        it.copy(telemetryEnabled = true, telemetryNoticeSeen = true)
-                                    }
-                                    app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                        app.telemetry.maybePingDaily()
-                                    }
-                                },
-                            ) {
-                                Text(stringResource(R.string.telemetry_notice_keep))
+                }
+
+                if (needsPrivacyConsent) {
+                    val context = LocalContext.current
+                    PrivacyConsentDialog(
+                        initialTelemetryEnabled = settings.telemetryEnabled,
+                        onReadFull = { openExternalUrl(context, UpdateChecker.PRIVACY_URL) },
+                        onAgree = { telemetryChecked ->
+                            app.settings.update {
+                                it.copy(
+                                    privacyAccepted = true,
+                                    telemetryEnabled = telemetryChecked,
+                                    telemetryNoticeSeen = true,
+                                )
+                            }
+                            if (telemetryChecked) {
+                                app.scope.launch(Dispatchers.IO) {
+                                    app.telemetry.maybePingDaily()
+                                }
                             }
                         },
-                        dismissButton = {
-                            androidx.compose.material3.TextButton(
-                                onClick = {
-                                    app.settings.update {
-                                        it.copy(telemetryEnabled = false, telemetryNoticeSeen = true)
-                                    }
-                                },
-                            ) {
-                                Text(stringResource(R.string.telemetry_notice_disable))
-                            }
-                        },
+                        onDecline = { (context as? android.app.Activity)?.finish() },
                     )
                 } else if (activeError != null) {
                     ErrorReportDialog(
@@ -414,6 +409,106 @@ fun GokeRoot(
                         onDismiss = { app.updateChecker.dismissUpdatePrompt(pendingUpdate.version) },
                         onOpenUrl = { url -> openExternalUrl(context, url) },
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PrivacyConsentDialog(
+    initialTelemetryEnabled: Boolean,
+    onReadFull: () -> Unit,
+    onAgree: (telemetryEnabled: Boolean) -> Unit,
+    onDecline: () -> Unit,
+) {
+    var telemetryChecked by remember(initialTelemetryEnabled) {
+        mutableStateOf(initialTelemetryEnabled)
+    }
+    MintAlertDialog(
+        onDismissRequest = {},
+        dismissOnBackPress = false,
+        dismissOnClickOutside = false,
+        title = { Text(stringResource(R.string.privacy_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    stringResource(R.string.privacy_dialog_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = 0.dp,
+                ) {
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
+                        SwitchRow(
+                            title = stringResource(R.string.telemetry_switch_title),
+                            subtitle = stringResource(R.string.telemetry_switch_desc),
+                            checked = telemetryChecked,
+                            onChange = { telemetryChecked = it },
+                        )
+                    }
+                }
+                TextButton(onClick = onReadFull) {
+                    Text(stringResource(R.string.privacy_dialog_read_full))
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onAgree(telemetryChecked) }) {
+                Text(stringResource(R.string.privacy_dialog_agree))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDecline) {
+                Text(stringResource(R.string.privacy_dialog_decline))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun TelemetryNoticeBanner(
+    onKeep: () -> Unit,
+    onDisable: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = scheme.surfaceContainerHigh,
+        shadowElevation = 4.dp,
+        tonalElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.telemetry_notice_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.telemetry_notice_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDisable) {
+                    Text(stringResource(R.string.telemetry_notice_disable))
+                }
+                FilledTonalButton(onClick = onKeep) {
+                    Text(stringResource(R.string.telemetry_notice_keep))
                 }
             }
         }
@@ -950,6 +1045,10 @@ private fun RouteContent(
             LanWebScreen(onBack)
         }
 
+        Route.DeveloperTools -> {
+            DeveloperToolsScreen(onBack)
+        }
+
         Route.Periods -> {
             PeriodsScreen(onBack)
         }
@@ -1015,11 +1114,20 @@ private fun RouteContent(
             ImportScreen(route.uri, onBack)
         }
 
+        is Route.ShareImport -> {
+            if (BuildConfig.STORE_BUILD) {
+                onBack()
+            } else {
+                ImportShareScreen(route.initialInput, onBack)
+            }
+        }
+
         is Route.CourseEdit -> {
             if (route.id != null && route.focusWeek != null) {
                 SingleCourseEditScreen(
                     courseId = route.id,
                     focusWeek = route.focusWeek,
+                    focusWeekPicker = route.focusWeekPicker,
                     onBack = onBack,
                 )
             } else {
@@ -1033,6 +1141,7 @@ private fun RouteContent(
                     initialName = route.initialName,
                     initialRoom = route.initialRoom,
                     openSlotPicker = route.openSlotPicker,
+                    semesterId = route.semesterId,
                     onBack = onBack,
                 )
             }

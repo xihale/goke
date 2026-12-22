@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -181,44 +184,6 @@ fun MintScreen(
         ProvideMintModalScope { body() }
     } else {
         body()
-    }
-}
-
-/** 暂未开放功能的统一占位页骨架：沿用 [MintScreen] 顶栏与居中图标说明。 */
-@Composable
-fun ComingSoonScreen(
-    title: String,
-    icon: ImageVector,
-    onBack: () -> Unit,
-) {
-    MintScreen(title = title, onBack = onBack) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(48.dp),
-            )
-            Text(
-                text = stringResource(R.string.feature_coming_soon),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stringResource(R.string.feature_coming_soon_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
     }
 }
 
@@ -1382,6 +1347,8 @@ fun EmptyState(
     onAction: (() -> Unit)? = null,
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    tertiaryLabel: String? = null,
+    onTertiary: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
@@ -1399,6 +1366,9 @@ fun EmptyState(
                 // 用 primary 实心按钮：secondaryContainer 在本主题里偏棕，和整体强调色不是一家
                 Button(onClick = onAction) { Text(actionLabel) }
                 TextButton(onClick = onSecondary) { Text(secondaryLabel) }
+                if (tertiaryLabel != null && onTertiary != null) {
+                    TextButton(onClick = onTertiary) { Text(tertiaryLabel) }
+                }
             } else {
                 TextButton(onClick = onAction) { Text(actionLabel) }
             }
@@ -1463,5 +1433,89 @@ fun ConflictCard(
             Text(title, style = MaterialTheme.typography.labelLarge, color = MintTheme.colors.removed, fontWeight = FontWeight.Bold)
         }
         rows()
+    }
+}
+
+/**
+ * 统一错误横幅：使用 `errorContainer` / `onErrorContainer` 语义色，
+ * 包含警示图标、通俗中文说明、主恢复操作（如重试）及可选次级操作 / 诊断复制按钮；
+ * 所有操作按钮保持 ≥48dp 最小触控高度。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MintErrorBanner(
+    message: String,
+    modifier: Modifier = Modifier,
+    primaryActionLabel: String? = null,
+    onPrimaryAction: (() -> Unit)? = null,
+    primaryActionEnabled: Boolean = true,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
+    secondaryActionEnabled: Boolean = true,
+    trailingAction: (@Composable () -> Unit)? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val hasActions =
+        (primaryActionLabel != null && onPrimaryAction != null) ||
+            (secondaryActionLabel != null && onSecondaryAction != null) ||
+            trailingAction != null
+    MintCard(
+        modifier = modifier.fillMaxWidth(),
+        color = scheme.errorContainer,
+        contentPadding =
+            PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 14.dp,
+                bottom = if (hasActions) 6.dp else 14.dp,
+            ),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = scheme.onErrorContainer,
+                    modifier = Modifier.padding(top = 1.dp).size(18.dp),
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (hasActions) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    if (primaryActionLabel != null && onPrimaryAction != null) {
+                        TextButton(
+                            onClick = onPrimaryAction,
+                            enabled = primaryActionEnabled,
+                            colors = ButtonDefaults.textButtonColors(contentColor = scheme.onErrorContainer),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(primaryActionLabel, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (secondaryActionLabel != null && onSecondaryAction != null) {
+                        TextButton(
+                            onClick = onSecondaryAction,
+                            enabled = secondaryActionEnabled,
+                            colors = ButtonDefaults.textButtonColors(contentColor = scheme.onErrorContainer),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(secondaryActionLabel)
+                        }
+                    }
+                    trailingAction?.invoke()
+                }
+            }
+        }
     }
 }
