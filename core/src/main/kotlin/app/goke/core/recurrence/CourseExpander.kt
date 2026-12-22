@@ -8,6 +8,7 @@ import app.goke.core.model.Semester
 import app.goke.core.time.SemesterCalendar
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 课程在某一周某一天的一次具体出现。 */
 data class CourseOccurrence(
@@ -23,7 +24,129 @@ data class CourseOccurrence(
     val originalWeek: Int = week,
 )
 
+/**
+ * 面向单次调度/渲染过程的不可变课程出现索引：
+ * 一次性预计算 [SemesterCalendar]、有效课程映射、有效例外映射以及经 `promoteExamOccurrences` 归并并排序后的整学期课次，
+ * 避免在 `TaskLogic.effectiveDue` / `TaskLogic.forOccurrence` / `TaskLogic.targetOccurrence` 中重复展开整学期课程。
+ */
+class CourseOccurrenceIndex(
+    val semester: Semester,
+    courses: List<Course>,
+    exceptions: List<CourseException>,
+) {
+    private data class GroupKey(
+        val semesterId: String,
+        val trimmedName: String,
+    )
+
+    private data class GroupDateKey(
+        val group: GroupKey,
+        val date: LocalDate,
+    )
+
+    val calendar: SemesterCalendar = SemesterCalendar(semester)
+    private val semesterEnd: LocalDate = calendar.weekEnd(calendar.totalWeeks)
+
+    private val liveCourseById: Map<String, Course>
+    private val coursesByGroup: Map<GroupKey, List<Course>>
+    private val exceptionsByKey: Map<Pair<String, Int>, CourseException>
+    private val byCourseAndOriginalWeek: Map<Pair<String, Int>, CourseOccurrence>
+    private val groupOccurrences: Map<GroupKey, List<CourseOccurrence>>
+    private val groupOccurrencesByDate: Map<GroupDateKey, List<CourseOccurrence>>
+
+    init {
+        val byId = HashMap<String, Course>(courses.size)
+        val byGroup = HashMap<GroupKey, MutableList<Course>>()
+        for (c in courses) {
+            if (c.deletedAt != null || c.semesterId != semester.id) continue
+            byId[c.id] = c
+            val gk = GroupKey(c.semesterId, c.name.trim())
+            byGroup.getOrPut(gk) { mutableListOf() }.add(c)
+        }
+        liveCourseById = byId
+        coursesByGroup = byGroup
+
+        val exMap = HashMap<Pair<String, Int>, CourseException>(exceptions.size)
+        for (ex in exceptions) {
+            if (ex.deletedAt != null) continue
+            exMap[ex.courseId to ex.week] = ex
+        }
+        exceptionsByKey = exMap
+
+        val bySession = HashMap<Pair<String, Int>, CourseOccurrence>()
+        val rawByGroup = HashMap<GroupKey, MutableList<CourseOccurrence>>(byGroup.size)
+        for ((gk, groupCourses) in byGroup) {
+            val raw = mutableListOf<CourseOccurrence>()
+            for (c in groupCourses) {
+                for (w in c.weeks) {
+                    val ex = if (exMap.isEmpty()) null else exMap[c.id to w]
+                    val occ = CourseExpander.expandOne(calendar, c, w, ex) ?: continue
+                    bySession[c.id to w] = occ
+                    raw.add(occ)
+                }
+            }
+            rawByGroup[gk] = raw
+        }
+        byCourseAndOriginalWeek = bySession
+
+        val occComparator = compareBy<CourseOccurrence>({ it.start }, { it.course.name })
+        val sortedByGroup = HashMap<GroupKey, List<CourseOccurrence>>(rawByGroup.size)
+        val byGroupDate = HashMap<GroupDateKey, MutableList<CourseOccurrence>>()
+        for ((gk, raw) in rawByGroup) {
+            val promoted = CourseExpander.promoteExamOccurrences(raw).sortedWith(occComparator)
+            sortedByGroup[gk] = promoted
+            for (occ in promoted) {
+                byGroupDate.getOrPut(GroupDateKey(gk, occ.date)) { mutableListOf() }.add(occ)
+            }
+        }
+        groupOccurrences = sortedByGroup
+        groupOccurrencesByDate = byGroupDate
+    }
+
+    /** O(1) 查询课程 [courseId] 在原教学周 [originalWeek] 的具体课次（已取消或不在排课周内返回 null）。 */
+    fun occurrence(
+        courseId: String,
+        originalWeek: Int,
+    ): CourseOccurrence? = byCourseAndOriginalWeek[courseId to originalWeek]
+
+    /** O(1) 查询课程 [courseId]（含同学期同名多时段槽位）在指定日期 [date] 的全部已排序课次。 */
+    fun occurrencesOnDate(
+        courseId: String,
+        date: LocalDate,
+    ): List<CourseOccurrence> {
+        val anchor = liveCourseById[courseId] ?: return emptyList()
+        val gk = GroupKey(anchor.semesterId, anchor.name.trim())
+        return groupOccurrencesByDate[GroupDateKey(gk, date)].orEmpty()
+    }
+
+    /** 二分查找课程 [courseId]（含同学期同名多时段槽位）严格晚于 [after] 且不超过学期末的下一次上课。 */
+    fun nextOccurrence(
+        courseId: String,
+        after: LocalDateTime,
+    ): CourseOccurrence? {
+        val anchor = liveCourseById[courseId] ?: return null
+        val gk = GroupKey(anchor.semesterId, anchor.name.trim())
+        val list = groupOccurrences[gk] ?: return null
+        if (list.isEmpty()) return null
+        var lo = 0
+        var hi = list.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (list[mid].start.isAfter(after)) {
+                hi = mid
+            } else {
+                lo = mid + 1
+            }
+        }
+        if (lo >= list.size) return null
+        val candidate = list[lo]
+        return if (candidate.date.isAfter(semesterEnd)) null else candidate
+    }
+}
+
 object CourseExpander {
+    internal val expandOneCounter: ThreadLocal<AtomicInteger?> = ThreadLocal()
+
     /** 展开 [from, to]（含）内所有课程出现，按开始时间排序。课程按「规则」存储，查询时按周展开。 */
     fun occurrences(
         semester: Semester,
@@ -32,27 +155,66 @@ object CourseExpander {
         from: LocalDate,
         to: LocalDate,
     ): List<CourseOccurrence> {
+        if (from.isAfter(to)) return emptyList()
         val cal = SemesterCalendar(semester)
-        val exByKey = exceptions.filter { it.deletedAt == null }.groupBy { it.courseId to it.week }
+        val minWeek = cal.weekOf(from)
+        val maxWeek = cal.weekOf(to)
+        val exByKey = HashMap<Pair<String, Int>, CourseException>()
+        val rescheduledOutsideByCourse = HashMap<String, MutableList<Int>>()
+        if (exceptions.isNotEmpty()) {
+            for (ex in exceptions) {
+                if (ex.deletedAt != null) continue
+                exByKey[ex.courseId to ex.week] = ex
+            }
+            for (ex in exByKey.values) {
+                if (ex.type == ExceptionType.RESCHEDULE && (ex.week < minWeek || ex.week > maxWeek)) {
+                    rescheduledOutsideByCourse.getOrPut(ex.courseId) { mutableListOf() }.add(ex.week)
+                }
+            }
+        }
+        val weekSpan = maxWeek - minWeek + 1
         val out = mutableListOf<CourseOccurrence>()
         for (c in courses) {
             if (c.deletedAt != null || c.semesterId != semester.id) continue
-            for (w in c.weeks.sorted()) {
-                val ex = exByKey[c.id to w]?.lastOrNull()
-                val occ = expandOne(cal, c, w, ex) ?: continue
-                if (occ.date.isBefore(from) || occ.date.isAfter(to)) continue
-                out += occ
+            if (weekSpan <= c.weeks.size) {
+                for (w in minWeek..maxWeek) {
+                    if (w !in c.weeks) continue
+                    val ex = if (exByKey.isEmpty()) null else exByKey[c.id to w]
+                    val occ = expandOne(cal, c, w, ex) ?: continue
+                    if (occ.date.isBefore(from) || occ.date.isAfter(to)) continue
+                    out += occ
+                }
+                val extraWeeks = rescheduledOutsideByCourse[c.id]
+                if (extraWeeks != null) {
+                    for (w in extraWeeks) {
+                        if (w !in c.weeks) continue
+                        val ex = exByKey[c.id to w]
+                        val occ = expandOne(cal, c, w, ex) ?: continue
+                        if (occ.date.isBefore(from) || occ.date.isAfter(to)) continue
+                        out += occ
+                    }
+                }
+            } else {
+                for (w in c.weeks) {
+                    val inRange = w in minWeek..maxWeek
+                    val ex = if (exByKey.isEmpty()) null else exByKey[c.id to w]
+                    if (!inRange && ex?.type != ExceptionType.RESCHEDULE) continue
+                    val occ = expandOne(cal, c, w, ex) ?: continue
+                    if (occ.date.isBefore(from) || occ.date.isAfter(to)) continue
+                    out += occ
+                }
             }
         }
         return promoteExamOccurrences(out).sortedWith(compareBy({ it.start }, { it.course.name }))
     }
 
-    private fun expandOne(
+    internal fun expandOne(
         cal: SemesterCalendar,
         c: Course,
         w: Int,
         ex: CourseException?,
     ): CourseOccurrence? {
+        expandOneCounter.get()?.incrementAndGet()
         if (ex?.type == ExceptionType.CANCEL) return null
         val week = if (ex?.type == ExceptionType.RESCHEDULE) ex.newWeek ?: w else w
         val dow = if (ex?.type == ExceptionType.RESCHEDULE) ex.newDayOfWeek ?: c.dayOfWeek else c.dayOfWeek
@@ -99,7 +261,7 @@ object CourseExpander {
     }
 
     /** 将同一天同课程且时间/节次重叠的常规课次提升并归并到考试层，消除随堂考与常规课的假性时间冲突。 */
-    private fun promoteExamOccurrences(out: List<CourseOccurrence>): List<CourseOccurrence> {
+    internal fun promoteExamOccurrences(out: List<CourseOccurrence>): List<CourseOccurrence> {
         val exams = out.filter { it.course.isExam }
         if (exams.isEmpty()) return out
         val examRooms = MutableList(exams.size) { exams[it].room }
