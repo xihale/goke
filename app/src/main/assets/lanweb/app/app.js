@@ -37,6 +37,11 @@
   const DAY_NAMES = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const COLOR_NAMES = ['天青', '薄荷', '鸢尾', '麦穗', '蜜桃', '鼠尾草', '蔷薇', '雾蓝'];
   const REMIND_PRESETS = [5, 10, 15, 30, 60];
+  const PRIORITY_META = {
+    1: { short: '低', label: '低优先级' },
+    2: { short: '中', label: '中优先级' },
+    3: { short: '高', label: '高优先级' },
+  };
 
   const GDUT_PERIODS = [
     { index: 1, start: '08:30', end: '09:15' },
@@ -158,6 +163,39 @@
       }
     }
     return node;
+  }
+
+  function renderLabeledField(id, labelText, control) {
+    control.id = id;
+    return el(
+      'div',
+      { className: 'field' },
+      el('label', { className: 'label-md text-muted', for: id, text: labelText }),
+      control,
+    );
+  }
+
+  function renderToggleButton(attrs, pressed, ...children) {
+    const isPressed = Boolean(pressed);
+    const baseClass = attrs && attrs.className ? `${attrs.className} ` : '';
+    const merged = Object.assign({}, attrs, {
+      type: (attrs && attrs.type) || 'button',
+      className: `${baseClass}${isPressed ? 'is-active' : ''}`.trim(),
+      'aria-pressed': String(isPressed),
+    });
+    return el('button', merged, ...children);
+  }
+
+  function renderPriorityIndicator(priority) {
+    const meta = PRIORITY_META[priority];
+    if (!meta) return null;
+    return el(
+      'span',
+      { className: 'priority-badge', dataset: { priority } },
+      el('span', { className: 'priority-dot', dataset: { priority }, 'aria-hidden': 'true' }),
+      el('span', { className: 'priority-label', 'aria-hidden': 'true', text: meta.short }),
+      el('span', { className: 'sr-only', text: meta.label }),
+    );
   }
 
   function icon(name, sizeClass = 'ic-18') {
@@ -572,7 +610,9 @@
     const sidebarLabel = document.getElementById('sidebar-theme-label');
     if (sidebarLabel) sidebarLabel.textContent = labelMap[choice] || '跟随系统';
     document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.themeChoice === choice);
+      const isActive = btn.dataset.themeChoice === choice;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
     });
   }
 
@@ -1128,7 +1168,15 @@
           renderMainStage();
         },
       });
-      left.appendChild(el('div', { className: 'search-box' }, icon('search', 'ic-16'), searchInput));
+      left.appendChild(
+        el(
+          'div',
+          { className: 'search-box' },
+          el('label', { className: 'sr-only', for: 'task-search-input', text: '搜索待办、取件码、课程' }),
+          icon('search', 'ic-16'),
+          searchInput,
+        ),
+      );
 
       const filters = [
         ['all', '全部'],
@@ -1645,7 +1693,13 @@
         }
       },
     });
-    return el('div', { className: 'quick-add' }, icon('plus', 'ic-18'), input);
+    return el(
+      'div',
+      { className: 'quick-add' },
+      el('label', { className: 'sr-only', for: 'quick-add-input', text: '快速新建待办' }),
+      icon('plus', 'ic-18'),
+      input,
+    );
   }
 
   function renderTaskRow(task) {
@@ -1675,7 +1729,7 @@
       'div',
       { className: 'todo-left' },
       checkBtn,
-      task.priority > 0 ? el('span', { className: 'priority-dot', dataset: { priority: task.priority } }) : null,
+      task.priority > 0 ? renderPriorityIndicator(task.priority) : null,
       el('span', {
         className: 'todo-title body-lg truncate',
         text: isDropped ? `${task.title} · 已标记不做了` : task.title,
@@ -1878,11 +1932,9 @@
       },
     });
 
-    const p1hBtn = el(
-      'button',
+    const p1hBtn = renderToggleButton(
       {
-        type: 'button',
-        className: `chip${state.onePeriodOneHour ? ' is-active' : ''}`,
+        className: 'chip',
         onClick: () => {
           state.onePeriodOneHour = !state.onePeriodOneHour;
           state.wsPrefsTouched = true;
@@ -1890,6 +1942,7 @@
           renderMainStage();
         },
       },
+      state.onePeriodOneHour,
       state.onePeriodOneHour ? '1 节 = 1 小时：开' : '按实际分钟折算',
     );
 
@@ -2037,13 +2090,15 @@
           ['dark', '深色'],
           ['system', '跟随系统'],
         ].map(([val, lbl]) =>
-          el('button', {
-            type: 'button',
-            className: `theme-seg-btn${state.theme === val ? ' is-active' : ''}`,
-            dataset: { themeChoice: val },
-            text: lbl,
-            onClick: () => applyTheme(val),
-          }),
+          renderToggleButton(
+            {
+              className: 'theme-seg-btn',
+              dataset: { themeChoice: val },
+              text: lbl,
+              onClick: () => applyTheme(val),
+            },
+            state.theme === val,
+          ),
         ),
       ),
       el(
@@ -2376,10 +2431,9 @@
       el(
         'div',
         { className: 'tonal-tray' },
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', text: '名称' }),
+        renderLabeledField(
+          'inspector-course-name',
+          '名称',
           el('input', {
             className: 'tonal-input',
             type: 'text',
@@ -2391,10 +2445,9 @@
         el(
           'div',
           { className: 'field-row' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '地点' }),
+          renderLabeledField(
+            'inspector-course-room',
+            '地点',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2403,10 +2456,9 @@
               onInput: (e) => { d.room = e.target.value; },
             }),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '教师 / 备注人' }),
+          renderLabeledField(
+            'inspector-course-teacher',
+            '教师 / 备注人',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2433,15 +2485,17 @@
             ['EXAM', '考试'],
             ['SHIFT', '勤工'],
           ].map(([val, lbl]) =>
-            el('button', {
-              type: 'button',
-              className: `seg-grid-btn${d.kind === val ? ' is-active' : ''}`,
-              text: lbl,
-              onClick: () => {
-                d.kind = val;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'seg-grid-btn',
+                text: lbl,
+                onClick: () => {
+                  d.kind = val;
+                  renderInspector();
+                },
               },
-            }),
+              d.kind === val,
+            ),
           ),
         ),
       ),
@@ -2455,10 +2509,9 @@
         el(
           'div',
           { className: 'field-row-3' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '星期' }),
+          renderLabeledField(
+            'inspector-course-day',
+            '星期',
             el(
               'select',
               {
@@ -2470,10 +2523,9 @@
               ),
             ),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '起始节' }),
+          renderLabeledField(
+            'inspector-course-start-period',
+            '起始节',
             el(
               'select',
               {
@@ -2489,10 +2541,9 @@
               ),
             ),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '结束节' }),
+          renderLabeledField(
+            'inspector-course-end-period',
+            '结束节',
             el(
               'select',
               {
@@ -2509,10 +2560,9 @@
           ? el(
               'div',
               { className: 'field-row' },
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '自定义开始时间' }),
+              renderLabeledField(
+                'inspector-course-start-time',
+                '自定义开始时间',
                 el('input', {
                   className: 'tonal-input tabular',
                   type: 'time',
@@ -2520,10 +2570,9 @@
                   onChange: (e) => { d.startTime = e.target.value || null; },
                 }),
               ),
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '自定义结束时间' }),
+              renderLabeledField(
+                'inspector-course-end-time',
+                '自定义结束时间',
                 el('input', {
                   className: 'tonal-input tabular',
                   type: 'time',
@@ -2580,17 +2629,19 @@
     const wGrid = el('div', { className: 'week-grid tabular' });
     for (let w = 1; w <= totalWeeks; w += 1) {
       wGrid.appendChild(
-        el('button', {
-          type: 'button',
-          className: `week-cell${weekSet.has(w) ? ' is-active' : ''}`,
-          text: String(w),
-          onClick: () => {
-            if (weekSet.has(w)) weekSet.delete(w);
-            else weekSet.add(w);
-            d.weeks = Array.from(weekSet).sort((a, b) => a - b);
-            renderInspector();
+        renderToggleButton(
+          {
+            className: 'week-cell',
+            text: String(w),
+            onClick: () => {
+              if (weekSet.has(w)) weekSet.delete(w);
+              else weekSet.add(w);
+              d.weeks = Array.from(weekSet).sort((a, b) => a - b);
+              renderInspector();
+            },
           },
-        }),
+          weekSet.has(w),
+        ),
       );
     }
     weekSection.appendChild(wGrid);
@@ -2606,17 +2657,19 @@
           'div',
           { className: 'color-dots' },
           COLOR_NAMES.map((name, idx) =>
-            el('button', {
-              type: 'button',
-              className: `color-dot${((d.colorIndex || 0) % 8) === idx ? ' is-active' : ''}`,
-              dataset: { color: idx },
-              'aria-label': name,
-              title: name,
-              onClick: () => {
-                d.colorIndex = idx;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'color-dot',
+                dataset: { color: idx },
+                'aria-label': name,
+                title: name,
+                onClick: () => {
+                  d.colorIndex = idx;
+                  renderInspector();
+                },
               },
-            }),
+              ((d.colorIndex || 0) % 8) === idx,
+            ),
           ),
         ),
       ),
@@ -2633,36 +2686,43 @@
           'div',
           { className: 'chip-row tabular' },
           REMIND_PRESETS.map((min) =>
-            el('button', {
-              type: 'button',
-              className: `chip${remSet.has(min) ? ' is-active' : ''}`,
-              text: `${min} 分钟`,
-              onClick: () => {
-                if (remSet.has(min)) remSet.delete(min);
-                else remSet.add(min);
-                d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
-                d.remindMinutes = d.remindMinutesList[0] ?? null;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'chip',
+                text: `${min} 分钟`,
+                onClick: () => {
+                  if (remSet.has(min)) remSet.delete(min);
+                  else remSet.add(min);
+                  d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
+                  d.remindMinutes = d.remindMinutesList[0] ?? null;
+                  renderInspector();
+                },
               },
-            }),
+              remSet.has(min),
+            ),
           ),
         ),
       ),
     );
 
     bodyEl.appendChild(
-      renderSwitchRow('持续提醒', '响铃直到手动确认或稍后提醒', Boolean(d.remindPersistent), (next) => {
-        d.remindPersistent = next;
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '持续提醒',
+        '响铃直到手动确认或稍后提醒',
+        Boolean(d.remindPersistent),
+        (next) => {
+          d.remindPersistent = next;
+          renderInspector();
+        },
+        'inspector-course-remind-persistent',
+      ),
     );
 
     // Note
     bodyEl.appendChild(
-      el(
-        'div',
-        { className: 'field' },
-        el('label', { className: 'label-md text-muted', text: '备注' }),
+      renderLabeledField(
+        'inspector-course-note',
+        '备注',
         el('textarea', {
           className: 'tonal-textarea tonal-input-flat',
           placeholder: '补充课程要求、教室变动说明…',
@@ -2756,10 +2816,9 @@
       el(
         'div',
         { className: 'tonal-tray' },
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', text: '标题' }),
+        renderLabeledField(
+          'inspector-task-title',
+          '标题',
           el('input', {
             className: 'tonal-input',
             type: 'text',
@@ -2768,10 +2827,9 @@
             onInput: (e) => { d.title = e.target.value; },
           }),
         ),
-        el(
-          'div',
-          { className: 'field' },
-          el('label', { className: 'label-md text-muted', text: '备注' }),
+        renderLabeledField(
+          'inspector-task-note',
+          '备注',
           el('textarea', {
             className: 'tonal-textarea',
             placeholder: '补充详情…',
@@ -2784,16 +2842,22 @@
 
     // Parcel fields (if parcel or toggled)
     bodyEl.appendChild(
-      renderSwitchRow('快递取件卡片', '高亮取件点并提供一键复制取件码', isParcel, (next) => {
-        d.source = next ? 'PARCEL' : 'MANUAL';
-        if (!d.extra) d.extra = {};
-        if (next && !d.extra.code) d.extra.code = '';
-        if (!next) {
-          delete d.extra.code;
-          delete d.extra.pickupCode;
-        }
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '快递取件卡片',
+        '高亮取件点并提供一键复制取件码',
+        isParcel,
+        (next) => {
+          d.source = next ? 'PARCEL' : 'MANUAL';
+          if (!d.extra) d.extra = {};
+          if (next && !d.extra.code) d.extra.code = '';
+          if (!next) {
+            delete d.extra.code;
+            delete d.extra.pickupCode;
+          }
+          renderInspector();
+        },
+        'inspector-task-parcel',
+      ),
     );
 
     if (isParcel) {
@@ -2805,10 +2869,9 @@
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件码' }),
+            renderLabeledField(
+              'inspector-parcel-code',
+              '取件码',
               el('input', {
                 className: 'tonal-input mono',
                 type: 'text',
@@ -2817,10 +2880,9 @@
                 onInput: (e) => { d.extra.code = e.target.value; },
               }),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '快递公司' }),
+            renderLabeledField(
+              'inspector-parcel-company',
+              '快递公司',
               el('input', {
                 className: 'tonal-input',
                 type: 'text',
@@ -2830,10 +2892,9 @@
               }),
             ),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '取件地点' }),
+          renderLabeledField(
+            'inspector-parcel-place',
+            '取件地点',
             el('input', {
               className: 'tonal-input',
               type: 'text',
@@ -2848,10 +2909,9 @@
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件窗开始' }),
+            renderLabeledField(
+              'inspector-parcel-window-start',
+              '取件窗开始',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'time',
@@ -2859,10 +2919,9 @@
                 onChange: (e) => { d.extra.windowStart = e.target.value; },
               }),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '取件窗结束' }),
+            renderLabeledField(
+              'inspector-parcel-window-end',
+              '取件窗结束',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'time',
@@ -2890,15 +2949,17 @@
             [2, '中'],
             [3, '高'],
           ].map(([p, lbl]) =>
-            el('button', {
-              type: 'button',
-              className: `seg-grid-btn${(d.priority || 0) === p ? ' is-active' : ''}`,
-              text: lbl,
-              onClick: () => {
-                d.priority = p;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'seg-grid-btn',
+                text: lbl,
+                onClick: () => {
+                  d.priority = p;
+                  renderInspector();
+                },
               },
-            }),
+              (d.priority || 0) === p,
+            ),
           ),
         ),
       ),
@@ -2917,10 +2978,9 @@
         el(
           'div',
           { className: 'field-row' },
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '截止日期' }),
+          renderLabeledField(
+            'inspector-task-due-date',
+            '截止日期',
             el('input', {
               className: 'tonal-input tabular',
               type: 'date',
@@ -2936,10 +2996,9 @@
               },
             }),
           ),
-          el(
-            'div',
-            { className: 'field' },
-            el('label', { className: 'label-md text-muted', text: '截止时刻（可选）' }),
+          renderLabeledField(
+            'inspector-task-due-time',
+            '截止时刻（可选）',
             el('input', {
               className: 'tonal-input tabular',
               type: 'time',
@@ -2958,10 +3017,9 @@
           ),
         ),
         lists.length > 0
-          ? el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '所属清单' }),
+          ? renderLabeledField(
+              'inspector-task-list',
+              '所属清单',
               el(
                 'select',
                 {
@@ -2986,10 +3044,9 @@
           el(
             'div',
             { className: 'field-row' },
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '关联课程' }),
+            renderLabeledField(
+              'inspector-task-course',
+              '关联课程',
               el(
                 'select',
                 {
@@ -3007,10 +3064,9 @@
                 allCourses.map((c) => el('option', { value: c.id, selected: d.courseId === c.id, text: `${c.name} (${DAY_NAMES[c.dayOfWeek] || ''})` })),
               ),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '绑定课次周数' }),
+            renderLabeledField(
+              'inspector-task-course-week',
+              '绑定课次周数',
               el('input', {
                 className: 'tonal-input tabular',
                 type: 'number',
@@ -3042,43 +3098,57 @@
           'div',
           { className: 'chip-row tabular' },
           REMIND_PRESETS.map((min) =>
-            el('button', {
-              type: 'button',
-              className: `chip${remSet.has(min) ? ' is-active' : ''}`,
-              text: `${min} 分钟`,
-              onClick: () => {
-                if (remSet.has(min)) remSet.delete(min);
-                else remSet.add(min);
-                d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
-                d.remindMinutes = d.remindMinutesList[0] ?? null;
-                renderInspector();
+            renderToggleButton(
+              {
+                className: 'chip',
+                text: `${min} 分钟`,
+                onClick: () => {
+                  if (remSet.has(min)) remSet.delete(min);
+                  else remSet.add(min);
+                  d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
+                  d.remindMinutes = d.remindMinutesList[0] ?? null;
+                  renderInspector();
+                },
               },
-            }),
+              remSet.has(min),
+            ),
           ),
         ),
       ),
     );
 
     bodyEl.appendChild(
-      renderSwitchRow('持续提醒', '通知铃声持续循环直到完成或稍后', Boolean(d.remindPersistent), (next) => {
-        d.remindPersistent = next;
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '持续提醒',
+        '通知铃声持续循环直到完成或稍后',
+        Boolean(d.remindPersistent),
+        (next) => {
+          d.remindPersistent = next;
+          renderInspector();
+        },
+        'inspector-task-remind-persistent',
+      ),
     );
 
     // Dropped ("不做了") toggle
     bodyEl.appendChild(
-      renderSwitchRow('标记为「不做了」', '放弃此任务（退灰加删除线，归入不做了）', Boolean(d.dropped), (next) => {
-        d.dropped = next;
-        if (next) {
-          d.done = true;
-          d.doneAt = d.doneAt || Date.now();
-        } else {
-          d.done = false;
-          d.doneAt = null;
-        }
-        renderInspector();
-      }),
+      renderSwitchRow(
+        '标记为「不做了」',
+        '放弃此任务（退灰加删除线，归入不做了）',
+        Boolean(d.dropped),
+        (next) => {
+          d.dropped = next;
+          if (next) {
+            d.done = true;
+            d.doneAt = d.doneAt || Date.now();
+          } else {
+            d.done = false;
+            d.doneAt = null;
+          }
+          renderInspector();
+        },
+        'inspector-task-dropped',
+      ),
     );
 
     // Subtasks (for existing tasks)
@@ -3119,6 +3189,7 @@
         );
       }
       const subInput = el('input', {
+        id: 'inspector-task-subtask-input',
         className: 'tonal-input tonal-input-flat',
         type: 'text',
         placeholder: '添加子任务，回车提交…',
@@ -3132,7 +3203,14 @@
         },
       });
       subWrap.appendChild(subList);
-      subWrap.appendChild(el('div', { className: 'subtask-add-row' }, subInput));
+      subWrap.appendChild(
+        el(
+          'div',
+          { className: 'subtask-add-row' },
+          el('label', { className: 'sr-only', for: 'inspector-task-subtask-input', text: '添加子任务' }),
+          subInput,
+        ),
+      );
       bodyEl.appendChild(subWrap);
     }
 
@@ -3198,26 +3276,31 @@
     footerEl.appendChild(el('span', { className: 'label-md text-muted gate-hint', text: '手机端可一键撤销本次修改' }));
   }
 
-  function renderSwitchRow(title, subtitle, checked, onChange) {
+  function renderSwitchRow(title, subtitle, checked, onChange, id) {
+    const baseId = id || `switch-${Array.from(title).map((ch) => ch.codePointAt(0).toString(36)).join('')}`;
+    const titleId = `${baseId}-title`;
+    const descId = subtitle ? `${baseId}-desc` : null;
     return el(
       'div',
       { className: 'switch-row' },
       el(
         'div',
         { className: 'brand-text' },
-        el('span', { className: 'label-lg', text: title }),
-        subtitle ? el('span', { className: 'label-md text-muted', text: subtitle }) : null,
+        el('span', { id: titleId, className: 'label-lg', text: title }),
+        subtitle ? el('span', { id: descId, className: 'label-md text-muted', text: subtitle }) : null,
       ),
       el(
         'button',
         {
           type: 'button',
           role: 'switch',
-          'aria-checked': String(checked),
+          'aria-checked': String(Boolean(checked)),
+          'aria-labelledby': titleId,
+          'aria-describedby': descId,
           className: 'switch-btn',
           onClick: () => onChange(!checked),
         },
-        el('span', { className: 'switch-knob' }),
+        el('span', { className: 'switch-knob', 'aria-hidden': 'true' }),
       ),
     );
   }
