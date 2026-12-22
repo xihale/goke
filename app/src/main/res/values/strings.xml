@@ -1036,6 +1036,17 @@
     <string name="grades_credit_value">%1$s 学分</string>
     <string name="grades_gpa_value">绩点 %1$s</string>
     <string name="grades_relogin_jxfw">前往教务账号</string>
+    <string name="grades_transcript_loading">直查中…</string>
+    <string name="grades_transcript_loading_hint">正在通过成绩单直查获取隐藏成绩…</string>
+    <string name="grades_transcript_confirm_desc">用于补齐因尚未评教而被教务系统隐藏的课程成绩。</string>
+    <string name="grades_transcript_confirm_note">每次直查都会在教务门户生成一条成绩单申请草稿（仅发起、不提交），仅在你确认后才会执行。</string>
+    <string name="grades_transcript_confirm_action">开始直查</string>
+    <string name="grades_transcript_success_toast">成绩单直查完成，已合并 %1$d 门成绩</string>
+    <string name="grades_transcript_search_sub">在成绩页发起，补齐未评教隐藏成绩</string>
+    <string name="dev_tools_title">开发者工具</string>
+    <string name="dev_tools_section_servers">本地服务</string>
+    <string name="dev_tools_running">运行中</string>
+    <string name="dev_tools_footer">仅在局域网或本机调试与 AI 助手连接时使用。</string>
     <string name="grades_earned_credits">已修学分 %1$s</string>
     <string name="grades_filter_all">全部</string>
     <string name="grades_filter_toggle_hint">点击成绩条目查看详情与构成</string>
@@ -1211,7 +1222,6 @@
     <string name="parcel_test_matched_rule">已匹配规则 · %1$s</string>
     <string name="me_hub_campus_section">校园服务</string>
     <string name="me_hub_transcript_title">成绩单直查</string>
-    <string name="transcript_failed_toast">成绩单获取失败，请稍后重试</string>
     <string name="me_hub_prefs_section">偏好设置</string>
     <string name="me_hub_sync_section">数据与同步</string>
     <string name="prefs_title">显示与交互</string>
@@ -1558,6 +1568,7 @@
     <string name="settings_search_clear_action">清空搜索</string>
     <string name="settings_search_kw_jxfw">教务 广工 学号 登录 同步 课表 考试 成绩 自动同步 jxfw</string>
     <string name="settings_search_kw_grades">绩点 学分 成绩单 均绩 挂科 gpa score</string>
+    <string name="settings_search_kw_transcript">成绩单 直查 成绩单直查 未评教 隐藏成绩 transcript</string>
     <string name="settings_search_kw_exams">考试 考场 座位 缓考 补考 倒计时 exam</string>
     <string name="settings_search_kw_physical_test">体测 体育 体质 测试 长跑 tzcs</string>
     <string name="settings_search_kw_classroom">空教室 自习 教学楼 校区 room</string>
@@ -1624,6 +1635,7 @@
     <string name="settings_search_kw_history">操作历史 撤销 重做 记录 undo redo history</string>
     <string name="settings_search_kw_lan_web">局域网 网页 电脑端 web lan</string>
     <string name="settings_search_kw_mcp">本地接口 ai 助手 模型 mcp</string>
+    <string name="settings_search_kw_dev_tools">开发者 调试 服务 mcp 局域网 网页 developer tools</string>
     <string name="settings_search_kw_about">关于 版本 更新 开源 半开源 协议 反馈 qq群 about</string>
     <string name="settings_search_kw_theme_color">动态取色 壁纸 莫奈 预设 自定义 十六进制 monet hex color</string>
     <string name="settings_search_kw_dark_mode">暗黑 夜间 深色 浅色 护眼 跟随系统 dark light night</string>

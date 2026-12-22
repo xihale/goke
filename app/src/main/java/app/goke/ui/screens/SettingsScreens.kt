@@ -386,7 +386,6 @@ fun SettingsScreen() {
                                     Icons.Rounded.Edit,
                                 ) { nav.push(Route.Evaluation()) }
                             }
-                            item { TranscriptNavRow() }
                         }
                     }
                     item(key = "campus_tools_section", contentType = "form_section") {
@@ -465,13 +464,6 @@ fun SettingsScreen() {
                                 NavRow(stringResource(R.string.appearance), null, Icons.Rounded.Palette, trailing = sourceLabel) { nav.push(Route.Appearance) }
                             }
                             item {
-                                NavRow(
-                                    stringResource(R.string.timetable_card_style),
-                                    null,
-                                    Icons.Rounded.CalendarViewWeek,
-                                ) { nav.push(Route.TimetableStyle) }
-                            }
-                            item {
                                 NavRow(stringResource(R.string.prefs_title), null, Icons.Rounded.Tune) { nav.push(Route.Preferences) }
                             }
                             item {
@@ -511,8 +503,7 @@ fun SettingsScreen() {
                             item { NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) } }
                             item { TrashNavRow { nav.push(Route.Trash) } }
                             item { NavRow(stringResource(R.string.history_title), null, Icons.Rounded.History) { nav.push(Route.History) } }
-                            item { McpNavRow { nav.push(Route.Mcp) } }
-                            item { LanWebNavRow { nav.push(Route.LanWeb) } }
+                            item { DeveloperToolsNavRow { nav.push(Route.DeveloperTools) } }
                         }
                     }
                     item(key = "about_section", contentType = "form_section") {
@@ -1207,6 +1198,53 @@ private fun RepairNavRow(onOpen: () -> Unit) {
         trailing = trailing,
         onClick = onOpen,
     )
+}
+
+@Composable
+private fun DeveloperToolsNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val mcpState by app.mcp.state.collectAsState()
+    val lanWeb by app.lanWeb.state.collectAsState()
+    val trailing =
+        if (mcpState.running || lanWeb.running) {
+            stringResource(R.string.dev_tools_running)
+        } else {
+            null
+        }
+    NavRow(
+        stringResource(R.string.dev_tools_title),
+        null,
+        Icons.Rounded.Terminal,
+        trailing = trailing,
+        onClick = onOpen,
+    )
+}
+
+@Composable
+fun DeveloperToolsScreen(onBack: () -> Unit) {
+    val nav = LocalNav.current
+    MintScreen(title = stringResource(R.string.dev_tools_title), onBack = onBack) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ExpressiveGroup(title = stringResource(R.string.dev_tools_section_servers)) {
+                item { McpNavRow { nav.push(Route.Mcp) } }
+                item { LanWebNavRow { nav.push(Route.LanWeb) } }
+            }
+            Text(
+                text = stringResource(R.string.dev_tools_footer),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
 }
 
 @Composable

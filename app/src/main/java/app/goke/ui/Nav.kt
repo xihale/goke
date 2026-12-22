@@ -67,6 +67,8 @@ sealed interface Route {
 
     @Serializable data object LanWeb : Route
 
+    @Serializable data object DeveloperTools : Route
+
     @Serializable data object Periods : Route
 
     @Serializable data object About : Route
