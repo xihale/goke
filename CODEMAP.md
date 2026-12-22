@@ -15,7 +15,7 @@
 | `ios/GokeAdapterLoader/` | Swift 6 SPM (`GokeAdapterLoader`) | Conditional bridge: links `adapters/ios/GokeAdapters/` & sets `GOKE_HAS_PRIVATE_ADAPTERS` when present; else `UnavailableCampusAdapterFactory` |
 | `adapters/ios/GokeAdapters/` | Optional private Swift 6 SPM (`GokeAdapters`) | Private `PrivateCampusAdapterFactory`: `Jxfw/` (`JxfwClient`, `CasAuthClient`, `JwcwxClient`, `TzcsClient`, `AESCrypto`), `HotWater/` (BLE + API) |
 | `ios/GokeApp/` & `ios/GokeWidgetExtension/` | `ios/project.yml` (XcodeGen CI) + `ios/Package.swift` / `ios/xtool.yml` (Linux xtool) | iOS 17+ native SwiftUI app (`app.goke.ios`) & WidgetKit/ActivityKit/AppIntents extension (`app.goke.ios.widget`, `APPLICATION_EXTENSION_API_ONLY`) |
-| `landing/` & `app/.../lanweb/` | Zero-build static site & embedded JDK `ServerSocket` (`:17531`) | Marketing site + `altstore.json`; `LanWebServer.kt` (`:17531`, strict zero-CDN CSP; UI `ComingSoonScreen`, no `lanweb/app/` assets in repo) |
+| `landing/` & `app/.../lanweb/` | Zero-build static site & embedded JDK `ServerSocket` (`:17531`) | Marketing site + `altstore.json`; `LanWebServer.kt` (`:17531`, strict zero-CDN CSP; UI `LanWebScreen`) |
 | `scripts/` & `docs/` | Python/Shell tooling & architecture/design docs | `check_strings.py`, `check_ui_rules.py`, `extract_changelog.py`, `sync_ios_version.py`, `generate_altstore_source.py`, `xbuild.sh`; `docs/{architecture,testing,DEPENDENCIES}.md`, `docs/specs/`, `docs/adr/` |
 
 ## 2. Entry Points & UI Mapping

@@ -774,17 +774,9 @@
     <string name="detail_editor_extra_dates">将在 %1$d 天各建一条</string>
     <!-- quick add sheet -->
     <!-- settings-agent -->
-    <string name="settings_perm_title">权限</string>
     <string name="settings_perm_desc_ok">已就绪</string>
     <string name="settings_perm_desc_n">%1$d 项待授权</string>
     <string name="settings_perm_allowed">已允许</string>
-    <string name="settings_perm_section_alerts">通知与闹钟</string>
-    <string name="settings_perm_section_system">系统限制</string>
-    <string name="settings_autostart">开机自启</string>
-    <string name="settings_autostart_desc">请在系统设置中允许自启动，否则重启后提醒不会恢复</string>
-    <string name="settings_battery">后台运行</string>
-    <string name="settings_battery_ok">已忽略电池优化</string>
-    <string name="settings_battery_bad">未忽略电池优化，提醒可能延迟</string>
     <string name="settings_remind_early_n">提前 %1$d 分钟</string>
     <string name="settings_remind_at_start">准时提醒</string>
     <string name="dur_h_m">%1$d小时%2$d分</string>
@@ -935,8 +927,6 @@
     <string name="jxfw_term_second">%1$d–%2$d 学年第二学期</string>
     <string name="jxfw_keystore_reassurance">学号与密码仅通过 Android Keystore 加密保存在本机，直接连接学校教务系统，不经过任何第三方服务器。</string>
     <!-- LAN Web Console -->
-    <string name="feature_coming_soon">正在制作中，敬请期待</string>
-    <string name="feature_coming_soon_desc">该功能正在完善中，将在后续版本回归，敬请期待。</string>
     <string name="channel_lan_web">局域网电脑端管理</string>
     <string name="lan_web_notif_title">局域网电脑端管理运行中</string>
     <string name="lan_web_notif_text">访问 %1$s · 连接码 %2$s</string>

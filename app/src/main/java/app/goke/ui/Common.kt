@@ -9,7 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
@@ -31,36 +30,6 @@ val LocalTabVisible = compositionLocalOf<State<Boolean>> { mutableStateOf(true) 
 val isTabVisible: Boolean
     @Composable
     get() = LocalTabVisible.current.value
-
-/**
- * 通用门控助手：在隐藏态不更新返回值，避免非当前 Tab 在不可见时触发无谓重组。
- * 兼容旧签名与调用方，同时通过 snapshotFlow 隔离可见性状态读取，不破坏外部根调用者的重组作用域。
- */
-@Composable
-fun <S : Any, T> gated(
-    source: () -> S,
-    calculate: (S) -> T,
-): T {
-    val tabVisibleState = LocalTabVisible.current
-    val currentSource = rememberUpdatedState(source)
-    val currentCalculate = rememberUpdatedState(calculate)
-    val state =
-        produceState(
-            initialValue = currentCalculate.value(currentSource.value()),
-            key1 = tabVisibleState,
-        ) {
-            snapshotFlow { tabVisibleState.value to currentSource.value() }
-                .collect { (visible, s) ->
-                    if (visible) {
-                        val calc = currentCalculate.value(s)
-                        if (value != calc) {
-                            value = calc
-                        }
-                    }
-                }
-        }
-    return state.value
-}
 
 /**
  * 过滤掉已删除记录的当前快照。
