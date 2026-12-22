@@ -2678,10 +2678,13 @@
       if (!panel || panel.classList.contains('hidden')) return;
       const bodyEl = document.getElementById('inspector-body');
       const closeBtn = document.getElementById('inspector-close-btn');
+      const primaryInput = bodyEl
+        ? Array.from(bodyEl.querySelectorAll('[data-inspector-primary="true"]')).find(isElementFocusable)
+        : null;
       const firstInput = bodyEl
         ? Array.from(bodyEl.querySelectorAll(INSPECTOR_INITIAL_INPUT_SELECTOR)).find(isElementFocusable)
         : null;
-      const target = firstInput || (isElementFocusable(closeBtn) ? closeBtn : null) || getFocusableInside(panel)[0];
+      const target = primaryInput || firstInput || (isElementFocusable(closeBtn) ? closeBtn : null) || getFocusableInside(panel)[0];
       if (target) target.focus();
     }
 
@@ -3067,7 +3070,10 @@
       return;
     }
 
-    const wasFocusedInsideBody = bodyEl.contains(document.activeElement);
+    const prevActive = bodyEl.contains(document.activeElement) ? document.activeElement : null;
+    const prevActiveId = prevActive && prevActive.id ? prevActive.id : null;
+    const prevActiveLabelledBy = prevActive ? prevActive.getAttribute('aria-labelledby') : null;
+    const wasFocusedInsideBody = Boolean(prevActive);
     panel.classList.remove('hidden');
     bodyEl.replaceChildren();
     footerEl.replaceChildren();
@@ -3078,18 +3084,26 @@
       renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl);
     }
 
-    if (state.inspector.shouldFocusPrimary) {
-      state.inspector.shouldFocusPrimary = false;
-      const primaryInput = bodyEl.querySelector('[data-inspector-primary="true"]');
-      if (primaryInput && typeof primaryInput.focus === 'function') {
-        primaryInput.focus();
+    const shouldFocusPrimary = Boolean(state.inspector.shouldFocusPrimary || options.focusInitial);
+    state.inspector.shouldFocusPrimary = false;
+
+    if (shouldFocusPrimary) {
+      inspectorFocus.focusInitial();
+    } else if (wasFocusedInsideBody && !panel.contains(document.activeElement)) {
+      const sameControl =
+        (prevActiveId && document.getElementById(prevActiveId)) ||
+        (prevActiveLabelledBy &&
+          Array.from(bodyEl.querySelectorAll('[aria-labelledby]')).find(
+            (node) => node.getAttribute('aria-labelledby') === prevActiveLabelledBy,
+          ));
+      if (sameControl && typeof sameControl.focus === 'function') {
+        sameControl.focus();
+      } else {
+        inspectorFocus.focusInitial();
       }
     }
 
     inspectorFocus.syncModalState();
-    if (options.focusInitial || (wasFocusedInsideBody && !panel.contains(document.activeElement))) {
-      inspectorFocus.focusInitial();
-    }
   }
 
   function renderCourseInspectorContent(titleEl, bodyEl, footerEl, formEl) {
@@ -3843,6 +3857,10 @@
       state.inspector.errors = {};
       clearFieldError(nameInput, nameErrorEl);
       clearFieldError(wGrid, weekErrorEl);
+      if (d.endPeriod < d.startPeriod) {
+        toast('结束节不能早于起始节', true);
+        return;
+      }
       d.name = d.name.trim();
       d.remindMinutes = d.remindMinutesList[0] ?? null;
       return runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d)]));
