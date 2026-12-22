@@ -148,7 +148,7 @@ fun AttachmentEditor(
                 onOpen = { index ->
                     val target = images.getOrNull(index) ?: return@ImageAttachmentGrid
                     val f = Attachments.path(ctx, target)
-                    if (f.exists()) {
+                    if (f != null && f.exists()) {
                         viewerIndex = index
                     } else {
                         actions.toast(ctx.getString(R.string.attachment_missing))
@@ -609,14 +609,14 @@ private fun ImageAttachmentGrid(
 
 @Composable
 private fun ExpandedImageTile(
-    file: File,
+    file: File?,
     name: String,
     maxDecodePx: Int,
     onAspectRatio: (Float) -> Unit,
 ) {
     val onAspectRatioRef by rememberUpdatedState(onAspectRatio)
     val decoded by produceState<DecodedImage?>(null, file, maxDecodePx) {
-        val result = withContext(Dispatchers.IO) { decodeImageWithMeta(file, maxDecodePx) }
+        val result = if (file != null) withContext(Dispatchers.IO) { decodeImageWithMeta(file, maxDecodePx) } else null
         if (result != null) onAspectRatioRef(result.aspectRatio)
         value = result
     }
@@ -822,7 +822,7 @@ private fun open(
     actions: Actions,
 ) {
     val f = Attachments.path(ctx, a)
-    if (!f.exists()) {
+    if (f == null || !f.exists()) {
         actions.toast(ctx.getString(R.string.attachment_missing))
         return
     }
