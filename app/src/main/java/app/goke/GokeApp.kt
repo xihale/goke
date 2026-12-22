@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import app.goke.advanced.AdvancedController
@@ -266,8 +265,7 @@ open class GokeApp : Application() {
                                 if (!BuildConfig.STORE_BUILD) {
                                     ParcelCapture.scanRecentSmsInbox(this@GokeApp)
                                 }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-                                    !ParcelListenerService.isConnected &&
+                                if (!ParcelListenerService.isConnected &&
                                     NotificationManagerCompat.getEnabledListenerPackages(this@GokeApp).contains(packageName)
                                 ) {
                                     runCatching {

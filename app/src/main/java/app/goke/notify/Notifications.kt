@@ -47,7 +47,6 @@ object Notifications {
     private var lastOrdinaryAlertAtMs: Long = 0L
 
     fun ensureChannels(ctx: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
         // 清理旧渠道，确保升级用户也能切换至新版现代提示音配置
         runCatching {
@@ -622,7 +621,6 @@ object Notifications {
         channel: String,
         important: Boolean,
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val ch = nm.getNotificationChannel(channel) ?: return
         if (ch.importance == NotificationManager.IMPORTANCE_NONE) return
