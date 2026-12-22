@@ -3,6 +3,7 @@ package app.goke.notify
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.ContextWrapper
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
@@ -12,7 +13,9 @@ import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -28,6 +31,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = SmokeTestApp::class)
@@ -265,85 +269,149 @@ class LiveClassNotifierBuildTest {
     }
 
     @Test
-    fun refreshDeduplicatesUnchangedClassAndTaskEditsButRepostsOnPhaseOrCourseChange() {
-        val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
-        Shadows.shadowOf(ctx).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val nm = ctx.getSystemService(NotificationManager::class.java)!!
-        val shadowNm = Shadows.shadowOf(nm)
-        val day = LocalDate.of(2026, 3, 2)
-        val zone = ZoneId.of("Asia/Shanghai")
+    fun refreshDeduplicatesUnchangedClassAndTaskEditsButRepostsOnPhaseOrCourseChange() =
+        runBlocking {
+            val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            Shadows.shadowOf(ctx).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val nm = ctx.getSystemService(NotificationManager::class.java)!!
+            val shadowNm = Shadows.shadowOf(nm)
+            val day = LocalDate.of(2026, 3, 2)
+            val zone = ZoneId.of("Asia/Shanghai")
 
-        fun snapWith(
-            room: String = "A101",
-            tasks: List<Task> = emptyList(),
-        ): Snapshot =
-            Snapshot(
-                semesters =
-                    listOf(
-                        Semester(
-                            id = "sem-1",
-                            name = "2026 Spring",
-                            week1Monday = day,
-                            totalWeeks = 16,
-                            periods =
-                                listOf(
-                                    PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
-                                    PeriodTime(2, LocalTime.of(8, 55), LocalTime.of(9, 40)),
-                                ),
-                            isCurrent = true,
+            fun snapWith(
+                room: String = "A101",
+                tasks: List<Task> = emptyList(),
+            ): Snapshot =
+                Snapshot(
+                    semesters =
+                        listOf(
+                            Semester(
+                                id = "sem-1",
+                                name = "2026 Spring",
+                                week1Monday = day,
+                                totalWeeks = 16,
+                                periods =
+                                    listOf(
+                                        PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+                                        PeriodTime(2, LocalTime.of(8, 55), LocalTime.of(9, 40)),
+                                    ),
+                                isCurrent = true,
+                            ),
                         ),
-                    ),
-                courses =
-                    listOf(
-                        Course(
-                            id = "c1",
-                            semesterId = "sem-1",
-                            name = "高等数学",
-                            teacher = "林老师",
-                            room = room,
-                            dayOfWeek = 1,
-                            startPeriod = 1,
-                            endPeriod = 2,
-                            weeks = setOf(1),
+                    courses =
+                        listOf(
+                            Course(
+                                id = "c1",
+                                semesterId = "sem-1",
+                                name = "高等数学",
+                                teacher = "林老师",
+                                room = room,
+                                dayOfWeek = 1,
+                                startPeriod = 1,
+                                endPeriod = 2,
+                                weeks = setOf(1),
+                            ),
                         ),
-                    ),
-                tasks = tasks,
+                    tasks = tasks,
+                )
+
+            // 1. 首次进入课前窗口：应发出通知
+            val upcomingTime1 = LocalDateTime.of(day, LocalTime.of(7, 45))
+            LiveClassNotifier.refresh(ctx, snapWith(), enabled = true, now = upcomingTime1, zoneId = zone)
+            val firstNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
+            assertNotNull(firstNotif)
+
+            // 2. 几分钟后重复刷新、且新增了待办：同一阶段同一课程，不应重复 notify()
+            val upcomingTime2 = LocalDateTime.of(day, LocalTime.of(7, 50))
+            LiveClassNotifier.refresh(
+                ctx,
+                snapWith(tasks = listOf(Task(id = "t1", title = "作业", courseId = "c1"))),
+                enabled = true,
+                now = upcomingTime2,
+                zoneId = zone,
             )
+            assertSame(firstNotif, shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
 
-        // 1. 首次进入课前窗口：应发出通知
-        val upcomingTime1 = LocalDateTime.of(day, LocalTime.of(7, 45))
-        LiveClassNotifier.refresh(ctx, snapWith(), enabled = true, now = upcomingTime1, zoneId = zone)
-        val firstNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
-        assertNotNull(firstNotif)
+            // 3. 修改教室：关键信息变更，应重新 notify()
+            LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = upcomingTime2, zoneId = zone)
+            val roomUpdatedNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
+            assertNotSame(firstNotif, roomUpdatedNotif)
 
-        // 2. 几分钟后重复刷新、且新增了待办：同一阶段同一课程，不应重复 notify()
-        val upcomingTime2 = LocalDateTime.of(day, LocalTime.of(7, 50))
-        LiveClassNotifier.refresh(
-            ctx,
-            snapWith(tasks = listOf(Task(id = "t1", title = "作业", courseId = "c1"))),
-            enabled = true,
-            now = upcomingTime2,
-            zoneId = zone,
-        )
-        assertSame(firstNotif, shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
+            // 4. 阶段从「即将上课」切换到「上课中」：应重新 notify()
+            val inProgressTime = LocalDateTime.of(day, LocalTime.of(8, 5))
+            LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = inProgressTime, zoneId = zone)
+            val inProgressNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
+            assertNotSame(roomUpdatedNotif, inProgressNotif)
 
-        // 3. 修改教室：关键信息变更，应重新 notify()
-        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = upcomingTime2, zoneId = zone)
-        val roomUpdatedNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
-        assertNotSame(firstNotif, roomUpdatedNotif)
+            // 5. 关闭开关再重新打开：应撤回后再发出
+            LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = false, now = inProgressTime, zoneId = zone)
+            assertNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
+            LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = inProgressTime, zoneId = zone)
+            assertNotNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
+        }
 
-        // 4. 阶段从「即将上课」切换到「上课中」：应重新 notify()
-        val inProgressTime = LocalDateTime.of(day, LocalTime.of(8, 5))
-        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = inProgressTime, zoneId = zone)
-        val inProgressNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
-        assertNotSame(roomUpdatedNotif, inProgressNotif)
+    @Test
+    fun refreshExecutesOffCallerThreadByDefault() =
+        runBlocking {
+            val baseCtx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            Shadows.shadowOf(baseCtx).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val callerThread = Thread.currentThread()
+            val observedThread = AtomicReference<Thread?>(null)
+            val trackingCtx =
+                object : ContextWrapper(baseCtx) {
+                    override fun getSystemService(name: String): Any? {
+                        observedThread.compareAndSet(null, Thread.currentThread())
+                        return super.getSystemService(name)
+                    }
+                }
+            val day = LocalDate.of(2026, 3, 2)
+            val zone = ZoneId.of("Asia/Shanghai")
+            val snap =
+                Snapshot(
+                    semesters =
+                        listOf(
+                            Semester(
+                                id = "sem-1",
+                                name = "2026 Spring",
+                                week1Monday = day,
+                                totalWeeks = 16,
+                                periods =
+                                    listOf(
+                                        PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+                                        PeriodTime(2, LocalTime.of(8, 55), LocalTime.of(9, 40)),
+                                    ),
+                                isCurrent = true,
+                            ),
+                        ),
+                    courses =
+                        listOf(
+                            Course(
+                                id = "c1",
+                                semesterId = "sem-1",
+                                name = "高等数学",
+                                teacher = "林老师",
+                                room = "A101",
+                                dayOfWeek = 1,
+                                startPeriod = 1,
+                                endPeriod = 2,
+                                weeks = setOf(1),
+                            ),
+                        ),
+                )
 
-        // 5. 关闭开关再重新打开：应撤回后再发出
-        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = false, now = inProgressTime, zoneId = zone)
-        assertNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
-        LiveClassNotifier.refresh(ctx, snapWith(room = "B202"), enabled = true, now = inProgressTime, zoneId = zone)
-        assertNotNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
-    }
+            val state =
+                LiveClassNotifier.refresh(
+                    ctx = trackingCtx,
+                    snap = snap,
+                    enabled = true,
+                    now = LocalDateTime.of(day, LocalTime.of(7, 45)),
+                    zoneId = zone,
+                )
+
+            assertNotNull(state)
+            assertNotNull(observedThread.get())
+            assertNotEquals(callerThread, observedThread.get())
+        }
 
     @Test
     fun postQuickAddSkipsRepostWhenAlreadyActive() {
