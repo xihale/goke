@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,7 +88,7 @@ private val SubAddFieldShape = RoundedCornerShape(12.dp)
 
 /** 行级查询索引：每页待办只建一次，行内不再对全量任务/清单/课程做线性扫描（200 条待办 × 10 可见行 ≈ 2000 次全扫 → 0）。 */
 @androidx.compose.runtime.Immutable
-class TodoIndex(
+data class TodoIndex(
     val progress: Map<String, Pair<Int, Int>>,
     val due: Map<String, LocalDateTime?>,
     val listById: Map<String, app.goke.core.model.TaskList>,
@@ -696,7 +697,7 @@ internal fun TodoRow(
 internal fun SubRow(
     sub: Task,
     snap: Snapshot,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -721,7 +722,7 @@ internal fun SubRow(
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MintCheck(sub.done, { d -> toggle(actions, snap, sub, d, now, ctx.getString(R.string.done_toast, sub.title)) })
+        MintCheck(sub.done, { d -> toggle(actions, snap, sub, d, nowState.value, ctx.getString(R.string.done_toast, sub.title)) })
         Text(
             sub.title,
             Modifier.weight(1f).padding(start = 6.dp),
