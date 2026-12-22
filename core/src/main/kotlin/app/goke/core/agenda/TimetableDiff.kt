@@ -313,9 +313,13 @@ object TimetableDiff {
     private fun occurrences(
         s: Snapshot,
         week: Int,
+        semesterId: String? = null,
     ): List<CourseOccurrence> {
         val live = s.live()
-        val sem = live.currentSemester ?: return emptyList()
+        val sem =
+            semesterId?.let { id -> live.semesters.firstOrNull { it.id == id } }
+                ?: live.currentSemester
+                ?: return emptyList()
         return CourseExpander.occurrencesInWeek(sem, live.courses, live.exceptions, week)
     }
 
@@ -327,10 +331,11 @@ object TimetableDiff {
         before: Snapshot,
         after: Snapshot?,
         week: Int,
+        semesterId: String? = null,
     ): List<TimetableCell> {
-        val b = occurrences(before, week)
+        val b = occurrences(before, week, semesterId)
         if (after == null) return b.map { TimetableCell(it, CellKind.NORMAL) }
-        val a = occurrences(after, week)
+        val a = occurrences(after, week, semesterId)
         val aSigs = a.map(::sig).toSet()
         val bSigs = b.map(::sig).toSet()
         val aSlotKeys = a.map(::slotKey).toSet()

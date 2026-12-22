@@ -50,6 +50,7 @@ import app.goke.R
 import app.goke.core.agenda.SyncDiffReport
 import app.goke.core.agenda.TimetableDiff
 import app.goke.core.change.apply
+import app.goke.core.jxfw.JxfwPlan
 import app.goke.core.model.Snapshot
 import app.goke.debug.DebugHooks
 import app.goke.jxfw.JxfwException
@@ -59,6 +60,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ConfirmDialog
@@ -235,6 +237,31 @@ internal fun JxfwErrorGuidance(
     }
 }
 
+internal fun handleJxfwLoginSuccess(
+    beforeSnap: Snapshot,
+    plan: JxfwPlan,
+    ctx: Context,
+    nav: Nav,
+    showToast: (String) -> Unit,
+) {
+    if (!plan.isNoop) {
+        val report = TimetableDiff.fromChangeSet(beforeSnap, plan.changeSet)
+        val message =
+            if (!report.isEmpty) {
+                ctx.getString(R.string.sync_diff_done_toast, report.notificationSummary())
+            } else {
+                ctx.getString(R.string.jxfw_done_toast)
+            }
+        showToast(message)
+        nav.tab = Tab.TIMETABLE
+        nav.clearToRoot()
+    } else if (plan.skippedReason == null) {
+        showToast(ctx.getString(R.string.jxfw_done_toast))
+        nav.tab = Tab.TIMETABLE
+        nav.clearToRoot()
+    }
+}
+
 @Composable
 private fun LoginPanel(
     state: JxfwState,
@@ -243,6 +270,7 @@ private fun LoginPanel(
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
+    val ctx = LocalContext.current
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var localBusy by remember { mutableStateOf(false) }
@@ -250,10 +278,18 @@ private fun LoginPanel(
 
     /** 真正的登录动作：验证码通过或无需验证码时调用。 */
     suspend fun runLogin() {
+        val beforeSnap = app.repo.snapshot.value
         try {
-            app.jxfw.login(user.trim(), password)
+            val plan = app.jxfw.login(user.trim(), password)
             password = ""
             actions.feedback(FeedbackEvent.SUCCESS)
+            handleJxfwLoginSuccess(
+                beforeSnap = beforeSnap,
+                plan = plan,
+                ctx = ctx,
+                nav = nav,
+                showToast = { actions.toast(it) },
+            )
         } catch (_: JxfwException) {
             // 错误已写入状态并显示
         }

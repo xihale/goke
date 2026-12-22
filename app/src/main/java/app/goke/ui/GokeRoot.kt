@@ -107,6 +107,7 @@ import app.goke.ui.screens.ClassroomScreen
 import app.goke.ui.screens.CourseEditScreen
 import app.goke.ui.screens.CourseSelectionScreen
 import app.goke.ui.screens.DataScreen
+import app.goke.ui.screens.DeveloperToolsScreen
 import app.goke.ui.screens.EditTimetableScreen
 import app.goke.ui.screens.EvaluationScreen
 import app.goke.ui.screens.ExamsScreen
@@ -1037,6 +1038,10 @@ private fun RouteContent(
             LanWebScreen(onBack)
         }
 
+        Route.DeveloperTools -> {
+            DeveloperToolsScreen(onBack)
+        }
+
         Route.Periods -> {
             PeriodsScreen(onBack)
         }
@@ -1121,6 +1126,7 @@ private fun RouteContent(
                     initialName = route.initialName,
                     initialRoom = route.initialRoom,
                     openSlotPicker = route.openSlotPicker,
+                    semesterId = route.semesterId,
                     onBack = onBack,
                 )
             }
