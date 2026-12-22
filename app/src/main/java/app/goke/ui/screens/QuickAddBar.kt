@@ -59,6 +59,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -199,7 +200,7 @@ internal fun rewriteQuickField(
 @Composable
 internal fun QuickAddSheet(
     snap: Snapshot,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     listFilter: String?,
     defaultBucket: Bucket?,
     focusSignal: Int,
@@ -217,7 +218,7 @@ internal fun QuickAddSheet(
     LaunchedEffect(pending) {
         if (acceptShare && pending != null) {
             nav.pendingAddText = null
-            val items = QuickAdd.parseLines(pending, now, settings.quickAddConfig)
+            val items = QuickAdd.parseLines(pending, nowState.value, settings.quickAddConfig)
             if (items.size > 1) {
                 batch = items
             }
@@ -227,13 +228,14 @@ internal fun QuickAddSheet(
     batch?.let { items ->
         val actions = LocalActions.current
         val ctx = LocalContext.current
-        BatchPreviewDialog(items, snap, now, onDismiss = { batch = null }) {
+        val batchNow = nowState.value
+        BatchPreviewDialog(items, snap, batchNow, onDismiss = { batch = null }) {
             val placed = placeOnAnchor(items, anchorDate, defaultBucket)
             val first = placed.first().result
             val desc = if (placed.size == 1) ctx.getString(R.string.add_task_desc, first.title) else ctx.getString(R.string.todo_batch_desc, placed.size)
             val msg = if (placed.size == 1) ctx.getString(R.string.task_added_toast, first.title) else ctx.getString(R.string.todo_batch_toast, placed.size)
             actions.feedback(FeedbackEvent.SUCCESS)
-            actions.commit(buildQuickTasks(snap, placed, listFilter, defaultBucket, now, desc), msg, undoable = placed.size > 1)
+            actions.commit(buildQuickTasks(snap, placed, listFilter, defaultBucket, nowState.value, desc), msg, undoable = placed.size > 1)
             batch = null
         }
     }
@@ -244,6 +246,8 @@ internal fun QuickAddSheet(
     // 未展开且已完全退场时真正早退：跳过内部 UI、BackHandler 与焦点逻辑，
     // 避免今日/日历/待办 3 个 Tab 重复空转与常驻监听。
     if (!visible && !sheetAlive) return
+
+    val now = nowState.value
 
     val ctx = LocalContext.current
     val actions = LocalActions.current

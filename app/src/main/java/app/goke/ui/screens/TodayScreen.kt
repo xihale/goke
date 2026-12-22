@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +85,7 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.recurrence.CourseExpander
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.todo.Bucket
 import app.goke.core.todo.SmartList
@@ -92,6 +94,7 @@ import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.AgendaRow
@@ -116,8 +119,11 @@ import app.goke.ui.icons.WbSunny
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
+import app.goke.ui.peek
 import app.goke.ui.reduceMotion
-import app.goke.ui.rememberNowGated
+import app.goke.ui.rememberNowGatedState
+import app.goke.ui.rememberTimeBoundaryEpoch
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.delay
@@ -136,12 +142,13 @@ private val localDateSaver =
 
 @Composable
 fun TodayScreen() {
+    LocalRecompositionCounter.current?.invoke("TodayScreen")
     val ctx = LocalContext.current
     val nav = LocalNav.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    val now = rememberNowGated()
-    val today = now.toLocalDate()
+    val nowState = rememberNowGatedState()
+    val today by rememberTodayGated(nowState)
     val reduce = reduceMotion()
     val scope = rememberCoroutineScope()
 
@@ -175,7 +182,23 @@ fun TodayScreen() {
     fun itemsFor(d: LocalDate): List<AgendaItem> = dayItemsCache.getOrPut(d) { Agenda.forDay(snap, d, settings.defaultBlockMinutes) }
 
     val listColors = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
-    val overdue = remember(snap, now) { TaskLogic.filter(snap.tasks, SmartList.OVERDUE, now) }
+    val sem = snap.currentSemester
+    val overdueBoundaries =
+        remember(snap, today) {
+            snap.tasks
+                .mapNotNull { t ->
+                    if (t.deletedAt == null && t.parentId == null && !t.done && t.blockStart == null && t.dueHasTime) {
+                        t.due?.takeIf { it.toLocalDate() == today }
+                    } else {
+                        null
+                    }
+                }.distinct()
+        }
+    val overdueEpoch by rememberTimeBoundaryEpoch(nowState = nowState, strictBoundaries = overdueBoundaries)
+    val overdue =
+        remember(snap, today, overdueEpoch) {
+            TaskLogic.filter(snap.tasks, SmartList.OVERDUE, nowState.peek())
+        }
     // 待取快递：未完成、不带父任务，靠来源或取件码认出来（与桌面小组件同一判定）
     val parcels =
         remember(snap) {
@@ -185,8 +208,22 @@ fun TodayScreen() {
         }
     val parcelIds = remember(parcels) { parcels.map { it.id }.toSet() }
     val overdueIds = remember(overdue) { overdue.map { it.id }.toSet() }
-    val nextUp = remember(snap, now) { NextUps.find(snap, now) }
-    val sem = snap.currentSemester
+    val nextUpBoundaries =
+        remember(snap, sem, today) {
+            if (sem == null) {
+                emptyList()
+            } else {
+                CourseExpander
+                    .occurrences(sem, snap.courses, snap.exceptions, today, today)
+                    .flatMap { listOf(it.start, it.end) }
+                    .distinct()
+            }
+        }
+    val nextUpEpoch by rememberTimeBoundaryEpoch(nowState = nowState, inclusiveBoundaries = nextUpBoundaries)
+    val nextUp =
+        remember(snap, today, nextUpEpoch) {
+            NextUps.find(snap, nowState.peek())
+        }
 
     val currentItems = itemsFor(currentDate)
     val currentDayEmpty =
@@ -327,7 +364,7 @@ fun TodayScreen() {
                 TodayDayPage(
                     date = date,
                     today = today,
-                    now = now,
+                    nowState = nowState,
                     snap = snap,
                     items = itemsFor(date),
                     showTeacher = settings.showTeacher,
@@ -351,7 +388,7 @@ fun TodayScreen() {
         )
         QuickAddSheet(
             snap = snap,
-            now = now,
+            nowState = nowState,
             listFilter = null,
             defaultBucket = if (currentDate == today) Bucket.TODAY else null,
             focusSignal = 0,
@@ -373,7 +410,7 @@ fun TodayScreen() {
 private fun TodayDayPage(
     date: LocalDate,
     today: LocalDate,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     snap: Snapshot,
     items: List<AgendaItem>,
     showTeacher: Boolean,
@@ -439,22 +476,43 @@ private fun TodayDayPage(
     val taskTotal = (dayTaskIds + overdueIds).size
     val taskDone = doneTaskIds.size
     val taskProgress = if (taskTotal == 0) 0f else taskDone.toFloat() / taskTotal
+    val itemEndBoundaries =
+        remember(items, today) {
+            items
+                .mapNotNull {
+                    when (it) {
+                        is CourseItem -> it.occ.end
+                        is EventItem -> if (!it.allDay) it.end else null
+                        is BlockItem -> if (!it.task.done) it.end else null
+                        else -> null
+                    }?.takeIf { end -> end.toLocalDate() == today }
+                }.distinct()
+        }
+    val itemEndEpoch by rememberTimeBoundaryEpoch(
+        nowState = nowState,
+        inclusiveBoundaries = itemEndBoundaries,
+        strictBoundaries = itemEndBoundaries,
+    )
     val doneCount =
-        items.count {
-            (it is CourseItem && it.occ.end.isBefore(now)) ||
-                (it is EventItem && !it.allDay && it.end.isBefore(now)) ||
-                (it is TaskItem && it.task.done) ||
-                (it is BlockItem && (it.task.done || it.end.isBefore(now)))
+        remember(items, today, itemEndEpoch) {
+            val n = nowState.peek()
+            items.count {
+                (it is CourseItem && it.occ.end.isBefore(n)) ||
+                    (it is EventItem && !it.allDay && it.end.isBefore(n)) ||
+                    (it is TaskItem && it.task.done) ||
+                    (it is BlockItem && (it.task.done || it.end.isBefore(n)))
+            }
         }
     val nextToday =
-        remember(items, now, isToday) {
+        remember(items, today, itemEndEpoch, isToday) {
             if (!isToday) {
                 null
             } else {
+                val n = nowState.peek()
                 items.firstOrNull {
-                    (it is CourseItem && it.occ.end.isAfter(now)) ||
-                        (it is EventItem && !it.allDay && it.end.isAfter(now)) ||
-                        (it is BlockItem && !it.task.done && it.end.isAfter(now))
+                    (it is CourseItem && it.occ.end.isAfter(n)) ||
+                        (it is EventItem && !it.allDay && it.end.isAfter(n)) ||
+                        (it is BlockItem && !it.task.done && it.end.isAfter(n))
                 }
             }
         }
@@ -650,10 +708,10 @@ private fun TodayDayPage(
                             TaskRow(
                                 task = t,
                                 onToggle = { task, done ->
-                                    toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title))
+                                    toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title))
                                 },
                                 onOpen = { nav.openTask(it) },
-                                subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, now.toLocalDate()) },
+                                subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, today) },
                             )
                         }
                     }
@@ -677,7 +735,7 @@ private fun TodayDayPage(
                 ) {
                     TaskRow(
                         t,
-                        { task, done -> toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title)) },
+                        { task, done -> toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title)) },
                         { nav.openTask(it) },
                         subtitle = t.due?.let { ctx.getString(R.string.overdue_since, it.toLocalDate().toString().substring(5)) },
                         subtitleColor = MintTheme.colors.removed,
@@ -733,12 +791,12 @@ private fun TodayDayPage(
         itemsIndexed(pendingItems, key = { _, it -> itemKey(it) }, contentType = { _, it -> agendaType(it) }) { idx, item ->
             AgendaRow(
                 item,
-                now,
+                nowState,
                 showTeacher,
                 onOpenCourse = { nav.push(Route.CourseEdit(it)) },
                 onOpenEvent = onSelectEvent,
                 onOpenTask = { nav.openTask(it) },
-                onToggleTask = { task, done -> toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title)) },
+                onToggleTask = { task, done -> toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title)) },
                 listColors = listColors,
                 shape = expressiveItemShape(idx, pendingItems.size),
                 modifier = Modifier.animateItem(fadeInSpec = MintTheme.spec(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.spec()),
@@ -794,7 +852,7 @@ private fun TodayDayPage(
                             ExpressiveGroupItem(index = idx, count = doneItems.size) {
                                 TaskRow(
                                     task,
-                                    { t, done -> toggle(actions, snap, t, done, now, doneMessage) },
+                                    { t, done -> toggle(actions, snap, t, done, nowState.value, doneMessage) },
                                     { nav.openTask(it) },
                                 )
                             }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.collectLatest
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import androidx.compose.runtime.snapshots.Snapshot as ComposeSnapshot
 
 /**
  * 当前 Tab 是否处于活跃/可见状态。
@@ -114,38 +115,73 @@ fun rememberNow(): State<LocalDateTime> =
         }
     }
 
+/** 测试注入用时间覆盖：生产环境恒为 null，单测可借此精确推进 30 秒心跳与跨午夜状态。 */
+internal val LocalNowOverride = compositionLocalOf<State<LocalDateTime>?> { null }
+
+/** 测试用重组计数器：生产环境恒为 null，单测可借此验证主 Tab 根作用域在同日心跳下零重组。 */
+internal val LocalRecompositionCounter = compositionLocalOf<((String) -> Unit)?> { null }
+
+/** 在不订阅当前重组作用域的前提下读取状态快照，供边界键控的 remember 块读取最新时刻。 */
+internal fun <T> State<T>.peek(): T = ComposeSnapshot.withoutReadObservation { value }
+
 /**
- * [rememberNow] 的门控版：
- * 1. 隐藏 Tab 停止 30 秒轮询协程，零后台 CPU 唤醒；
- * 2. 状态读取下沉至 snapshotFlow，切 Tab 时不让调用方根作用域同步失效；
- * 3. 重新可见时若距上次刷新已达 30 秒或跨天，立即同步校准时间；短时间（如快速切 Tab）复用现有时刻，避免瞬时重组。
+ * 追踪 [nowState] 跨越时间边界的次数（经 [derivedStateOf] 结构等价比较）：
+ * - [inclusiveBoundaries]：当 `now >= threshold`（即 `!threshold.isAfter(now)`）时翻转为已跨越（如课程开始/结束边界）；
+ * - [strictBoundaries]：当 `now > threshold`（即 `threshold.isBefore(now)`）时翻转为已跨越（如带时刻待办的逾期边界）。
+ * 同日内未跨越任何边界的 30 秒心跳不会使返回令牌变化，从而避免调用方重组及重算。
  */
 @Composable
-fun rememberNowGated(): LocalDateTime {
+internal fun rememberTimeBoundaryEpoch(
+    nowState: State<LocalDateTime>,
+    inclusiveBoundaries: List<LocalDateTime> = emptyList(),
+    strictBoundaries: List<LocalDateTime> = emptyList(),
+): State<Long> =
+    remember(nowState, inclusiveBoundaries, strictBoundaries) {
+        derivedStateOf {
+            val now = nowState.value
+            val inc = inclusiveBoundaries.count { !it.isAfter(now) }.toLong()
+            val strict = strictBoundaries.count { it.isBefore(now) }.toLong()
+            (inc shl 32) or (strict and 0xFFFF_FFFFL)
+        }
+    }
+
+/**
+ * [rememberNow] 的门控延迟状态版：
+ * 1. 返回 `State<LocalDateTime>` 而非在调用方根作用域直接拆箱，由叶节点或 `derivedStateOf` 按需读取；
+ * 2. 隐藏 Tab 停止 30 秒轮询协程，零后台 CPU 唤醒；
+ * 3. 状态读取下沉至 snapshotFlow，切 Tab 时不让调用方根作用域同步失效；
+ * 4. 重新可见时若距上次刷新已达 30 秒或跨天，立即同步校准时间；短时间（如快速切 Tab）复用现有时刻，避免瞬时重组。
+ */
+@Composable
+fun rememberNowGatedState(): State<LocalDateTime> {
+    val override = LocalNowOverride.current
+    if (override != null) return override
     val tabVisibleState = LocalTabVisible.current
-    val state =
-        produceState(
-            initialValue = remember { LocalDateTime.now() },
-            key1 = tabVisibleState,
-        ) {
-            snapshotFlow { tabVisibleState.value }
-                .collectLatest { visible ->
-                    if (visible) {
-                        val current = LocalDateTime.now()
-                        if (value.toLocalDate() != current.toLocalDate() ||
-                            Duration.between(value, current).abs().seconds >= 30
-                        ) {
-                            value = current
-                        }
-                        while (true) {
-                            delay(30_000)
-                            value = LocalDateTime.now()
-                        }
+    return produceState(
+        initialValue = remember { LocalDateTime.now() },
+        key1 = tabVisibleState,
+    ) {
+        snapshotFlow { tabVisibleState.value }
+            .collectLatest { visible ->
+                if (visible) {
+                    val current = LocalDateTime.now()
+                    if (value.toLocalDate() != current.toLocalDate() ||
+                        Duration.between(value, current).abs().seconds >= 30
+                    ) {
+                        value = current
+                    }
+                    while (true) {
+                        delay(30_000)
+                        value = LocalDateTime.now()
                     }
                 }
-        }
-    return state.value
+            }
+    }
 }
+
+/** [rememberNowGatedState] 的直接拆箱便捷版（新代码请优先用 [rememberNowGatedState] 将读取下沉到叶作用域）。 */
+@Composable
+fun rememberNowGated(): LocalDateTime = rememberNowGatedState().value
 
 /**
  * 「今天」：由 [rememberNow] 派生 + structural equality——同一个日期反复计算不会通知读它
@@ -157,9 +193,9 @@ fun rememberToday(): State<LocalDate> {
     return remember(now) { derivedStateOf { now.value.toLocalDate() } }
 }
 
-/** 门控版「今天」：仅当前 Tab 可见时校准日期，隐藏 Tab 不养 30 秒后台协程。 */
+/**
+ * 门控版「今天」：由 [rememberNowGatedState] 经 [derivedStateOf] 派生 + structural equality，
+ * 同日 30 秒心跳不触发调用方重组，仅跨天时更新；隐藏 Tab 不养 30 秒后台协程。
+ */
 @Composable
-fun rememberTodayGated(): LocalDate {
-    val now = rememberNowGated()
-    return remember(now) { now.toLocalDate() }
-}
+fun rememberTodayGated(nowState: State<LocalDateTime> = rememberNowGatedState()): State<LocalDate> = remember(nowState) { derivedStateOf { nowState.value.toLocalDate() } }
