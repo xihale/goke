@@ -202,6 +202,28 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 8px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: var(--r-sm);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 8px;
+  outline: 2px solid var(--on-primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--primary);
+}
+
 .mono, .tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -406,6 +428,10 @@ textarea:focus-visible {
   background: var(--surface);
 }
 
+.pin-input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
 .gate-error {
   margin: 0;
   padding: 8px 12px;
@@ -567,6 +593,10 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.mobile-only-action {
+  display: none;
+}
+
 .sync-pill {
   display: inline-flex;
   align-items: center;
@@ -667,6 +697,7 @@ textarea:focus-visible {
   min-width: 0;
   padding: 20px;
   overflow-y: auto;
+  scroll-margin-top: var(--topbar-h);
 }
 
 .inspector {
@@ -909,6 +940,19 @@ textarea:focus-visible {
 }
 
 /* ==================== Weekly Timetable Grid ==================== */
+.timetable-scroll-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: var(--r-md);
+}
+
+.timetable-scroll-wrap:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .timetable-card {
   background: var(--surface);
   border-radius: var(--r-md);
@@ -1690,6 +1734,30 @@ textarea:focus-visible {
     height: auto;
     min-height: var(--topbar-h);
     padding: 8px 12px;
+    gap: 8px 10px;
+  }
+
+  .topbar-left,
+  .topbar-center,
+  .topbar-right {
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 6px;
+  }
+
+  .mobile-only-action {
+    display: inline-flex;
+  }
+
+  .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .search-box {
+    width: auto;
+    flex: 1 1 160px;
+    min-width: 0;
   }
 
   .main-stage {
