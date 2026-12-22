@@ -37,6 +37,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -59,6 +61,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,6 +81,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -91,6 +96,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -373,6 +379,8 @@ fun TodoEditScreen(
     var newSub by remember { mutableStateOf("") }
     var subReset by remember { mutableIntStateOf(0) }
     var subsOpen by remember { mutableStateOf(false) }
+    var draftSubs by remember { mutableStateOf(emptyList<SubtaskDraft>()) }
+    var pendingSubEdits by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var committed by remember { mutableStateOf(false) }
     // 底栏的清单 / 优先级就地展开，不弹浮层：键盘不动，也不会浮层飘在正文上留一块空
@@ -381,6 +389,7 @@ fun TodoEditScreen(
     val noFocusPopup = rememberNoFocusPopup()
     val titleFocus = remember { FocusRequester() }
     val noteFocus = remember { FocusRequester() }
+    val subFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val reduce = reduceMotion()
     LaunchedEffect(existing == null) {
@@ -476,7 +485,7 @@ fun TodoEditScreen(
                             byDays != (existing?.repeat?.byDays ?: emptySet<Int>()) || byMonths != (existing?.repeat?.byMonths ?: emptySet<Int>())
                     )
             ) ||
-            whenChanged || newSub.isNotBlank() || asShift
+            whenChanged || newSub.isNotBlank() || draftSubs.isNotEmpty() || pendingSubEdits.isNotEmpty() || asShift
 
     // 退出即保存：有内容且有改动就静默落盘；空标题等于放弃这条
     val ranges =
@@ -698,19 +707,56 @@ fun TodoEditScreen(
             }
         val subTrimmed = newSub.trim()
         val subChanges =
-            if (existing != null && subTrimmed.isNotEmpty()) {
+            if (existing != null) {
                 val existingSubs = TaskLogic.subtasks(snap.tasks, existing.id)
-                val sub =
-                    Task(
-                        id = Ids.next(),
-                        title = subTrimmed,
-                        listId = listId,
-                        parentId = existing.id,
-                        sortOrder = (existingSubs.maxOfOrNull { it.sortOrder } ?: 0) + 1,
-                    )
-                listOf(Edits.save(snap, sub, ctx.getString(R.string.add_task_desc, sub.title), ms))
+                val editChanges =
+                    existingSubs.mapNotNull { sub ->
+                        val edited = pendingSubEdits[sub.id]?.trim()
+                        if (edited != null && edited.isNotEmpty() && edited != sub.title) {
+                            Edits.save(snap, sub.copy(title = edited), ctx.getString(R.string.edit_task_desc, edited), ms)
+                        } else {
+                            null
+                        }
+                    }
+                val addChanges =
+                    if (subTrimmed.isNotEmpty()) {
+                        val sub =
+                            Task(
+                                id = Ids.next(),
+                                title = subTrimmed,
+                                listId = listId,
+                                parentId = existing.id,
+                                sortOrder = (existingSubs.maxOfOrNull { it.sortOrder } ?: 0) + 1,
+                            )
+                        listOf(Edits.save(snap, sub, ctx.getString(R.string.add_task_desc, sub.title), ms))
+                    } else {
+                        emptyList()
+                    }
+                editChanges + addChanges
             } else {
-                emptyList()
+                val allDrafts =
+                    buildList {
+                        draftSubs.forEach { d ->
+                            val t = d.title.trim()
+                            if (t.isNotEmpty()) add(d.copy(title = t))
+                        }
+                        if (subTrimmed.isNotEmpty()) {
+                            add(SubtaskDraft(id = Ids.next(), title = subTrimmed))
+                        }
+                    }
+                allDrafts.mapIndexed { idx, d ->
+                    val sub =
+                        Task(
+                            id = d.id,
+                            title = d.title,
+                            done = d.done,
+                            doneAt = if (d.done) ms else null,
+                            listId = listId,
+                            parentId = next.id,
+                            sortOrder = idx + 1,
+                        )
+                    Edits.save(snap, sub, ctx.getString(R.string.add_task_desc, sub.title), ms)
+                }
             }
         val changes = mainChanges + subChanges
         committed = true
@@ -721,9 +767,9 @@ fun TodoEditScreen(
         val feedback =
             when {
                 existing != null && mainChanged -> desc
-                existing != null && subChanges.isNotEmpty() -> resources.getString(R.string.add_task_desc, subTrimmed)
+                existing != null && subTrimmed.isNotEmpty() -> resources.getString(R.string.add_task_desc, subTrimmed)
                 existing != null -> desc
-                changes.size > 1 -> resources.getString(R.string.todo_batch_toast, changes.size)
+                mainChanges.size > 1 -> resources.getString(R.string.todo_batch_toast, mainChanges.size)
                 w != null -> resources.getString(R.string.detail_editor_added_date, ctx.dueLabel(w.date.atStartOfDay(), false, today))
                 linkedCourse != null && dueBeforeNextClass -> resources.getString(R.string.detail_editor_added_course_before, linkedCourse.name)
                 linkedCourse != null -> resources.getString(R.string.detail_editor_added_course, linkedCourse.name)
@@ -735,15 +781,17 @@ fun TodoEditScreen(
     }
 
     // 修改：返回即保存（空标题等于放弃）；新建：返回一律不落库——带内容的草稿先确认放弃，空白直接走
+    val hasDraftContent = title.isNotBlank() || draftSubs.isNotEmpty() || newSub.isNotBlank()
+
     fun requestBack() {
         when {
             committed -> onBack()
             existing != null -> if (title.isNotBlank() && hasChanges) commit() else onBack()
-            title.isBlank() -> onBack()
+            !hasDraftContent -> onBack()
             else -> confirmDiscard = true
         }
     }
-    val needsDiscardConfirm = existing == null && title.isNotBlank()
+    val needsDiscardConfirm = existing == null && hasDraftContent
     BackHandler(enabled = !committed && needsDiscardConfirm) { requestBack() }
     val backHolder = LocalRouteBackHolder.current
     SideEffect {
@@ -932,8 +980,31 @@ fun TodoEditScreen(
                     Spacer(Modifier.height(24.dp))
                 }
             }
-            if (existing != null) {
-                val subs = TaskLogic.subtasks(snap.tasks, existing.id)
+            if (!asShift) {
+                val existingSubs = if (existing != null) TaskLogic.subtasks(snap.tasks, existing.id) else emptyList()
+
+                fun appendSubtask() {
+                    val trimmed = newSub.trim()
+                    if (trimmed.isEmpty()) return
+                    if (existing != null) {
+                        val sub =
+                            Task(
+                                Ids.next(),
+                                trimmed,
+                                parentId = existing.id,
+                                sortOrder = (existingSubs.maxOfOrNull { it.sortOrder } ?: 0) + 1,
+                                listId = listId,
+                            )
+                        val subDesc = ctx.getString(R.string.add_task_desc, sub.title)
+                        actions.commit(Edits.save(snap, sub, subDesc, System.currentTimeMillis()), subDesc, undoable = true)
+                    } else {
+                        draftSubs = draftSubs + SubtaskDraft(id = Ids.next(), title = trimmed)
+                    }
+                    newSub = ""
+                    subReset++
+                    subFocus.requestFocus()
+                }
+
                 AnimatedVisibility(
                     visible = subsOpen,
                     enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
@@ -946,40 +1017,122 @@ fun TodoEditScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp),
                     ) {
-                        subs.forEach { s ->
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                MintCheck(s.done, { d -> toggle(actions, snap, s, d, LocalDateTime.now(), ctx.getString(R.string.done_toast, s.title)) })
-                                Text(
-                                    s.title,
-                                    Modifier.weight(1f),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    textDecoration = if (s.done) TextDecoration.LineThrough else null,
-                                    color = if (s.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                )
-                                IconButton(onClick = {
-                                    actions.feedback(FeedbackEvent.DELETE)
-                                    actions.commit(
-                                        Edits.delete(snap, s, ctx.getString(R.string.delete_desc, s.title), System.currentTimeMillis()),
-                                        ctx.getString(R.string.delete_desc, s.title),
-                                    )
-                                }) { Icon(Icons.Rounded.Close, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
+                        if (existing != null) {
+                            existingSubs.forEach { s ->
+                                key(s.id) {
+                                    val displayTitle = pendingSubEdits[s.id] ?: s.title
+
+                                    fun commitSubEdit() {
+                                        val pending = pendingSubEdits[s.id] ?: return
+                                        pendingSubEdits = pendingSubEdits - s.id
+                                        val trimmed = pending.trim()
+                                        if (trimmed.isNotEmpty() && trimmed != s.title) {
+                                            val editDesc = ctx.getString(R.string.edit_task_desc, trimmed)
+                                            actions.commit(
+                                                Edits.save(snap, s.copy(title = trimmed), editDesc, System.currentTimeMillis()),
+                                                editDesc,
+                                                undoable = true,
+                                            )
+                                        }
+                                    }
+
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        MintCheck(
+                                            s.done,
+                                            { d ->
+                                                toggle(actions, snap, s, d, LocalDateTime.now(), ctx.getString(R.string.done_toast, s.title))
+                                            },
+                                        )
+                                        SubtaskTitleField(
+                                            value = displayTitle,
+                                            done = s.done,
+                                            onChange = { nextTitle ->
+                                                pendingSubEdits =
+                                                    if (nextTitle == s.title) {
+                                                        pendingSubEdits - s.id
+                                                    } else {
+                                                        pendingSubEdits + (s.id to nextTitle)
+                                                    }
+                                            },
+                                            onCommit = ::commitSubEdit,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(onClick = {
+                                            pendingSubEdits = pendingSubEdits - s.id
+                                            actions.feedback(FeedbackEvent.DELETE)
+                                            actions.commit(
+                                                Edits.delete(snap, s, ctx.getString(R.string.delete_desc, s.title), System.currentTimeMillis()),
+                                                ctx.getString(R.string.delete_desc, s.title),
+                                            )
+                                        }) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                stringResource(R.string.delete),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            draftSubs.forEach { d ->
+                                key(d.id) {
+                                    var lastValidTitle by remember { mutableStateOf(d.title) }
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        MintCheck(
+                                            d.done,
+                                            { checked ->
+                                                draftSubs = draftSubs.map { if (it.id == d.id) it.copy(done = checked) else it }
+                                            },
+                                        )
+                                        SubtaskTitleField(
+                                            value = d.title,
+                                            done = d.done,
+                                            onChange = { nextTitle ->
+                                                if (nextTitle.isNotBlank()) lastValidTitle = nextTitle
+                                                draftSubs = draftSubs.map { if (it.id == d.id) it.copy(title = nextTitle) else it }
+                                            },
+                                            onCommit = {
+                                                val trimmed = d.title.trim()
+                                                val resolved = trimmed.ifEmpty { lastValidTitle }
+                                                if (resolved != d.title) {
+                                                    draftSubs = draftSubs.map { if (it.id == d.id) it.copy(title = resolved) else it }
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(onClick = {
+                                            actions.feedback(FeedbackEvent.DELETE)
+                                            draftSubs = draftSubs.filterNot { it.id == d.id }
+                                        }) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                stringResource(R.string.delete),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                             }
-                            FlatField(newSub, stringResource(R.string.add_subtask), onChange = { newSub = it }, reset = subReset, modifier = Modifier.weight(1f))
+                            FlatField(
+                                value = newSub,
+                                placeholder = stringResource(R.string.add_subtask),
+                                onChange = { newSub = it },
+                                reset = subReset,
+                                focusRequester = subFocus,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { appendSubtask() }),
+                                modifier = Modifier.weight(1f),
+                            )
                             if (newSub.isNotBlank()) {
-                                TextButton(
-                                    onClick = {
-                                        val sub = Task(Ids.next(), newSub.trim(), parentId = existing.id, sortOrder = (subs.maxOfOrNull { it.sortOrder } ?: 0) + 1, listId = listId)
-                                        val subDesc = ctx.getString(R.string.add_task_desc, sub.title)
-                                        actions.commit(Edits.save(snap, sub, subDesc, System.currentTimeMillis()), subDesc, undoable = true)
-                                        newSub = ""
-                                        subReset++
-                                    },
-                                ) { Text(stringResource(R.string.add)) }
+                                TextButton(onClick = { appendSubtask() }) { Text(stringResource(R.string.add)) }
                             }
                         }
                     }
@@ -1360,7 +1513,7 @@ fun TodoEditScreen(
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    if (existing != null && !asShift) {
+                    if (!asShift) {
                         val subsTint by animateColorAsState(
                             if (subsOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                             MintTheme.fastEffects(),
@@ -1385,6 +1538,7 @@ fun TodoEditScreen(
                             onClick = {
                                 if (!asShift) {
                                     asShift = true
+                                    subsOpen = false
                                     barPanel = BarPanel.SHIFT
                                     linkedCourseId = null
                                     linkedCourseWeek = null
@@ -1752,6 +1906,62 @@ private fun WhenRow(
     }
 }
 
+private data class SubtaskDraft(
+    val id: String,
+    val title: String,
+    val done: Boolean = false,
+)
+
+@Composable
+private fun SubtaskTitleField(
+    value: String,
+    done: Boolean,
+    onChange: (String) -> Unit,
+    onCommit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusManager = LocalFocusManager.current
+    var tfv by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(value) {
+        if (value != tfv.text) {
+            tfv = TextFieldValue(value, TextRange(value.length))
+        }
+    }
+    BasicTextField(
+        value = tfv,
+        onValueChange = { next ->
+            tfv = next
+            onChange(next.text)
+        },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .onFocusChanged { state ->
+                    val wasFocused = focused
+                    focused = state.isFocused
+                    if (wasFocused && !state.isFocused) {
+                        onCommit()
+                    }
+                }.padding(vertical = 8.dp),
+        textStyle =
+            MaterialTheme.typography.bodyLarge.copy(
+                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                textDecoration = if (done) TextDecoration.LineThrough else null,
+            ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions =
+            KeyboardActions(
+                onDone = {
+                    onCommit()
+                    focusManager.clearFocus()
+                },
+            ),
+    )
+}
+
 @Composable
 private fun FlatField(
     value: String,
@@ -1761,6 +1971,8 @@ private fun FlatField(
     /** 变化时清空输入（如添加子任务后）。 */
     reset: Any? = null,
     focusRequester: FocusRequester? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
     modifier: Modifier = Modifier,
 ) {
     var v by remember(reset) { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -1780,6 +1992,8 @@ private fun FlatField(
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = singleLine,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
         decorationBox = { innerTextField ->
             Box {
                 if (v.text.isEmpty()) {
