@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -64,13 +65,16 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.Grade
+import app.goke.ui.icons.Notes
 import app.goke.ui.icons.School
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
@@ -90,9 +94,14 @@ fun GradesScreen(onBack: () -> Unit) {
 
     val jxfwState by app.jxfw.state.collectAsState()
     val gradesState by app.jxfw.gradesState.collectAsState()
+    var transcriptBusy by remember { mutableStateOf(false) }
+    var lastFailedTranscript by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<Pair<JxfwException.Kind?, String>?>(null) }
     LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
 
     val onRefresh: () -> Unit = {
+        localError = null
+        lastFailedTranscript = false
         scope.launch {
             app.jxfw
                 .refreshGrades()
@@ -103,14 +112,68 @@ fun GradesScreen(onBack: () -> Unit) {
         }
     }
 
+    val onTranscriptLookup: () -> Unit = {
+        if (!jxfwState.loggedIn) {
+            nav.push(Route.Jxfw)
+        } else if (!gradesState.busy && !transcriptBusy) {
+            localError = null
+            lastFailedTranscript = true
+            transcriptBusy = true
+            scope.launch {
+                try {
+                    app.jxfw
+                        .refreshGradesViaTranscript()
+                        .onSuccess { list ->
+                            lastFailedTranscript = false
+                            actions.feedback(FeedbackEvent.SUCCESS)
+                            actions.toast(ctx.getString(R.string.grades_transcript_success_toast, list.size))
+                        }.onFailure { err ->
+                            val kind = (err as? JxfwException)?.kind
+                            val message = err.message?.takeIf { it.isNotBlank() } ?: err.toString()
+                            localError = kind to message
+                        }
+                } finally {
+                    transcriptBusy = false
+                }
+            }
+        }
+    }
+
+    val effectiveGradesState =
+        if (gradesState.lastError != null || localError == null) {
+            gradesState
+        } else {
+            gradesState.copy(
+                lastError = localError?.second,
+                lastErrorKind = localError?.first,
+            )
+        }
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = jxfwState.username.orEmpty(),
+            onRetry = onRefresh,
+        )
+
     GradesContent(
         loggedIn = jxfwState.loggedIn,
-        gradesState = gradesState,
+        gradesState = effectiveGradesState,
+        transcriptBusy = transcriptBusy,
         onBack = onBack,
         onOpenJxfw = { nav.push(Route.Jxfw) },
         onRefresh = onRefresh,
+        onTranscriptLookup = onTranscriptLookup,
+        onRetryError = {
+            if (lastFailedTranscript) {
+                onTranscriptLookup()
+            } else {
+                onRefresh()
+            }
+        },
         onOpenEval = { grade -> nav.push(Route.Evaluation(courseName = grade.name)) },
+        onStartCaptcha = captchaRecovery::start,
     )
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 @Composable
@@ -122,11 +185,17 @@ internal fun GradesContent(
     onRefresh: () -> Unit,
     /** 未评教课程跳到教评页并尝试直接打开该科问卷。 */
     onOpenEval: (JxfwGrade) -> Unit,
+    transcriptBusy: Boolean = false,
+    onTranscriptLookup: () -> Unit = {},
+    onRetryError: () -> Unit = onRefresh,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
     var excludedCategories by remember { mutableStateOf(emptySet<String>()) }
     var inspectedGrade by remember { mutableStateOf<JxfwGrade?>(null) }
+    var showTranscriptConfirm by remember { mutableStateOf(false) }
+    val isBusy = gradesState.busy || transcriptBusy
 
     // 口径对齐教务官方成绩单：只汇总当前专业培养方案命中的课程；抓不到方案时保持全课程口径、不分组。
     val planCodes = gradesState.plan?.courseCodes.orEmpty()
@@ -216,7 +285,35 @@ internal fun GradesContent(
         }
     val hasFilter = activeExcludedKeys.isNotEmpty() || activeExcludedCategories.isNotEmpty()
 
-    MintScreen(title = stringResource(R.string.grades_title), onBack = onBack) {
+    MintScreen(
+        title = stringResource(R.string.grades_title),
+        onBack = onBack,
+        actions = {
+            TextButton(
+                enabled = !isBusy,
+                onClick = {
+                    if (!loggedIn) {
+                        onOpenJxfw()
+                    } else {
+                        showTranscriptConfirm = true
+                    }
+                },
+            ) {
+                if (transcriptBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.grades_transcript_loading), maxLines = 1)
+                } else {
+                    Icon(Icons.Rounded.Notes, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.me_hub_transcript_title), maxLines = 1)
+                }
+            }
+        },
+    ) {
         if (!loggedIn) {
             EmptyState(
                 title = stringResource(R.string.grades_not_logged_in_title),
@@ -238,18 +335,42 @@ internal fun GradesContent(
                 GradesSummaryCard(
                     summary = summary,
                     gradesState = gradesState,
+                    busy = isBusy,
                     filteredByTerm = activeTerm != null,
                     hasFilter = hasFilter,
                     onRefresh = onRefresh,
                 )
             }
 
+            if (transcriptBusy) {
+                item(key = "transcript-loading") {
+                    MintCard {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                stringResource(R.string.grades_transcript_loading_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (gradesState.lastError != null) {
                 item(key = "error") {
                     GradesErrorBanner(
                         gradesState = gradesState,
-                        onRetry = onRefresh,
+                        busy = isBusy,
+                        onRetry = onRetryError,
                         onOpenJxfw = onOpenJxfw,
+                        onStartCaptcha = onStartCaptcha,
                     )
                 }
             }
@@ -321,8 +442,8 @@ internal fun GradesContent(
                         title = stringResource(R.string.grades_empty_title),
                         hint = stringResource(R.string.grades_empty_hint),
                         icon = Icons.Rounded.Grade,
-                        actionLabel = if (gradesState.busy) null else stringResource(R.string.grades_refresh),
-                        onAction = if (gradesState.busy) null else onRefresh,
+                        actionLabel = if (isBusy) null else stringResource(R.string.grades_refresh),
+                        onAction = if (isBusy) null else onRefresh,
                         modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
                     )
                 }
@@ -405,6 +526,16 @@ internal fun GradesContent(
         }
     }
 
+    if (showTranscriptConfirm) {
+        TranscriptLookupConfirmSheet(
+            onConfirm = {
+                showTranscriptConfirm = false
+                onTranscriptLookup()
+            },
+            onDismiss = { showTranscriptConfirm = false },
+        )
+    }
+
     inspectedGrade?.let { detail ->
         val key = detail.filterKey
         GradeDetailSheet(
@@ -429,9 +560,61 @@ internal fun GradesContent(
 }
 
 @Composable
+private fun TranscriptLookupConfirmSheet(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                stringResource(R.string.me_hub_transcript_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                stringResource(R.string.grades_transcript_confirm_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                stringResource(R.string.grades_transcript_confirm_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.cancel), maxLines = 1)
+                }
+                Button(
+                    onClick = onConfirm,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.grades_transcript_confirm_action), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun GradesSummaryCard(
     summary: JxfwGradeSummary,
     gradesState: JxfwGradesState,
+    busy: Boolean,
     filteredByTerm: Boolean,
     hasFilter: Boolean,
     onRefresh: () -> Unit,
@@ -482,7 +665,7 @@ private fun GradesSummaryCard(
                 )
             }
             FilledTonalButton(
-                enabled = !gradesState.busy,
+                enabled = !busy,
                 onClick = onRefresh,
                 modifier = Modifier.heightIn(min = 48.dp),
                 colors =
@@ -517,14 +700,18 @@ private fun GradesSummaryCard(
 @Composable
 internal fun GradesErrorBanner(
     gradesState: JxfwGradesState,
-    onRetry: () -> Unit,
+    busy: Boolean = gradesState.busy,
     onOpenJxfw: () -> Unit,
+    onRetry: () -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     MintCard(color = MintTheme.colors.conflictBg) {
         JxfwErrorGuidance(
             kind = gradesState.lastErrorKind,
             raw = gradesState.lastError,
-            onRetry = if (!gradesState.busy) onRetry else null,
+            onRetry = onRetry,
+            retryEnabled = !busy,
+            onStartCaptcha = onStartCaptcha,
         )
         if (gradesState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
             TextButton(

@@ -79,6 +79,7 @@ import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.Bucket
 import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoSearch
@@ -86,6 +87,7 @@ import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
 import app.goke.ui.Tab
 import app.goke.ui.components.EmptyState
@@ -103,8 +105,11 @@ import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.liveSnapshot
+import app.goke.ui.peek
 import app.goke.ui.reduceMotion
-import app.goke.ui.rememberNowGated
+import app.goke.ui.rememberNowGatedState
+import app.goke.ui.rememberTimeBoundaryEpoch
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
@@ -119,6 +124,7 @@ private val FilterTrayShape = RoundedCornerShape(18.dp)
  */
 @Composable
 fun TodoScreen() {
+    LocalRecompositionCounter.current?.invoke("TodoScreen")
     val ctx = LocalContext.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -126,8 +132,8 @@ fun TodoScreen() {
     val focusManager = LocalFocusManager.current
     val snap = liveSnapshot()
     val settings = settingsState()
-    val now = rememberNowGated()
-    val today = now.toLocalDate()
+    val nowState = rememberNowGatedState()
+    val today by rememberTodayGated(nowState)
 
     var listFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var priorityFilter by rememberSaveable { mutableIntStateOf(0) }
@@ -154,7 +160,25 @@ fun TodoScreen() {
     val listContentPadding = remember(bottomSpace) { PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = bottomSpace) }
 
     // 行级索引：progress/due/清单/课程/子任务一次算好，整页行共享（原来每行各自全量扫描）
-    val todoIndex = remember(snap, now) { todoIndexOf(snap, now) }
+    val todoIndexBoundaries =
+        remember(snap, today) {
+            val sem = snap.currentSemester
+            val hasNextClassTask =
+                sem != null &&
+                    snap.tasks.any { t ->
+                        t.deletedAt == null && t.parentId == null && t.dueBeforeNextClass && t.courseId != null && t.courseWeek == null
+                    }
+            if (hasNextClassTask) {
+                CourseExpander
+                    .occurrences(sem, snap.courses, snap.exceptions, today, today)
+                    .map { it.start }
+                    .distinct()
+            } else {
+                emptyList()
+            }
+        }
+    val todoIndexEpoch by rememberTimeBoundaryEpoch(nowState = nowState, inclusiveBoundaries = todoIndexBoundaries)
+    val todoIndex = remember(snap, today, todoIndexEpoch) { todoIndexOf(snap, nowState.peek()) }
     val q = remember(queryText) { TodoSearch.parse(queryText) }
     val filtered =
         remember(todoIndex, listFilter, priorityFilter, q) {
@@ -169,10 +193,22 @@ fun TodoScreen() {
                 }
             }
         }
+    val timelineBoundaries =
+        remember(filtered, todoIndex, today) {
+            filtered
+                .mapNotNull { t ->
+                    if (t.done) return@mapNotNull null
+                    val due = todoIndex.due[t.id] ?: return@mapNotNull null
+                    val hasTime = t.dueHasTime || t.dueBeforeNextClass
+                    if (hasTime && due.toLocalDate() == today) due else null
+                }.distinct()
+        }
+    val timelineEpoch by rememberTimeBoundaryEpoch(nowState = nowState, strictBoundaries = timelineBoundaries)
     val sections =
-        remember(snap, filtered, now, todoIndex) {
-            TaskLogic.timeline(filtered, now) {
-                if (it.id in todoIndex.due) todoIndex.due[it.id] else TaskLogic.effectiveDue(it, snap.currentSemester, snap.courses, snap.exceptions, now)
+        remember(snap, filtered, today, timelineEpoch, todoIndex) {
+            val n = nowState.peek()
+            TaskLogic.timeline(filtered, n) {
+                if (it.id in todoIndex.due) todoIndex.due[it.id] else TaskLogic.effectiveDue(it, snap.currentSemester, snap.courses, snap.exceptions, n)
             }
         }
     val needTaskLookup = selecting || rescheduleFor != null
@@ -211,11 +247,10 @@ fun TodoScreen() {
     }
 
     val currentSnap by rememberUpdatedState(snap)
-    val currentNow by rememberUpdatedState(now)
     val onToggleTask: (Task, Boolean) -> Unit =
-        remember(actions) {
+        remember(actions, nowState) {
             { t, d ->
-                toggle(actions, currentSnap, t, d, currentNow, ctx.getString(R.string.done_toast, t.title))
+                toggle(actions, currentSnap, t, d, nowState.value, ctx.getString(R.string.done_toast, t.title))
             }
         }
     val currentSelecting by rememberUpdatedState(selecting)
@@ -516,11 +551,11 @@ fun TodoScreen() {
                             val itemShape = expressiveItemShape(taskIdx, groupCount)
                             val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
                             val model =
-                                remember(t, todoIndex.due[t.id], todoIndex.progress[t.id], todoIndex.listById[t.listId]) {
+                                remember(t, todoIndex.due[t.id], todoIndex.progress[t.id], todoIndex.listById[t.listId], today, timelineEpoch) {
                                     buildTodoRowModel(
                                         task = t,
                                         snap = snap,
-                                        now = now,
+                                        now = nowState.peek(),
                                         index = todoIndex,
                                         expanded = false,
                                         selected = false,
@@ -553,7 +588,7 @@ fun TodoScreen() {
                                             SubRow(
                                                 sub = s,
                                                 snap = snap,
-                                                now = now,
+                                                nowState = nowState,
                                             )
                                         }
                                         InlineSubAdd(
@@ -583,7 +618,7 @@ fun TodoScreen() {
         val frozenSnap = remember { snap }
         QuickAddSheet(
             snap = if (quickAddVisible || nav.pendingAddText != null) snap else frozenSnap,
-            now = now,
+            nowState = nowState,
             listFilter = listFilter,
             defaultBucket = defaultAddBucket,
             focusSignal = focusSignal,
@@ -625,7 +660,8 @@ fun TodoScreen() {
                     val todo = selectedTasks.filter { !it.done }
                     if (todo.isNotEmpty()) {
                         val ms = System.currentTimeMillis()
-                        val clearedToday = isClearingTodayTasks(snap, todo.mapTo(mutableSetOf()) { it.id }, now)
+                        val currentNow = nowState.value
+                        val clearedToday = isClearingTodayTasks(snap, todo.mapTo(mutableSetOf()) { it.id }, currentNow)
                         val desc = ctx.getString(R.string.todo_bulk_done_desc, todo.size)
                         val toastMsg =
                             if (clearedToday) {
@@ -635,7 +671,7 @@ fun TodoScreen() {
                             }
                         actions.feedback(if (clearedToday || todo.size >= 2) FeedbackEvent.CELEBRATE else FeedbackEvent.TASK_COMPLETE)
                         actions.commit(
-                            mergeChangeSets(desc, todo.map { Edits.toggleTask(snap, it, true, ms, now, desc) }),
+                            mergeChangeSets(desc, todo.map { Edits.toggleTask(snap, it, true, ms, currentNow, desc) }),
                             toastMsg,
                         )
                         exitSelect()
@@ -671,7 +707,7 @@ fun TodoScreen() {
             RescheduleSheet(ts, snap, onDismiss = { rescheduleFor = null }, onDone = { if (selecting) exitSelect() })
         }
     }
-    if (tidy) MorningSheet(overdueTasks, now, onDismiss = { tidy = false })
+    if (tidy) MorningSheet(overdueTasks, nowState, onDismiss = { tidy = false })
 }
 
 @Composable

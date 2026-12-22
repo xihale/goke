@@ -70,33 +70,46 @@ fun Snapshot.apply(
     cs: ChangeSet,
     at: Long = cs.createdAt,
 ): Snapshot {
-    var s = this
-    for (c in cs.changes) {
-        s =
-            when (c) {
-                is Change.Add -> s.put(c.after.withMeta(at, null))
-                is Change.Modify -> s.put(c.after.withMeta(at, c.after.deletedAt))
-                is Change.Remove -> s.put(c.before.withMeta(at, at))
-            }
+    val changes = cs.changes
+    if (changes.isEmpty()) return this
+    if (changes.size == 1) return put(changes[0].appliedRecord(at))
+    return batch {
+        for (c in changes) {
+            put(c.appliedRecord(at))
+        }
     }
-    return s
 }
+
+private fun Change.appliedRecord(at: Long): Record =
+    when (this) {
+        is Change.Add -> after.withMeta(at, null)
+        is Change.Modify -> after.withMeta(at, after.deletedAt)
+        is Change.Remove -> before.withMeta(at, at)
+    }
 
 /** 撤销变更集（反向应用）：新增被物理移除，修改还原为之前的值，删除被恢复。 */
 fun Snapshot.undo(
     cs: ChangeSet,
     at: Long,
 ): Snapshot {
-    var s = this
-    for (c in cs.changes.asReversed()) {
-        s =
-            when (c) {
-                is Change.Add -> s.purge(c.after)
-                is Change.Modify -> s.put(c.before.withMeta(at, c.before.deletedAt))
-                is Change.Remove -> s.put(c.before.withMeta(at, null))
-            }
+    val changes = cs.changes
+    if (changes.isEmpty()) return this
+    if (changes.size == 1) {
+        return when (val c = changes[0]) {
+            is Change.Add -> purge(c.after)
+            is Change.Modify -> put(c.before.withMeta(at, c.before.deletedAt))
+            is Change.Remove -> put(c.before.withMeta(at, null))
+        }
     }
-    return s
+    return batch {
+        for (i in changes.lastIndex downTo 0) {
+            when (val c = changes[i]) {
+                is Change.Add -> purge(c.after)
+                is Change.Modify -> put(c.before.withMeta(at, c.before.deletedAt))
+                is Change.Remove -> put(c.before.withMeta(at, null))
+            }
+        }
+    }
 }
 
 private fun Record.sameContent(o: Record) = withMeta(0, null) == o.withMeta(0, null)

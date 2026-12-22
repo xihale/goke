@@ -3,14 +3,20 @@ package app.goke.ui.screens
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.data.Settings
 import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwGradesState
 import app.goke.ui.LocalApp
@@ -27,7 +33,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
 class JxfwErrorGuidanceTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
     private val app get() = ApplicationProvider.getApplicationContext<GokeApp>()
@@ -47,76 +54,82 @@ class JxfwErrorGuidanceTest {
     }
 
     @Test
-    fun `JxfwErrorGuidance 网络错误显示友好提示 隐藏复制按钮并支持点击重试`() {
-        var retryClicks = 0
-        val rawExceptionText = "UnknownHostException: Unable to resolve host \"authserver.gdut.edu.cn\""
+    fun `网络异常显示校园网与VPN提示并隐藏复制按钮且可一键重试`() {
+        var retried = 0
+        val raw = "UnknownHostException: Unable to resolve host \"authserver.gdut.edu.cn\""
 
         rule.setContent {
-            GokeTheme(app.settings.flow.value) {
-                CompositionLocalProvider(LocalApp provides app) {
+            CompositionLocalProvider(LocalApp provides app) {
+                GokeTheme(Settings()) {
                     JxfwErrorGuidance(
                         kind = JxfwException.Kind.NETWORK,
-                        raw = rawExceptionText,
-                        onRetry = { retryClicks += 1 },
+                        raw = raw,
+                        onRetry = { retried++ },
                     )
                 }
             }
         }
+        rule.waitForIdle()
 
         rule.onNodeWithText(ctx.getString(R.string.jxfw_err_network)).assertIsDisplayed()
-        rule.onNodeWithText(rawExceptionText, substring = true).assertDoesNotExist()
-        rule.onNodeWithText(ctx.getString(R.string.error_modal_copy)).assertDoesNotExist()
+        rule.onAllNodesWithText(raw, substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText("UnknownHostException", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.error_modal_copy)).assertCountEquals(0)
 
-        rule.onNodeWithText(ctx.getString(R.string.xk_retry)).assertIsDisplayed().performClick()
-        assertEquals(1, retryClicks)
+        val retryNode = rule.onNodeWithText(ctx.getString(R.string.jxfw_retry))
+        retryNode.assertIsDisplayed()
+        assertTrue(retryNode.getUnclippedBoundsInRoot().height >= 48.dp)
+        retryNode.performClick()
+        assertEquals(1, retried)
     }
 
     @Test
-    fun `JxfwErrorGuidance 协议错误保留原始信息与复制报错按钮`() {
-        val rawProtocol = "HTML table structure changed"
+    fun `协议异常仍保留复制错误按钮且不显示网络重试按钮`() {
+        val raw = "login form html changed unexpectedly"
 
         rule.setContent {
-            GokeTheme(app.settings.flow.value) {
-                CompositionLocalProvider(LocalApp provides app) {
+            CompositionLocalProvider(LocalApp provides app) {
+                GokeTheme(Settings()) {
                     JxfwErrorGuidance(
                         kind = JxfwException.Kind.PROTOCOL,
-                        raw = rawProtocol,
+                        raw = raw,
                         onRetry = {},
                     )
                 }
             }
         }
+        rule.waitForIdle()
 
-        rule.onNodeWithText(rawProtocol).assertIsDisplayed()
+        rule.onNodeWithText(raw).assertIsDisplayed()
         rule.onNodeWithText(ctx.getString(R.string.error_modal_copy)).assertIsDisplayed()
+        rule.onAllNodesWithText(ctx.getString(R.string.jxfw_retry)).assertCountEquals(0)
     }
 
     @Test
-    fun `GradesErrorBanner 网络错误隐藏复制按钮并触发刷新重试`() {
-        var retryClicks = 0
+    fun `成绩页网络错误横幅支持一键重试`() {
+        var retried = 0
         val state =
             JxfwGradesState(
-                lastError = "UnknownHostException: Unable to resolve host \"jxfw.gdut.edu.cn\"",
+                lastError = "UnknownHostException: authserver.gdut.edu.cn",
                 lastErrorKind = JxfwException.Kind.NETWORK,
             )
 
         rule.setContent {
-            GokeTheme(app.settings.flow.value) {
-                CompositionLocalProvider(LocalApp provides app) {
+            CompositionLocalProvider(LocalApp provides app) {
+                GokeTheme(Settings()) {
                     GradesErrorBanner(
                         gradesState = state,
-                        onRetry = { retryClicks += 1 },
                         onOpenJxfw = {},
+                        onRetry = { retried++ },
                     )
                 }
             }
         }
+        rule.waitForIdle()
 
         rule.onNodeWithText(ctx.getString(R.string.jxfw_err_network)).assertIsDisplayed()
-        rule.onNodeWithText("UnknownHostException", substring = true).assertDoesNotExist()
-        rule.onNodeWithText(ctx.getString(R.string.error_modal_copy)).assertDoesNotExist()
-
-        rule.onNodeWithText(ctx.getString(R.string.xk_retry)).assertIsDisplayed().performClick()
-        assertEquals(1, retryClicks)
+        rule.onAllNodesWithText("UnknownHostException", substring = true).assertCountEquals(0)
+        rule.onNodeWithText(ctx.getString(R.string.jxfw_retry)).performClick()
+        assertEquals(1, retried)
     }
 }

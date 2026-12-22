@@ -38,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
@@ -406,5 +407,63 @@ class ErrorReporterTest {
                 .detail
                 .contains("HTML schema changed"),
         )
+    }
+
+    @Test
+    fun `非致命网络连接异常不落盘也不触发错误弹窗且重启后无残留`() {
+        val reporter = ErrorReporter { 1_700_000_007_000L }
+        reporter.attach(ctx)
+
+        val dns = UnknownHostException("Unable to resolve host \"authserver.gdut.edu.cn\"")
+        reporter.record("Jxfw.refreshGrades", dns, fatal = false)
+        reporter.record("Jxfw.runWeekly", JxfwException("dns failed", JxfwException.Kind.NETWORK, dns), fatal = false)
+        reporter.record("Jxfw.refreshGrades", ConnectException("failed to connect"), fatal = false)
+        reporter.record("Jxfw.refreshGrades", SocketTimeoutException("timeout"), fatal = false)
+        reporter.record("Jxfw.refreshGrades", RuntimeException("wrapped", NoRouteToHostException("no route")), fatal = false)
+
+        assertTrue(reporter.reports.value.isEmpty())
+        assertNull(reporter.pendingModal.value)
+        assertFalse(File(ctx.filesDir, "error_reports.json").exists())
+
+        // 模拟冷重启重新 attach：不会从持久化文件恢复出待确认弹窗
+        val restarted = ErrorReporter { 1_700_000_008_000L }
+        restarted.attach(ctx)
+        assertTrue(restarted.reports.value.isEmpty())
+        assertNull(restarted.pendingModal.value)
+
+        // 真实 PROTOCOL / 运行时异常仍正常记录并触发弹窗
+        reporter.record("Jxfw.refreshGrades", JxfwException("html changed", JxfwException.Kind.PROTOCOL), fatal = false)
+        assertEquals(1, reporter.reports.value.size)
+        assertNotNull(reporter.pendingModal.value)
+        assertTrue(File(ctx.filesDir, "error_reports.json").exists())
+    }
+
+    @Test
+    fun `未捕获线程崩溃即使原因为网络异常也照常记录`() {
+        val reporter = ErrorReporter { 1_700_000_009_000L }
+        reporter.attach(ctx)
+
+        reporter.record("UncaughtException", UnknownHostException("fatal crash"), fatal = true, threadName = "main")
+        assertEquals(1, reporter.reports.value.size)
+        assertTrue(reporter.pendingModal.value!!.fatal)
+    }
+
+    @Test
+    fun `recordCampusError 过滤离线连接异常并记录面包屑同时保留真实协议异常`() {
+        val dns = UnknownHostException("Unable to resolve host \"authserver.gdut.edu.cn\"")
+        app.recordCampusError("Jxfw.refreshGrades", JxfwException("dns", JxfwException.Kind.NETWORK, dns))
+        app.recordCampusError("Jxfw.runWeekly", SocketTimeoutException("timed out"))
+
+        assertTrue(
+            app.errors.reports.value
+                .isEmpty(),
+        )
+        assertNull(app.errors.pendingModal.value)
+        assertTrue(app.errors.recentBreadcrumbs().any { it.contains("network unavailable (UnknownHostException)") })
+        assertTrue(app.errors.recentBreadcrumbs().any { it.contains("network unavailable (SocketTimeoutException)") })
+
+        app.recordCampusError("Jxfw.refreshGrades", JxfwException("unexpected html", JxfwException.Kind.PROTOCOL))
+        assertEquals(1, app.errors.reports.value.size)
+        assertNotNull(app.errors.pendingModal.value)
     }
 }

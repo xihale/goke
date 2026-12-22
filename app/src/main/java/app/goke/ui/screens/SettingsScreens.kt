@@ -153,7 +153,6 @@ import app.goke.ui.components.TonalField
 import app.goke.ui.components.TonalIconBadge
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
-import app.goke.ui.icons.Alarm
 import app.goke.ui.icons.BatterySaver
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.CalendarViewWeek
@@ -387,7 +386,6 @@ fun SettingsScreen() {
                                     Icons.Rounded.Edit,
                                 ) { nav.push(Route.Evaluation()) }
                             }
-                            item { TranscriptNavRow() }
                         }
                     }
                     item(key = "campus_tools_section", contentType = "form_section") {
@@ -466,13 +464,6 @@ fun SettingsScreen() {
                                 NavRow(stringResource(R.string.appearance), null, Icons.Rounded.Palette, trailing = sourceLabel) { nav.push(Route.Appearance) }
                             }
                             item {
-                                NavRow(
-                                    stringResource(R.string.timetable_card_style),
-                                    null,
-                                    Icons.Rounded.CalendarViewWeek,
-                                ) { nav.push(Route.TimetableStyle) }
-                            }
-                            item {
                                 NavRow(stringResource(R.string.prefs_title), null, Icons.Rounded.Tune) { nav.push(Route.Preferences) }
                             }
                             item {
@@ -512,8 +503,7 @@ fun SettingsScreen() {
                             item { NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) } }
                             item { TrashNavRow { nav.push(Route.Trash) } }
                             item { NavRow(stringResource(R.string.history_title), null, Icons.Rounded.History) { nav.push(Route.History) } }
-                            item { McpNavRow { nav.push(Route.Mcp) } }
-                            item { LanWebNavRow { nav.push(Route.LanWeb) } }
+                            item { DeveloperToolsNavRow { nav.push(Route.DeveloperTools) } }
                         }
                     }
                     item(key = "about_section", contentType = "form_section") {
@@ -562,11 +552,6 @@ fun PreferencesScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             ExpressiveGroup(title = stringResource(R.string.prefs_section_schedule)) {
-                item {
-                    SwitchRow(stringResource(R.string.show_teacher), null, st.showTeacher) { v ->
-                        app.settings.update { it.copy(showTeacher = v) }
-                    }
-                }
                 item {
                     SwitchRow(stringResource(R.string.week_starts_monday), null, st.weekStartsMonday) { v ->
                         app.settings.update { it.copy(weekStartsMonday = v) }
@@ -1216,6 +1201,53 @@ private fun RepairNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
+private fun DeveloperToolsNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val mcpState by app.mcp.state.collectAsState()
+    val lanWeb by app.lanWeb.state.collectAsState()
+    val trailing =
+        if (mcpState.running || lanWeb.running) {
+            stringResource(R.string.dev_tools_running)
+        } else {
+            null
+        }
+    NavRow(
+        stringResource(R.string.dev_tools_title),
+        null,
+        Icons.Rounded.Terminal,
+        trailing = trailing,
+        onClick = onOpen,
+    )
+}
+
+@Composable
+fun DeveloperToolsScreen(onBack: () -> Unit) {
+    val nav = LocalNav.current
+    MintScreen(title = stringResource(R.string.dev_tools_title), onBack = onBack) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ExpressiveGroup(title = stringResource(R.string.dev_tools_section_servers)) {
+                item { McpNavRow { nav.push(Route.Mcp) } }
+                item { LanWebNavRow { nav.push(Route.LanWeb) } }
+            }
+            Text(
+                text = stringResource(R.string.dev_tools_footer),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun LanWebNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val lanWeb by app.lanWeb.state.collectAsState()
@@ -1286,10 +1318,9 @@ private fun permGrantedCount(ctx: Context): Int {
     Notifications.ensureChannels(ctx)
     val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     val channel =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-            nm.getNotificationChannel(Notifications.CHANNEL_REMINDER)?.let {
-                it.importance != NotificationManager.IMPORTANCE_NONE && it.importance >= NotificationManager.IMPORTANCE_DEFAULT
-            } ?: false
+        nm.getNotificationChannel(Notifications.CHANNEL_REMINDER)?.let {
+            it.importance != NotificationManager.IMPORTANCE_NONE && it.importance >= NotificationManager.IMPORTANCE_DEFAULT
+        } ?: false
     val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
     val battery = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
     return listOf(notif, channel, exact, battery).count { it }
@@ -1303,105 +1334,6 @@ private fun permStatusDesc(granted: Int): String =
     } else {
         stringResource(R.string.settings_perm_desc_n, 4 - granted)
     }
-
-/** 开机自启没有公开 API 可检测，只能按厂商尝试专页，失败落到应用详情页。 */
-private fun openAutoStart(ctx: Context) {
-    val pages =
-        listOf(
-            Intent().setClassName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
-            Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
-            Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")),
-        )
-    for (page in pages) {
-        runCatching {
-            ctx.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return
-        }
-    }
-}
-
-/** 权限页：提醒送达相关的授权与厂商后台限制，逐项显示状态，点按跳转授权。 */
-@Composable
-fun PermissionScreen(onBack: () -> Unit) {
-    val ctx = LocalContext.current
-    var notifOk by remember { mutableStateOf(true) }
-    var exactOk by remember { mutableStateOf(true) }
-    var batteryOk by remember { mutableStateOf(true) }
-
-    val scope = rememberCoroutineScope()
-
-    fun refresh() {
-        scope.launch {
-            val (notif, exact, battery) =
-                withContext(Dispatchers.IO) {
-                    val notif = Build.VERSION.SDK_INT < 33 || Notifications.canPost(ctx)
-                    val exact = Build.VERSION.SDK_INT < 31 || (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
-                    val battery = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
-                    Triple(notif, exact, battery)
-                }
-            notifOk = notif
-            exactOk = exact
-            batteryOk = battery
-        }
-    }
-
-    LaunchedEffect(Unit) { refresh() }
-    // 从系统设置回来后在异步协程中重算，避免状态挂着不消失
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
-
-    fun open(intent: Intent) {
-        runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
-
-    MintScreen(title = stringResource(R.string.settings_perm_title), onBack = onBack) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            ExpressiveGroup(title = stringResource(R.string.settings_perm_section_alerts)) {
-                item {
-                    NavRow(
-                        stringResource(R.string.reliability_notif),
-                        stringResource(if (notifOk) R.string.settings_perm_allowed else R.string.reliability_notif_desc),
-                        Icons.Rounded.NotificationsActive,
-                    ) {
-                        open(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName))
-                    }
-                }
-                item {
-                    NavRow(
-                        stringResource(R.string.reliability_exact),
-                        stringResource(if (exactOk) R.string.settings_perm_allowed else R.string.reliability_exact_desc),
-                        Icons.Rounded.Alarm,
-                    ) {
-                        open(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
-                    }
-                }
-            }
-            ExpressiveGroup(title = stringResource(R.string.settings_perm_section_system)) {
-                item {
-                    NavRow(stringResource(R.string.settings_autostart), stringResource(R.string.settings_autostart_desc), Icons.Rounded.RestartAlt) { openAutoStart(ctx) }
-                }
-                item {
-                    NavRow(
-                        stringResource(R.string.settings_battery),
-                        stringResource(if (batteryOk) R.string.settings_battery_ok else R.string.settings_battery_bad),
-                        Icons.Rounded.BatterySaver,
-                    ) {
-                        if (!batteryOk) {
-                            open(Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun AppearanceScreen(onBack: () -> Unit) {

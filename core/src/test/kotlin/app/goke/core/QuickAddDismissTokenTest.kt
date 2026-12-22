@@ -1,5 +1,7 @@
 package app.goke.core
 
+import app.goke.core.model.Freq
+import app.goke.core.model.Recurrence
 import app.goke.core.todo.QuickAdd
 import app.goke.core.todo.QuickAddConfig
 import app.goke.core.todo.QuickToken
@@ -129,5 +131,114 @@ class QuickAddDismissTokenTest {
             listOf(QuickToken("!高", QuickTokenKind.PRIORITY), QuickToken("#学习", QuickTokenKind.LIST)),
             r.tokens,
         )
+    }
+
+    @Test
+    fun parsesChineseAndEnglishRecurrencePhrasesWithDefaultAnchorDue() {
+        // 2026-10-26 is Monday 09:00
+        val dailyCn = QuickAdd.parse("每天 吃维生素", now)
+        assertEquals("吃维生素", dailyCn.title)
+        assertEquals(Recurrence(freq = Freq.DAILY), dailyCn.repeat)
+        assertEquals(LocalDateTime.of(2026, 10, 26, 0, 0), dailyCn.due)
+        assertFalse(dailyCn.dueHasTime)
+        assertEquals(listOf(QuickToken("每天", QuickTokenKind.REPEAT)), dailyCn.tokens)
+
+        val dailyEn = QuickAdd.parse("Stretch every day", now)
+        assertEquals("Stretch", dailyEn.title)
+        assertEquals(Recurrence(freq = Freq.DAILY), dailyEn.repeat)
+        assertEquals(LocalDateTime.of(2026, 10, 26, 0, 0), dailyEn.due)
+        assertEquals(listOf(QuickToken("every day", QuickTokenKind.REPEAT)), dailyEn.tokens)
+
+        val workdayCn = QuickAdd.parse("工作日 9:30 站会", now)
+        assertEquals("站会", workdayCn.title)
+        assertEquals(Recurrence(freq = Freq.WEEKLY, byDays = setOf(1, 2, 3, 4, 5)), workdayCn.repeat)
+        assertEquals(LocalDateTime.of(2026, 10, 26, 9, 30), workdayCn.due)
+        assertTrue(workdayCn.dueHasTime)
+
+        val saturdayNow = LocalDateTime.of(2026, 10, 31, 9, 0)
+        val workdayEn = QuickAdd.parse("Standup every weekday", saturdayNow)
+        assertEquals("Standup", workdayEn.title)
+        assertEquals(Recurrence(freq = Freq.WEEKLY, byDays = setOf(1, 2, 3, 4, 5)), workdayEn.repeat)
+        assertEquals(LocalDateTime.of(2026, 11, 2, 0, 0), workdayEn.due)
+
+        val weeklyCn = QuickAdd.parse("每周五 下午3点 周报", now)
+        assertEquals("周报", weeklyCn.title)
+        assertEquals(Recurrence(freq = Freq.WEEKLY, byDays = setOf(5)), weeklyCn.repeat)
+        assertEquals(LocalDateTime.of(2026, 10, 30, 15, 0), weeklyCn.due)
+        assertTrue(weeklyCn.dueHasTime)
+
+        val weeklyEn = QuickAdd.parse("Gym every Friday", now)
+        assertEquals("Gym", weeklyEn.title)
+        assertEquals(Recurrence(freq = Freq.WEEKLY, byDays = setOf(5)), weeklyEn.repeat)
+        assertEquals(LocalDateTime.of(2026, 10, 30, 0, 0), weeklyEn.due)
+
+        val monthlyHao = QuickAdd.parse("每月15号 交房租", now)
+        assertEquals("交房租", monthlyHao.title)
+        assertEquals(Recurrence(freq = Freq.MONTHLY, byDays = setOf(15)), monthlyHao.repeat)
+        assertEquals(LocalDateTime.of(2026, 11, 15, 0, 0), monthlyHao.due)
+
+        val monthlyRi = QuickAdd.parse("每月28日 还信用卡", now)
+        assertEquals("还信用卡", monthlyRi.title)
+        assertEquals(Recurrence(freq = Freq.MONTHLY, byDays = setOf(28)), monthlyRi.repeat)
+        assertEquals(LocalDateTime.of(2026, 10, 28, 0, 0), monthlyRi.due)
+    }
+
+    @Test
+    fun recurrenceCoexistsWithExplicitDateAndRespectsBoundaries() {
+        val withDate = QuickAdd.parse("明天 每天 吃药", now)
+        assertEquals("吃药", withDate.title)
+        assertEquals(Recurrence(freq = Freq.DAILY), withDate.repeat)
+        assertEquals(LocalDateTime.of(2026, 10, 27, 0, 0), withDate.due)
+
+        val workdayCalendar = QuickAdd.parse("整理工作日历", now)
+        assertEquals("整理工作日历", workdayCalendar.title)
+        assertNull(workdayCalendar.repeat)
+        assertNull(workdayCalendar.due)
+        assertTrue(workdayCalendar.tokens.isEmpty())
+
+        val everydayLiteral = QuickAdd.parse("everyday carry", now)
+        assertEquals("everyday carry", everydayLiteral.title)
+        assertNull(everydayLiteral.repeat)
+        assertNull(everydayLiteral.due)
+        assertTrue(everydayLiteral.tokens.isEmpty())
+
+        val outOfRangeMonthly = QuickAdd.parse("每月32号 交水电费", now)
+        assertEquals("每月32号 交水电费", outOfRangeMonthly.title)
+        assertNull(outOfRangeMonthly.repeat)
+        assertNull(outOfRangeMonthly.due)
+
+        val zeroMonthly = QuickAdd.parse("每月0日 交水电费", now)
+        assertEquals("每月0日 交水电费", zeroMonthly.title)
+        assertNull(zeroMonthly.repeat)
+        assertNull(zeroMonthly.due)
+    }
+
+    @Test
+    fun dismissRecurrenceTokenDoesNotRematchDateSubstring() {
+        val weekly = QuickAdd.parse("每周五 复盘", now, ignoredTokens = setOf(QuickToken("每周五", QuickTokenKind.REPEAT)))
+        assertEquals("每周五 复盘", weekly.title)
+        assertNull(weekly.repeat)
+        assertNull(weekly.due)
+        assertTrue(weekly.tokens.isEmpty())
+
+        val monthly = QuickAdd.parse("每月15号 复盘", now, ignoredTokens = setOf(QuickToken("每月15号", QuickTokenKind.REPEAT)))
+        assertEquals("每月15号 复盘", monthly.title)
+        assertNull(monthly.repeat)
+        assertNull(monthly.due)
+        assertTrue(monthly.tokens.isEmpty())
+
+        val batch =
+            QuickAdd.parseLines(
+                "每天 晨跑\n每周五 交周报",
+                now,
+                QuickAddConfig.DEFAULT,
+                ignoredTokens = setOf(QuickToken("每周五", QuickTokenKind.REPEAT)),
+            )
+        assertEquals(2, batch.size)
+        assertEquals("晨跑", batch[0].result.title)
+        assertEquals(Recurrence(freq = Freq.DAILY), batch[0].result.repeat)
+        assertEquals("每周五 交周报", batch[1].result.title)
+        assertNull(batch[1].result.repeat)
+        assertNull(batch[1].result.due)
     }
 }

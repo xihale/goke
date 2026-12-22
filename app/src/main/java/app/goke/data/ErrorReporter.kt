@@ -362,6 +362,26 @@ class ErrorReporter(
             return false
         }
 
+        /** 识别离线/校园网不可达等非致命连接异常链（含包装 cause），命中时返回简短异常名。 */
+        internal fun transientNetworkReason(throwable: Throwable): String? {
+            var current: Throwable? = throwable
+            var depth = 0
+            while (current != null && depth < MAX_CAUSE_DEPTH) {
+                if (current is UnknownHostException ||
+                    current is ConnectException ||
+                    current is SocketTimeoutException ||
+                    current is NoRouteToHostException
+                ) {
+                    return current.javaClass.simpleName.ifBlank { "IOException" }
+                }
+                current = current.cause
+                depth++
+            }
+            return null
+        }
+
+        internal fun isTransientNetworkError(throwable: Throwable): Boolean = transientNetworkReason(throwable) != null
+
         /**
          * 压缩面包屑：同 `[tag] 消息` 只保留首次出现，并只取最近 [MAX_DETAIL_BREADCRUMBS] 条，
          * 让报告聚焦异常发生前的关键步骤，而不是被重复重试与无关模块刷屏。
