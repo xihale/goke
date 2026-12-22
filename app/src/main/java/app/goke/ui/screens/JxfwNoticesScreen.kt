@@ -50,10 +50,12 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
 import kotlinx.coroutines.launch
@@ -65,6 +67,7 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
+    val jxfwState by app.jxfw.state.collectAsState()
     val state by app.jxfw.noticesState.collectAsState()
 
     LaunchedEffect(Unit) { app.jxfw.hydrateNotices() }
@@ -76,6 +79,14 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
             }
         }
     }
+
+    val captchaUsername = jxfwState.username?.trim().orEmpty()
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = captchaUsername,
+            onRetry = onRefresh,
+        )
+    val onStartCaptcha: (() -> Unit)? = if (captchaUsername.isNotEmpty()) captchaRecovery::start else null
 
     JxfwNoticesContent(
         state = state,
@@ -97,7 +108,10 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
                 }
             }
         },
+        onStartCaptcha = onStartCaptcha,
     )
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 private enum class NoticeFilter {
@@ -113,6 +127,7 @@ internal fun JxfwNoticesContent(
     onRefresh: () -> Unit,
     onMarkAllRead: () -> Unit,
     onNoticeClick: (JxfwNotice) -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     val defaultFilter =
         when {
@@ -199,7 +214,11 @@ internal fun JxfwNoticesContent(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+                    JxfwErrorGuidance(
+                        kind = state.lastErrorKind,
+                        raw = state.lastError,
+                        onStartCaptcha = onStartCaptcha,
+                    )
                     EmptyState(
                         title = emptyTitle,
                         hint = emptyHint,
@@ -228,7 +247,11 @@ internal fun JxfwNoticesContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            JxfwErrorGuidance(state.lastErrorKind, state.lastError)
+                            JxfwErrorGuidance(
+                                kind = state.lastErrorKind,
+                                raw = state.lastError,
+                                onStartCaptcha = onStartCaptcha,
+                            )
                         }
                     }
                 }

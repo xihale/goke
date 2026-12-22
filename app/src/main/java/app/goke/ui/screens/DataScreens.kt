@@ -102,7 +102,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
-private const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
+internal const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
 
 private fun readIntoBoundedBuffer(
     input: InputStream,
@@ -122,7 +122,7 @@ private fun readIntoBoundedBuffer(
     return out
 }
 
-private fun readBytesBounded(
+internal fun readBytesBounded(
     input: InputStream,
     maxBytes: Int,
     tooLargeMessage: String,

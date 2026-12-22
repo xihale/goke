@@ -29,9 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +82,7 @@ import app.goke.ui.icons.Flag
 import app.goke.ui.icons.RadioButtonUnchecked
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
+import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
 private val RowSwipeShape = RoundedCornerShape(16.dp)
@@ -87,7 +90,7 @@ private val SubAddFieldShape = RoundedCornerShape(12.dp)
 
 /** 行级查询索引：每页待办只建一次，行内不再对全量任务/清单/课程做线性扫描（200 条待办 × 10 可见行 ≈ 2000 次全扫 → 0）。 */
 @androidx.compose.runtime.Immutable
-class TodoIndex(
+data class TodoIndex(
     val progress: Map<String, Pair<Int, Int>>,
     val due: Map<String, LocalDateTime?>,
     val listById: Map<String, app.goke.core.model.TaskList>,
@@ -531,7 +534,6 @@ fun TodoLine(
 }
 
 /** 优化的待办行组件：接收稳定行模型，手势与勾选回调解耦。 */
-@Suppress("DEPRECATION")
 @Composable
 internal fun TodoRow(
     model: TodoRowModel,
@@ -551,37 +553,11 @@ internal fun TodoRow(
 ) {
     val colors = MintTheme.colors
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val modelNow by rememberUpdatedState(model)
     val onToggleNow by rememberUpdatedState(onToggle)
     val onSwipeLeftNow by rememberUpdatedState(onSwipeLeft)
-    val state =
-        rememberSwipeToDismissBoxState(
-            confirmValueChange = { v ->
-                val currentTask = modelNow.task
-                when (v) {
-                    SwipeToDismissBoxValue.StartToEnd -> {
-                        if (swapSwipe) {
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            onSwipeLeftNow(currentTask)
-                        } else {
-                            onToggleNow(currentTask, !currentTask.done)
-                        }
-                    }
-
-                    SwipeToDismissBoxValue.EndToStart -> {
-                        if (swapSwipe) {
-                            onToggleNow(currentTask, !currentTask.done)
-                        } else {
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            onSwipeLeftNow(currentTask)
-                        }
-                    }
-
-                    SwipeToDismissBoxValue.Settled -> {}
-                }
-                false
-            },
-        )
+    val state = rememberSwipeToDismissBoxState()
     val direction = state.dismissDirection
     val swiping = direction != SwipeToDismissBoxValue.Settled
     val swipeSurface = if (containerColor != Color.Unspecified) containerColor else MaterialTheme.colorScheme.background
@@ -590,6 +566,31 @@ internal fun TodoRow(
         modifier = if (swiping) modifier.clip(shape) else modifier,
         enableDismissFromStartToEnd = swipeEnabled,
         enableDismissFromEndToStart = swipeEnabled,
+        onDismiss = { v ->
+            val currentTask = modelNow.task
+            when (v) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    if (swapSwipe) {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onSwipeLeftNow(currentTask)
+                    } else {
+                        onToggleNow(currentTask, !currentTask.done)
+                    }
+                }
+
+                SwipeToDismissBoxValue.EndToStart -> {
+                    if (swapSwipe) {
+                        onToggleNow(currentTask, !currentTask.done)
+                    } else {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onSwipeLeftNow(currentTask)
+                    }
+                }
+
+                SwipeToDismissBoxValue.Settled -> {}
+            }
+            scope.launch { state.reset() }
+        },
         backgroundContent = {
             if (swiping) {
                 val right = direction == SwipeToDismissBoxValue.StartToEnd
@@ -696,7 +697,7 @@ internal fun TodoRow(
 internal fun SubRow(
     sub: Task,
     snap: Snapshot,
-    now: LocalDateTime,
+    nowState: State<LocalDateTime>,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -721,7 +722,7 @@ internal fun SubRow(
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MintCheck(sub.done, { d -> toggle(actions, snap, sub, d, now, ctx.getString(R.string.done_toast, sub.title)) })
+        MintCheck(sub.done, { d -> toggle(actions, snap, sub, d, nowState.value, ctx.getString(R.string.done_toast, sub.title)) })
         Text(
             sub.title,
             Modifier.weight(1f).padding(start = 6.dp),

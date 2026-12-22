@@ -129,6 +129,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
@@ -138,6 +139,7 @@ import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.parcelCode
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.hm
 import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.School
@@ -466,6 +468,11 @@ fun ClassroomScreen(
     var overlayPersonal by rememberSaveable { mutableStateOf(true) }
     var detailOccupancy by remember { mutableStateOf<ClassroomOccupancy?>(null) }
     var reloadToken by remember { mutableIntStateOf(0) }
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = jxfwState.username.orEmpty(),
+            onRetry = { reloadToken++ },
+        )
 
     fun weekStartFor(week: Int): LocalDate = cal?.weekStart(week) ?: GdutPeriods.week1Monday.plusWeeks((week - 1).toLong())
 
@@ -691,6 +698,7 @@ fun ClassroomScreen(
                             reloadToken++
                         },
                         onOpenJxfw = { nav.push(Route.Jxfw) },
+                        onStartCaptcha = captchaRecovery::start,
                         onTapOccupancy = { detailOccupancy = it },
                         onSelectBox = { boxWeekStart, days, firstP, lastP, occByDay, personalByDay ->
                             val sel =
@@ -771,6 +779,7 @@ fun ClassroomScreen(
                             reloadToken++
                         },
                         onOpenJxfw = { nav.push(Route.Jxfw) },
+                        onStartCaptcha = captchaRecovery::start,
                         onSelectRoom = { r -> selectedRoomCode = r.code },
                     )
                 }
@@ -797,6 +806,8 @@ fun ClassroomScreen(
             onDismiss = { detailOccupancy = null },
         )
     }
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -828,6 +839,7 @@ private fun ClassroomFinderView(
     errorKind: JxfwException.Kind?,
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
+    onStartCaptcha: () -> Unit,
     onSelectRoom: (ClassroomRoom) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -868,6 +880,7 @@ private fun ClassroomFinderView(
                         errorKind = errorKind,
                         onRetry = onRetry,
                         onOpenJxfw = onOpenJxfw,
+                        onStartCaptcha = onStartCaptcha,
                     )
                 }
             }
@@ -2070,6 +2083,7 @@ private fun ClassroomRoomScheduleView(
     onWeekChange: (Int) -> Unit,
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
+    onStartCaptcha: () -> Unit,
     onTapOccupancy: (ClassroomOccupancy) -> Unit,
     onSelectBox: (
         boxWeekStart: LocalDate,
@@ -2152,6 +2166,7 @@ private fun ClassroomRoomScheduleView(
                     errorKind = errorKind,
                     onRetry = onRetry,
                     onOpenJxfw = onOpenJxfw,
+                    onStartCaptcha = onStartCaptcha,
                 )
             }
         }
@@ -2716,9 +2731,14 @@ private fun ClassroomErrorBanner(
     errorKind: JxfwException.Kind?,
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     MintCard(color = MintTheme.colors.conflictBg) {
-        JxfwErrorGuidance(errorKind, error)
+        JxfwErrorGuidance(
+            kind = errorKind,
+            raw = error,
+            onStartCaptcha = onStartCaptcha,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
                 onClick = onRetry,
