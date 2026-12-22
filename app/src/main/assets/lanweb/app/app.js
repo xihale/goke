@@ -82,6 +82,23 @@
     exam: 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm-7 14H7v-2h5v2Zm5-4H7v-2h10v2Zm0-4H7V7h10v2Z',
   };
 
+  function readSavedHourlyWage() {
+    const raw = readLocalStorage(STORAGE.wage);
+    if (raw === null || raw.trim() === '') return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+
+  function readSavedOnePeriodOneHour() {
+    const raw = readLocalStorage(STORAGE.onePeriodOneHour);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    return null;
+  }
+
+  const savedHourlyWage = readSavedHourlyWage();
+  const savedOnePeriodOneHour = readSavedOnePeriodOneHour();
+
   /* ==================== Application State ==================== */
   const state = {
     token: sessionStorage.getItem(STORAGE.token) || '',
@@ -101,7 +118,8 @@
     taskLists: new Map(),
     parcelHighlights: {},
     serverWorkStudy: null,
-    wsPrefsTouched: false,
+    wsWageTouched: savedHourlyWage !== null,
+    wsOnePeriodOneHourTouched: savedOnePeriodOneHour !== null,
 
     // UI State
     view: 'timetable', // today | timetable | tasks | workstudy | mcp
@@ -111,8 +129,8 @@
     taskFilter: 'all', // all | today | parcel | exam | dropped | done
     taskSearch: '',
     workStudyMonth: currentYearMonth(),
-    hourlyWage: parseFloat(readLocalStorage(STORAGE.wage, '25') || '25') || 25,
-    onePeriodOneHour: readLocalStorage(STORAGE.onePeriodOneHour) === 'true',
+    hourlyWage: savedHourlyWage !== null ? savedHourlyWage : 25,
+    onePeriodOneHour: savedOnePeriodOneHour !== null ? savedOnePeriodOneHour : false,
 
     // Inspector state
     inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object }
@@ -746,13 +764,11 @@
         }
         if (payload.workStudy && typeof payload.workStudy === 'object') {
           state.serverWorkStudy = payload.workStudy;
-          if (!state.wsPrefsTouched) {
-            if (typeof payload.workStudy.hourlyWage === 'number' && payload.workStudy.hourlyWage > 0) {
-              state.hourlyWage = payload.workStudy.hourlyWage;
-            }
-            if (typeof payload.workStudy.onePeriodOneHour === 'boolean') {
-              state.onePeriodOneHour = payload.workStudy.onePeriodOneHour;
-            }
+          if (!state.wsWageTouched && typeof payload.workStudy.hourlyWage === 'number' && payload.workStudy.hourlyWage > 0) {
+            state.hourlyWage = payload.workStudy.hourlyWage;
+          }
+          if (!state.wsOnePeriodOneHourTouched && typeof payload.workStudy.onePeriodOneHour === 'boolean') {
+            state.onePeriodOneHour = payload.workStudy.onePeriodOneHour;
           }
         }
         more = Boolean(payload.more);
@@ -1361,6 +1377,7 @@
               {
                 className: `tt-flex-pill${item.exam ? ' is-exam' : item.parcel ? ' is-parcel' : ''}`,
                 type: 'button',
+                dataset: { taskId: item.task.id },
                 onClick: () => openTaskInspector(item.task),
               },
               icon(item.parcel ? 'parcel' : 'exam', 'ic-14'),
@@ -1438,6 +1455,7 @@
           type: 'button',
           className: `course-block${isPast ? ' is-past' : ''}${isSelected ? ' is-selected' : ''}${isExam ? ' is-exam' : ''}`,
           dataset: {
+            courseId: c.id,
             day: occ.dayOfWeek,
             start: startP,
             span,
@@ -1472,6 +1490,7 @@
           icon('timetable', 'ic-24'),
           el('div', { className: 'title-md', text: '本周暂无排课' }),
           el('button', {
+            id: 'empty-new-course-btn',
             className: 'btn btn-tonal btn-pill',
             type: 'button',
             text: '+ 新建课程',
@@ -1510,6 +1529,7 @@
           isExam: occ.course.kind === 'EXAM',
           isShift: isShiftCourse(occ.course),
           persistent: Boolean(occ.course.remindPersistent),
+          dataset: { courseId: occ.course.id },
           onClick: () => openCourseInspector(occ.course, occ.originalWeek),
         });
       }
@@ -1533,6 +1553,7 @@
         isExam: isExamTask(task),
         isShift: false,
         persistent: Boolean(task.remindPersistent),
+        dataset: { taskId: task.id },
         onClick: () => openTaskInspector(task),
       });
     }
@@ -1577,6 +1598,7 @@
             {
               type: 'button',
               className: `timeline-item${isPast ? ' is-past' : ''}`,
+              dataset: item.dataset,
               onClick: item.onClick,
             },
             el(
@@ -1954,6 +1976,7 @@
             icon('parcel', 'ic-24'),
             el('div', { className: 'title-md', text: '暂无快递记录' }),
             el('button', {
+              id: 'empty-new-parcel-btn',
               type: 'button',
               className: 'btn btn-tonal btn-pill',
               text: '+ 添加快递取件',
@@ -2049,7 +2072,7 @@
       onChange: (e) => {
         const v = Math.max(0, parseFloat(e.target.value) || 0);
         state.hourlyWage = v;
-        state.wsPrefsTouched = true;
+        state.wsWageTouched = true;
         writeLocalStorage(STORAGE.wage, String(v));
         renderMainStage();
       },
@@ -2060,7 +2083,7 @@
         className: 'chip',
         onClick: () => {
           state.onePeriodOneHour = !state.onePeriodOneHour;
-          state.wsPrefsTouched = true;
+          state.wsOnePeriodOneHourTouched = true;
           writeLocalStorage(STORAGE.onePeriodOneHour, String(state.onePeriodOneHour));
           renderMainStage();
         },
@@ -2097,6 +2120,7 @@
           icon('workstudy', 'ic-24'),
           el('div', { className: 'title-md', text: '本月暂无排班' }),
           el('button', {
+            id: 'empty-new-shift-btn',
             type: 'button',
             className: 'btn btn-tonal btn-pill',
             text: '+ 新增排班',
@@ -2132,6 +2156,7 @@
               {
                 type: 'button',
                 className: 'shift-row',
+                dataset: { courseId: s.course.id, shiftDate: s.dateStr },
                 onClick: () => openCourseInspector(s.course, s.week),
               },
               el(
@@ -2409,7 +2434,238 @@
   }
 
   /* ==================== Right Inspector (Course & Task Editors) ==================== */
+  const MOBILE_INSPECTOR_MQ = window.matchMedia('(max-width: 1023px)');
+  const INSPECTOR_FOCUSABLE_SELECTOR = [
+    'a[href]',
+    'button:not([disabled])',
+    'input:not([disabled]):not([type="hidden"])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(', ');
+  const INSPECTOR_INITIAL_INPUT_SELECTOR = [
+    'input:not([disabled]):not([type="hidden"])',
+    'textarea:not([disabled])',
+    'select:not([disabled])',
+  ].join(', ');
+
+  function isElementFocusable(node) {
+    if (!node || !(node instanceof Element)) return false;
+    if (node.closest('.hidden') || node.hasAttribute('disabled') || node.hasAttribute('inert')) return false;
+    if (typeof node.matches !== 'function') return false;
+    return node.matches(INSPECTOR_FOCUSABLE_SELECTOR) && (node.getClientRects().length > 0 || node === document.activeElement);
+  }
+
+  function createInspectorFocusController() {
+    let triggerDescriptor = null;
+    let trapBound = false;
+
+    const getPanel = () => document.getElementById('inspector');
+    const getScrim = () => document.getElementById('drawer-scrim');
+    const getBackgroundContainers = () => [
+      document.getElementById('skip-to-main'),
+      document.querySelector('.nav-rail'),
+      document.querySelector('.topbar'),
+      document.getElementById('main-stage'),
+    ].filter(Boolean);
+
+    const isOpen = () => Boolean(state.inspector);
+    const isModalViewport = () => MOBILE_INSPECTOR_MQ.matches;
+    const isModalOpen = () => isOpen() && isModalViewport();
+
+    function getFocusableInside(panel) {
+      if (!panel) return [];
+      return Array.from(panel.querySelectorAll(INSPECTOR_FOCUSABLE_SELECTOR)).filter(isElementFocusable);
+    }
+
+    function focusInitial() {
+      const panel = getPanel();
+      if (!panel || panel.classList.contains('hidden')) return;
+      const bodyEl = document.getElementById('inspector-body');
+      const closeBtn = document.getElementById('inspector-close-btn');
+      const primaryInput = bodyEl
+        ? Array.from(bodyEl.querySelectorAll('[data-inspector-primary="true"]')).find(isElementFocusable)
+        : null;
+      const firstInput = bodyEl
+        ? Array.from(bodyEl.querySelectorAll(INSPECTOR_INITIAL_INPUT_SELECTOR)).find(isElementFocusable)
+        : null;
+      const target = primaryInput || firstInput || (isElementFocusable(closeBtn) ? closeBtn : null) || getFocusableInside(panel)[0];
+      if (target) target.focus();
+    }
+
+    function handleTrapKeydown(e) {
+      if (e.key !== 'Tab' || !isModalOpen()) return;
+      const panel = getPanel();
+      if (!panel) return;
+      const focusables = getFocusableInside(panel);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !panel.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !panel.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+
+    function setTrapActive(active) {
+      if (active && !trapBound) {
+        document.addEventListener('keydown', handleTrapKeydown, true);
+        trapBound = true;
+      } else if (!active && trapBound) {
+        document.removeEventListener('keydown', handleTrapKeydown, true);
+        trapBound = false;
+      }
+    }
+
+    function syncModalState() {
+      const panel = getPanel();
+      const scrim = getScrim();
+      const modal = isModalOpen();
+
+      if (panel) {
+        if (modal) {
+          panel.setAttribute('role', 'dialog');
+          panel.setAttribute('aria-modal', 'true');
+          panel.setAttribute('aria-labelledby', 'inspector-title');
+          panel.removeAttribute('aria-label');
+        } else {
+          panel.removeAttribute('role');
+          panel.removeAttribute('aria-modal');
+          panel.removeAttribute('aria-labelledby');
+          panel.setAttribute('aria-label', '详情检查器');
+        }
+      }
+
+      if (scrim) {
+        scrim.classList.toggle('hidden', !modal);
+      }
+
+      for (const container of getBackgroundContainers()) {
+        container.inert = modal;
+        if (modal) container.setAttribute('inert', '');
+        else container.removeAttribute('inert');
+      }
+
+      setTrapActive(modal);
+
+      if (modal && panel && !panel.contains(document.activeElement)) {
+        focusInitial();
+      }
+    }
+
+    function captureTrigger(meta = {}) {
+      const panel = getPanel();
+      const active = document.activeElement instanceof Element ? document.activeElement : null;
+      const activeOutsideInspector = active && (!panel || !panel.contains(active)) && active !== document.body && active !== document.documentElement
+        ? active
+        : null;
+
+      triggerDescriptor = {
+        controlId: activeOutsideInspector && activeOutsideInspector.id ? activeOutsideInspector.id : null,
+        itemKind: meta.itemKind || null,
+        itemId: meta.itemId || null,
+        day: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.day || null : null,
+        start: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.start || null : null,
+        shiftDate: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.shiftDate || null : null,
+        navView: activeOutsideInspector && activeOutsideInspector.closest('#nav-list') && activeOutsideInspector.dataset
+          ? activeOutsideInspector.dataset.view || null
+          : null,
+      };
+    }
+
+    function resolveTriggerElement() {
+      const desc = triggerDescriptor;
+      const stage = document.getElementById('main-stage');
+      if (!desc) return stage;
+
+      if (desc.controlId) {
+        const byId = document.getElementById(desc.controlId);
+        if (isElementFocusable(byId)) return byId;
+      }
+
+      if (stage && desc.itemKind === 'course' && desc.itemId) {
+        const candidates = Array.from(stage.querySelectorAll('[data-course-id]')).filter(
+          (node) => node.dataset.courseId === desc.itemId,
+        );
+        const exact = candidates.find((node) => {
+          if (desc.shiftDate && node.dataset.shiftDate === desc.shiftDate) return true;
+          if (desc.day && desc.start && node.dataset.day === desc.day && node.dataset.start === desc.start) return true;
+          return false;
+        });
+        const match = exact || candidates[0];
+        if (match) {
+          if (isElementFocusable(match)) return match;
+          const nestedBtn = match.querySelector('button:not([disabled])');
+          if (isElementFocusable(nestedBtn)) return nestedBtn;
+        }
+      }
+
+      if (stage && desc.itemKind === 'task' && desc.itemId) {
+        const match = Array.from(stage.querySelectorAll('[data-task-id]')).find(
+          (node) => node.dataset.taskId === desc.itemId,
+        );
+        if (match) {
+          if (isElementFocusable(match)) return match;
+          const nestedBtn = match.querySelector('button:not([disabled])');
+          if (isElementFocusable(nestedBtn)) return nestedBtn;
+        }
+      }
+
+      if (desc.navView) {
+        const navBtn = Array.from(document.querySelectorAll('#nav-list .nav-item')).find(
+          (node) => node.dataset.view === desc.navView,
+        );
+        if (isElementFocusable(navBtn)) return navBtn;
+      }
+
+      return stage;
+    }
+
+    function restoreFocus() {
+      const target = resolveTriggerElement();
+      triggerDescriptor = null;
+      if (target && typeof target.focus === 'function') {
+        target.focus();
+      }
+    }
+
+    function clearTrigger() {
+      triggerDescriptor = null;
+    }
+
+    function bindViewportListener() {
+      const onViewportChange = () => syncModalState();
+      if (typeof MOBILE_INSPECTOR_MQ.addEventListener === 'function') {
+        MOBILE_INSPECTOR_MQ.addEventListener('change', onViewportChange);
+      } else if (typeof MOBILE_INSPECTOR_MQ.addListener === 'function') {
+        MOBILE_INSPECTOR_MQ.addListener(onViewportChange);
+      }
+    }
+
+    return {
+      captureTrigger,
+      clearTrigger,
+      focusInitial,
+      isModalOpen,
+      restoreFocus,
+      syncModalState,
+      bindViewportListener,
+    };
+  }
+
+  const inspectorFocus = createInspectorFocusController();
+
   function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = 'NORMAL') {
+    inspectorFocus.captureTrigger({ itemKind: 'course', itemId: course ? course.id : null });
     const sem = getActiveSemester();
     const totalWeeks = (sem && sem.totalWeeks) || 20;
     const base = course
@@ -2448,8 +2704,9 @@
       draft: base,
       shouldFocusPrimary: true,
       errors: {},
+      submitting: false,
     };
-    renderInspector();
+    renderInspector({ focusInitial: true });
     renderMainStage();
   }
 
@@ -2489,6 +2746,7 @@
   }
 
   function openTaskInspector(task, asParcel = false) {
+    inspectorFocus.captureTrigger({ itemKind: 'task', itemId: task ? task.id : null });
     const base = task
       ? JSON.parse(JSON.stringify(task))
       : createBlankTask(
@@ -2509,8 +2767,9 @@
       titleEdited: Boolean(task && task.title && task.title.trim()),
       shouldFocusPrimary: true,
       errors: {},
+      submitting: false,
     };
-    renderInspector();
+    renderInspector({ focusInitial: true });
     renderMainStage();
   }
 
@@ -2538,18 +2797,46 @@
     }
   }
 
-  function closeInspector(rerender = true) {
+  function syncInspectorActionButtons(inspector) {
+    if (!inspector || state.inspector !== inspector) return;
+    const panel = document.getElementById('inspector');
+    if (!panel) return;
+    const disabled = Boolean(inspector.submitting);
+    panel.querySelectorAll('[data-inspector-action]').forEach((btn) => {
+      btn.disabled = disabled;
+    });
+  }
+
+  async function runInspectorSubmit(taskFn) {
+    const inspector = state.inspector;
+    if (!inspector || inspector.submitting) return false;
+    inspector.submitting = true;
+    syncInspectorActionButtons(inspector);
+    try {
+      const ok = await taskFn();
+      if (ok && state.inspector === inspector) {
+        closeInspector();
+      }
+      return ok;
+    } finally {
+      inspector.submitting = false;
+      syncInspectorActionButtons(inspector);
+    }
+  }
+
+  function closeInspector(rerender = true, restoreFocus = rerender) {
     state.inspector = null;
     const formEl = document.getElementById('inspector-form');
     if (formEl) formEl.onsubmit = null;
     document.getElementById('inspector').classList.add('hidden');
-    document.getElementById('drawer-scrim').classList.add('hidden');
+    inspectorFocus.syncModalState();
     if (rerender) renderMainStage();
+    if (restoreFocus) inspectorFocus.restoreFocus();
+    else inspectorFocus.clearTrigger();
   }
 
-  function renderInspector() {
+  function renderInspector(options = {}) {
     const panel = document.getElementById('inspector');
-    const scrim = document.getElementById('drawer-scrim');
     const formEl = document.getElementById('inspector-form');
     const titleEl = document.getElementById('inspector-title');
     const bodyEl = document.getElementById('inspector-body');
@@ -2558,12 +2845,15 @@
     if (!state.inspector) {
       if (formEl) formEl.onsubmit = null;
       panel.classList.add('hidden');
-      scrim.classList.add('hidden');
+      inspectorFocus.syncModalState();
       return;
     }
 
+    const prevActive = bodyEl.contains(document.activeElement) ? document.activeElement : null;
+    const prevActiveId = prevActive && prevActive.id ? prevActive.id : null;
+    const prevActiveLabelledBy = prevActive ? prevActive.getAttribute('aria-labelledby') : null;
+    const wasFocusedInsideBody = Boolean(prevActive);
     panel.classList.remove('hidden');
-    if (window.innerWidth < 1024) scrim.classList.remove('hidden');
     bodyEl.replaceChildren();
     footerEl.replaceChildren();
 
@@ -2573,13 +2863,26 @@
       renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl);
     }
 
-    if (state.inspector.shouldFocusPrimary) {
-      state.inspector.shouldFocusPrimary = false;
-      const primaryInput = bodyEl.querySelector('[data-inspector-primary="true"]');
-      if (primaryInput && typeof primaryInput.focus === 'function') {
-        primaryInput.focus();
+    const shouldFocusPrimary = Boolean(state.inspector.shouldFocusPrimary || options.focusInitial);
+    state.inspector.shouldFocusPrimary = false;
+
+    if (shouldFocusPrimary) {
+      inspectorFocus.focusInitial();
+    } else if (wasFocusedInsideBody && !panel.contains(document.activeElement)) {
+      const sameControl =
+        (prevActiveId && document.getElementById(prevActiveId)) ||
+        (prevActiveLabelledBy &&
+          Array.from(bodyEl.querySelectorAll('[aria-labelledby]')).find(
+            (node) => node.getAttribute('aria-labelledby') === prevActiveLabelledBy,
+          ));
+      if (sameControl && typeof sameControl.focus === 'function') {
+        sameControl.focus();
+      } else {
+        inspectorFocus.focusInitial();
       }
     }
+
+    inspectorFocus.syncModalState();
   }
 
   function renderCourseInspectorContent(titleEl, bodyEl, footerEl, formEl) {
@@ -2732,7 +3035,11 @@
               'select',
               {
                 className: 'tonal-select tabular',
-                onChange: (e) => { d.endPeriod = Number(e.target.value); },
+                onChange: (e) => {
+                  d.endPeriod = Number(e.target.value);
+                  if (d.startPeriod > d.endPeriod) d.startPeriod = d.endPeriod;
+                  renderInspector();
+                },
               },
               Array.from({ length: 12 }, (_, i) => i + 1).map((p) =>
                 el('option', { value: String(p), selected: d.endPeriod === p, text: `第 ${p} 节` }),
@@ -2935,24 +3242,26 @@
 
     // Single-week cancel exception shortcut
     if (!isNew && state.inspector.contextWeek) {
+      const contextWeek = state.inspector.contextWeek;
       bodyEl.appendChild(
         el(
           'button',
           {
             type: 'button',
             className: 'btn btn-soft btn-sm',
-            text: `仅第 ${state.inspector.contextWeek} 周停课（单周例外）`,
-            onClick: async () => {
+            text: `仅第 ${contextWeek} 周停课（单周例外）`,
+            disabled: Boolean(state.inspector.submitting),
+            dataset: { inspectorAction: '1' },
+            onClick: () => runInspectorSubmit(() => {
               const ex = {
                 id: uuid(),
                 courseId: d.id,
-                week: state.inspector.contextWeek,
+                week: contextWeek,
                 type: 'CANCEL',
                 updatedAt: 0,
               };
-              const ok = await pushWireRecords([buildWireRecord('courseException', 'CourseException', ex)], `已添加第 ${state.inspector.contextWeek} 周停课例外`);
-              if (ok) closeInspector();
-            },
+              return pushWireRecords([buildWireRecord('courseException', 'CourseException', ex)], `已添加第 ${contextWeek} 周停课例外`);
+            }),
           },
         ),
       );
@@ -2986,10 +3295,13 @@
       state.inspector.errors = {};
       clearFieldError(nameInput, nameErrorEl);
       clearFieldError(wGrid, weekErrorEl);
+      if (d.endPeriod < d.startPeriod) {
+        toast('结束节不能早于起始节', true);
+        return;
+      }
       d.name = d.name.trim();
       d.remindMinutes = d.remindMinutesList[0] ?? null;
-      const ok = await pushWireRecords([buildWireRecord('course', 'Course', d)]);
-      if (ok) closeInspector();
+      return runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d)]));
     };
     if (formEl) formEl.onsubmit = submitCourse;
 
@@ -2999,6 +3311,8 @@
         {
           type: 'submit',
           className: 'btn btn-primary btn-pill btn-block',
+          disabled: Boolean(state.inspector.submitting),
+          dataset: { inspectorAction: '1' },
         },
         icon('sync', 'ic-16'),
         '保存并同步到手机',
@@ -3012,10 +3326,9 @@
           {
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
-            onClick: async () => {
-              const ok = await pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机');
-              if (ok) closeInspector();
-            },
+            disabled: Boolean(state.inspector.submitting),
+            dataset: { inspectorAction: '1' },
+            onClick: () => runInspectorSubmit(() => pushWireRecords([buildWireRecord('course', 'Course', d, Date.now())], '已删除并同步到手机')),
           },
           icon('trash', 'ic-16'),
           '删除课程',
@@ -3215,10 +3528,50 @@
     );
 
     // Due Date & Time + List
-    const dueDt = parseLocalDateTime(d.due);
-    const dueDateVal = dueDt ? formatDate(dueDt) : '';
-    const dueTimeVal = dueDt && d.dueHasTime ? `${pad2(dueDt.getHours())}:${pad2(dueDt.getMinutes())}` : '';
+    const readDueParts = () => {
+      const dt = parseLocalDateTime(d.due);
+      return {
+        dateVal: dt ? formatDate(dt) : '',
+        timeVal: dt && d.dueHasTime ? `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}` : '',
+      };
+    };
+    const initialDue = readDueParts();
     const lists = Array.from(state.taskLists.values()).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+
+    let dueTimeInput;
+    const dueDateInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'date',
+      value: initialDue.dateVal,
+      onChange: (e) => {
+        if (!e.target.value) {
+          d.due = null;
+          d.dueHasTime = false;
+          if (dueTimeInput) dueTimeInput.value = '';
+        } else {
+          const { timeVal } = readDueParts();
+          const t = timeVal || '23:59';
+          d.due = `${e.target.value}T${t}`;
+        }
+      },
+    });
+    dueTimeInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'time',
+      value: initialDue.timeVal,
+      onChange: (e) => {
+        const { dateVal } = readDueParts();
+        if (e.target.value) {
+          const datePart = dateVal || formatDate(new Date());
+          d.due = `${datePart}T${e.target.value}`;
+          d.dueHasTime = true;
+          dueDateInput.value = datePart;
+        } else {
+          d.dueHasTime = false;
+          if (dateVal) d.due = `${dateVal}T00:00`;
+        }
+      },
+    });
 
     bodyEl.appendChild(
       el(
@@ -3230,39 +3583,12 @@
           renderLabeledField(
             'inspector-task-due-date',
             '截止日期',
-            el('input', {
-              className: 'tonal-input tabular',
-              type: 'date',
-              value: dueDateVal,
-              onChange: (e) => {
-                if (!e.target.value) {
-                  d.due = null;
-                  d.dueHasTime = false;
-                } else {
-                  const t = dueTimeVal || '23:59';
-                  d.due = `${e.target.value}T${t}`;
-                }
-              },
-            }),
+            dueDateInput,
           ),
           renderLabeledField(
             'inspector-task-due-time',
             '截止时刻（可选）',
-            el('input', {
-              className: 'tonal-input tabular',
-              type: 'time',
-              value: dueTimeVal,
-              onChange: (e) => {
-                const datePart = dueDateVal || formatDate(new Date());
-                if (e.target.value) {
-                  d.due = `${datePart}T${e.target.value}`;
-                  d.dueHasTime = true;
-                } else {
-                  d.dueHasTime = false;
-                  if (dueDateVal) d.due = `${dueDateVal}T00:00`;
-                }
-              },
-            }),
+            dueTimeInput,
           ),
         ),
         lists.length > 0
@@ -3499,8 +3825,7 @@
       clearFieldError(titleInput, titleErrorEl);
       d.title = d.title.trim();
       d.remindMinutes = d.remindMinutesList[0] ?? null;
-      const ok = await pushWireRecords([buildWireRecord('task', 'Task', d)]);
-      if (ok) closeInspector();
+      return runInspectorSubmit(() => pushWireRecords([buildWireRecord('task', 'Task', d)]));
     };
     if (formEl) formEl.onsubmit = submitTask;
 
@@ -3510,6 +3835,8 @@
         {
           type: 'submit',
           className: 'btn btn-primary btn-pill btn-block',
+          disabled: Boolean(state.inspector.submitting),
+          dataset: { inspectorAction: '1' },
         },
         icon('sync', 'ic-16'),
         '保存并同步到手机',
@@ -3523,10 +3850,9 @@
           {
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
-            onClick: async () => {
-              const ok = await pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机');
-              if (ok) closeInspector();
-            },
+            disabled: Boolean(state.inspector.submitting),
+            dataset: { inspectorAction: '1' },
+            onClick: () => runInspectorSubmit(() => pushWireRecords([buildWireRecord('task', 'Task', d, Date.now())], '已删除并同步到手机')),
           },
           icon('trash', 'ic-16'),
           '删除任务',
@@ -3634,6 +3960,8 @@
       else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
     });
 
+    inspectorFocus.bindViewportListener();
+
     // Desktop keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (!state.token) return;
@@ -3661,6 +3989,7 @@
         }
         return;
       }
+      if (inspectorFocus.isModalOpen()) return;
       if (!state.shortcutsEnabled || e.ctrlKey || e.metaKey || e.altKey || inEditable) return;
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
