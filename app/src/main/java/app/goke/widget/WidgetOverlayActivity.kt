@@ -360,9 +360,7 @@ class WidgetOverlayActivity : ComponentActivity() {
     }
 
     private fun finishNoAnim() {
-        finish()
-        @Suppress("DEPRECATION")
-        overridePendingTransition(0, 0)
+        finishWithoutTransition()
     }
 
     companion object {

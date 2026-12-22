@@ -15,6 +15,7 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
+import androidx.core.os.BundleCompat
 import app.goke.GokeApp
 import app.goke.MainActivity
 import app.goke.R
@@ -200,13 +201,7 @@ internal object WidgetKit {
 
     fun extractAppWidgetSizes(options: Bundle?): List<SizeF> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || options == null) return emptyList()
-        val sizes =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
-            }
+        val sizes = BundleCompat.getParcelableArrayList(options, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
         return sizes?.filter { it.width > 0f && it.height > 0f }.orEmpty()
     }
 
