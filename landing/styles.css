@@ -7,12 +7,13 @@
   --bg: #F5F7FA;
   --surface: #FFFFFF;
   --surface-container-low: #F8FAFC;
-  --surface-container-high: #F8FAFC;
+  --surface-container-high: #EEF2F6;
   --surface-container-highest: #E6EBF1;
   --primary: #2B6CB0;
   --primary-hover: #215791;
   --on-primary: #FFFFFF;
   --primary-container: #D6E4F5;
+  --primary-container-hover: #C6D6E8;
   --on-primary-container: #0F3258;
   --secondary: #4F6378;
   --secondary-container: #D8E4F0;
@@ -74,6 +75,7 @@
     --primary-hover: #A8C9F5;
     --on-primary: #0A294A;
     --primary-container: #1E3E66;
+    --primary-container-hover: #2D4B72;
     --on-primary-container: #D6E6FB;
     --secondary: #AEC2DA;
     --secondary-container: #2A3B4D;
@@ -119,6 +121,7 @@
   --primary-hover: #A8C9F5;
   --on-primary: #0A294A;
   --primary-container: #1E3E66;
+  --primary-container-hover: #2D4B72;
   --on-primary-container: #D6E6FB;
   --secondary: #AEC2DA;
   --secondary-container: #2A3B4D;
@@ -157,12 +160,13 @@
   --bg: #F5F7FA;
   --surface: #FFFFFF;
   --surface-container-low: #F8FAFC;
-  --surface-container-high: #F8FAFC;
+  --surface-container-high: #EEF2F6;
   --surface-container-highest: #E6EBF1;
   --primary: #2B6CB0;
   --primary-hover: #215791;
   --on-primary: #FFFFFF;
   --primary-container: #D6E4F5;
+  --primary-container-hover: #C6D6E8;
   --on-primary-container: #0F3258;
   --secondary: #4F6378;
   --secondary-container: #D8E4F0;
@@ -293,7 +297,7 @@ code {
   color: var(--on-primary-container);
 }
 .btn-tonal-mint:hover {
-  background: var(--course-mint-bg);
+  background: var(--primary-container-hover);
 }
 
 .btn-tonal {
@@ -436,7 +440,7 @@ code {
   text-decoration: none;
   transition: background-color 160ms var(--ease), transform 150ms var(--ease);
 }
-.ver-link:hover { background: var(--course-mint-bg); }
+.ver-link:hover { background: var(--primary-container-hover); }
 .ver-link:active { transform: scale(0.96); }
 .ver-dot {
   width: 7px;
@@ -913,7 +917,7 @@ code {
   color: var(--on-primary-container);
 }
 .feat-card--expressive:hover {
-  background: var(--course-mint-bg);
+  background: var(--primary-container-hover);
 }
 .feat-card.feat-card--expressive h3,
 .feat-card.feat-card--expressive p {

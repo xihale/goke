@@ -59,6 +59,7 @@
   --r-sm: 12px;
   --r-md: 16px;
   --r-lg: 24px;
+  --r-xl: 28px;
   --r-pill: 999px;
 
   --rail-w: 220px;
@@ -1076,7 +1077,7 @@ textarea:focus-visible {
 .tonal-textarea {
   width: 100%;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--on-surface);
   padding: 8px 10px;
@@ -1133,7 +1134,7 @@ textarea:focus-visible {
 
 .seg-grid-btn {
   padding: 7px 6px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   font-weight: 500;
   color: var(--on-surface-variant);
@@ -1191,7 +1192,7 @@ textarea:focus-visible {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface);
 }
 
@@ -1268,7 +1269,7 @@ textarea:focus-visible {
 
 .week-cell {
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   font-weight: 500;
   background: var(--surface-high);
@@ -1400,7 +1401,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 2px;
   padding: 6px 4px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
 }
 
 .tt-day-head.is-today {
@@ -1613,7 +1614,7 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   font-size: 10px;
   font-weight: 600;
   flex-shrink: 0;
@@ -1902,7 +1903,7 @@ textarea:focus-visible {
   background: var(--primary-container);
   color: var(--on-primary-container);
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
 }
 
 .parcel-actions {
@@ -2136,7 +2137,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface-high);
 }
 
@@ -2158,7 +2159,7 @@ textarea:focus-visible {
   color: var(--on-surface);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   padding: 2px 6px;
   outline: none;
 }
@@ -2197,7 +2198,7 @@ textarea:focus-visible {
   justify-content: space-between;
   gap: 8px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface-high);
 }
 
@@ -2272,7 +2273,7 @@ textarea:focus-visible {
 .kbd {
   display: inline-block;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: var(--surface);
   font-family: var(--font-mono);
   font-size: 11px;
