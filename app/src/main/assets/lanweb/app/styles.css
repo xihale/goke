@@ -27,6 +27,7 @@
   --outline: #6E7987;
   --outline-variant: #DDE3EA;
   --control-border: #768290;
+  --track-stroke: #768290;
   --surface-muted: #EEF2F6;
   --surface-muted-hover: #E5EBF1;
   --on-surface-muted: #4C5664;
@@ -98,6 +99,7 @@
   --outline: #6F7885;
   --outline-variant: #2A2F38;
   --control-border: #76808E;
+  --track-stroke: #76808E;
   --surface-muted: #262B33;
   --surface-muted-hover: #2E343E;
   --on-surface-muted: #A4ADB9;
@@ -152,6 +154,7 @@
     --outline: #6F7885;
     --outline-variant: #2A2F38;
     --control-border: #76808E;
+    --track-stroke: #76808E;
     --surface-muted: #262B33;
     --surface-muted-hover: #2E343E;
     --on-surface-muted: #A4ADB9;
@@ -522,7 +525,6 @@ textarea:focus-visible {
 
 #gate-host-pill[data-status="offline"] .text-muted {
   color: var(--error);
-  opacity: 0.85;
 }
 
 .seg-group {
@@ -964,7 +966,8 @@ textarea:focus-visible {
 }
 
 .week-scrubber-jump:focus-visible {
-  outline: none;
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
   box-shadow: var(--focus-ring-shadow);
 }
 
@@ -982,7 +985,8 @@ textarea:focus-visible {
 
 .week-scrubber-track:focus-visible,
 .week-range-track:focus-visible {
-  outline: none;
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
   box-shadow: var(--focus-ring-shadow);
 }
 
@@ -995,37 +999,37 @@ textarea:focus-visible {
 }
 
 .wt-base-track {
-  stroke: var(--surface-highest);
+  stroke: var(--track-stroke);
   stroke-width: 4;
   stroke-linecap: round;
 }
 
 .wt-progress-track {
   stroke: var(--primary);
-  stroke-opacity: 0.28;
+  stroke-opacity: 1;
   stroke-width: 4;
   stroke-linecap: round;
 }
 
 .wt-tick {
-  fill: var(--on-surface-variant);
-  fill-opacity: 0.34;
+  fill: var(--track-stroke);
+  fill-opacity: 1;
 }
 
 .wt-tick.is-near {
   fill: var(--primary);
-  fill-opacity: 0.65;
+  fill-opacity: 1;
 }
 
 .wt-current-dot {
   fill: var(--primary);
-  fill-opacity: 0.48;
+  fill-opacity: 1;
 }
 
 .wt-current-ring {
   fill: none;
   stroke: var(--primary);
-  stroke-opacity: 0.5;
+  stroke-opacity: 1;
   stroke-width: 1.5;
 }
 
@@ -1146,6 +1150,7 @@ textarea:focus-visible {
   width: 260px;
   max-width: 100%;
   padding: 0 12px;
+  border: 1px solid var(--control-border);
   border-radius: var(--r-pill);
   background: var(--surface-high);
   color: var(--on-surface-variant);
@@ -1336,7 +1341,7 @@ textarea:focus-visible {
 .tonal-select,
 .tonal-textarea {
   width: 100%;
-  border: 0;
+  border: 1px solid var(--control-border);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--on-surface);
@@ -1345,6 +1350,7 @@ textarea:focus-visible {
 }
 
 .tonal-input-flat {
+  border: 1px solid var(--control-border);
   background: var(--surface-high);
 }
 
@@ -1356,6 +1362,7 @@ textarea:focus-visible {
 .tonal-input.is-invalid,
 .tonal-select.is-invalid,
 .tonal-textarea.is-invalid {
+  border-color: var(--error);
   box-shadow: inset 0 0 0 1.5px var(--error);
   background: var(--error-container);
 }
@@ -1554,7 +1561,8 @@ textarea:focus-visible {
 }
 
 .inline-tab-item:focus-visible {
-  outline: none;
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
   box-shadow: var(--focus-ring-shadow);
 }
 
@@ -1593,7 +1601,8 @@ textarea:focus-visible {
 }
 
 .flat-option-row:focus-visible {
-  outline: none;
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
   box-shadow: var(--focus-ring-shadow);
 }
 
@@ -2255,6 +2264,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
+  border: 1px solid var(--control-border);
   border-radius: var(--r-sm);
   transition: background-color 0.15s ease;
 }
@@ -2833,5 +2843,41 @@ textarea:focus-visible {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+}
+
+@media (forced-colors: active) {
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  .search-box:focus-within,
+  .wage-input-wrap:focus-within,
+  .quick-add:focus-within,
+  .week-scrubber-jump:focus-visible,
+  .week-scrubber-track:focus-visible,
+  .week-range-track:focus-visible,
+  .inline-tab-item:focus-visible,
+  .flat-option-row:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .wt-base-track {
+    stroke: CanvasText;
+  }
+
+  .wt-tick {
+    fill: CanvasText;
+  }
+
+  .wt-progress-track,
+  .wt-current-ring {
+    stroke: Highlight;
+  }
+
+  .wt-tick.is-near,
+  .wt-current-dot {
+    fill: Highlight;
   }
 }
