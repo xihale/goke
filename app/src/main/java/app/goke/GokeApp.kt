@@ -201,7 +201,7 @@ open class GokeApp : Application() {
                     !getSharedPreferences("jxfw", Context.MODE_PRIVATE).getString("user", null).isNullOrBlank() &&
                         !secrets.jxfwPassword().isNullOrBlank()
                 },
-                networkAllowed = { !BuildConfig.STORE_BUILD || settings.value.privacyAccepted },
+                networkAllowed = { true },
                 courseTitle = { getString(R.string.shift_course_name) },
                 scope = scope,
             )
@@ -219,7 +219,7 @@ open class GokeApp : Application() {
         telemetry =
             TelemetryClient(
                 settings = settings,
-                networkAllowed = { !BuildConfig.STORE_BUILD || settings.value.privacyAccepted },
+                networkAllowed = { true },
             )
         scope.launch {
             loadJob.join()
@@ -244,26 +244,19 @@ open class GokeApp : Application() {
             launch(Dispatchers.IO) {
                 uiActive.first { it }
                 settings.flow.first { it.telemetryNoticeSeen }
-                if (!BuildConfig.STORE_BUILD) {
-                    runCatching { updateChecker.maybeAutoCheck() }
-                }
+                runCatching { updateChecker.maybeAutoCheck() }
             }
             // 回到前台才做系统日历监听与教务抓取；后台拉起的进程（小组件 tick / 开机）不碰网络
             launch {
                 uiActive.collect { active ->
                     calendarSync.updateObserving(active)
                     if (active) {
-                        val networkAllowed = !BuildConfig.STORE_BUILD || settings.value.privacyAccepted
                         calendarSync.requestSync(1200)
-                        if (networkAllowed) {
-                            launch { jxfw.catchUp() }
-                            launch(Dispatchers.IO) { telemetry.maybePingDaily() }
-                        }
+                        launch { jxfw.catchUp() }
+                        launch(Dispatchers.IO) { telemetry.maybePingDaily() }
                         if (settings.value.smsCaptureEnabled) {
                             launch(Dispatchers.IO) {
-                                if (!BuildConfig.STORE_BUILD) {
-                                    ParcelCapture.scanRecentSmsInbox(this@GokeApp)
-                                }
+                                ParcelCapture.scanRecentSmsInbox(this@GokeApp)
                                 if (!ParcelListenerService.isConnected &&
                                     NotificationManagerCompat.getEnabledListenerPackages(this@GokeApp).contains(packageName)
                                 ) {

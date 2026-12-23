@@ -64,7 +64,7 @@ class TelemetryClient(
     private val networkAllowed: () -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
     private val versionProvider: () -> String = { BuildConfig.VERSION_NAME },
-    private val channelProvider: () -> String = { if (BuildConfig.STORE_BUILD) "store" else "direct" },
+    private val channelProvider: () -> String = { "direct" },
     private val osProvider: () -> String = { "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT}" },
     private val deviceModelProvider: () -> String = {
         listOfNotNull(Build.MANUFACTURER?.trim(), Build.MODEL?.trim())
