@@ -38,13 +38,17 @@ class NextWidgetProvider : AppWidgetProvider() {
         val app = context.gokeApp
         val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
         val st = app.settings.value
-        for (id in appWidgetIds) {
-            manager.updateAppWidget(
-                id,
-                WidgetKit.buildResponsive(context, manager, id) { size ->
-                    build(context, snap, st, size = size)
-                },
-            )
+        if (appWidgetIds.isNotEmpty()) {
+            val now = LocalDateTime.now()
+            val summaries = pickSummaries(context, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
+            for (id in appWidgetIds) {
+                manager.updateAppWidget(
+                    id,
+                    WidgetKit.buildResponsive(context, manager, id) { size ->
+                        build(context, snap, st, now = now, size = size, precomputedSummaries = summaries)
+                    },
+                )
+            }
         }
         WidgetKit.syncTickAlarm(context, snap, st)
     }
@@ -58,10 +62,12 @@ class NextWidgetProvider : AppWidgetProvider() {
         val app = context.gokeApp
         val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
         val st = app.settings.value
+        val now = LocalDateTime.now()
+        val summaries = pickSummaries(context, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
         appWidgetManager.updateAppWidget(
             appWidgetId,
             WidgetKit.buildResponsive(context, newOptions) { size ->
-                build(context, snap, st, size = size)
+                build(context, snap, st, now = now, size = size, precomputedSummaries = summaries)
             },
         )
     }
@@ -102,6 +108,7 @@ class NextWidgetProvider : AppWidgetProvider() {
 
     companion object {
         internal const val MAX_PREVIEW_SUMMARIES = 20
+        internal var onPickSummariesForTest: (() -> Unit)? = null
 
         fun refreshAll(
             ctx: Context,
@@ -112,11 +119,13 @@ class NextWidgetProvider : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, NextWidgetProvider::class.java))
             if (ids.isEmpty()) return
+            val now = LocalDateTime.now()
+            val summaries = pickSummaries(ctx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
             for (id in ids) {
                 mgr.updateAppWidget(
                     id,
                     WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, snap, st, size = size)
+                        build(ctx, snap, st, now = now, size = size, precomputedSummaries = summaries)
                     },
                 )
             }
@@ -208,6 +217,7 @@ class NextWidgetProvider : AppWidgetProvider() {
             limit: Int = 2,
             tier: EmptyPoetry.WidthTier = EmptyPoetry.WidthTier.MEDIUM,
         ): List<Summary> {
+            onPickSummariesForTest?.invoke()
             val accent = ctx.getColor(R.color.widget_accent)
             if (snap == null) {
                 return listOf(
@@ -557,30 +567,80 @@ class NextWidgetProvider : AppWidgetProvider() {
             return views
         }
 
+        private fun resolveSummaries(
+            ctx: Context,
+            precomputed: List<Summary>,
+            limit: Int,
+            tier: EmptyPoetry.WidthTier,
+            now: LocalDateTime,
+        ): List<Summary> {
+            val sliced = precomputed.take(limit)
+            val first = sliced.firstOrNull()
+            if (first == null) {
+                return listOf(
+                    Summary(
+                        badge = ctx.getString(R.string.widget_next_label),
+                        title = EmptyPoetry.pick(ctx, EmptyPoetry.Kind.NEXT, tier, now.toLocalDate(), multiline = false),
+                        barColor = ctx.getColor(R.color.widget_accent),
+                        uri = DeepLinks.todayUri(),
+                        isEmpty = true,
+                    ),
+                )
+            }
+            if (first.isEmpty) {
+                return listOf(
+                    first.copy(
+                        title = EmptyPoetry.pick(ctx, EmptyPoetry.Kind.NEXT, tier, now.toLocalDate(), multiline = false),
+                    ),
+                )
+            }
+            return sliced
+        }
+
         internal fun build(
             ctx: Context,
             snap: Snapshot?,
             st: Settings,
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
+            precomputedSummaries: List<Summary>? = null,
         ): RemoteViews {
             val tier = size.poetryTier()
             if (size.isVerticalStrip) {
+                val limit = if (size.isTall) 3 else 2
+                val summaries =
+                    if (precomputedSummaries != null) {
+                        resolveSummaries(ctx, precomputedSummaries, limit, EmptyPoetry.WidthTier.MICRO, now)
+                    } else {
+                        pickSummaries(ctx, snap, st, now, limit = limit, tier = EmptyPoetry.WidthTier.MICRO)
+                    }
                 return buildMiniStack(
                     ctx,
-                    pickSummaries(ctx, snap, st, now, limit = if (size.isTall) 3 else 2, tier = EmptyPoetry.WidthTier.MICRO),
+                    summaries,
                     showThird = size.isTall,
                 )
             }
             if (size.isMultiRowCard) {
+                val limit = if (size.isTall) 3 else 2
+                val summaries =
+                    if (precomputedSummaries != null) {
+                        resolveSummaries(ctx, precomputedSummaries, limit, tier, now)
+                    } else {
+                        pickSummaries(ctx, snap, st, now, limit = limit, tier = tier)
+                    }
                 return buildMultiRowCard(
                     ctx,
-                    pickSummaries(ctx, snap, st, now, limit = if (size.isTall) 3 else 2, tier = tier),
+                    summaries,
                     size,
                 )
             }
             val views = RemoteViews(ctx.packageName, R.layout.widget_next)
-            val summaries = pickSummaries(ctx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES, tier = tier)
+            val summaries =
+                if (precomputedSummaries != null) {
+                    resolveSummaries(ctx, precomputedSummaries, MAX_PREVIEW_SUMMARIES, tier, now)
+                } else {
+                    pickSummaries(ctx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES, tier = tier)
+                }
             val s = summaries.first()
             val moreCount = if (s.isEmpty) 0 else (summaries.size - 1).coerceAtLeast(0)
             if (s.ongoing) {

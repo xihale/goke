@@ -29,13 +29,17 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        for (id in appWidgetIds) {
-            manager.updateAppWidget(
-                id,
-                WidgetKit.buildResponsive(context, manager, id) { s ->
-                    build(context, id, size = s)
-                },
-            )
+        if (appWidgetIds.isNotEmpty()) {
+            val now = LocalDateTime.now()
+            val parcelRows = rows(context, now)
+            for (id in appWidgetIds) {
+                manager.updateAppWidget(
+                    id,
+                    WidgetKit.buildResponsive(context, manager, id) { s ->
+                        build(context, id, now = now, size = s, precomputedRows = parcelRows)
+                    },
+                )
+            }
         }
         manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.parcel_list)
         WidgetKit.syncTickAlarm(context)
@@ -47,10 +51,12 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
+        val now = LocalDateTime.now()
+        val parcelRows = rows(context, now)
         appWidgetManager.updateAppWidget(
             appWidgetId,
             WidgetKit.buildResponsive(context, newOptions) { s ->
-                build(context, appWidgetId, size = s)
+                build(context, appWidgetId, now = now, size = s, precomputedRows = parcelRows)
             },
         )
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.parcel_list)
@@ -71,6 +77,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
 
     companion object {
         private const val MAX_ROWS = 30
+        internal var onRowsForTest: (() -> Unit)? = null
 
         fun refreshAll(
             ctx: Context,
@@ -79,11 +86,13 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, ParcelWidgetProvider::class.java))
             if (ids.isEmpty()) return
+            val now = LocalDateTime.now()
+            val parcelRows = rows(ctx, now)
             for (id in ids) {
                 mgr.updateAppWidget(
                     id,
                     WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, id, size = size)
+                        build(ctx, id, now = now, size = size, precomputedRows = parcelRows)
                     },
                 )
             }
@@ -95,6 +104,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             ctx: Context,
             now: LocalDateTime = LocalDateTime.now(),
         ): List<Row> {
+            onRowsForTest?.invoke()
             val app = ctx.gokeApp
             if (!app.repo.ready.value) return emptyList()
             return buildRows(ctx, app.repo.snapshot.value, now)
@@ -246,8 +256,9 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             widgetId: Int,
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
+            precomputedRows: List<Row>? = null,
         ): RemoteViews {
-            val parcelRows = rows(ctx, now)
+            val parcelRows = precomputedRows ?: rows(ctx, now)
             if (size.isMini) {
                 return buildMini(ctx, widgetId, parcelRows, now, size)
             }

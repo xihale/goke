@@ -39,11 +39,20 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         val app = context.gokeApp
         val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
         val st = app.settings.value
+        val now = LocalDateTime.now()
+        val miniRows =
+            lazy(LazyThreadSafetyMode.NONE) {
+                if (snap != null) {
+                    buildRows(snap, st, now, seatSuffix = context.getString(R.string.widget_exam_seat_suffix))
+                } else {
+                    emptyList()
+                }
+            }
         for (id in appWidgetIds) {
             manager.updateAppWidget(
                 id,
                 WidgetKit.buildResponsive(context, manager, id) { size ->
-                    build(context, id, snap, st, size = size)
+                    build(context, id, snap, st, now = now, size = size, miniRows = miniRows)
                 },
             )
         }
@@ -60,10 +69,19 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         val app = context.gokeApp
         val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
         val st = app.settings.value
+        val now = LocalDateTime.now()
+        val miniRows =
+            lazy(LazyThreadSafetyMode.NONE) {
+                if (snap != null) {
+                    buildRows(snap, st, now, seatSuffix = context.getString(R.string.widget_exam_seat_suffix))
+                } else {
+                    emptyList()
+                }
+            }
         appWidgetManager.updateAppWidget(
             appWidgetId,
             WidgetKit.buildResponsive(context, newOptions) { size ->
-                build(context, appWidgetId, snap, st, size = size)
+                build(context, appWidgetId, snap, st, now = now, size = size, miniRows = miniRows)
             },
         )
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.sched_list)
@@ -90,6 +108,8 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
     )
 
     companion object {
+        internal var onBuildRowsForTest: (() -> Unit)? = null
+
         fun refreshAll(
             ctx: Context,
             snap: Snapshot,
@@ -99,11 +119,16 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, ScheduleWidgetProvider::class.java))
             if (ids.isEmpty()) return
+            val now = LocalDateTime.now()
+            val miniRows =
+                lazy(LazyThreadSafetyMode.NONE) {
+                    buildRows(snap, st, now, seatSuffix = ctx.getString(R.string.widget_exam_seat_suffix))
+                }
             for (id in ids) {
                 mgr.updateAppWidget(
                     id,
                     WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, id, snap, st, size = size)
+                        build(ctx, id, snap, st, now = now, size = size, miniRows = miniRows)
                     },
                 )
             }
@@ -131,6 +156,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             now: LocalDateTime = LocalDateTime.now(),
             seatSuffix: String = "",
         ): List<Row> {
+            onBuildRowsForTest?.invoke()
             val today = now.toLocalDate()
             val live = snap.live()
             return Agenda
@@ -169,16 +195,18 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime,
             size: WidgetKit.SizeClass,
+            miniRows: Lazy<List<Row>>? = null,
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_schedule_mini)
             val openTimetable = WidgetKit.mainActivityIntent(ctx, 40, DeepLinks.timetableUri())
             views.setOnClickPendingIntent(R.id.widget_root, openTimetable)
             val rows =
-                if (snap != null) {
-                    buildRows(snap, st, now, seatSuffix = ctx.getString(R.string.widget_exam_seat_suffix))
-                } else {
-                    emptyList()
-                }
+                miniRows?.value
+                    ?: if (snap != null) {
+                        buildRows(snap, st, now, seatSuffix = ctx.getString(R.string.widget_exam_seat_suffix))
+                    } else {
+                        emptyList()
+                    }
             val first = rows.firstOrNull()
             WidgetKit.applyMiniPadding(ctx, views, size, ultraCompactVerticalDp = 6)
 
@@ -290,8 +318,9 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
+            miniRows: Lazy<List<Row>>? = null,
         ): RemoteViews {
-            if (size.isMini) return buildMini(ctx, widgetId, snap, st, now, size)
+            if (size.isMini) return buildMini(ctx, widgetId, snap, st, now, size, miniRows)
             val views = RemoteViews(ctx.packageName, R.layout.widget_schedule)
             val today = now.toLocalDate()
             val live = snap?.live()
