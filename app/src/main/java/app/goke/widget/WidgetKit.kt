@@ -73,6 +73,17 @@ internal object WidgetKit {
         val isEmpty: Boolean get() = targets.isEmpty() && !rescheduleTick
     }
 
+    data class LayoutBucketKey(
+        val compactWidth: Boolean,
+        val ultraCompactWidth: Boolean,
+        val compactHeight: Boolean,
+        val isMultiRowCard: Boolean,
+        val isTall: Boolean,
+        val isTallSingleRow: Boolean,
+        val isSquare: Boolean,
+        val poetryTier: EmptyPoetry.WidthTier,
+    )
+
     data class SizeClass(
         val compactWidth: Boolean = false,
         val ultraCompactWidth: Boolean = false,
@@ -106,6 +117,20 @@ internal object WidgetKit {
 
         /** 按当前小组件宽度映射到空状态诗句档位（1 列极简 → 4 列完整小诗）。 */
         fun poetryTier(): EmptyPoetry.WidthTier = EmptyPoetry.tierForWidthDp(widthDp, ultraCompact = ultraCompactWidth, compact = compactWidth)
+
+        /** 离散布局分桶键：用于跨多组 launcher SizeF 去重，避免因像素/dp 细微差异重复构建相同 RemoteViews。 */
+        val layoutBucketKey: LayoutBucketKey
+            get() =
+                LayoutBucketKey(
+                    compactWidth = compactWidth,
+                    ultraCompactWidth = ultraCompactWidth,
+                    compactHeight = compactHeight,
+                    isMultiRowCard = isMultiRowCard,
+                    isTall = isTall,
+                    isTallSingleRow = isTallSingleRow,
+                    isSquare = isSquare,
+                    poetryTier = poetryTier(),
+                )
     }
 
     enum class TimePhase {
@@ -264,9 +289,11 @@ internal object WidgetKit {
     ): RemoteViews {
         val sizes = extractAppWidgetSizes(options)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && sizes.size >= 2) {
+            val cache = HashMap<LayoutBucketKey, RemoteViews>(sizes.size)
             return RemoteViews(
                 sizes.associateWith { sz ->
-                    builder(sizeClassFor(sz.width.roundToInt(), sz.height.roundToInt()))
+                    val size = sizeClassFor(sz.width.roundToInt(), sz.height.roundToInt())
+                    cache.getOrPut(size.layoutBucketKey) { builder(size) }
                 },
             )
         }

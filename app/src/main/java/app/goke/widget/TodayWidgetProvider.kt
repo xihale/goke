@@ -41,11 +41,16 @@ class TodayWidgetProvider : AppWidgetProvider() {
         val app = context.gokeApp
         val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
         val st = app.settings.value
+        val now = LocalDateTime.now()
+        val miniActiveRows =
+            lazy(LazyThreadSafetyMode.NONE) {
+                if (snap != null) buildRows(context, snap, st, now).filter { !it.finished } else emptyList()
+            }
         for (id in appWidgetIds) {
             manager.updateAppWidget(
                 id,
                 WidgetKit.buildResponsive(context, manager, id) { size ->
-                    build(context, id, snap, st, size = size)
+                    build(context, id, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
                 },
             )
         }
@@ -62,10 +67,15 @@ class TodayWidgetProvider : AppWidgetProvider() {
         val app = context.gokeApp
         val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
         val st = app.settings.value
+        val now = LocalDateTime.now()
+        val miniActiveRows =
+            lazy(LazyThreadSafetyMode.NONE) {
+                if (snap != null) buildRows(context, snap, st, now).filter { !it.finished } else emptyList()
+            }
         appWidgetManager.updateAppWidget(
             appWidgetId,
             WidgetKit.buildResponsive(context, newOptions) { size ->
-                build(context, appWidgetId, snap, st, size = size)
+                build(context, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
             },
         )
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.today_list)
@@ -104,6 +114,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
 
     companion object {
         private const val MAX_ROWS = 40
+        internal var onBuildRowsForTest: (() -> Unit)? = null
 
         fun refreshAll(
             ctx: Context,
@@ -114,11 +125,16 @@ class TodayWidgetProvider : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, TodayWidgetProvider::class.java))
             if (ids.isEmpty()) return
+            val now = LocalDateTime.now()
+            val miniActiveRows =
+                lazy(LazyThreadSafetyMode.NONE) {
+                    buildRows(ctx, snap, st, now).filter { !it.finished }
+                }
             for (id in ids) {
                 mgr.updateAppWidget(
                     id,
                     WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, id, snap, st, size = size)
+                        build(ctx, id, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
                     },
                 )
             }
@@ -141,6 +157,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime = LocalDateTime.now(),
         ): List<Row> {
+            onBuildRowsForTest?.invoke()
             val live = snap.live()
             val today = now.toLocalDate()
             val items =
@@ -298,17 +315,19 @@ class TodayWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime,
             size: WidgetKit.SizeClass,
+            miniActiveRows: Lazy<List<Row>>? = null,
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_today_mini)
             val openToday = WidgetKit.mainActivityIntent(ctx, 20, DeepLinks.todayUri())
             views.setOnClickPendingIntent(R.id.widget_root, openToday)
 
             val activeRows =
-                if (snap != null) {
-                    buildRows(ctx, snap, st, now).filter { !it.finished }
-                } else {
-                    emptyList()
-                }
+                miniActiveRows?.value
+                    ?: if (snap != null) {
+                        buildRows(ctx, snap, st, now).filter { !it.finished }
+                    } else {
+                        emptyList()
+                    }
             val first = activeRows.firstOrNull()
             if (first == null) {
                 WidgetKit.applyMiniPadding(ctx, views, size)
@@ -487,8 +506,9 @@ class TodayWidgetProvider : AppWidgetProvider() {
             st: Settings,
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
+            miniActiveRows: Lazy<List<Row>>? = null,
         ): RemoteViews {
-            if (size.isMini) return buildMini(ctx, widgetId, snap, st, now, size)
+            if (size.isMini) return buildMini(ctx, widgetId, snap, st, now, size, miniActiveRows)
             val views = RemoteViews(ctx.packageName, R.layout.widget_today)
             val today: LocalDate = now.toLocalDate()
             views.setTextViewText(R.id.widget_title, if (size.compactWidth) ctx.monthDay(today) else ctx.monthDayWeekday(today))

@@ -30,11 +30,13 @@ class TodoWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
+        val now = LocalDateTime.now()
+        val rowsByRange = HashMap<TodoWidgetRange, Pair<List<Row>, Int>>()
         for (id in appWidgetIds) {
             manager.updateAppWidget(
                 id,
                 WidgetKit.buildResponsive(context, manager, id) { s ->
-                    build(context, id, size = s)
+                    build(context, id, now = now, size = s, precomputedRowsByRange = rowsByRange)
                 },
             )
         }
@@ -48,10 +50,12 @@ class TodoWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
+        val now = LocalDateTime.now()
+        val rowsByRange = HashMap<TodoWidgetRange, Pair<List<Row>, Int>>()
         appWidgetManager.updateAppWidget(
             appWidgetId,
             WidgetKit.buildResponsive(context, newOptions) { s ->
-                build(context, appWidgetId, size = s)
+                build(context, appWidgetId, now = now, size = s, precomputedRowsByRange = rowsByRange)
             },
         )
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
@@ -93,6 +97,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
         const val OP_OPEN = "open"
         internal const val MAX_ROWS = 40
         private const val MORE_ROW_ID = "__widget_todo_more__"
+        internal var onLoadRowsForTest: (() -> Unit)? = null
 
         internal fun rangeLabelRes(range: TodoWidgetRange): Int =
             when (range) {
@@ -113,10 +118,12 @@ class TodoWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int,
         ) {
             val mgr = AppWidgetManager.getInstance(ctx)
+            val now = LocalDateTime.now()
+            val rowsByRange = HashMap<TodoWidgetRange, Pair<List<Row>, Int>>()
             mgr.updateAppWidget(
                 appWidgetId,
                 WidgetKit.buildResponsive(ctx, mgr, appWidgetId) { size ->
-                    build(ctx, appWidgetId, size = size)
+                    build(ctx, appWidgetId, now = now, size = size, precomputedRowsByRange = rowsByRange)
                 },
             )
             mgr.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
@@ -130,11 +137,13 @@ class TodoWidgetProvider : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, TodoWidgetProvider::class.java))
             if (ids.isEmpty()) return
+            val now = LocalDateTime.now()
+            val rowsByRange = HashMap<TodoWidgetRange, Pair<List<Row>, Int>>()
             for (id in ids) {
                 mgr.updateAppWidget(
                     id,
                     WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, id, size = size)
+                        build(ctx, id, now = now, size = size, precomputedRowsByRange = rowsByRange)
                     },
                 )
             }
@@ -154,6 +163,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             now: LocalDateTime,
             range: TodoWidgetRange,
         ): Pair<List<Row>, Int> {
+            onLoadRowsForTest?.invoke()
             val app = ctx.gokeApp
             if (!app.repo.ready.value) return emptyList<Row>() to 0
             return buildRows(ctx, app.repo.snapshot.value, now, range)
@@ -344,9 +354,12 @@ class TodoWidgetProvider : AppWidgetProvider() {
             widgetId: Int,
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
+            precomputedRowsByRange: MutableMap<TodoWidgetRange, Pair<List<Row>, Int>>? = null,
         ): RemoteViews {
             val range = TodoWidgetPrefs.getRange(ctx, widgetId)
-            val (todoRows, count) = loadRows(ctx, now, range)
+            val (todoRows, count) =
+                precomputedRowsByRange?.getOrPut(range) { loadRows(ctx, now, range) }
+                    ?: loadRows(ctx, now, range)
             if (size.isMini) {
                 return buildMini(ctx, widgetId, todoRows, count, range, now, size)
             }
