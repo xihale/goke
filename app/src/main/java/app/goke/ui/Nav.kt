@@ -16,6 +16,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.core.change.ChangeSet
+import app.goke.data.Telemetry
 import app.goke.ui.components.UndoPrompt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -159,6 +160,57 @@ sealed interface Route {
     ) : Route
 }
 
+/** 顶层 Tab 的白名单页面键，供匿名页面统计使用，不含任何业务参数。 */
+fun Tab.screenKey(): String =
+    when (this) {
+        Tab.TODAY -> "today"
+        Tab.TIMETABLE -> "timetable"
+        Tab.CALENDAR -> "calendar"
+        Tab.TODO -> "todo"
+        Tab.ME -> "me"
+    }
+
+/** 二级页 Route 的白名单页面键，供匿名页面统计使用，不含任何业务参数。 */
+fun Route.screenKey(): String =
+    when (this) {
+        Route.EditTimetable -> "edit_timetable"
+        Route.Appearance -> "appearance"
+        Route.TimetableStyle -> "timetable_style"
+        Route.Preferences -> "preferences"
+        Route.Reminders -> "reminders"
+        Route.Widgets -> "widgets"
+        Route.Trash -> "trash"
+        Route.History -> "history"
+        Route.Parcel -> "parcel"
+        Route.ShowSms -> "show_sms"
+        Route.HotWater -> "hot_water"
+        Route.HotWaterBills -> "hot_water_bills"
+        Route.WorkStudy -> "work_study"
+        Route.Erke -> "erke"
+        Route.Repair -> "repair"
+        Route.Mcp -> "mcp"
+        Route.LanWeb -> "lan_web"
+        Route.DeveloperTools -> "developer_tools"
+        Route.Periods -> "periods"
+        Route.About -> "about"
+        Route.Data -> "data"
+        Route.TimetableShare -> "timetable_share"
+        Route.CalendarSync -> "calendar_sync"
+        Route.Jxfw -> "jxfw"
+        Route.JxfwNotices -> "jxfw_notices"
+        Route.Grades -> "grades"
+        Route.Exams -> "exams"
+        Route.PhysicalTest -> "physical_test"
+        Route.Classroom -> "classroom"
+        Route.CourseSelection -> "course_selection"
+        is Route.Evaluation -> "evaluation"
+        Route.Reliability -> "reliability"
+        is Route.Import -> "import"
+        is Route.ShareImport -> "share_import"
+        is Route.CourseEdit -> "course_edit"
+        is Route.TodoEdit -> "todo_edit"
+    }
+
 /**
  * 导航门面：由状态驱动的返回栈（Nav3 风格）替代 NavHostController，避免上游
  * NavHost 内置 PredictiveBackHandler 导致二级页返回锁死。
@@ -274,7 +326,7 @@ class Actions(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                app.errors.record("ActionCommit", e)
+                Telemetry.captureException("ActionCommit", e)
             }
         }
     }
@@ -296,7 +348,7 @@ class Actions(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                app.errors.record("ActionUndo", e)
+                Telemetry.captureException("ActionUndo", e)
             }
         }
     }

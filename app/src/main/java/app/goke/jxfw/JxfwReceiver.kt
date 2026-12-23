@@ -3,6 +3,7 @@ package app.goke.jxfw
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import app.goke.data.Telemetry
 import app.goke.gokeApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +17,7 @@ class JxfwReceiver : BroadcastReceiver() {
     ) {
         val app = context.gokeApp
         val pending = goAsync()
-        CoroutineScope(Dispatchers.Default + app.errors.coroutineExceptionHandler).launch {
+        CoroutineScope(Dispatchers.Default + Telemetry.coroutineExceptionHandler).launch {
             try {
                 if (app.repo.snapshot.value.semesters
                         .isEmpty()

@@ -188,12 +188,10 @@ data class Settings(
     val deferredExamKeys: Set<String> = emptySet(),
     /** 用户在考试安排页手动取消自动缓考识别的场次键。 */
     val dismissedAutoDeferredExamKeys: Set<String> = emptySet(),
-    /** 是否开启每日匿名活跃统计（无设备 ID，仅聚合平台/渠道/版本/系统版本），默认开启且首次进入会明确告知。 */
-    val telemetryEnabled: Boolean = true,
-    /** 用户是否已看过首次进入时的匿名统计告知弹窗（确认前绝不发送心跳）。 */
-    val telemetryNoticeSeen: Boolean = false,
-    /** 最近一次成功发送每日匿名心跳的东八区日期（YYYY-MM-DD）。 */
-    val lastTelemetryPingDay: String = "",
+    /** 是否开启匿名使用统计与崩溃上报（PostHog Cloud EU），确认新版说明前绝不初始化。 */
+    val telemetryEnabled: Boolean = false,
+    /** 用户已确认的匿名统计告知版本（0 表示未确认或仅确认过旧版）；低于当前版本前绝不初始化 PostHog。 */
+    val telemetryNoticeVersion: Int = 0,
     /** 上次排班导入选择的人员姓名，下次自动选中。 */
     val shiftPersonName: String = "",
     /** 勤工俭学默认时薪（元/小时），用于本地排班预估薪酬。 */
@@ -403,8 +401,7 @@ class SettingsStore(
             deferredExamKeys = sp.getStringSet("deferredExamKeys", emptySet()).orEmpty().toSet(),
             dismissedAutoDeferredExamKeys = sp.getStringSet("dismissedAutoDeferredExamKeys", emptySet()).orEmpty().toSet(),
             telemetryEnabled = sp.getBoolean("telemetryEnabled", d.telemetryEnabled),
-            telemetryNoticeSeen = sp.getBoolean("telemetryNoticeSeen", d.telemetryNoticeSeen),
-            lastTelemetryPingDay = sp.getString("lastTelemetryPingDay", d.lastTelemetryPingDay).orEmpty(),
+            telemetryNoticeVersion = sp.getInt("telemetryNoticeVersion", d.telemetryNoticeVersion),
             shiftPersonName = sp.getString("shiftPersonName", d.shiftPersonName) ?: d.shiftPersonName,
             workStudyHourlyWage = sp.getFloat("workStudyHourlyWage", d.workStudyHourlyWage).coerceIn(0f, 500f),
             workStudyJobId = runCatching { sp.getString("workStudyJobId", d.workStudyJobId) }.getOrNull()?.trim().orEmpty(),
@@ -515,8 +512,7 @@ class SettingsStore(
             .putStringSet("deferredExamKeys", n.deferredExamKeys.toSet())
             .putStringSet("dismissedAutoDeferredExamKeys", n.dismissedAutoDeferredExamKeys.toSet())
             .putBoolean("telemetryEnabled", n.telemetryEnabled)
-            .putBoolean("telemetryNoticeSeen", n.telemetryNoticeSeen)
-            .putString("lastTelemetryPingDay", n.lastTelemetryPingDay)
+            .putInt("telemetryNoticeVersion", n.telemetryNoticeVersion)
             .putString("shiftPersonName", n.shiftPersonName.trim())
             .putFloat("workStudyHourlyWage", n.workStudyHourlyWage.coerceIn(0f, 500f))
             .putString("workStudyJobId", n.workStudyJobId.trim())

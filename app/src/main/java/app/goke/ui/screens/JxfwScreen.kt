@@ -172,7 +172,6 @@ internal fun JxfwErrorGuidance(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            val reports by app.errors.reports.collectAsStateWithLifecycle()
             val extraContext =
                 remember(kind, raw, host) {
                     buildMap {
@@ -184,9 +183,7 @@ internal fun JxfwErrorGuidance(
                 }
             CopyErrorButton(
                 errorSummary = msg,
-                reports = reports,
                 extraContext = extraContext,
-                reporter = app.errors,
             )
         } else {
             Text(

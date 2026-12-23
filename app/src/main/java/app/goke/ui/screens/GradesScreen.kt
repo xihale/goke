@@ -712,7 +712,6 @@ internal fun GradesErrorBanner(
             kind == JxfwException.Kind.NETWORK ||
             kind == JxfwException.Kind.PROTOCOL ||
             kind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsStateWithLifecycle()
     val host = app.jxfw.portalHost
     val extraContext =
         remember(kind, raw, host) {
@@ -761,9 +760,7 @@ internal fun GradesErrorBanner(
             if (isUnexpected && !raw.isNullOrBlank()) {
                 CopyErrorButton(
                     errorSummary = raw,
-                    reports = reports,
                     extraContext = extraContext,
-                    reporter = app.errors,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }

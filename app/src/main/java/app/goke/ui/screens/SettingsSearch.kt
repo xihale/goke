@@ -551,10 +551,10 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             route = Route.About,
         ),
         SettingsSearchSpec(
-            id = "error_log",
-            titleRes = R.string.error_log_title,
+            id = "feedback",
+            titleRes = R.string.feedback_entry_title,
             sectionRes = R.string.about_title,
-            keywordsRes = R.string.settings_search_kw_error_log,
+            keywordsRes = R.string.settings_search_kw_feedback,
             icon = Icons.Rounded.Info,
             route = Route.About,
         ),

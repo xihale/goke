@@ -581,7 +581,6 @@ fun ErkeScreen(onBack: () -> Unit) {
                         val mappedMessage = ErrorMessageMapper.mapMessage(err)
                         val needsRelogin = ErrorMessageMapper.suggestsRelogin(err)
                         val showDiagnostics = ErrorMessageMapper.looksTechnical(err)
-                        val reports by app.errors.reports.collectAsStateWithLifecycle()
                         val extraContext =
                             remember(err) {
                                 mapOf(
@@ -602,9 +601,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                                     {
                                         CopyErrorButton(
                                             errorSummary = err,
-                                            reports = reports,
                                             extraContext = extraContext,
-                                            reporter = app.errors,
                                             contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                         )
                                     }

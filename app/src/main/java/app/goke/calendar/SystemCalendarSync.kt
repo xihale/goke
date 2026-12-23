@@ -22,9 +22,9 @@ import app.goke.core.sync.CalendarTaskLink
 import app.goke.core.sync.CourseExportLink
 import app.goke.core.sync.SystemEvent
 import app.goke.core.sync.SystemEventDraft
-import app.goke.data.ErrorReporter
 import app.goke.data.Repository
 import app.goke.data.SettingsStore
+import app.goke.data.Telemetry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +68,6 @@ class SystemCalendarSync(
     private val settings: SettingsStore,
     private val store: CalendarSyncStore,
     private val scope: CoroutineScope,
-    private val errors: ErrorReporter? = null,
 ) {
     private val lock = Mutex()
     private val _state = MutableStateFlow(CalendarSyncState(prefs = store.readPrefs()))
@@ -403,7 +402,7 @@ class SystemCalendarSync(
             } catch (e: Throwable) {
                 _state.value = _state.value.copy(syncing = false, lastError = e.message ?: e::class.simpleName)
                 if (e !is SecurityException) {
-                    errors?.record("CalendarSync", e)
+                    Telemetry.captureException("CalendarSync", e)
                 }
                 0
             }

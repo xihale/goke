@@ -283,7 +283,6 @@ private fun SystemCalendarSection() {
                         }
                         state.lastError?.let { err ->
                             val mappedMessage = ErrorMessageMapper.mapMessage(err)
-                            val reports by app.errors.reports.collectAsStateWithLifecycle()
                             val extraContext =
                                 remember(state.prefs.enabled, state.prefs.exportCourses, state.prefs.selectedCalendarIds.size, err) {
                                     buildMap {
@@ -313,9 +312,7 @@ private fun SystemCalendarSection() {
                                 trailingAction = {
                                     CopyErrorButton(
                                         errorSummary = err,
-                                        reports = reports,
                                         extraContext = extraContext,
-                                        reporter = app.errors,
                                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                     )
                                 },

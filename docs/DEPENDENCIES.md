@@ -11,6 +11,8 @@
 | `work-runtime-ktx` | `:app` | Apache-2.0 | 登录后 15 分钟后台周期同步与系统日历对账 |
 | `profileinstaller` | `:app` | Apache-2.0 | 安装 Baseline Profile，配合 Macrobenchmark 测量 AOT 启动收益 |
 | `material-kolor` | `:app` | MIT | 由种子色生成预设与自定义主题的 M3 配色 |
+| `com.posthog:posthog-android` | `:app` | MIT | PostHog Cloud（EU）匿名使用统计、崩溃追踪与问题反馈；替换原自研报错收集与每日心跳（见 S017） |
+| `com.posthog.android` Gradle 插件 | 构建期工具（不进 APK） | MIT | Release CI 自动上传 R8 `mapping.txt` 至 PostHog EU 以还原混淆堆栈 |
 | `quickjs-kt`（`io.github.dokar3`） | `:script`、`:app` | MIT | 内嵌 QuickJS 引擎运行「高级修改」脚本（支持超时、内存/栈限制，无 IO） |
 | JUnit 5（`junit-jupiter`） | `:core`、`:script` 测试 | EPL-2.0 | 纯 JVM 单元测试 |
 | JUnit 4 + Robolectric + `compose ui-test-junit4` | `:app` 测试 | EPL-1.0 / MIT / Apache-2.0 | JVM 上渲染全屏冒烟测试并产出截图 |

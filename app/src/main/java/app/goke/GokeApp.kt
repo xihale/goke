@@ -30,15 +30,16 @@ import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.data.AutoBackup
+import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.CourseColorMode
-import app.goke.data.ErrorReporter
 import app.goke.data.MintDb
 import app.goke.data.ParcelRuleStore
 import app.goke.data.Repository
 import app.goke.data.SecretStore
 import app.goke.data.Settings
 import app.goke.data.SettingsStore
-import app.goke.data.TelemetryClient
+import app.goke.data.Telemetry
+import app.goke.data.TelemetryFilters
 import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
 import app.goke.hotwater.HotWaterArrearsWorker
@@ -83,8 +84,7 @@ import java.time.temporal.TemporalAdjusters
 
 /** 应用级容器：数据仓库、设置、密钥、提醒调度、本地 MCP 与高级修改预览控制器。open 仅为测试子类（SmokeTestApp）服务。 */
 open class GokeApp : Application() {
-    val errors = ErrorReporter()
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors.coroutineExceptionHandler)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + Telemetry.coroutineExceptionHandler)
     lateinit var repo: Repository
         private set
     lateinit var settings: SettingsStore
@@ -120,7 +120,6 @@ open class GokeApp : Application() {
     lateinit var timetableShare: TimetableShareManager
         private set
     lateinit var updateChecker: UpdateChecker
-    lateinit var telemetry: TelemetryClient
         private set
     lateinit var feedback: app.goke.ui.FeedbackEngine
         private set
@@ -139,9 +138,9 @@ open class GokeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         DebugHooks.init(this)
-        errors.attach(this)
         repo = Repository(MintDb(this))
         settings = SettingsStore(this)
+        Telemetry.init(this, settings.value)
         feedback = app.goke.ui.FeedbackEngine(this) { settings.value }
         // 首屏仅依赖 repo 与 settings：立即在 IO 启动读库，与其余控制器构造并行
         val loadJob =
@@ -161,7 +160,7 @@ open class GokeApp : Application() {
         secrets = SecretStore(this)
         reminders = ReminderScheduler(this)
         advanced = AdvancedController(this)
-        calendarSync = SystemCalendarSync(this, repo, settings, CalendarSyncStore(this), scope, errors = errors)
+        calendarSync = SystemCalendarSync(this, repo, settings, CalendarSyncStore(this), scope)
 
         val campusHost = createCampusHost()
         val adapterFactory = loadCampusAdapterFactory()
@@ -190,7 +189,6 @@ open class GokeApp : Application() {
                 mcp = mcp,
                 settingsProvider = { settings.value },
                 shiftCourseTitle = { getString(R.string.shift_course_name) },
-                errors = errors,
             )
         workStudySync =
             WorkStudySyncManager(
@@ -212,15 +210,9 @@ open class GokeApp : Application() {
                 store = TimetableShareStore(this, secrets),
                 jxfw = jxfw,
                 defaultServerUrlProvider = { TimetableShareManager.DEFAULT_SERVER_URL },
-                errors = errors,
             )
 
         updateChecker = UpdateChecker(settings)
-        telemetry =
-            TelemetryClient(
-                settings = settings,
-                networkAllowed = { true },
-            )
         scope.launch {
             loadJob.join()
             workStudySync.seedBaseline(repo.snapshot.value)
@@ -243,7 +235,7 @@ open class GokeApp : Application() {
             // 首次进入前台且用户已确认首次提示后，按周期静默检测更新（小组件 / 闹钟拉起的后台进程不碰网络）
             launch(Dispatchers.IO) {
                 uiActive.first { it }
-                settings.flow.first { it.telemetryNoticeSeen }
+                settings.flow.first { it.telemetryNoticeVersion >= CURRENT_TELEMETRY_NOTICE_VERSION }
                 runCatching { updateChecker.maybeAutoCheck() }
             }
             // 回到前台才做系统日历监听与教务抓取；后台拉起的进程（小组件 tick / 开机）不碰网络
@@ -253,7 +245,6 @@ open class GokeApp : Application() {
                     if (active) {
                         calendarSync.requestSync(1200)
                         launch { jxfw.catchUp() }
-                        launch(Dispatchers.IO) { telemetry.maybePingDaily() }
                         if (settings.value.smsCaptureEnabled) {
                             launch(Dispatchers.IO) {
                                 ParcelCapture.scanRecentSmsInbox(this@GokeApp)
@@ -474,7 +465,7 @@ open class GokeApp : Application() {
                 tag: String,
                 message: String,
             ) {
-                errors.breadcrumb(tag, message)
+                Telemetry.exceptionStep(tag, message)
             }
 
             override fun postWeeklyJxfwNotification(
@@ -542,7 +533,7 @@ open class GokeApp : Application() {
 
     /**
      * 校园适配器错误入口：命中「预期内、用户可自行处理」的情形（如学工系统里没有勤工俭学项目）时
-     * 只给出面向用户的简短提示，其余异常才交给 [ErrorReporter] 记录完整诊断。
+     * 只给出面向用户的简短提示，其余异常才交给 [Telemetry] 记录并经降噪过滤后上报。
      */
     internal fun recordCampusError(
         tag: String,
@@ -553,21 +544,21 @@ open class GokeApp : Application() {
             workStudyNotice.value = notice
             return
         }
-        val networkReason = ErrorReporter.transientNetworkReason(throwable)
+        val networkReason = TelemetryFilters.transientNetworkReason(throwable)
         if (networkReason != null) {
-            errors.breadcrumb(tag, "network unavailable ($networkReason)")
+            Telemetry.exceptionStep(tag, "network unavailable ($networkReason)")
             return
         }
-        if (ErrorReporter.isExpectedNetworkFailure(throwable)) {
+        if (TelemetryFilters.isExpectedNetworkFailure(throwable)) {
             val detail =
                 listOfNotNull(
                     throwable.javaClass.simpleName.takeIf { it.isNotBlank() },
                     throwable.message?.takeIf { it.isNotBlank() },
                 ).joinToString(": ")
-            errors.breadcrumb(tag, "campus network failure: $detail")
+            Telemetry.exceptionStep(tag, "campus network failure: $detail")
             return
         }
-        errors.record(tag, throwable)
+        Telemetry.captureException(tag, throwable)
     }
 
     /** 判定适配器错误是否属于预期内情形；命中返回面向用户的提示文案，否则返回 null。 */

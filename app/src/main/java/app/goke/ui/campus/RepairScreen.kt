@@ -693,7 +693,6 @@ fun RepairScreen(onBack: () -> Unit) {
                             val mappedMessage = ErrorMessageMapper.mapMessage(msg)
                             val needsRelogin = ErrorMessageMapper.suggestsRelogin(msg)
                             val showDiagnostics = ErrorMessageMapper.looksTechnical(msg)
-                            val reports by app.errors.reports.collectAsStateWithLifecycle()
                             val extraContext =
                                 remember(msg) {
                                     mapOf(
@@ -714,9 +713,7 @@ fun RepairScreen(onBack: () -> Unit) {
                                         {
                                             CopyErrorButton(
                                                 errorSummary = msg,
-                                                reports = reports,
                                                 extraContext = extraContext,
-                                                reporter = app.errors,
                                                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                             )
                                         }

@@ -234,7 +234,6 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 val showDiagnostics =
                                     state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
                                         state.errorCode == HotWaterErrorCode.BLE_ERROR
-                                val reports by app.errors.reports.collectAsStateWithLifecycle()
                                 val extraContext =
                                     remember(bindMode, state.errorCode, state.phase, state.errorDetail) {
                                         buildMap {
@@ -274,9 +273,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                             {
                                                 CopyErrorButton(
                                                     errorSummary = state.errorDetail.ifBlank { errMsg },
-                                                    reports = reports,
                                                     extraContext = extraContext,
-                                                    reporter = app.errors,
                                                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                                 )
                                             }
@@ -434,7 +431,6 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 val showDiagnostics =
                                     state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
                                         state.errorCode == HotWaterErrorCode.BLE_ERROR
-                                val reports by app.errors.reports.collectAsStateWithLifecycle()
                                 val extraContext =
                                     remember(state.errorCode, state.phase, hasBlePerm, state.errorDetail) {
                                         buildMap {
@@ -470,9 +466,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                             {
                                                 CopyErrorButton(
                                                     errorSummary = state.errorDetail.ifBlank { errMsg },
-                                                    reports = reports,
                                                     extraContext = extraContext,
-                                                    reporter = app.errors,
                                                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                                 )
                                             }

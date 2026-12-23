@@ -464,7 +464,6 @@ private fun TzcsLoginPanel(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
-                val reports by app.errors.reports.collectAsStateWithLifecycle()
                 val activeKind = if (localError != null) localErrorKind else state.lastErrorKind
                 val extraContext =
                     remember(activeKind) {
@@ -476,9 +475,7 @@ private fun TzcsLoginPanel(
                     }
                 CopyErrorButton(
                     errorSummary = submitError,
-                    reports = reports,
                     extraContext = extraContext,
-                    reporter = app.errors,
                 )
             } else {
                 Text(
@@ -498,7 +495,6 @@ private fun TzcsLoginPanel(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
-                val reports by app.errors.reports.collectAsStateWithLifecycle()
                 val extraContext =
                     remember(captchaErrorKind) {
                         buildMap {
@@ -509,9 +505,7 @@ private fun TzcsLoginPanel(
                     }
                 CopyErrorButton(
                     errorSummary = captchaError!!,
-                    reports = reports,
                     extraContext = extraContext,
-                    reporter = app.errors,
                 )
             } else {
                 Text(
@@ -763,7 +757,6 @@ private fun TzcsErrorBanner(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                val reports by app.errors.reports.collectAsStateWithLifecycle()
                 val extraContext =
                     remember(errorKind) {
                         buildMap {
@@ -774,9 +767,7 @@ private fun TzcsErrorBanner(
                     }
                 CopyErrorButton(
                     errorSummary = message,
-                    reports = reports,
                     extraContext = extraContext,
-                    reporter = app.errors,
                 )
             } else {
                 Text(

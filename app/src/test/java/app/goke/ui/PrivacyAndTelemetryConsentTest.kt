@@ -12,8 +12,10 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -42,8 +44,8 @@ class PrivacyAndTelemetryConsentTest {
         runBlocking { app.repo.load() }
         app.settings.update {
             it.copy(
-                telemetryEnabled = true,
-                telemetryNoticeSeen = false,
+                telemetryEnabled = false,
+                telemetryNoticeVersion = 0,
             )
         }
 
@@ -67,16 +69,18 @@ class PrivacyAndTelemetryConsentTest {
         rule.onNodeWithText(app.getString(R.string.telemetry_notice_disable)).performClick()
         rule.waitForIdle()
 
-        assertTrue(app.settings.value.telemetryNoticeSeen)
+        assertEquals(CURRENT_TELEMETRY_NOTICE_VERSION, app.settings.value.telemetryNoticeVersion)
         assertFalse(app.settings.value.telemetryEnabled)
         rule.onNodeWithText(app.getString(R.string.telemetry_notice_title)).assertDoesNotExist()
     }
 
     @Test
-    fun `统计文案引用我的关于`() {
+    fun `统计文案披露 PostHog EU 并引用我的关于`() {
         val app = ApplicationProvider.getApplicationContext<GokeApp>()
         val telemetryBody = app.getString(R.string.telemetry_notice_body)
 
+        assertTrue("telemetry_notice_body should mention PostHog", telemetryBody.contains("PostHog"))
+        assertTrue("telemetry_notice_body should mention EU", telemetryBody.contains("EU"))
         assertTrue("telemetry_notice_body should reference 我的 → 关于", telemetryBody.contains("我的 → 关于"))
         assertFalse("telemetry_notice_body should not reference 设置 → 关于", telemetryBody.contains("设置 → 关于"))
     }
