@@ -145,6 +145,11 @@ fun MintScreen(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
+    containerColor: Color = MaterialTheme.colorScheme.background,
+    topBarColor: Color = Color.Transparent,
+    maxContentWidth: Dp = 680.dp,
+    navigationIcon: ImageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+    navigationContentDescription: String = stringResource(R.string.back),
     content: @Composable () -> Unit,
 ) {
     val existingScope = LocalMintModalScope.current
@@ -152,22 +157,27 @@ fun MintScreen(
         Column(
             modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding()
+                .background(containerColor)
                 .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(topBarColor)
+                    .statusBarsPadding(),
+                contentAlignment = Alignment.Center,
+            ) {
                 Row(
                     Modifier
-                        .widthIn(max = 680.dp)
+                        .widthIn(max = maxContentWidth)
                         .fillMaxWidth()
                         .height(64.dp)
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
-                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
+                        IconButton(onClick = onBack) { Icon(navigationIcon, navigationContentDescription) }
                     } else {
                         Spacer(Modifier.width(8.dp))
                     }
@@ -176,7 +186,7 @@ fun MintScreen(
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                Box(Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth()) { content() }
+                Box(Modifier.fillMaxHeight().widthIn(max = maxContentWidth).fillMaxWidth()) { content() }
             }
         }
     }

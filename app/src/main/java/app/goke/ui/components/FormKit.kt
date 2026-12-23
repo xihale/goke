@@ -310,7 +310,7 @@ fun <T> SegmentedPill(
         modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(track),
     ) {
