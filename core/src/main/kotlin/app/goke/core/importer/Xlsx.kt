@@ -42,6 +42,10 @@ object XlsxReader {
     internal const val MAX_ENTRIES = 256
     internal const val MAX_ENTRY_BYTES = 16 * 1024 * 1024
     internal const val MAX_TOTAL_BYTES = 32 * 1024 * 1024
+    internal const val MAX_ROW = 2000
+    internal const val MAX_COL = 256
+
+    private val CELL_REF_RE = Regex("^([A-Za-z]+)(\\d+)$")
 
     private class XlsxTooLargeException : Exception()
 
@@ -201,6 +205,7 @@ object XlsxReader {
             val b = ref.substringAfter(':', a)
             val p1 = parseRef(a) ?: continue
             val p2 = parseRef(b) ?: continue
+            if (p1.first > p2.first || p1.second > p2.second) continue
             merges += CellRange(p1.first, p1.second, p2.first, p2.second)
         }
         return XlsxSheet(name, cells, merges)
@@ -208,9 +213,14 @@ object XlsxReader {
 
     /** `B12` → (12, 2) */
     internal fun parseRef(ref: String): Pair<Int, Int>? {
-        val m = Regex("^([A-Za-z]+)(\\d+)$").find(ref.trim()) ?: return null
+        val m = CELL_REF_RE.find(ref.trim()) ?: return null
+        val colPart = m.groupValues[1]
+        if (colPart.length > 3) return null
         var col = 0
-        for (ch in m.groupValues[1].uppercase()) col = col * 26 + (ch - 'A' + 1)
-        return m.groupValues[2].toInt() to col
+        for (ch in colPart.uppercase()) col = col * 26 + (ch - 'A' + 1)
+        if (col !in 1..MAX_COL) return null
+        val row = m.groupValues[2].toIntOrNull() ?: return null
+        if (row !in 1..MAX_ROW) return null
+        return row to col
     }
 }
