@@ -39,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +57,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
@@ -358,9 +358,9 @@ fun ErkeScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
-    val snap by app.repo.snapshot.collectAsState()
-    val jxfwState by app.jxfw.state.collectAsState()
-    val erkeState by app.erke.state.collectAsState()
+    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val erkeState by app.erke.state.collectAsStateWithLifecycle()
 
     var activeTab by rememberSaveable { mutableStateOf(ErkeTab.MY_ACTIVITIES) }
     var selectedModuleId by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -581,7 +581,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                         val mappedMessage = ErrorMessageMapper.mapMessage(err)
                         val needsRelogin = ErrorMessageMapper.suggestsRelogin(err)
                         val showDiagnostics = ErrorMessageMapper.looksTechnical(err)
-                        val reports by app.errors.reports.collectAsState()
+                        val reports by app.errors.reports.collectAsStateWithLifecycle()
                         val extraContext =
                             remember(err) {
                                 mapOf(

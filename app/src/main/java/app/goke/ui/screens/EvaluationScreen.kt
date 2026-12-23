@@ -37,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.EvalForm
 import app.goke.core.jxfw.EvalItem
@@ -101,8 +101,8 @@ fun EvaluationScreen(
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
-    val jxfwState by app.jxfw.state.collectAsState()
-    val evalState by app.jxfw.evalState.collectAsState()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val evalState by app.jxfw.evalState.collectAsStateWithLifecycle()
 
     var activeItem by remember { mutableStateOf<EvalItem?>(null) }
     var activeForm by remember { mutableStateOf<EvalForm?>(null) }

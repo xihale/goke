@@ -158,7 +158,7 @@ import app.goke.ui.icons.Work
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.reduceMotion
-import app.goke.ui.rememberToday
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
@@ -211,7 +211,7 @@ fun TodoEditScreen(
     val snap = liveSnapshot()
     val settings = settingsState()
     val baseNow = remember { LocalDateTime.now() }
-    val today = rememberToday().value
+    val today by rememberTodayGated()
     val existing = remember(id, snap.tasks) { id?.let { i -> snap.tasks.firstOrNull { it.id == i } } }
     if (id != null && existing == null) {
         LaunchedEffect(Unit) { onBack() }

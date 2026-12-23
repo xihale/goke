@@ -32,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,9 +47,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.goke.R
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalWallClockMs
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintCard
@@ -69,19 +72,23 @@ fun LanWebScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val actions = LocalActions.current
-    val state by app.lanWeb.state.collectAsState()
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val state by app.lanWeb.state.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val wallClockMs = LocalWallClockMs.current
+    var nowMs by remember(wallClockMs) { mutableLongStateOf(wallClockMs()) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         app.lanWeb.refreshNetwork()
     }
 
-    LaunchedEffect(state.running, state.expiresAtMs) {
+    LaunchedEffect(lifecycleOwner, wallClockMs, state.running, state.expiresAtMs) {
         if (state.running && state.expiresAtMs != null) {
-            nowMs = System.currentTimeMillis()
-            while (true) {
-                delay(1_000L)
-                nowMs = System.currentTimeMillis()
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                nowMs = wallClockMs()
+                while (true) {
+                    delay(1_000L)
+                    nowMs = wallClockMs()
+                }
             }
         }
     }

@@ -31,7 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.mcp.McpPrefs
 import app.goke.ui.LocalActions
@@ -74,7 +74,7 @@ fun McpScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val actions = LocalActions.current
-    val state by app.mcp.state.collectAsState()
+    val state by app.mcp.state.collectAsStateWithLifecycle()
     var showToken by remember { mutableStateOf(false) }
     var editPort by remember { mutableStateOf(false) }
     var editAutoClose by remember { mutableStateOf(false) }
@@ -150,7 +150,7 @@ fun McpScreen(onBack: () -> Unit) {
             ) {
                 state.lastError?.let { err ->
                     val mappedMessage = ErrorMessageMapper.mapMessage(err)
-                    val reports by app.errors.reports.collectAsState()
+                    val reports by app.errors.reports.collectAsStateWithLifecycle()
                     val extraContext =
                         remember(state.prefs.enabled, state.prefs.allowLan, state.prefs.port, err) {
                             buildMap {

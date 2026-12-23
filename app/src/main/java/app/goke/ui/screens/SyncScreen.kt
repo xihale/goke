@@ -28,7 +28,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.calendar.SystemCalendarSync
 import app.goke.ui.FeedbackEvent
@@ -75,7 +75,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
-    val calState by app.calendarSync.state.collectAsState()
+    val calState by app.calendarSync.state.collectAsStateWithLifecycle()
 
     MintScreen(title = stringResource(R.string.cal_sync_title), onBack = onBack) {
         PullToRefreshBox(
@@ -110,7 +110,7 @@ private fun SystemCalendarSection() {
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
-    val state by app.calendarSync.state.collectAsState()
+    val state by app.calendarSync.state.collectAsStateWithLifecycle()
     var hasPerm by remember { mutableStateOf(app.calendarSync.hasPermissions()) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -283,7 +283,7 @@ private fun SystemCalendarSection() {
                         }
                         state.lastError?.let { err ->
                             val mappedMessage = ErrorMessageMapper.mapMessage(err)
-                            val reports by app.errors.reports.collectAsState()
+                            val reports by app.errors.reports.collectAsStateWithLifecycle()
                             val extraContext =
                                 remember(state.prefs.enabled, state.prefs.exportCourses, state.prefs.selectedCalendarIds.size, err) {
                                     buildMap {

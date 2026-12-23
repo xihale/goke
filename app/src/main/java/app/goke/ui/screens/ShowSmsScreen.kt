@@ -22,7 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.BuildConfig
 import app.goke.R
 import app.goke.core.change.Edits
@@ -65,15 +65,15 @@ fun ShowSmsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val actions = LocalActions.current
-    val st by app.settings.flow.collectAsState()
-    val snap by app.repo.snapshot.collectAsState()
+    val st by app.settings.flow.collectAsStateWithLifecycle()
+    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
     var sample by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<ShowInfo?>(null) }
     var tried by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(showListenerEnabled(ctx)) }
     val hasTelephony = remember { ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) }
     var smsGranted by remember { mutableStateOf(ParcelCapture.hasSmsPermissions(ctx)) }
-    val redactedDetected by ParcelCapture.redactedDetected.collectAsState()
+    val redactedDetected by ParcelCapture.redactedDetected.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val askSms =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {

@@ -74,7 +74,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -137,6 +136,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.BuildConfig
 import app.goke.R
 import app.goke.advanced.SyncDiffPreview
@@ -483,7 +483,7 @@ fun TimetableScreen() {
     // now 走门控延迟状态：隐藏 Tab 不养 30 秒后台协程；仅本周叶节点消费 now，根作用域与非本周网格不随 30 秒心跳重组
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
-    val adv by app.advanced.state.collectAsState()
+    val adv by app.advanced.state.collectAsStateWithLifecycle()
     val primarySem = snap.currentSemester
     var viewedSemesterId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(viewedSemesterId, snap.semesters) {
@@ -4346,7 +4346,7 @@ private fun TimetableExportSheet(
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
-    val shareState by app.timetableShare.state.collectAsState()
+    val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
 
     fun exportAndShare(

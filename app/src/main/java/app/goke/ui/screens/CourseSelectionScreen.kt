@@ -50,7 +50,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.JxfwXkParse
@@ -144,8 +144,8 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
-    val jxfwState by app.jxfw.state.collectAsState()
-    val xkState by app.jxfw.xkState.collectAsState()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val xkState by app.jxfw.xkState.collectAsStateWithLifecycle()
 
     LaunchedEffect(jxfwState.loggedIn) {
         if (jxfwState.loggedIn && xkState.window == null && !xkState.loading) {

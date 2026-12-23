@@ -30,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.hotwater.HotWaterErrorCode
 import app.goke.hotwater.HotWaterPhase
@@ -85,7 +85,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
     val nav = LocalNav.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state by app.hotWater.state.collectAsState()
+    val state by app.hotWater.state.collectAsStateWithLifecycle()
 
     var bindMode by remember { mutableStateOf(HotWaterBindMode.PASSWORD) }
     var phone by remember { mutableStateOf(state.config.phone) }
@@ -234,7 +234,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 val showDiagnostics =
                                     state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
                                         state.errorCode == HotWaterErrorCode.BLE_ERROR
-                                val reports by app.errors.reports.collectAsState()
+                                val reports by app.errors.reports.collectAsStateWithLifecycle()
                                 val extraContext =
                                     remember(bindMode, state.errorCode, state.phase, state.errorDetail) {
                                         buildMap {
@@ -434,7 +434,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 val showDiagnostics =
                                     state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||
                                         state.errorCode == HotWaterErrorCode.BLE_ERROR
-                                val reports by app.errors.reports.collectAsState()
+                                val reports by app.errors.reports.collectAsStateWithLifecycle()
                                 val extraContext =
                                     remember(state.errorCode, state.phase, hasBlePerm, state.errorDetail) {
                                         buildMap {

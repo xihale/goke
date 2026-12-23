@@ -10,11 +10,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.data.DarkMode
 import app.goke.notify.LiveClassNotifier
 import app.goke.notify.Notifications
@@ -35,8 +35,8 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         val app = gokeApp
         setContent {
-            val settings by app.settings.flow.collectAsState()
-            val ready by app.repo.ready.collectAsState()
+            val settings by app.settings.flow.collectAsStateWithLifecycle()
+            val ready by app.repo.ready.collectAsStateWithLifecycle()
             // 首帧真实内容（数据就绪 + 首屏组装完成）后上报，logcat 的「Fully drawn」即真实冷启动耗时
             LaunchedEffect(ready) {
                 if (ready) reportFullyDrawn()

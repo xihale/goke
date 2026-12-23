@@ -29,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwNoticeSource
@@ -76,8 +76,8 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    val jxfwState by app.jxfw.state.collectAsState()
-    val state by app.jxfw.noticesState.collectAsState()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val state by app.jxfw.noticesState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { app.jxfw.hydrateNotices() }
 
@@ -304,7 +304,7 @@ private fun JxfwNoticesErrorBanner(
             kind == JxfwException.Kind.NETWORK ||
             kind == JxfwException.Kind.PROTOCOL ||
             kind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsState()
+    val reports by app.errors.reports.collectAsStateWithLifecycle()
     val host = app.jxfw.portalHost
     val extraContext =
         remember(kind, raw, host) {

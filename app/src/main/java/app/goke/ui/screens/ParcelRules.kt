@@ -15,7 +15,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.parcel.DeadlineSpec
 import app.goke.core.parcel.ParcelRule
@@ -49,7 +49,7 @@ data class RuleDraft(
 /** 快递规则管理：自定义规则列表（增改停用）、内置开关、噪声词。 */
 @Composable
 fun ParcelRulesSection(store: ParcelRuleStore) {
-    val cfg by store.flow.collectAsState()
+    val cfg by store.flow.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf<RuleDraft?>(null) }
     var noiseOpen by remember { mutableStateOf(false) }
 

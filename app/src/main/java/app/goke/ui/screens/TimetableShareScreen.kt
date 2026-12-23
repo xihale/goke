@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +53,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.export.ShareExpiry
 import app.goke.core.export.ShareExpiryPreset
@@ -109,8 +109,8 @@ fun TimetableShareScreen(onBack: () -> Unit) {
 
     val snap = liveSnapshot()
     val sem = snap.currentSemester
-    val state by app.timetableShare.state.collectAsState()
-    val jxfwState by app.jxfw.state.collectAsState()
+    val state by app.timetableShare.state.collectAsStateWithLifecycle()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
 
     var displayName by remember { mutableStateOf(state.displayName) }
     var manualId by remember { mutableStateOf(state.manualStudentId) }

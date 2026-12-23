@@ -85,7 +85,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +120,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.DeepLinks
 import app.goke.GokeApp
 import app.goke.MainActivity
@@ -280,9 +280,9 @@ class WidgetOverlayActivity : ComponentActivity() {
         visibleState.value = true
         val app = gokeApp
         setContent {
-            val settings by app.settings.flow.collectAsState()
-            val ready by app.repo.ready.collectAsState()
-            val snap by app.repo.snapshot.collectAsState()
+            val settings by app.settings.flow.collectAsStateWithLifecycle()
+            val ready by app.repo.ready.collectAsStateWithLifecycle()
+            val snap by app.repo.snapshot.collectAsStateWithLifecycle()
             val dark =
                 when (settings.darkMode) {
                     DarkMode.SYSTEM -> isSystemInDarkTheme()
@@ -542,7 +542,7 @@ internal fun WidgetOverlayRoot(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
-    val settings by app.settings.flow.collectAsState()
+    val settings by app.settings.flow.collectAsStateWithLifecycle()
     val reduce = LocalReduceMotion.current
     var shown by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
@@ -954,7 +954,7 @@ internal fun WidgetOverlayRoot(
                 }
             }
 
-            val pendingError by app.errors.pendingModal.collectAsState()
+            val pendingError by app.errors.pendingModal.collectAsStateWithLifecycle()
             val activeError = pendingError
             if (activeError != null) {
                 ErrorReportDialog(

@@ -2,7 +2,6 @@ package app.goke.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -10,6 +9,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
 import kotlinx.coroutines.delay
@@ -40,6 +43,7 @@ val isTabVisible: Boolean
 fun liveSnapshot(): Snapshot {
     val app = LocalApp.current
     val tabVisibleState = LocalTabVisible.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state =
         produceState(
             initialValue =
@@ -47,18 +51,21 @@ fun liveSnapshot(): Snapshot {
                     .live(),
             key1 = app,
             key2 = tabVisibleState,
+            key3 = lifecycleOwner,
         ) {
-            snapshotFlow { tabVisibleState.value }
-                .collectLatest { visible ->
-                    if (visible) {
-                        app.repo.snapshot.collect { rawSnap ->
-                            val liveSnap = rawSnap.live()
-                            if (value !== liveSnap && value != liveSnap) {
-                                value = liveSnap
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                snapshotFlow { tabVisibleState.value }
+                    .collectLatest { visible ->
+                        if (visible) {
+                            app.repo.snapshot.collect { rawSnap ->
+                                val liveSnap = rawSnap.live()
+                                if (value !== liveSnap && value != liveSnap) {
+                                    value = liveSnap
+                                }
                             }
                         }
                     }
-                }
+            }
         }
     return state.value
 }
@@ -66,7 +73,7 @@ fun liveSnapshot(): Snapshot {
 @Composable
 fun settingsState(): Settings {
     val app = LocalApp.current
-    val s by app.settings.flow.collectAsState()
+    val s by app.settings.flow.collectAsStateWithLifecycle()
     return s
 }
 
@@ -74,15 +81,11 @@ fun settingsState(): Settings {
 @Composable
 fun reduceMotion(): Boolean = app.goke.ui.theme.LocalReduceMotion.current
 
-/** 每 30 秒刷新一次的「现在」。 */
-@Composable
-fun rememberNow(): State<LocalDateTime> =
-    produceState(LocalDateTime.now()) {
-        while (true) {
-            delay(30_000)
-            value = LocalDateTime.now()
-        }
-    }
+/** 测试注入用时间源：生产环境为 [LocalDateTime.now]，单测可借此验证真实门控协程与跨边界校准。 */
+internal val LocalNowClock = compositionLocalOf<() -> LocalDateTime> { LocalDateTime::now }
+
+/** 测试注入用毫秒时钟源：生产环境为 [System.currentTimeMillis]，供倒计时协程在单测中推进时间。 */
+internal val LocalWallClockMs = compositionLocalOf<() -> Long> { System::currentTimeMillis }
 
 /** 测试注入用时间覆盖：生产环境恒为 null，单测可借此精确推进 30 秒心跳与跨午夜状态。 */
 internal val LocalNowOverride = compositionLocalOf<State<LocalDateTime>?> { null }
@@ -115,36 +118,42 @@ internal fun rememberTimeBoundaryEpoch(
     }
 
 /**
- * [rememberNow] 的门控延迟状态版：
+ * 生命周期与可见性双重门控的 30 秒延迟时间状态：
  * 1. 返回 `State<LocalDateTime>` 而非在调用方根作用域直接拆箱，由叶节点或 `derivedStateOf` 按需读取；
- * 2. 隐藏 Tab 停止 30 秒轮询协程，零后台 CPU 唤醒；
+ * 2. Activity 退到后台（低于 [Lifecycle.State.STARTED]）或隐藏 Tab 时停止 30 秒轮询协程，零后台 CPU 唤醒；
  * 3. 状态读取下沉至 snapshotFlow，切 Tab 时不让调用方根作用域同步失效；
- * 4. 重新可见时若距上次刷新已达 30 秒或跨天，立即同步校准时间；短时间（如快速切 Tab）复用现有时刻，避免瞬时重组。
+ * 4. 重新可见或回到前台时若距上次刷新已达 30 秒或跨天，立即同步校准时间；短时间（如快速切 Tab）复用现有时刻，避免瞬时重组。
  */
 @Composable
 fun rememberNowGatedState(): State<LocalDateTime> {
     val override = LocalNowOverride.current
     if (override != null) return override
     val tabVisibleState = LocalTabVisible.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val nowClock = LocalNowClock.current
     return produceState(
-        initialValue = remember { LocalDateTime.now() },
+        initialValue = remember(nowClock) { nowClock() },
         key1 = tabVisibleState,
+        key2 = lifecycleOwner,
+        key3 = nowClock,
     ) {
-        snapshotFlow { tabVisibleState.value }
-            .collectLatest { visible ->
-                if (visible) {
-                    val current = LocalDateTime.now()
-                    if (value.toLocalDate() != current.toLocalDate() ||
-                        Duration.between(value, current).abs().seconds >= 30
-                    ) {
-                        value = current
-                    }
-                    while (true) {
-                        delay(30_000)
-                        value = LocalDateTime.now()
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow { tabVisibleState.value }
+                .collectLatest { visible ->
+                    if (visible) {
+                        val current = nowClock()
+                        if (value.toLocalDate() != current.toLocalDate() ||
+                            Duration.between(value, current).abs().seconds >= 30
+                        ) {
+                            value = current
+                        }
+                        while (true) {
+                            delay(30_000)
+                            value = nowClock()
+                        }
                     }
                 }
-            }
+        }
     }
 }
 
@@ -153,18 +162,8 @@ fun rememberNowGatedState(): State<LocalDateTime> {
 fun rememberNowGated(): LocalDateTime = rememberNowGatedState().value
 
 /**
- * 「今天」：由 [rememberNow] 派生 + structural equality——同一个日期反复计算不会通知读它
- * 的作用域。传给整张周网格/月网格的 `today` 参数从此只在跨天时才让子树重组。
- */
-@Composable
-fun rememberToday(): State<LocalDate> {
-    val now = rememberNow()
-    return remember(now) { derivedStateOf { now.value.toLocalDate() } }
-}
-
-/**
  * 门控版「今天」：由 [rememberNowGatedState] 经 [derivedStateOf] 派生 + structural equality，
- * 同日 30 秒心跳不触发调用方重组，仅跨天时更新；隐藏 Tab 不养 30 秒后台协程。
+ * 同日 30 秒心跳不触发调用方重组，仅跨天时更新；后台与隐藏 Tab 不养 30 秒协程。
  */
 @Composable
 fun rememberTodayGated(nowState: State<LocalDateTime> = rememberNowGatedState()): State<LocalDate> = remember(nowState) { derivedStateOf { nowState.value.toLocalDate() } }

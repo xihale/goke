@@ -48,7 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,6 +80,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import app.goke.BuildConfig
@@ -170,8 +174,8 @@ fun GokeRoot(
     val scope = rememberCoroutineScope()
     val currentView by rememberUpdatedState(LocalView.current)
     val actions = remember { Actions(app, scope, nav) { currentView } }
-    val ready by app.repo.ready.collectAsState()
-    val settings by app.settings.flow.collectAsState()
+    val ready by app.repo.ready.collectAsStateWithLifecycle()
+    val settings by app.settings.flow.collectAsStateWithLifecycle()
     val pendingUpdate =
         if (!BuildConfig.STORE_BUILD &&
             ready &&
@@ -231,7 +235,7 @@ fun GokeRoot(
     }
 
     // 外部入口：通知 / 小组件 / 桌面快捷方式 / 分享 / 划词
-    val link by app.links.collectAsState()
+    val link by app.links.collectAsStateWithLifecycle()
     LaunchedEffect(link, ready) {
         val l = link
         if (l == null || !ready) return@LaunchedEffect
@@ -335,7 +339,7 @@ fun GokeRoot(
 
                 val needsPrivacyConsent = BuildConfig.STORE_BUILD && ready && !settings.privacyAccepted
                 val needsTelemetryNotice = ready && !needsPrivacyConsent && !settings.telemetryNoticeSeen
-                val pendingError by app.errors.pendingModal.collectAsState()
+                val pendingError by app.errors.pendingModal.collectAsStateWithLifecycle()
                 val activeError = pendingError
 
                 AnimatedVisibility(
@@ -1405,13 +1409,20 @@ private fun Tabs(
                     }
                 },
         ) {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val lifecycleState = lifecycleOwner.lifecycle.currentStateAsState()
             Tab.entries.forEach { tab ->
                 val isCurrentTab = tab == nav.tab
                 if (visited[tab] == true || isCurrentTab) {
                     key(tab) {
                         val isTabActive = isCurrentTab && !onRoute
-                        val visibleState = remember(tab) { mutableStateOf(isTabActive) }
-                        visibleState.value = isTabActive
+                        val isTabActiveState = rememberUpdatedState(isTabActive)
+                        val visibleState =
+                            remember(tab, lifecycleState) {
+                                derivedStateOf {
+                                    isTabActiveState.value && lifecycleState.value.isAtLeast(Lifecycle.State.STARTED)
+                                }
+                            }
 
                         val blockedState = remember(tab) { mutableStateOf(!isTabActive) }
                         blockedState.value = !isTabActive

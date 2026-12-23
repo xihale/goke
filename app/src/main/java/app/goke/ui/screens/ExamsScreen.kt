@@ -30,7 +30,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +50,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.ExamEntry
 import app.goke.core.agenda.ExamSchedule
@@ -110,10 +110,10 @@ fun ExamsScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
-    val snap by app.repo.snapshot.collectAsState()
-    val settings by app.settings.flow.collectAsState()
-    val jxfwState by app.jxfw.state.collectAsState()
-    val gradesState by app.jxfw.gradesState.collectAsState()
+    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val settings by app.settings.flow.collectAsStateWithLifecycle()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
 

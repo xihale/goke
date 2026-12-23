@@ -69,7 +69,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -101,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.BuildConfig
 import app.goke.R
 import app.goke.core.agenda.ExamSchedule
@@ -346,7 +346,7 @@ fun SettingsScreen() {
                         CampusHubCard { nav.push(Route.Jxfw) }
                     }
                     item(key = "academic_section", contentType = "form_section") {
-                        val noticesState by app.jxfw.noticesState.collectAsState()
+                        val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
                         val unreadNotices = noticesState.activeUnreadIds.size
                         ExpressiveGroup(title = stringResource(R.string.me_section_academic)) {
                             item {
@@ -388,7 +388,7 @@ fun SettingsScreen() {
                         }
                     }
                     item(key = "campus_tools_section", contentType = "form_section") {
-                        val hwState by app.hotWater.state.collectAsState()
+                        val hwState by app.hotWater.state.collectAsStateWithLifecycle()
                         val hwTrailing =
                             when {
                                 !hwState.isBound -> {
@@ -930,7 +930,7 @@ fun RemindersScreen(onBack: () -> Unit) {
 @Composable
 private fun CalendarSyncNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val calState by app.calendarSync.state.collectAsState()
+    val calState by app.calendarSync.state.collectAsStateWithLifecycle()
     val count = calState.prefs.selectedCalendarIds.size
     val status =
         when {
@@ -950,7 +950,7 @@ private fun CalendarSyncNavRow(onOpen: () -> Unit) {
 @Composable
 private fun CampusHubCard(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val jxfwState by app.jxfw.state.collectAsState()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val snap = liveSnapshot()
     val studentId = jxfwState.username?.takeIf { it.isNotBlank() }
     val semesterName = snap.currentSemester?.name?.takeIf { it.isNotBlank() }
@@ -1014,7 +1014,7 @@ private fun CampusHubCard(onOpen: () -> Unit) {
 @Composable
 private fun GradesNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val gradesState by app.jxfw.gradesState.collectAsState()
+    val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
     // 与成绩页同一口径：有培养方案时只汇总方案命中的课程，抓不到方案时保持全课程。
     val planCodes = gradesState.plan?.courseCodes.orEmpty()
     val summary =
@@ -1048,9 +1048,9 @@ private fun GradesNavRow(onOpen: () -> Unit) {
 @Composable
 private fun ExamsNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val snap by app.repo.snapshot.collectAsState()
-    val st by app.settings.flow.collectAsState()
-    val gradesState by app.jxfw.gradesState.collectAsState()
+    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val st by app.settings.flow.collectAsStateWithLifecycle()
+    val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
     val upcomingCount =
         remember(snap, st.deferredExamKeys, st.dismissedAutoDeferredExamKeys, gradesState.grades) {
             ExamSchedule
@@ -1080,7 +1080,7 @@ private fun ExamsNavRow(onOpen: () -> Unit) {
 @Composable
 private fun PhysicalTestNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val tzcsState by app.tzcs.state.collectAsState()
+    val tzcsState by app.tzcs.state.collectAsStateWithLifecycle()
     val latest = tzcsState.latestSummaryReport
     val trailing =
         if (latest != null && TzcsParse.hasRecordedScores(latest) && latest.totalScore.isNotBlank()) {
@@ -1100,9 +1100,9 @@ private fun PhysicalTestNavRow(onOpen: () -> Unit) {
 @Composable
 private fun WorkStudyNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val snap by app.repo.snapshot.collectAsState()
-    val st by app.settings.flow.collectAsState()
-    val wsState by app.workStudy.state.collectAsState()
+    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val st by app.settings.flow.collectAsStateWithLifecycle()
+    val wsState by app.workStudy.state.collectAsStateWithLifecycle()
     LaunchedEffect(app.workStudy.isSupported) {
         if (app.workStudy.isSupported) app.workStudy.hydrate()
     }
@@ -1151,7 +1151,7 @@ private fun WorkStudyNavRow(onOpen: () -> Unit) {
 @Composable
 private fun ErkeNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val erkeState by app.erke.state.collectAsState()
+    val erkeState by app.erke.state.collectAsStateWithLifecycle()
     LaunchedEffect(app.erke.isSupported) {
         if (app.erke.isSupported) app.erke.hydrate()
     }
@@ -1174,8 +1174,8 @@ private fun ErkeNavRow(onOpen: () -> Unit) {
 @Composable
 private fun RepairNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val st by app.settings.flow.collectAsState()
-    val repairState by app.repair.state.collectAsState()
+    val st by app.settings.flow.collectAsStateWithLifecycle()
+    val repairState by app.repair.state.collectAsStateWithLifecycle()
     LaunchedEffect(app.repair.isSupported) {
         if (app.repair.isSupported) app.repair.hydrate()
     }
@@ -1202,8 +1202,8 @@ private fun RepairNavRow(onOpen: () -> Unit) {
 @Composable
 private fun DeveloperToolsNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val mcpState by app.mcp.state.collectAsState()
-    val lanWeb by app.lanWeb.state.collectAsState()
+    val mcpState by app.mcp.state.collectAsStateWithLifecycle()
+    val lanWeb by app.lanWeb.state.collectAsStateWithLifecycle()
     val trailing =
         if (mcpState.running || lanWeb.running) {
             stringResource(R.string.dev_tools_running)
@@ -1249,7 +1249,7 @@ fun DeveloperToolsScreen(onBack: () -> Unit) {
 @Composable
 private fun LanWebNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val lanWeb by app.lanWeb.state.collectAsState()
+    val lanWeb by app.lanWeb.state.collectAsStateWithLifecycle()
     val trailing =
         if (lanWeb.running) {
             stringResource(R.string.lan_web_nav_running, lanWeb.port)
@@ -1268,7 +1268,7 @@ private fun LanWebNavRow(onOpen: () -> Unit) {
 @Composable
 private fun McpNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
-    val mcpState by app.mcp.state.collectAsState()
+    val mcpState by app.mcp.state.collectAsStateWithLifecycle()
     NavRow(
         stringResource(R.string.mcp_title),
         null,
@@ -1753,13 +1753,13 @@ fun AboutScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val st = settingsState()
     val scope = rememberCoroutineScope()
-    val checking by app.updateChecker.checking.collectAsState()
+    val checking by app.updateChecker.checking.collectAsStateWithLifecycle()
     var showIntervalDialog by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
     var showQqGroupDialog by remember { mutableStateOf(false) }
     var showErrorLogsDialog by remember { mutableStateOf(false) }
     var dialogInfo by remember { mutableStateOf<ReleaseInfo?>(null) }
-    val errorReports by app.errors.reports.collectAsState()
+    val errorReports by app.errors.reports.collectAsStateWithLifecycle()
     val pendingInfo =
         remember(
             st.pendingUpdateVersion,
@@ -2237,7 +2237,7 @@ internal fun UpdateAvailableDialog(
     onOpenUrl: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
-    val dlState by updateChecker.downloadState.collectAsState()
+    val dlState by updateChecker.downloadState.collectAsStateWithLifecycle()
     var waitingInstallPermission by remember(info.version) { mutableStateOf(false) }
 
     fun triggerDownload() {

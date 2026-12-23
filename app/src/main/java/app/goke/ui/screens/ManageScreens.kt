@@ -33,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.BuildConfig
 import app.goke.R
 import app.goke.core.change.Edits
@@ -122,7 +122,7 @@ fun TrashScreen(onBack: () -> Unit) {
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val snap by app.repo.snapshot.collectAsState()
+    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
     val trashed =
         remember(snap) {
             snap.allRecords().filter { it.deletedAt != null && it !is CourseException }.sortedByDescending { it.deletedAt }
@@ -216,8 +216,8 @@ fun HistoryScreen(onBack: () -> Unit) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // oplog 按需加载：冷启动不再读 100 条大 JSON，进入本页时才读
     androidx.compose.runtime.LaunchedEffect(Unit) { app.repo.ensureHistoryLoaded() }
-    val history by app.repo.history.collectAsState()
-    val snapshot by app.repo.snapshot.collectAsState()
+    val history by app.repo.history.collectAsStateWithLifecycle()
+    val snapshot by app.repo.snapshot.collectAsStateWithLifecycle()
 
     MintScreen(title = stringResource(R.string.history_title), onBack = onBack) {
         if (history.isEmpty()) {
@@ -285,10 +285,10 @@ fun ParcelScreen(onBack: () -> Unit) {
     val st = settingsState()
     val snap =
         app.repo.snapshot
-            .collectAsState()
+            .collectAsStateWithLifecycle()
             .value
             .live()
-    val rulesCfg by app.parcelRules.flow.collectAsState()
+    val rulesCfg by app.parcelRules.flow.collectAsStateWithLifecycle()
     var sample by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<app.goke.core.parcel.ParcelInfo?>(null) }
     var tried by remember { mutableStateOf(false) }
@@ -297,7 +297,7 @@ fun ParcelScreen(onBack: () -> Unit) {
     var granted by remember { mutableStateOf(listenerEnabled(ctx)) }
     val hasTelephony = remember { ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) }
     var smsGranted by remember { mutableStateOf(ParcelCapture.hasSmsPermissions(ctx)) }
-    val redactedDetected by ParcelCapture.redactedDetected.collectAsState()
+    val redactedDetected by ParcelCapture.redactedDetected.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val askSms =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {

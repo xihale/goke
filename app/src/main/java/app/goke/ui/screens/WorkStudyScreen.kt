@@ -40,7 +40,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.campus.WorkStudyPhase
 import app.goke.core.campus.WorkStudyState
@@ -129,10 +129,10 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val nav = LocalNav.current
 
-    val snap by app.repo.snapshot.collectAsState()
-    val settings by app.settings.flow.collectAsState()
-    val wsState by app.workStudy.state.collectAsState()
-    val notice by app.workStudyNotice.collectAsState()
+    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val settings by app.settings.flow.collectAsStateWithLifecycle()
+    val wsState by app.workStudy.state.collectAsStateWithLifecycle()
+    val notice by app.workStudyNotice.collectAsStateWithLifecycle()
 
     var selectedMonthStr by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val selectedMonth =
