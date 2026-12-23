@@ -197,4 +197,156 @@ class ClassroomGridHelperTest {
         assertEquals("王五", ClassroomGridHelper.cleanTeacherLabel("王五"))
         assertEquals("", ClassroomGridHelper.cleanTeacherLabel(""))
     }
+
+    @Test
+    fun roomScopedHelpersHandleEmptyListsAndEmptyTargetPeriods() {
+        assertTrue(ClassroomGridHelper.isRoomFree(emptyList(), emptySet()))
+        assertTrue(ClassroomGridHelper.isRoomFree(emptyList(), setOf(1, 6, 12)))
+        assertEquals(ClassroomGridHelper.RoomStatus.ALL_FREE, ClassroomGridHelper.roomStatus(emptyList()))
+        assertEquals((1..12).associateWith { null }, ClassroomGridHelper.roomDayAvailability(emptyList()))
+
+        val partial = listOf(ClassroomOccupancy(id = "p", roomCode = "R1", periods = (1..11).toList(), type = OccupancyType.COURSE))
+        val full = listOf(ClassroomOccupancy(id = "f", roomCode = "R2", periods = (1..12).toList(), type = OccupancyType.COURSE))
+        assertTrue(ClassroomGridHelper.isRoomFree(partial, emptySet()))
+        assertFalse(ClassroomGridHelper.isRoomFree(full, emptySet()))
+    }
+
+    @Test
+    fun roomScopedHelpersPreserveFirstOverlapAndIgnoreOutOfRangePeriods() {
+        val overlapping =
+            listOf(
+                ClassroomOccupancy(id = "1", roomCode = "R1", periods = listOf(0, 3, 4, 13), type = OccupancyType.BORROWED),
+                ClassroomOccupancy(id = "2", roomCode = "R1", periods = listOf(-1, 3, 5, 99), type = OccupancyType.EXAM),
+            )
+        val availability = ClassroomGridHelper.roomDayAvailability(overlapping)
+        assertEquals((1..12).toList(), availability.keys.toList())
+        assertEquals(OccupancyType.BORROWED, availability[3])
+        assertEquals(OccupancyType.BORROWED, availability[4])
+        assertEquals(OccupancyType.EXAM, availability[5])
+        for (p in listOf(1, 2, 6, 7, 8, 9, 10, 11, 12)) {
+            assertNull(availability[p])
+        }
+        assertEquals(ClassroomGridHelper.RoomStatus.PARTIAL_FREE, ClassroomGridHelper.roomStatus(overlapping))
+        assertTrue(ClassroomGridHelper.isRoomFree(overlapping, setOf(0, 13)))
+
+        val onlyOutOfRange =
+            listOf(ClassroomOccupancy(id = "3", roomCode = "R2", periods = listOf(-2, 0, 13, 14), type = OccupancyType.LOCKED))
+        assertEquals(ClassroomGridHelper.RoomStatus.ALL_FREE, ClassroomGridHelper.roomStatus(onlyOutOfRange))
+        assertTrue(ClassroomGridHelper.isRoomFree(onlyOutOfRange, emptySet()))
+        assertTrue(ClassroomGridHelper.isRoomFree(onlyOutOfRange, setOf(1, 12)))
+        assertEquals((1..12).associateWith { null }, ClassroomGridHelper.roomDayAvailability(onlyOutOfRange))
+    }
+
+    @Test
+    fun roomScopedOverloadsMatchFlatListOverloads() {
+        val occupancies =
+            listOf(
+                ClassroomOccupancy(id = "1", roomCode = "R_PARTIAL", periods = listOf(1, 2, 13), type = OccupancyType.COURSE),
+                ClassroomOccupancy(id = "2", roomCode = "R_PARTIAL", periods = listOf(2, 5), type = OccupancyType.EXAM),
+                ClassroomOccupancy(id = "3", roomCode = "R_FULL", periods = (1..12).toList(), type = OccupancyType.BORROWED),
+                ClassroomOccupancy(id = "4", roomCode = "R_OOR", periods = listOf(0, 15), type = OccupancyType.LOCKED),
+            )
+        val byRoom = occupancies.groupBy { it.roomCode }
+        val roomCodes = listOf("R_EMPTY", "R_PARTIAL", "R_FULL", "R_OOR")
+        val periodSets = listOf(emptySet(), setOf(1), setOf(2, 3), setOf(5, 6), setOf(11, 12))
+
+        for (code in roomCodes) {
+            val roomOccs = byRoom[code].orEmpty()
+            assertEquals(
+                ClassroomGridHelper.roomStatus(occupancies, code),
+                ClassroomGridHelper.roomStatus(roomOccs),
+            )
+            assertEquals(
+                ClassroomGridHelper.roomDayAvailability(occupancies, code),
+                ClassroomGridHelper.roomDayAvailability(roomOccs),
+            )
+            for (targets in periodSets) {
+                assertEquals(
+                    ClassroomGridHelper.isRoomFree(occupancies, code, targets),
+                    ClassroomGridHelper.isRoomFree(roomOccs, targets),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun groupedRoomScopedLookupOutperformsFlatListScanningOnLargeBuilding() {
+        val roomCount = 200
+        val visibleCount = 40
+        val roomCodes = List(roomCount) { "R$it" }
+        val types = OccupancyType.entries
+        val dayOccupancies =
+            buildList(roomCount * 6) {
+                var id = 0
+                for (r in 0 until roomCount) {
+                    if (r % 10 == 0) continue
+                    for (slot in 0 until 6) {
+                        val p1 = (slot * 2) + 1
+                        val p2 = p1 + 1
+                        add(
+                            ClassroomOccupancy(
+                                id = "occ-${id++}",
+                                roomCode = roomCodes[r],
+                                periods = listOf(p1, p2),
+                                type = types[(r + slot) % types.size],
+                            ),
+                        )
+                    }
+                }
+            }
+        val targetPeriods = setOf(3, 4)
+
+        fun runFlatPass(): Int {
+            var checksum = 0
+            for (code in roomCodes) {
+                if (ClassroomGridHelper.isRoomFree(dayOccupancies, code, targetPeriods)) checksum++
+            }
+            for (i in 0 until visibleCount) {
+                val code = roomCodes[i]
+                checksum += ClassroomGridHelper.roomStatus(dayOccupancies, code).ordinal
+                checksum += ClassroomGridHelper.roomDayAvailability(dayOccupancies, code).count { it.value == null }
+            }
+            return checksum
+        }
+
+        fun runGroupedPass(byRoom: Map<String, List<ClassroomOccupancy>>): Int {
+            var checksum = 0
+            for (code in roomCodes) {
+                if (ClassroomGridHelper.isRoomFree(byRoom[code].orEmpty(), targetPeriods)) checksum++
+            }
+            for (i in 0 until visibleCount) {
+                val roomOccs = byRoom[roomCodes[i]].orEmpty()
+                checksum += ClassroomGridHelper.roomStatus(roomOccs).ordinal
+                checksum += ClassroomGridHelper.roomDayAvailability(roomOccs).count { it.value == null }
+            }
+            return checksum
+        }
+
+        val byRoom = dayOccupancies.groupBy { it.roomCode }
+        assertEquals(runFlatPass(), runGroupedPass(byRoom))
+
+        // Warmup
+        repeat(20) {
+            runFlatPass()
+            runGroupedPass(byRoom)
+        }
+
+        val iterations = 80
+        val flatStart = System.nanoTime()
+        var flatTotal = 0
+        repeat(iterations) { flatTotal += runFlatPass() }
+        val flatNanos = System.nanoTime() - flatStart
+
+        val groupedStart = System.nanoTime()
+        val groupedByRoom = dayOccupancies.groupBy { it.roomCode }
+        var groupedTotal = 0
+        repeat(iterations) { groupedTotal += runGroupedPass(groupedByRoom) }
+        val groupedNanos = System.nanoTime() - groupedStart
+
+        assertEquals(flatTotal, groupedTotal)
+        assertTrue(
+            "Expected grouped room-scoped lookup (${groupedNanos / 1_000_000.0} ms) to be faster than flat scanning (${flatNanos / 1_000_000.0} ms)",
+            groupedNanos < flatNanos,
+        )
+    }
 }
