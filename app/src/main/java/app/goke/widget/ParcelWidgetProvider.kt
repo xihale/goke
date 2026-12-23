@@ -118,7 +118,8 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                     ),
                 ).take(MAX_ROWS)
                 .map { t ->
-                    val due = TaskLogic.effectiveDue(t, live.currentSemester, live.courses, live.exceptions, now)
+                    val courseIndex = if (t.dueBeforeNextClass && t.courseId != null) snap.courseOccurrenceIndex else null
+                    val due = TaskLogic.effectiveDue(t, courseIndex, now)
                     val overdue = due != null && due.isBefore(now)
                     Row(
                         id = t.id,

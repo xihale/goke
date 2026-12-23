@@ -716,7 +716,8 @@ private fun TodoWidgetPreview(
             val todayList = TaskLogic.filter(snap.tasks, SmartList.TODAY, now).filter { !it.done && it !in overdue }
             val listNames = snap.lists.associate { it.id to it.name }
             (overdue + todayList).take(3).map { t ->
-                val due = TaskLogic.effectiveDue(t, snap.currentSemester, snap.courses, snap.exceptions, now)
+                val courseIndex = if (t.dueBeforeNextClass && t.courseId != null) snap.courseOccurrenceIndex else null
+                val due = TaskLogic.effectiveDue(t, courseIndex, now)
                 val code = WidgetKit.parcelCode(t)
                 TodoWidgetProvider.Row(
                     id = t.id,
@@ -797,7 +798,8 @@ private fun ParcelWidgetPreview(
                 .sortedWith(compareBy<Task>({ it.due == null }, { it.due }, { it.updatedAt }))
                 .take(2)
                 .map { t ->
-                    val due = TaskLogic.effectiveDue(t, snap.currentSemester, snap.courses, snap.exceptions, now)
+                    val courseIndex = if (t.dueBeforeNextClass && t.courseId != null) snap.courseOccurrenceIndex else null
+                    val due = TaskLogic.effectiveDue(t, courseIndex, now)
                     ParcelWidgetProvider.Row(
                         id = t.id,
                         code = WidgetKit.parcelCode(t) ?: ctx.getString(R.string.widget_parcel_title),

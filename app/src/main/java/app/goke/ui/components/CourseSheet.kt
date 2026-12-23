@@ -233,8 +233,12 @@ fun CourseSheet(
                     val now = nowState.value
                     val courseById = remember(snap.courses) { snap.courses.filter { it.deletedAt == null }.associateBy { it.id } }
                     val courseIndex =
-                        remember(sem, snap.courses, snap.exceptions) {
-                            sem?.let { CourseOccurrenceIndex(it, snap.courses, snap.exceptions) }
+                        remember(snap, sem) {
+                            if (sem == snap.currentSemester) {
+                                snap.courseOccurrenceIndex
+                            } else {
+                                CourseOccurrenceIndex(sem, snap.courses, snap.exceptions)
+                            }
                         }
                     val relatedTodos =
                         remember(snap.tasks, courseIndex, o, now) {

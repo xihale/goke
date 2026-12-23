@@ -510,9 +510,15 @@ class ReminderScheduler(
                                 val tasksByOcc =
                                     if (sem != null) {
                                         tasksByOccBySem.getOrPut(sem.id) {
+                                            val courseIndex =
+                                                if (sem == snap.currentSemester) {
+                                                    snap.courseOccurrenceIndex
+                                                } else {
+                                                    CourseOccurrenceIndex(sem, snap.courses, snap.exceptions)
+                                                }
                                             TaskLogic.tasksByOccurrence(
                                                 snap.tasks,
-                                                CourseOccurrenceIndex(sem, snap.courses, snap.exceptions),
+                                                courseIndex,
                                                 now,
                                             )
                                         }

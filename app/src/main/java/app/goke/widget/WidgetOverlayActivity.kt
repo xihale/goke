@@ -1254,9 +1254,15 @@ private fun OverlayCourseCard(
         }
     val now = remember { LocalDateTime.now() }
     val courseTasks =
-        remember(snap.tasks, snap.courses, snap.exceptions, sem, course, targetOcc, now) {
+        remember(snap, sem, course, targetOcc, now) {
             if (targetOcc != null && sem != null) {
-                TaskLogic.forOccurrence(snap.tasks, sem, snap.courses, snap.exceptions, targetOcc, now)
+                val courseIndex =
+                    if (snap.tasks.any { it.deletedAt == null && it.parentId == null && !it.done && it.courseId != null && it.courseWeek == null }) {
+                        snap.courseOccurrenceIndex
+                    } else {
+                        null
+                    }
+                TaskLogic.forOccurrence(snap.tasks, courseIndex, targetOcc, now)
             } else {
                 TaskLogic.forCourse(snap.tasks, snap.courses, course)
             }

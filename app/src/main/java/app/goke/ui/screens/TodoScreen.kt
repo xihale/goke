@@ -203,7 +203,12 @@ fun TodoScreen() {
         remember(snap, filtered, today, timelineEpoch, todoIndex) {
             val n = nowState.peek()
             TaskLogic.timeline(filtered, n) {
-                if (it.id in todoIndex.due) todoIndex.due[it.id] else TaskLogic.effectiveDue(it, snap.currentSemester, snap.courses, snap.exceptions, n)
+                if (it.id in todoIndex.due) {
+                    todoIndex.due[it.id]
+                } else {
+                    val courseIndex = if (it.dueBeforeNextClass && it.courseId != null) snap.courseOccurrenceIndex else null
+                    TaskLogic.effectiveDue(it, courseIndex, n)
+                }
             }
         }
     val needTaskLookup = selecting || rescheduleFor != null

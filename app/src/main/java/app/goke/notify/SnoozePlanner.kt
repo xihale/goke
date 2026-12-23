@@ -73,7 +73,8 @@ object SnoozePlanner {
                 .toLocalDateTime()
         }
         task.blockStart?.let { return it }
-        val effDue = TaskLogic.effectiveDue(task, snap.currentSemester, snap.courses, snap.exceptions, now) ?: return null
+        val courseIndex = if (task.dueBeforeNextClass && task.courseId != null) snap.courseOccurrenceIndex else null
+        val effDue = TaskLogic.effectiveDue(task, courseIndex, now) ?: return null
         return if (task.dueHasTime || task.dueBeforeNextClass) {
             effDue
         } else {

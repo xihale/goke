@@ -308,9 +308,15 @@ object LiveClassNotifier {
             occurrences
                 .firstOrNull { it.end.isAfter(occ.end) }
                 ?.takeIf { it.date == occ.date }
+        val courseIndex =
+            if (live.tasks.any { it.deletedAt == null && it.parentId == null && !it.done && it.courseId != null && it.courseWeek == null }) {
+                snap.courseOccurrenceIndex
+            } else {
+                null
+            }
         val pendingTaskCount =
             TaskLogic
-                .forOccurrence(live.tasks, sem, live.courses, live.exceptions, occ, now)
+                .forOccurrence(live.tasks, courseIndex, occ, now)
                 .size
 
         val state =

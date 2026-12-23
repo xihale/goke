@@ -28,7 +28,13 @@ object NextUps {
             CourseExpander
                 .occurrences(sem, s.courses, s.exceptions, from, from.plusDays(horizonDays))
                 .firstOrNull { it.end.isAfter(now) } ?: return null
-        val related = TaskLogic.forOccurrence(s.tasks, sem, s.courses, s.exceptions, occ, now)
+        val courseIndex =
+            if (s.tasks.any { it.deletedAt == null && it.parentId == null && !it.done && it.courseId != null && it.courseWeek == null }) {
+                snap.courseOccurrenceIndex
+            } else {
+                null
+            }
+        val related = TaskLogic.forOccurrence(s.tasks, courseIndex, occ, now)
         return NextUp(occ, related)
     }
 }
