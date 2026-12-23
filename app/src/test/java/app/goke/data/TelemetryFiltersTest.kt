@@ -88,6 +88,89 @@ class TelemetryFiltersTest {
     }
 
     @Test
+    fun `sanitizeProperties recursively redacts nested maps and lists`() {
+        val cleaned =
+            TelemetryFilters.sanitizeProperties(
+                mapOf(
+                    "\$exception_list" to
+                        listOf(
+                            mapOf(
+                                "type" to "java.lang.IllegalStateException",
+                                "value" to "GET https://jxfw.gdut.edu.cn/login?token=abc&user=1 password=mySecret",
+                                "password" to "drop-me",
+                                "url" to "https://goke.xeed.ink/callback?code=9999#frag",
+                            ),
+                        ),
+                    "\$exception_steps" to
+                        listOf(
+                            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload",
+                            "a".repeat(800),
+                        ),
+                ),
+            )
+
+        assertEquals(true, cleaned["\$geoip_disable"])
+        @Suppress("UNCHECKED_CAST")
+        val exceptions = cleaned["\$exception_list"] as List<Map<String, Any>>
+        val entry = exceptions.single()
+        val entryValue = entry["value"] as String
+        assertFalse(entryValue.contains("token=abc"))
+        assertFalse(entryValue.contains("mySecret"))
+        assertTrue(entryValue.contains("https://jxfw.gdut.edu.cn/login"))
+        assertTrue(entryValue.contains("<redacted>"))
+        assertNull(entry["password"])
+        assertEquals("https://goke.xeed.ink/callback", entry["url"])
+        assertNull(entry["\$geoip_disable"])
+
+        @Suppress("UNCHECKED_CAST")
+        val steps = cleaned["\$exception_steps"] as List<String>
+        assertFalse(steps[0].contains("eyJhbGciOiJIUzI1NiJ9"))
+        assertTrue(steps[0].contains("<redacted>"))
+        assertEquals(TelemetryFilters.DEFAULT_MAX_TEXT_CHARS, steps[1].length)
+    }
+
+    @Test
+    fun `shouldDropExceptionEvent drops expected noise and keeps real crashes`() {
+        assertTrue(
+            TelemetryFilters.shouldDropExceptionEvent(
+                mapOf("\$exception_list" to listOf(mapOf("type" to "java.net.UnknownHostException", "value" to "dns"))),
+            ),
+        )
+        assertTrue(
+            TelemetryFilters.shouldDropExceptionEvent(
+                mapOf("\$exception_list" to listOf(mapOf("type" to "kotlinx.coroutines.CancellationException", "value" to "cancelled"))),
+            ),
+        )
+        assertTrue(
+            TelemetryFilters.shouldDropExceptionEvent(
+                mapOf("\$exception_list" to listOf(mapOf("type" to "android.os.DeadSystemException", "value" to ""))),
+            ),
+        )
+        assertTrue(
+            TelemetryFilters.shouldDropExceptionEvent(
+                mapOf(
+                    "\$exception_list" to
+                        listOf(
+                            mapOf("type" to "java.lang.RuntimeException", "value" to "wrapper"),
+                            mapOf("type" to "java.net.SocketTimeoutException", "value" to "timeout"),
+                        ),
+                ),
+            ),
+        )
+        assertTrue(
+            TelemetryFilters.shouldDropExceptionEvent(
+                mapOf("\$exception_list" to listOf(mapOf("type" to "app.goke.jxfw.JxfwException", "value" to "账号或密码错误"))),
+            ),
+        )
+        assertFalse(
+            TelemetryFilters.shouldDropExceptionEvent(
+                mapOf("\$exception_list" to listOf(mapOf("type" to "java.lang.IllegalStateException", "value" to "bad HTML table"))),
+            ),
+        )
+        assertFalse(TelemetryFilters.shouldDropExceptionEvent(emptyMap()))
+    }
+
+    @Test
     fun `anonymousShortCode produces 8 uppercase alphanumeric chars`() {
         assertEquals("A1B2C3D4", TelemetryFilters.anonymousShortCode("a1b2-c3d4-e5f6-7890"))
         assertNull(TelemetryFilters.anonymousShortCode("   "))

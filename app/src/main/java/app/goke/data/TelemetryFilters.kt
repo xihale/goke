@@ -38,6 +38,24 @@ object TelemetryFilters {
     private val URL_PROP_KEY_REGEX =
         Regex("(^\\\$current_url$|^\\\$referrer$|^\\\$initial_current_url$|^\\\$initial_referrer$|url|uri|link)", RegexOption.IGNORE_CASE)
 
+    private val DROPPED_EXCEPTION_TYPES =
+        setOf(
+            "CancellationException",
+            "JobCancellationException",
+            "DeadSystemException",
+            "DeadSystemRuntimeException",
+            "UnknownHostException",
+            "ConnectException",
+            "SocketTimeoutException",
+            "NoRouteToHostException",
+            "PortUnreachableException",
+            "SocketException",
+            "SSLException",
+            "SSLHandshakeException",
+            "SSLPeerUnverifiedException",
+            "SSLProtocolException",
+        )
+
     private val CREDENTIAL_MESSAGE_MARKERS =
         listOf(
             "wrong password",
@@ -145,6 +163,23 @@ object TelemetryFilters {
             isExpectedNetworkFailure(throwable) ||
             isUserCredentialOrInputError(throwable)
 
+    /**
+     * 判定 PostHog 自动捕获的 `$exception` 事件属性是否命中降噪规则
+     * （预期内网络故障、凭据/用户输入错误、协程取消或 system_server 死亡）。
+     */
+    fun shouldDropExceptionEvent(properties: Map<String, Any?>): Boolean {
+        val rawList = properties["\$exception_list"] as? Iterable<*> ?: return false
+        for (item in rawList) {
+            val entry = item as? Map<*, *> ?: continue
+            val type = (entry["type"] as? String).orEmpty().trim()
+            val simpleType = type.substringAfterLast('.').substringAfterLast('$')
+            if (simpleType in DROPPED_EXCEPTION_TYPES) return true
+            val value = (entry["value"] as? String).orEmpty().lowercase(Locale.ROOT)
+            if (value.isNotEmpty() && CREDENTIAL_MESSAGE_MARKERS.any { marker -> marker in value }) return true
+        }
+        return false
+    }
+
     fun isSensitiveContextKey(key: String): Boolean = SENSITIVE_KEY_REGEX.containsMatchIn(key)
 
     /** 将 URL 脱敏为 `scheme://host[:port]/path`，剥离 userinfo、query 与 fragment。 */
@@ -203,6 +238,7 @@ object TelemetryFilters {
      * 对即将发送到 PostHog 的事件属性字典做清洗：
      * - 强制设置 `$geoip_disable = true`；
      * - 丢弃空值与敏感 key（如 password/token/cookie）；
+     * - 递归清洗嵌套的 Map / List / Array；
      * - 对 URL 类属性剥离 query/fragment；
      * - 对字符串属性执行凭据脱敏与长度上限保护。
      */
@@ -210,34 +246,67 @@ object TelemetryFilters {
         properties: Map<String, Any?>,
         maxStringChars: Int = DEFAULT_MAX_TEXT_CHARS,
     ): MutableMap<String, Any> {
-        val cleaned = LinkedHashMap<String, Any>(properties.size + 1)
-        for ((key, value) in properties) {
+        val cleaned = sanitizeMap(properties, maxStringChars)
+        cleaned["\$geoip_disable"] = true
+        return cleaned
+    }
+
+    private fun sanitizeMap(
+        map: Map<*, *>,
+        maxStringChars: Int,
+    ): LinkedHashMap<String, Any> {
+        val cleaned = LinkedHashMap<String, Any>(map.size)
+        for ((rawKey, value) in map) {
+            val key = rawKey as? String ?: continue
             if (value == null) continue
             if (key.startsWith("\$geoip_")) continue
             if (key == "\$ip") continue
             if (isSensitiveContextKey(key)) continue
-            cleaned[key] =
-                when (value) {
-                    is String -> {
-                        val stripped =
-                            if (URL_PROP_KEY_REGEX.containsMatchIn(key) &&
-                                (value.startsWith("http://", ignoreCase = true) || value.startsWith("https://", ignoreCase = true))
-                            ) {
-                                redactUrl(value)
-                            } else {
-                                value
-                            }
-                        sanitizeSensitiveText(stripped, maxStringChars)
-                    }
-
-                    else -> {
-                        value
-                    }
-                }
+            val sanitized = sanitizeValue(key, value, maxStringChars) ?: continue
+            cleaned[key] = sanitized
         }
-        cleaned["\$geoip_disable"] = true
         return cleaned
     }
+
+    private fun sanitizeValue(
+        key: String?,
+        value: Any?,
+        maxStringChars: Int,
+    ): Any? =
+        when (value) {
+            null -> {
+                null
+            }
+
+            is String -> {
+                val stripped =
+                    if (key != null &&
+                        URL_PROP_KEY_REGEX.containsMatchIn(key) &&
+                        (value.startsWith("http://", ignoreCase = true) || value.startsWith("https://", ignoreCase = true))
+                    ) {
+                        redactUrl(value)
+                    } else {
+                        value
+                    }
+                sanitizeSensitiveText(stripped, maxStringChars)
+            }
+
+            is Map<*, *> -> {
+                sanitizeMap(value, maxStringChars)
+            }
+
+            is Iterable<*> -> {
+                value.mapNotNull { element -> sanitizeValue(null, element, maxStringChars) }
+            }
+
+            is Array<*> -> {
+                value.mapNotNull { element -> sanitizeValue(null, element, maxStringChars) }
+            }
+
+            else -> {
+                value
+            }
+        }
 
     /** 压缩面包屑：同 `[tag] 消息` 只保留首次出现，并只取最近 [maxCount] 条。 */
     fun compactBreadcrumbs(

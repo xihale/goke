@@ -154,7 +154,6 @@ val posthogCliApiKey: String =
         .orElse("")
         .get()
         .trim()
-val posthogUploadEnabled: Boolean = posthogCliProjectId.isNotEmpty() && posthogCliApiKey.isNotEmpty()
 
 fun escapeBuildConfigString(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
 

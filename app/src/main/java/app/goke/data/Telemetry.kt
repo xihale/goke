@@ -137,6 +137,9 @@ private class PostHogTelemetrySink : TelemetrySink {
 
     private fun sanitizePostHogEvent(event: PostHogEvent): PostHogEvent? {
         val props = event.properties
+        if (event.event == "\$exception" && props != null && TelemetryFilters.shouldDropExceptionEvent(props)) {
+            return null
+        }
         if (props != null) {
             val sanitized = TelemetryFilters.sanitizeProperties(props)
             props.clear()
