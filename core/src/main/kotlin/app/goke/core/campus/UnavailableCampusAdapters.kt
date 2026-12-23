@@ -340,6 +340,7 @@ private class UnavailableTzcsAdapter(
         username: String,
         password: String,
         vercode: String,
+        allowCleartextLogin: Boolean,
     ): Result<List<TzcsYearReport>> {
         val err = unsupported()
         _state.update { it.copy(busy = false, lastError = err.message, lastErrorKind = err.kind) }

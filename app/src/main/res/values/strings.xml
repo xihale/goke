@@ -1213,6 +1213,9 @@
     <string name="tzcs_verify_dialog_title">验证身份并刷新</string>
     <string name="tzcs_verify_dialog_hint">会话已过期，输入验证码后刷新</string>
     <string name="tzcs_verify_confirm">立即刷新</string>
+    <string name="tzcs_cleartext_consent_title">确认使用明文 HTTP 登录？</string>
+    <string name="tzcs_cleartext_consent_body">学校体测平台（tzcs.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输体测密码及会话 Cookie。请仅在校园网或可信网络下继续。</string>
+    <string name="tzcs_cleartext_consent_confirm">继续登录</string>
     <string name="tzcs_session_expired">体测会话已过期，请输入验证码后刷新</string>
     <string name="tzcs_err_network">连接校园网方可使用</string>
     <string name="tzcs_err_unknown">未知错误</string>
