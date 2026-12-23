@@ -59,6 +59,7 @@
   --r-sm: 12px;
   --r-md: 16px;
   --r-lg: 24px;
+  --r-xl: 28px;
   --r-pill: 999px;
 
   --rail-w: 220px;
@@ -1167,7 +1168,7 @@ textarea:focus-visible {
 .tonal-textarea {
   width: 100%;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--on-surface);
   padding: 8px 10px;
@@ -1202,6 +1203,38 @@ textarea:focus-visible {
   font-size: 12px;
   line-height: 1.4;
   color: var(--error);
+}
+
+.seg-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-sm);
+  background: var(--surface-high);
+}
+
+.seg-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-sm);
+  background: var(--surface-high);
+}
+
+.seg-grid-btn {
+  padding: 7px 6px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--on-surface-variant);
+}
+
+.seg-grid-btn.is-active {
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 600;
 }
 
 .week-picker-head {
@@ -1250,7 +1283,7 @@ textarea:focus-visible {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface);
 }
 
@@ -1319,7 +1352,7 @@ textarea:focus-visible {
 
 .week-cell {
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   font-weight: 500;
   background: var(--surface-high);
@@ -1451,7 +1484,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 2px;
   padding: 6px 4px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
 }
 
 .tt-day-head.is-today {
@@ -1633,6 +1666,26 @@ textarea:focus-visible {
   flex-direction: column;
   gap: 1px;
   font-size: 11px;
+}
+
+.kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.kind-badge-exam {
+  background: var(--error);
+  color: var(--on-primary);
+}
+
+.kind-badge-shift {
+  background: var(--primary);
+  color: var(--on-primary);
 }
 
 /* ==================== Centered Page Containers (Tasks / Today / WorkStudy / MCP) ==================== */
@@ -1908,7 +1961,7 @@ textarea:focus-visible {
   background: var(--primary-container);
   color: var(--on-primary-container);
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
 }
 
 .parcel-actions {
@@ -2118,7 +2171,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface-high);
 }
 
@@ -2140,7 +2193,7 @@ textarea:focus-visible {
   color: var(--on-surface);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   padding: 2px 6px;
   outline: none;
 }
@@ -2164,6 +2217,30 @@ textarea:focus-visible {
 
 .subtask-add-btn {
   flex-shrink: 0;
+}
+
+/* Course Exceptions in Inspector */
+.exception-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.exception-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-high);
+}
+
+.exception-info {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--on-surface);
 }
 
 /* ==================== Connection & MCP Hub ==================== */
@@ -2230,7 +2307,7 @@ textarea:focus-visible {
 .kbd {
   display: inline-block;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: var(--surface);
   font-family: var(--font-mono);
   font-size: 11px;
