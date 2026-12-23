@@ -103,6 +103,85 @@ object QuickAdd {
     private const val EN_REPEAT_LB = "(?<![A-Za-z0-9_])"
     private const val EN_REPEAT_RB = "(?![A-Za-z0-9_])"
 
+    private class RemindRegexSet(
+        keyword: String,
+    ) {
+        private val kwPattern = "(?:重要提醒|持续提醒|${Regex.escape(keyword)})"
+        val prefix: Regex =
+            Regex(
+                "${REMIND_LB}(提前\\s*(?:(半)\\s*(?:小时|时)|${DUR_NUM}\\s*${DUR_UNIT})\\s*$kwPattern${REMIND_BANG})${REMIND_RB}",
+                RegexOption.IGNORE_CASE,
+            )
+        val suffix: Regex =
+            Regex(
+                "${REMIND_LB}($kwPattern\\s*(?:(半)\\s*(?:小时|时)|${DUR_NUM}\\s*${DUR_UNIT})${REMIND_BANG})${REMIND_RB}",
+                RegexOption.IGNORE_CASE,
+            )
+        val standalone: Regex = Regex("${REMIND_LB}($kwPattern${REMIND_BANG})${REMIND_RB}")
+    }
+
+    private val DEFAULT_REMIND_REGEXES = RemindRegexSet(QuickAddConfig.DEFAULT_REMIND_KEYWORD)
+
+    @Volatile
+    private var cachedCustomRemindRegexes: Pair<String, RemindRegexSet>? = null
+
+    private fun remindRegexesFor(normalizedKeyword: String): RemindRegexSet {
+        if (normalizedKeyword == QuickAddConfig.DEFAULT_REMIND_KEYWORD) {
+            return DEFAULT_REMIND_REGEXES
+        }
+        val cached = cachedCustomRemindRegexes
+        if (cached != null && cached.first == normalizedKeyword) {
+            return cached.second
+        }
+        return RemindRegexSet(normalizedKeyword).also {
+            cachedCustomRemindRegexes = normalizedKeyword to it
+        }
+    }
+
+    private fun isPersistentAlias(tokenText: String): Boolean = tokenText.contains("重要提醒") || tokenText.contains("持续提醒")
+
+    // Metadata regexes
+    private val PRIORITY_REGEX = Regex("(?<![!！])[!！](高|中|低|[123])(?![0-9])")
+    private val LIST_REGEX = Regex("#([^\\s#@!！，,。.？?]+)[，,。.？?]*")
+    private val TAG_REGEX = Regex("@([^\\s#@!！，,。.？?]+)[，,。.？?]*")
+    private val COURSE_REGEX = Regex("(?:^|\\s)/([^\\s#@!！/，,。.？?]+)")
+
+    // Recurrence regexes
+    private val MONTHLY_REPEAT_REGEX = Regex("每月(\\d{1,2})[号日]")
+    private val WEEKLY_REPEAT_REGEX = Regex("每(?:周|星期|礼拜)([一二三四五六日天1-7])")
+    private val WORKDAY_REPEAT_REGEX = Regex("${REMIND_LB}((?:每个?|每)?工作日)${REMIND_RB}")
+    private val DAILY_REPEAT_REGEX = Regex("(每天|每日)")
+    private val EN_WEEKLY_REPEAT_REGEX =
+        Regex(
+            "${EN_REPEAT_LB}every\\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)${EN_REPEAT_RB}",
+            RegexOption.IGNORE_CASE,
+        )
+    private val EN_WORKDAY_REPEAT_REGEX = Regex("${EN_REPEAT_LB}every\\s+weekday${EN_REPEAT_RB}", RegexOption.IGNORE_CASE)
+    private val EN_DAILY_REPEAT_REGEX = Regex("${EN_REPEAT_LB}every\\s+day${EN_REPEAT_RB}", RegexOption.IGNORE_CASE)
+
+    // Date regexes
+    private val WEEKEND_DATE_REGEX = Regex("(下下|下|这|本)?周末")
+    private val WEEKDAY_DATE_REGEX = Regex("(下下|下|这|本)?(周|星期|礼拜)([一二三四五六日天1-7])")
+    private val RELATIVE_DATE_REGEX = Regex("(大后天|后天|明天|明早|明晚|今天|今晚|今早|今日|明日)")
+    private val NEXT_WEEK_DATE_REGEX = Regex("(下下|下)周(?!\\s*[一二三四五六日天])")
+    private val DAYS_LATER_DATE_REGEX = Regex("(\\d{1,3}|[一二两三四五六七八九十]{1,3})天后")
+    private val MONTH_END_DATE_REGEX = Regex("(这|本)?月底")
+    private val CN_MONTH_DAY_REGEX = Regex("(\\d{1,2})月(\\d{1,2})[日号]?")
+    private val ISO_DATE_REGEX = Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})")
+    private val SLASH_OR_DASH_DATE_REGEX = Regex("(\\d{1,2})[/-](\\d{1,2})")
+    private val DAY_OF_MONTH_REGEX = Regex("(\\d{1,2})\\s*号")
+
+    // Time regexes
+    private val SUB_TIME_REGEX =
+        Regex("$PERIOD?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*$PERIOD?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)")
+    private val STD_TIME_REGEX =
+        Regex("$PERIOD?\\s*$HOUR_PART\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:$MIN_PART\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)")
+
+    // Whitespace & multi-line list marker regexes
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val DASH_LINE_REGEX = Regex("^\\s*[-*]\\s+")
+    private val LIST_MARKER_PREFIX_REGEX = Regex("^([-*•·]|\\d{1,2}[.、)）])\\s*")
+
     private fun synthesizeAnchorDate(
         repeat: Recurrence,
         startDay: LocalDate,
@@ -264,21 +343,7 @@ object QuickAdd {
 
         val kw = config.normalizedKeyword
         if (kw.isNotEmpty()) {
-            val escKw = Regex.escape(kw)
-            val kwPattern = "(?:重要提醒|持续提醒|$escKw)"
-
-            fun isPersistentAlias(tokenText: String): Boolean = tokenText.contains("重要提醒") || tokenText.contains("持续提醒")
-            val prefixRegex =
-                Regex(
-                    "${REMIND_LB}(提前\\s*(?:(半)\\s*(?:小时|时)|${DUR_NUM}\\s*${DUR_UNIT})\\s*$kwPattern${REMIND_BANG})${REMIND_RB}",
-                    RegexOption.IGNORE_CASE,
-                )
-            val suffixRegex =
-                Regex(
-                    "${REMIND_LB}($kwPattern\\s*(?:(半)\\s*(?:小时|时)|${DUR_NUM}\\s*${DUR_UNIT})${REMIND_BANG})${REMIND_RB}",
-                    RegexOption.IGNORE_CASE,
-                )
-            val standaloneRegex = Regex("${REMIND_LB}($kwPattern${REMIND_BANG})${REMIND_RB}")
+            val remindRegexes = remindRegexesFor(kw)
 
             fun consumeOffsetPattern(regex: Regex) {
                 var from = 0
@@ -305,11 +370,11 @@ object QuickAdd {
                 }
             }
 
-            consumeOffsetPattern(prefixRegex)
-            consumeOffsetPattern(suffixRegex)
+            consumeOffsetPattern(remindRegexes.prefix)
+            consumeOffsetPattern(remindRegexes.suffix)
 
             while (true) {
-                val m = standaloneRegex.find(text) ?: break
+                val m = remindRegexes.standalone.find(text) ?: break
                 val hasBang = m.groupValues[3].isNotEmpty() || isPersistentAlias(m.groupValues[2])
                 if (hasBang) {
                     remindOffsets += config.effectivePersistentRemindMinutes
@@ -321,7 +386,7 @@ object QuickAdd {
             }
         }
 
-        Regex("(?<![!！])[!！](高|中|低|[123])(?![0-9])").find(text)?.let {
+        PRIORITY_REGEX.find(text)?.let {
             priority =
                 when (it.groupValues[1]) {
                     "高", "3" -> 3
@@ -330,17 +395,17 @@ object QuickAdd {
                 }
             text = eatRange(text, it.range, QuickTokenKind.PRIORITY)
         }
-        Regex("#([^\\s#@!！，,。.？?]+)[，,。.？?]*").find(text)?.let {
+        LIST_REGEX.find(text)?.let {
             listName = it.groupValues[1]
             text = eat(text, it.value, QuickTokenKind.LIST)
         }
-        Regex("@([^\\s#@!！，,。.？?]+)[，,。.？?]*").findAll(text).toList().forEach {
+        TAG_REGEX.findAll(text).toList().forEach {
             tags += it.groupValues[1]
             text = eat(text, it.value, QuickTokenKind.TAG)
         }
 
         // 「/概率论」：必须在开头或空白之后，避免吃掉 10/26 这类日期
-        Regex("(?:^|\\s)/([^\\s#@!！/，,。.？?]+)").find(text)?.let {
+        COURSE_REGEX.find(text)?.let {
             courseName = it.groupValues[1]
             text = eat(text, it.value, QuickTokenKind.COURSE)
         }
@@ -385,10 +450,9 @@ object QuickAdd {
 
         // 重复规则先于日期解析，避免「每周五」「每月15号」被日期正则吃掉子串
         run {
-            val monthlyRepeatRegex = Regex("每月(\\d{1,2})[号日]")
             var from = 0
             while (repeat == null) {
-                val m = monthlyRepeatRegex.find(scan, from) ?: break
+                val m = MONTHLY_REPEAT_REGEX.find(scan, from) ?: break
                 val day = m.groupValues[1].toIntOrNull()
                 if (day == null || day !in 1..31) {
                     from = m.range.last + 1
@@ -401,7 +465,7 @@ object QuickAdd {
                 from = m.range.last + 1
             }
         }
-        findRepeatToken(Regex("每(?:周|星期|礼拜)([一二三四五六日天1-7])")) { m ->
+        findRepeatToken(WEEKLY_REPEAT_REGEX) { m ->
             val dow =
                 when (m.groupValues[1]) {
                     "一", "1" -> 1
@@ -414,26 +478,21 @@ object QuickAdd {
                 }
             repeat = Recurrence(freq = Freq.WEEKLY, byDays = setOf(dow))
         }
-        findRepeatToken(Regex("${REMIND_LB}((?:每个?|每)?工作日)${REMIND_RB}"), groupIndex = 2) {
+        findRepeatToken(WORKDAY_REPEAT_REGEX, groupIndex = 2) {
             repeat = Recurrence(freq = Freq.WEEKLY, byDays = WORKDAY_SET)
         }
-        findRepeatToken(Regex("(每天|每日)")) {
+        findRepeatToken(DAILY_REPEAT_REGEX) {
             repeat = Recurrence(freq = Freq.DAILY)
         }
-        findRepeatToken(
-            Regex(
-                "${EN_REPEAT_LB}every\\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)${EN_REPEAT_RB}",
-                RegexOption.IGNORE_CASE,
-            ),
-        ) { m ->
+        findRepeatToken(EN_WEEKLY_REPEAT_REGEX) { m ->
             EN_WEEKDAYS[m.groupValues[1].lowercase()]?.let { dow ->
                 repeat = Recurrence(freq = Freq.WEEKLY, byDays = setOf(dow))
             }
         }
-        findRepeatToken(Regex("${EN_REPEAT_LB}every\\s+weekday${EN_REPEAT_RB}", RegexOption.IGNORE_CASE)) {
+        findRepeatToken(EN_WORKDAY_REPEAT_REGEX) {
             repeat = Recurrence(freq = Freq.WEEKLY, byDays = WORKDAY_SET)
         }
-        findRepeatToken(Regex("${EN_REPEAT_LB}every\\s+day${EN_REPEAT_RB}", RegexOption.IGNORE_CASE)) {
+        findRepeatToken(EN_DAILY_REPEAT_REGEX) {
             repeat = Recurrence(freq = Freq.DAILY)
         }
 
@@ -451,7 +510,7 @@ object QuickAdd {
         }
 
         // 「周末」先于「周X」处理，否则星期正则会把「末」当作未知字
-        findDateToken(Regex("(下下|下|这|本)?周末")) { m ->
+        findDateToken(WEEKEND_DATE_REGEX) { m ->
             var d = today.with(DayOfWeek.SATURDAY)
             if (d.isBefore(today)) d = d.plusWeeks(1)
             date =
@@ -463,7 +522,7 @@ object QuickAdd {
                     },
                 )
         }
-        findDateToken(Regex("(下下|下|这|本)?(周|星期|礼拜)([一二三四五六日天1-7])")) { m ->
+        findDateToken(WEEKDAY_DATE_REGEX) { m ->
             val dow =
                 when (m.groupValues[3]) {
                     "一", "1" -> 1
@@ -484,7 +543,7 @@ object QuickAdd {
             if (weekOffset == 0L && d.isBefore(today)) d = d.plusWeeks(1)
             date = d
         }
-        findDateToken(Regex("(大后天|后天|明天|明早|明晚|今天|今晚|今早|今日|明日)")) { relative ->
+        findDateToken(RELATIVE_DATE_REGEX) { relative ->
             date =
                 when (relative.value) {
                     "大后天" -> today.plusDays(3)
@@ -499,16 +558,16 @@ object QuickAdd {
             if (relative.value.endsWith("早")) time = LocalTime.of(8, 0)
         }
         // 单说「下周」= 下周一（「下周三」这类已在上一步被吃掉）
-        findDateToken(Regex("(下下|下)周(?!\\s*[一二三四五六日天])")) { m ->
+        findDateToken(NEXT_WEEK_DATE_REGEX) { m ->
             date = today.with(DayOfWeek.MONDAY).plusWeeks(if (m.groupValues[1] == "下下") 2L else 1L)
         }
-        findDateToken(Regex("(\\d{1,3}|[一二两三四五六七八九十]{1,3})天后")) { m ->
+        findDateToken(DAYS_LATER_DATE_REGEX) { m ->
             cnNumber(m.groupValues[1])?.let { date = today.plusDays(it.toLong()) }
         }
-        findDateToken(Regex("(这|本)?月底")) {
+        findDateToken(MONTH_END_DATE_REGEX) {
             date = today.withDayOfMonth(today.lengthOfMonth())
         }
-        findDateToken(Regex("(\\d{1,2})月(\\d{1,2})[日号]?")) { m ->
+        findDateToken(CN_MONTH_DAY_REGEX) { m ->
             val mo = m.groupValues[1].toInt()
             val da = m.groupValues[2].toInt()
             runCatching {
@@ -517,11 +576,11 @@ object QuickAdd {
                 date = d
             }
         }
-        findDateToken(Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})")) { m ->
+        findDateToken(ISO_DATE_REGEX) { m ->
             runCatching { date = LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) }
         }
         // M/D、M-D（放在 ISO 之后，否则 2026-10-24 会被切成 10-24）
-        findDateToken(Regex("(\\d{1,2})[/-](\\d{1,2})")) { m ->
+        findDateToken(SLASH_OR_DASH_DATE_REGEX) { m ->
             runCatching {
                 var d = LocalDate.of(today.year, m.groupValues[1].toInt(), m.groupValues[2].toInt())
                 if (d.isBefore(today)) d = d.plusYears(1)
@@ -530,10 +589,9 @@ object QuickAdd {
         }
         // 「N号」= 本月 N 日，已过则下个月（「27号」）
         run {
-            val dayOfMonthRegex = Regex("(\\d{1,2})\\s*号")
             var from = 0
             while (true) {
-                val m = dayOfMonthRegex.find(scan, from) ?: break
+                val m = DAY_OF_MONTH_REGEX.find(scan, from) ?: break
                 val d =
                     runCatching {
                         var dd = LocalDate.of(today.year, today.month, m.groupValues[1].toInt())
@@ -554,11 +612,9 @@ object QuickAdd {
         // 时间：先解析「差X分Y点」，再解析标准中/混合时间
         var parsedExplicitTime = false
         run {
-            val subTimeRegex =
-                Regex("$PERIOD?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*$PERIOD?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)")
             var from = 0
             while (true) {
-                val m = subTimeRegex.find(scan, from) ?: break
+                val m = SUB_TIME_REGEX.find(scan, from) ?: break
                 val period = m.groupValues[1].ifEmpty { m.groupValues[3] }
                 val subMin =
                     when (val g = m.groupValues[2]) {
@@ -578,11 +634,9 @@ object QuickAdd {
             }
         }
         if (!parsedExplicitTime) {
-            val stdTimeRegex =
-                Regex("$PERIOD?\\s*$HOUR_PART\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:$MIN_PART\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)")
             var from = 0
             while (true) {
-                val m = stdTimeRegex.find(scan, from) ?: break
+                val m = STD_TIME_REGEX.find(scan, from) ?: break
                 val period = m.groupValues[1]
                 val hour = cnNumber(m.groupValues[2])?.let { adjustHour(period, it, impliedPm) }
                 val minStr = m.groupValues[3].ifEmpty { m.groupValues[4] }
@@ -636,7 +690,7 @@ object QuickAdd {
         }
         val finalRemind = Reminders.normalize(null, remindOffsets)
         val finalPersistent = remindPersistent && finalRemind.isNotEmpty()
-        val title = text.replace(Regex("\\s+"), " ").trim().ifEmpty { input.trim() }
+        val title = text.replace(WHITESPACE_REGEX, " ").trim().ifEmpty { input.trim() }
         return QuickAddResult(
             title = title,
             due = due,
@@ -667,8 +721,8 @@ object QuickAdd {
         for (raw in input.lines()) {
             if (raw.isBlank()) continue
             val indented = raw.startsWith(" ") || raw.startsWith("\t") || raw.startsWith("　")
-            val dash = Regex("^\\s*[-*]\\s+").containsMatchIn(raw)
-            val body = raw.trim().replace(Regex("^([-*•·]|\\d{1,2}[.、)）])\\s*"), "").trim()
+            val dash = DASH_LINE_REGEX.containsMatchIn(raw)
+            val body = raw.trim().replace(LIST_MARKER_PREFIX_REGEX, "").trim()
             if (body.isEmpty()) continue
             val parent = if ((indented || dash) && lastTop != null) lastTop else null
             out += QuickBatchItem(parse(body, now, config, ignoredTokens), parent)
