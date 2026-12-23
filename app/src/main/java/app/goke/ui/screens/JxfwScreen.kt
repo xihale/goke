@@ -33,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.SyncDiffReport
 import app.goke.core.agenda.TimetableDiff
@@ -99,8 +99,8 @@ internal fun jxfwStamp(ms: Long): String = LocalDateTime.ofInstant(Instant.ofEpo
 @Composable
 fun JxfwScreen(onBack: () -> Unit) {
     val app = LocalApp.current
-    val state by app.jxfw.state.collectAsState()
-    val noticesState by app.jxfw.noticesState.collectAsState()
+    val state by app.jxfw.state.collectAsStateWithLifecycle()
+    val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
     MintScreen(title = stringResource(R.string.jxfw_title), onBack = onBack) {
         Column(
             Modifier
@@ -172,7 +172,7 @@ internal fun JxfwErrorGuidance(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            val reports by app.errors.reports.collectAsState()
+            val reports by app.errors.reports.collectAsStateWithLifecycle()
             val extraContext =
                 remember(kind, raw, host) {
                     buildMap {

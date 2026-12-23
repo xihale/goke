@@ -62,7 +62,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -84,6 +83,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.repair.RepairBuilding
 import app.goke.core.repair.RepairCategoryGroup
@@ -476,9 +476,9 @@ fun RepairScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
-    val jxfwState by app.jxfw.state.collectAsState()
-    val repairState by app.repair.state.collectAsState()
-    val settings by app.settings.flow.collectAsState()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val repairState by app.repair.state.collectAsStateWithLifecycle()
+    val settings by app.settings.flow.collectAsStateWithLifecycle()
 
     var showSubmitSheet by remember { mutableStateOf(false) }
     var showProfilesSheet by remember { mutableStateOf(false) }
@@ -672,7 +672,7 @@ fun RepairScreen(onBack: () -> Unit) {
                             val mappedMessage = ErrorMessageMapper.mapMessage(msg)
                             val needsRelogin = ErrorMessageMapper.suggestsRelogin(msg)
                             val showDiagnostics = ErrorMessageMapper.looksTechnical(msg)
-                            val reports by app.errors.reports.collectAsState()
+                            val reports by app.errors.reports.collectAsStateWithLifecycle()
                             val extraContext =
                                 remember(msg) {
                                     mapOf(

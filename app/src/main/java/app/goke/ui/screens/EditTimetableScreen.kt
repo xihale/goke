@@ -36,7 +36,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
@@ -507,7 +507,7 @@ private fun JxfwSyncCard(sem: Semester) {
     val nav = LocalNav.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
-    val state by app.jxfw.state.collectAsState()
+    val state by app.jxfw.state.collectAsStateWithLifecycle()
 
     MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {

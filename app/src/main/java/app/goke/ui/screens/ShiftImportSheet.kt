@@ -20,7 +20,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.advanced.PreviewPersonSwitcher
@@ -186,7 +186,7 @@ fun ShiftImportSheet(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val sem = liveSnapshot().currentSemester
     val settings = settingsState()
-    val shareState by app.timetableShare.state.collectAsState()
+    val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
     var parsed by remember { mutableStateOf<ParsedShiftSchedule?>(null) }
     var parsedFileName by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }

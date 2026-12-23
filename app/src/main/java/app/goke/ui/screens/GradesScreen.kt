@@ -33,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwGradeBreakdown
@@ -97,8 +97,8 @@ fun GradesScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
-    val jxfwState by app.jxfw.state.collectAsState()
-    val gradesState by app.jxfw.gradesState.collectAsState()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
+    val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
     var transcriptBusy by remember { mutableStateOf(false) }
     var lastFailedTranscript by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<Pair<JxfwException.Kind?, String>?>(null) }
@@ -720,7 +720,7 @@ internal fun GradesErrorBanner(
             kind == JxfwException.Kind.NETWORK ||
             kind == JxfwException.Kind.PROTOCOL ||
             kind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsState()
+    val reports by app.errors.reports.collectAsStateWithLifecycle()
     val host = app.jxfw.portalHost
     val extraContext =
         remember(kind, raw, host) {

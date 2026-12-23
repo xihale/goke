@@ -10,7 +10,8 @@ import xml.sax
 import xml.sax.handler
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-UI_DIR = ROOT / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+APP_SRC_DIR = ROOT / "app" / "src" / "main" / "java"
+UI_DIR = APP_SRC_DIR / "app" / "goke" / "ui"
 LAYOUT_DIR = ROOT / "app" / "src" / "main" / "res" / "layout"
 
 KT_OPT_OUT = "// ui-lint-ok:"
@@ -189,10 +190,32 @@ def check_widget_xml(path: pathlib.Path, violations: list[tuple[str, str, int, s
     parser.parse(str(path))
 
 
+def check_no_collect_as_state(path: pathlib.Path, violations: list[tuple[str, str, int, str]]) -> None:
+    rel = path.relative_to(ROOT).as_posix()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines, 1):
+        stripped = line.lstrip()
+        if stripped.startswith("//") or stripped.startswith("*"):
+            continue
+        if re.search(r"\bcollectAsState\s*\(", line):
+            if not has_opt_out(lines, i, KT_OPT_OUT):
+                violations.append(
+                    (
+                        "no-collect-as-state",
+                        rel,
+                        i,
+                        "禁止直接使用 collectAsState()，请改用 collectAsStateWithLifecycle()（或添加 // ui-lint-ok: 说明原因）",
+                    )
+                )
+
+
 def main() -> int:
     violations: list[tuple[str, str, int, str]] = []
+    app_kt_files = sorted(APP_SRC_DIR.rglob("*.kt"))
     kt_files = sorted(UI_DIR.rglob("*.kt"))
     xml_files = sorted(LAYOUT_DIR.glob("widget_*.xml"))
+    for p in app_kt_files:
+        check_no_collect_as_state(p, violations)
     for p in kt_files:
         check_kotlin_file(p, violations)
     for p in xml_files:

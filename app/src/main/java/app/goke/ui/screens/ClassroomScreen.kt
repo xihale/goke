@@ -70,7 +70,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -113,6 +112,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.change.repeatInstances
@@ -151,7 +151,7 @@ import app.goke.ui.icons.MeetingRoom
 import app.goke.ui.icons.School
 import app.goke.ui.liveSnapshot
 import app.goke.ui.reduceMotion
-import app.goke.ui.rememberToday
+import app.goke.ui.rememberTodayGated
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.CancellationException
@@ -435,9 +435,9 @@ fun ClassroomScreen(
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
-    val jxfwState by app.jxfw.state.collectAsState()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val snap = liveSnapshot()
-    val today = rememberToday().value
+    val today by rememberTodayGated()
 
     val semester = snap.currentSemester
     val cal = remember(semester) { semester?.let { SemesterCalendar(it) } }
@@ -2747,7 +2747,7 @@ private fun ClassroomErrorBanner(
             errorKind == JxfwException.Kind.NETWORK ||
             errorKind == JxfwException.Kind.PROTOCOL ||
             errorKind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsState()
+    val reports by app.errors.reports.collectAsStateWithLifecycle()
     val host = app.jxfw.portalHost
     val extraContext =
         remember(errorKind, error, host) {

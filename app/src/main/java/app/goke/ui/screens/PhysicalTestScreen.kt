@@ -37,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.TzcsCalcInput
 import app.goke.core.jxfw.TzcsCalcItemResult
@@ -110,8 +110,8 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
-    val tzcsState by app.tzcs.state.collectAsState()
-    val jxfwState by app.jxfw.state.collectAsState()
+    val tzcsState by app.tzcs.state.collectAsStateWithLifecycle()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { app.tzcs.hydrate() }
 
     var showVerifyDialog by remember { mutableStateOf(false) }
@@ -474,7 +474,7 @@ private fun TzcsLoginPanel(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
-                val reports by app.errors.reports.collectAsState()
+                val reports by app.errors.reports.collectAsStateWithLifecycle()
                 val activeKind = if (localError != null) localErrorKind else state.lastErrorKind
                 val extraContext =
                     remember(activeKind) {
@@ -508,7 +508,7 @@ private fun TzcsLoginPanel(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
-                val reports by app.errors.reports.collectAsState()
+                val reports by app.errors.reports.collectAsStateWithLifecycle()
                 val extraContext =
                     remember(captchaErrorKind) {
                         buildMap {
@@ -773,7 +773,7 @@ private fun TzcsErrorBanner(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                val reports by app.errors.reports.collectAsState()
+                val reports by app.errors.reports.collectAsStateWithLifecycle()
                 val extraContext =
                     remember(errorKind) {
                         buildMap {

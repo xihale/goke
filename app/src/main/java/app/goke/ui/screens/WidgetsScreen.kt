@@ -88,7 +88,7 @@ import app.goke.ui.dueLabel
 import app.goke.ui.hm
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
-import app.goke.ui.rememberNow
+import app.goke.ui.rememberNowGatedState
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.widget.HotWaterWidgetProvider
@@ -241,7 +241,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
     val windowInfo = LocalWindowInfo.current
     val snap = liveSnapshot()
     val st = settingsState()
-    val now by rememberNow()
+    val now by rememberNowGatedState()
     val scope = rememberCoroutineScope()
 
     var counts by remember { mutableStateOf<Map<WidgetSpec, Int>>(emptyMap()) }
