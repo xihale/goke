@@ -1576,6 +1576,7 @@
     <string name="hotwater_bill_metrics_exact">用时 %1$s · 约 %2$.1f L</string>
     <string name="hotwater_bill_metrics_liters">约 %1$.1f L</string>
     <string name="hotwater_bills_title">账单</string>
+    <string name="hotwater_bills_current">明细</string>
     <string name="hotwater_bills_all">总账单</string>
     <string name="hotwater_bills_entry_desc">查看明细与总账单</string>
     <string name="hotwater_bills_summary">共 %1$d 笔 · 合计 ¥%2$.2f</string>

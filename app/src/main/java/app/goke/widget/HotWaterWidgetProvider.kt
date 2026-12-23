@@ -34,9 +34,20 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val state = context.gokeApp.hotWater.state.value
-        for (id in appWidgetIds) {
-            manager.updateAppWidget(id, build(context, state, manager.getAppWidgetOptions(id)))
+        if (appWidgetIds.isEmpty()) return
+        val ids = appWidgetIds.copyOf()
+        val app = context.gokeApp
+        val pending = goAsync()
+        app.scope.launch {
+            try {
+                app.hotWater.ensureHydrated()
+                val state = app.hotWater.state.value
+                for (id in ids) {
+                    manager.updateAppWidget(id, build(context, state, manager.getAppWidgetOptions(id)))
+                }
+            } finally {
+                pending?.finish()
+            }
         }
     }
 
@@ -46,8 +57,17 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val state = context.gokeApp.hotWater.state.value
-        appWidgetManager.updateAppWidget(appWidgetId, build(context, state, newOptions))
+        val app = context.gokeApp
+        val pending = goAsync()
+        app.scope.launch {
+            try {
+                app.hotWater.ensureHydrated()
+                val state = app.hotWater.state.value
+                appWidgetManager.updateAppWidget(appWidgetId, build(context, state, newOptions))
+            } finally {
+                pending?.finish()
+            }
+        }
     }
 
     override fun onReceive(
@@ -73,7 +93,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                         app.feedback.play(FeedbackEvent.SUCCESS)
                     }
                 } finally {
-                    pending.finish()
+                    pending?.finish()
                 }
             }
         }

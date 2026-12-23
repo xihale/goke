@@ -4,19 +4,30 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.graphics.RectF
 import android.os.Bundle
+import android.os.Looper
 import android.util.SizeF
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.campus.HotWaterAdapter
+import app.goke.gokeApp
+import app.goke.hotwater.HotWaterApiResult
 import app.goke.hotwater.HotWaterConfig
 import app.goke.hotwater.HotWaterErrorCode
+import app.goke.hotwater.HotWaterOpResult
+import app.goke.hotwater.HotWaterOrderPage
 import app.goke.hotwater.HotWaterPhase
+import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterState
 import app.goke.ui.screens.errorStringRes
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -270,5 +281,158 @@ class HotWaterWidgetTest {
             ctx.getString(R.string.widget_hotwater_btn_open),
             root.findViewById<TextView>(R.id.hw_action_label).text.toString(),
         )
+    }
+
+    private fun setHotWater(
+        app: GokeApp,
+        adapter: HotWaterAdapter,
+    ) {
+        GokeApp::class.java
+            .getDeclaredField("hotWater")
+            .apply { isAccessible = true }
+            .set(app, adapter)
+    }
+
+    @Test
+    fun onUpdateAwaitsHydrationAndRoutesBoundWidgetToToggle() {
+        val app = ctx.gokeApp
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val shadowMgr = Shadows.shadowOf(mgr)
+        val widgetId = shadowMgr.createWidget(HotWaterWidgetProvider::class.java, R.layout.widget_hotwater)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        mgr.updateAppWidgetOptions(widgetId, optionsOf(240, 72))
+        val initialView = shadowMgr.getViewFor(widgetId)
+
+        val original = app.hotWater
+        val gate = CompletableDeferred<Unit>()
+        val fake = HydratingHotWaterAdapter(hydratedState = boundIdleState(), gate = gate)
+        setHotWater(app, fake)
+        try {
+            val provider = HotWaterWidgetProvider()
+            provider.onUpdate(ctx, mgr, intArrayOf(widgetId))
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1, fake.ensureHydratedCalls)
+            assertEquals(initialView, shadowMgr.getViewFor(widgetId))
+
+            gate.complete(Unit)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            val updated = shadowMgr.getViewFor(widgetId)
+            assertEquals(
+                ctx.getString(R.string.widget_hotwater_btn_open),
+                updated.findViewById<TextView>(R.id.hw_action_label).text.toString(),
+            )
+            assertEquals("紫荆2号楼 408", updated.findViewById<TextView>(R.id.hw_room).text.toString())
+
+            val shadowApp = Shadows.shadowOf(app)
+            shadowApp.clearBroadcastIntents()
+            updated.findViewById<View>(R.id.widget_root).performClick()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val toggleIntent = shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE }
+            assertNotNull("Expected bound widget click to broadcast ACTION_TOGGLE", toggleIntent)
+            assertEquals(HotWaterWidgetProvider::class.java.name, toggleIntent?.component?.className)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun onAppWidgetOptionsChangedAwaitsHydrationAndRoutesBoundWidgetToToggle() {
+        val app = ctx.gokeApp
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val shadowMgr = Shadows.shadowOf(mgr)
+        val widgetId = shadowMgr.createWidget(HotWaterWidgetProvider::class.java, R.layout.widget_hotwater)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val initialView = shadowMgr.getViewFor(widgetId)
+
+        val original = app.hotWater
+        val gate = CompletableDeferred<Unit>()
+        val fake = HydratingHotWaterAdapter(hydratedState = boundIdleState(), gate = gate)
+        setHotWater(app, fake)
+        try {
+            val provider = HotWaterWidgetProvider()
+            provider.onAppWidgetOptionsChanged(ctx, mgr, widgetId, optionsOf(160, 160))
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1, fake.ensureHydratedCalls)
+            assertEquals(initialView, shadowMgr.getViewFor(widgetId))
+
+            gate.complete(Unit)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            val updated = shadowMgr.getViewFor(widgetId)
+            assertEquals(
+                ctx.getString(R.string.widget_hotwater_btn_open),
+                updated.findViewById<TextView>(R.id.hw_action_label).text.toString(),
+            )
+            assertEquals("紫荆2号楼 408", updated.findViewById<TextView>(R.id.hw_room).text.toString())
+
+            val shadowApp = Shadows.shadowOf(app)
+            shadowApp.clearBroadcastIntents()
+            updated.findViewById<View>(R.id.widget_root).performClick()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val toggleIntent = shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE }
+            assertNotNull("Expected resized bound widget click to broadcast ACTION_TOGGLE", toggleIntent)
+            assertEquals(HotWaterWidgetProvider::class.java.name, toggleIntent?.component?.className)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    private class HydratingHotWaterAdapter(
+        private val hydratedState: HotWaterState,
+        private val gate: CompletableDeferred<Unit>,
+    ) : HotWaterAdapter {
+        private val _state = MutableStateFlow(HotWaterState())
+        override val isSupported: Boolean = true
+        override val state: StateFlow<HotWaterState> = _state
+        var ensureHydratedCalls: Int = 0
+            private set
+
+        override fun hydrate() = Unit
+
+        override suspend fun ensureHydrated() {
+            ensureHydratedCalls++
+            gate.await()
+            _state.value = hydratedState
+        }
+
+        override suspend fun sendSmsCode(phone: String): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override suspend fun loginWithPassword(
+            phone: String,
+            password: String,
+        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override suspend fun loginWithSms(
+            phone: String,
+            code: String,
+        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override suspend fun bindWithUserId(
+            userId: String,
+            uuid: String,
+        ): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override fun unbind() = Unit
+
+        override fun updateArrearsConfig(
+            enabled: Boolean,
+            thresholdYuan: Int,
+        ) = Unit
+
+        override fun updateShowerNotifyEnabled(enabled: Boolean) = Unit
+
+        override fun cachedShowerRecords(): List<HotWaterShowerRecord> = emptyList()
+
+        override suspend fun refreshStatusAndCheckArrears(probeBle: Boolean): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+
+        override suspend fun fetchOrders(
+            all: Boolean,
+            pageIndex: Int,
+        ): HotWaterApiResult<HotWaterOrderPage> = HotWaterApiResult.Ok(HotWaterOrderPage(emptyList()))
+
+        override suspend fun toggleValve(): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
     }
 }
