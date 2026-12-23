@@ -8,7 +8,9 @@
   /* 0. Site-wide theme toggle (persisted in localStorage, defaults to prefers-color-scheme) */
   var THEME_KEY = 'goke-theme';
   var siteThemeBtn = document.getElementById('siteThemeToggle');
-  var pgImg = document.querySelector('#pgCanvas img');
+  var themeAwareImgs = Array.prototype.slice.call(
+    document.querySelectorAll('#pgCanvas img[data-light][data-dark], #geek-showcase img[data-light][data-dark]')
+  );
   var themeListeners = [];
 
   function getSavedTheme() {
@@ -28,12 +30,12 @@
   }
 
   function syncThemeAwareMedia(dark, fromToggle) {
-    if (pgImg) {
-      var nextSrc = dark ? pgImg.getAttribute('data-dark') : pgImg.getAttribute('data-light');
-      if (nextSrc && pgImg.getAttribute('src') !== nextSrc) {
-        pgImg.setAttribute('src', nextSrc);
+    themeAwareImgs.forEach(function (img) {
+      var nextSrc = dark ? img.getAttribute('data-dark') : img.getAttribute('data-light');
+      if (nextSrc && img.getAttribute('src') !== nextSrc) {
+        img.setAttribute('src', nextSrc);
       }
-    }
+    });
     if (siteThemeBtn) {
       siteThemeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
       siteThemeBtn.setAttribute('aria-label', dark ? '切换到浅色模式' : '切换到深色模式');
