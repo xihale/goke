@@ -988,6 +988,21 @@ code {
   font-weight: 500;
 }
 
+/* Desktop LAN Web Workbench Preview inside #geek-showcase */
+.workbench-preview {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--outline-variant);
+}
+.workbench-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+
 /* Mini Botanical Course Timetable Preview (using 8 DESIGN.md pairs) */
 .mini-grid {
   display: grid;
@@ -1129,6 +1144,9 @@ code {
   display: flex;
   flex-direction: column;
 }
+.shot-card--landscape {
+  grid-column: span 2;
+}
 .shot-card.is-hidden { display: none; }
 .shot-btn {
   display: flex;
@@ -1156,6 +1174,13 @@ code {
   aspect-ratio: 1233 / 2673;
   object-fit: cover;
 }
+.shot-card--landscape .shot-frame {
+  border: 1px solid var(--outline-variant);
+}
+.shot-card--landscape .shot-frame img {
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
 .shot-meta {
   padding: 0 4px 2px;
 }
@@ -1175,7 +1200,7 @@ code {
 
 /* Lightbox Modal */
 .lightbox {
-  max-width: min(92vw, 720px);
+  max-width: min(92vw, 960px);
   max-height: 92vh;
   padding: 0;
   border: 0;
@@ -1229,17 +1254,20 @@ code {
 .lightbox-close:active, .lightbox-nav:active { transform: scale(0.96); }
 .lightbox-close svg, .lightbox-nav svg { width: 18px; height: 18px; }
 .lightbox-stage {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: center;
+  justify-items: center;
   gap: 14px;
   padding: 20px;
   background: var(--bg);
   overflow: auto;
 }
 .lightbox-stage img {
+  max-width: 100%;
   max-height: 70vh;
   width: auto;
+  height: auto;
   border-radius: 20px;
 }
 
@@ -1384,10 +1412,10 @@ code {
   border: 1px solid var(--outline-variant);
 }
 .sidestore-guide-head {
+  margin: 0 0 12px;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
-  margin-bottom: 12px;
 }
 .sidestore-steps {
   margin: 0;
@@ -1434,12 +1462,6 @@ code {
   color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
-.step-body a {
-  color: var(--primary);
-  text-decoration: none;
-  font-weight: 500;
-}
-.step-body a:hover { text-decoration: underline; }
 .dl-act {
   display: flex;
   align-items: center;
@@ -1674,6 +1696,7 @@ code {
 }
 /* Shared underlined inline links (WCAG 2.2 SC 1.4.1) */
 .dl-info p a,
+.step-body a,
 .doc-chip a,
 .doc-toc-contact a,
 .card a {
@@ -1684,6 +1707,7 @@ code {
   text-decoration-thickness: 1.5px;
 }
 .dl-info p a:hover,
+.step-body a:hover,
 .doc-chip a:hover,
 .doc-toc-contact a:hover,
 .card a:hover {

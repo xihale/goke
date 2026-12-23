@@ -295,6 +295,7 @@ interface JxfwAdapter {
 /** 体测查询 UI 门面接口：开源构建回退为桩实现，完整协议实现位于私有模块。 */
 interface TzcsAdapter {
     val isSupported: Boolean
+    val requiresCleartextLogin: Boolean get() = false
     val state: StateFlow<TzcsState>
 
     fun hydrate()
@@ -307,6 +308,7 @@ interface TzcsAdapter {
         username: String,
         password: String,
         vercode: String,
+        allowCleartextLogin: Boolean = false,
     ): Result<List<TzcsYearReport>>
 
     suspend fun refreshIfSessionActive(): Result<List<TzcsYearReport>>

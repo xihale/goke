@@ -297,6 +297,7 @@ fun CalendarScreen() {
                     onDrawerExpandedChange = { timelineDrawerExpanded = it },
                     onSelectDate = onDateClick,
                     onGotoToday = onGotoToday,
+                    onOpenCourse = onOpenCourse,
                     onOpenEvent = onOpenEvent,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )

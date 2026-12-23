@@ -195,6 +195,8 @@ class TimetableShareClient(
             return if (ok) s else null
         }
 
+        private const val MAX_SHARE_LINK_PARSE_DEPTH = 2
+
         /**
          * 解析用户粘贴的分享链接、分享码或 `goke://share/...` 深链。
          * 支持：
@@ -204,7 +206,13 @@ class TimetableShareClient(
          * - `https://goke.xeed.ink/api/v1/share/12345678`
          * - `goke://share/12345678` / `goke://share?code=12345678` / `goke://share?url=...`
          */
-        fun parseShareInput(rawInput: String): ParsedShareReference? {
+        fun parseShareInput(rawInput: String): ParsedShareReference? = parseShareInput(rawInput, depth = 0)
+
+        private fun parseShareInput(
+            rawInput: String,
+            depth: Int,
+        ): ParsedShareReference? {
+            if (depth > MAX_SHARE_LINK_PARSE_DEPTH) return null
             val trimmed = rawInput.trim()
             if (trimmed.isEmpty()) return null
             if (SHARE_CODE_RE.matches(trimmed)) {
@@ -220,7 +228,8 @@ class TimetableShareClient(
             if (scheme == "goke") {
                 if (!uri.host.equals("share", ignoreCase = true)) return null
                 queryParams["url"]?.takeIf { it.isNotBlank() }?.let { embedded ->
-                    return parseShareInput(embedded)
+                    if (depth >= MAX_SHARE_LINK_PARSE_DEPTH) return null
+                    return parseShareInput(embedded, depth = depth + 1)
                 }
                 val code =
                     queryParams["code"]?.takeIf { it.isNotBlank() }

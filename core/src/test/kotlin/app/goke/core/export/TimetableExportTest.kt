@@ -1,5 +1,6 @@
 package app.goke.core.export
 
+import app.goke.core.importer.CellRange
 import app.goke.core.importer.IcsParser
 import app.goke.core.importer.IcsWriter
 import app.goke.core.importer.XlsxReader
@@ -529,5 +530,88 @@ class TimetableExportTest {
         assertFalse(result.ok)
         assertNull(result.value)
         assertEquals(listOf("xlsx_too_large"), result.errors)
+    }
+
+    private fun buildMinimalXlsx(sheetXml: String): ByteArray {
+        val wbXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" """ +
+                """xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">""" +
+                """<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+        val relsXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""" +
+                """<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" """ +
+                """Target="worksheets/sheet1.xml"/></Relationships>"""
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            fun put(
+                name: String,
+                xml: String,
+            ) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(xml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            put("xl/workbook.xml", wbXml)
+            put("xl/_rels/workbook.xml.rels", relsXml)
+            put("xl/worksheets/sheet1.xml", sheetXml)
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `XlsxReader parseRef enforces coordinate bounds and guards against overflow`() {
+        assertEquals(12 to 2, XlsxReader.parseRef("B12"))
+        assertEquals(3 to 27, XlsxReader.parseRef("AA3"))
+        assertEquals(XlsxReader.MAX_ROW to XlsxReader.MAX_COL, XlsxReader.parseRef("IV2000"))
+
+        assertNull(XlsxReader.parseRef("XFD1048576"))
+        assertNull(XlsxReader.parseRef("A20000000"))
+        assertNull(XlsxReader.parseRef("A9999999999"))
+        assertNull(XlsxReader.parseRef("AAAAAAAAAAAAAA1"))
+        assertNull(XlsxReader.parseRef("A0"))
+        assertNull(XlsxReader.parseRef("IW1"))
+        assertNull(XlsxReader.parseRef("A2001"))
+    }
+
+    @Test
+    fun `XlsxReader drops out-of-bounds cells and extreme or inverted merge ranges`() {
+        val sheetXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""" +
+                """<sheetData>""" +
+                """<row r="1">""" +
+                """<c r="B1" t="inlineStr"><is><t>周一</t></is></c>""" +
+                """<c r="C1" t="inlineStr"><is><t>周二</t></is></c>""" +
+                """<c r="D1" t="inlineStr"><is><t>周三</t></is></c>""" +
+                """<c r="E1" t="inlineStr"><is><t>周四</t></is></c>""" +
+                """<c r="F1" t="inlineStr"><is><t>周五</t></is></c>""" +
+                """</row>""" +
+                """<row r="2">""" +
+                """<c r="A20000000" t="inlineStr"><is><t>canary</t></is></c>""" +
+                """<c r="XFD1048576" t="inlineStr"><is><t>canary</t></is></c>""" +
+                """<c r="A9999999999" t="inlineStr"><is><t>canary</t></is></c>""" +
+                """<c r="AAAAAAAAAAAAAA1" t="inlineStr"><is><t>canary</t></is></c>""" +
+                """</row>""" +
+                """</sheetData>""" +
+                """<mergeCells count="3">""" +
+                """<mergeCell ref="A1:XFD1048576"/>""" +
+                """<mergeCell ref="B3:A2"/>""" +
+                """<mergeCell ref="B2:B3"/>""" +
+                """</mergeCells>""" +
+                """</worksheet>"""
+        val bytes = buildMinimalXlsx(sheetXml)
+
+        val read = XlsxReader.read(bytes)
+        assertTrue(read.ok)
+        val sheet = read.value!!.single()
+        assertEquals(5, sheet.cells.size)
+        assertEquals(1, sheet.merges.size)
+        assertEquals(CellRange(2, 2, 3, 2), sheet.merges.single())
+
+        val imported = XlsxTimetableImporter.import(bytes, fallSem, 0L, SequentialIds())
+        assertNull(imported.value)
+        assertEquals(listOf("no_courses"), imported.errors)
     }
 }

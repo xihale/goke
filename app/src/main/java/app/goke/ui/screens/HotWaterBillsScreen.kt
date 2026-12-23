@@ -44,6 +44,7 @@ import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.notify.Notifications
 import app.goke.ui.LocalApp
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
@@ -137,7 +138,7 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
     val active = tabState(tab)
     val tabOptions =
         listOf(
-            HotWaterBillTab.CURRENT to stringResource(R.string.hotwater_bills_title),
+            HotWaterBillTab.CURRENT to stringResource(R.string.hotwater_bills_current),
             HotWaterBillTab.ALL to stringResource(R.string.hotwater_bills_all),
         )
 
@@ -241,13 +242,33 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                             shape = expressiveItemShape(idx, active.orders.size),
                         )
                     }
-                    if (active.hasMore) {
+                    if (active.error != null) {
+                        item(key = "load_more_error") {
+                            MintErrorBanner(
+                                message = stringResource(active.error.errorStringRes()),
+                                modifier = Modifier.padding(top = 10.dp),
+                                primaryActionLabel = stringResource(R.string.hotwater_bills_retry),
+                                onPrimaryAction = {
+                                    if (!active.loading) {
+                                        val targetTab = tab
+                                        val nextPage = active.pageIndex + 1
+                                        scope.launch {
+                                            loadPage(targetTab, pageIndex = nextPage, append = true)
+                                        }
+                                    }
+                                },
+                                primaryActionEnabled = !active.loading,
+                            )
+                        }
+                    } else if (active.hasMore) {
                         item(key = "load_more") {
                             OutlinedButton(
                                 onClick = {
                                     if (!active.loading) {
+                                        val targetTab = tab
+                                        val nextPage = active.pageIndex + 1
                                         scope.launch {
-                                            loadPage(tab, pageIndex = active.pageIndex + 1, append = true)
+                                            loadPage(targetTab, pageIndex = nextPage, append = true)
                                         }
                                     }
                                 },

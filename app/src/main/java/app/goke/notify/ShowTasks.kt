@@ -46,6 +46,7 @@ object ShowTasks {
             remindMinutes = DEFAULT_REMIND_MINUTES.first(),
             remindMinutesList = DEFAULT_REMIND_MINUTES,
             remindPersistent = true,
+            important = true,
             source = Source.IMPORT,
             extra = extra,
         )

@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,10 +31,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.BuildConfig
@@ -54,6 +62,7 @@ import app.goke.R
 import app.goke.advanced.PreviewPersonSwitcher
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.change.SnapshotDiff
 import app.goke.core.change.Unify
 import app.goke.core.export.ExportBundle
 import app.goke.core.export.SharedTimetable
@@ -63,14 +72,18 @@ import app.goke.core.importer.IcsCalendar
 import app.goke.core.importer.IcsImporter
 import app.goke.core.importer.IcsParser
 import app.goke.core.importer.ImportPlanner
+import app.goke.core.importer.ImportTargetMode
 import app.goke.core.importer.ParsedShiftSchedule
 import app.goke.core.importer.ShiftCsvImporter
 import app.goke.core.importer.WakeUpImport
 import app.goke.core.importer.WakeUpImporter
 import app.goke.core.importer.XlsxTimetableImporter
 import app.goke.core.model.Semester
+import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.util.Ids
+import app.goke.data.AutoBackup
 import app.goke.debug.DebugHooks
 import app.goke.share.ShareException
 import app.goke.share.Sharing
@@ -91,13 +104,17 @@ import app.goke.ui.components.FieldText
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
+import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
+import app.goke.ui.components.mintClickable
 import app.goke.ui.fullDate
+import app.goke.ui.icons.DeleteOutline
+import app.goke.ui.icons.History
 import app.goke.ui.icons.Image
 import app.goke.ui.icons.IosShare
 import app.goke.ui.icons.Restore
@@ -105,18 +122,123 @@ import app.goke.ui.icons.UploadFile
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
+internal const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
 internal const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
+
+private val BACKUP_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+internal sealed class BackupLoadException(
+    cause: Throwable? = null,
+) : Exception(cause) {
+    class TooLarge(
+        cause: Throwable? = null,
+    ) : BackupLoadException(cause)
+
+    class InvalidFormat(
+        cause: Throwable? = null,
+    ) : BackupLoadException(cause)
+
+    class IoError(
+        cause: Throwable? = null,
+    ) : BackupLoadException(cause)
+}
+
+private class PreSnapshotFailedException(
+    cause: Throwable,
+) : Exception(cause)
+
+internal data class RestorePreview(
+    val fileName: String,
+    val bundle: ExportBundle,
+)
+
+internal fun parseBackupStream(
+    input: InputStream,
+    maxBytes: Int = MAX_BACKUP_BYTES,
+): ExportBundle {
+    val text =
+        try {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) throw BackupLoadException.TooLarge()
+                out.write(buf, 0, n)
+            }
+            out.toString(Charsets.UTF_8.name())
+        } catch (e: BackupLoadException) {
+            throw e
+        } catch (e: IOException) {
+            throw BackupLoadException.IoError(e)
+        } catch (e: SecurityException) {
+            throw BackupLoadException.IoError(e)
+        }
+    return try {
+        ExportBundle.fromJson(text)
+    } catch (e: SerializationException) {
+        throw BackupLoadException.InvalidFormat(e)
+    } catch (e: IllegalArgumentException) {
+        throw BackupLoadException.InvalidFormat(e)
+    } catch (e: IllegalStateException) {
+        throw BackupLoadException.InvalidFormat(e)
+    }
+}
+
+internal fun backupLoadErrorMessage(
+    ctx: Context,
+    error: Throwable,
+): String =
+    when (error) {
+        is BackupLoadException.TooLarge -> ctx.getString(R.string.restore_failed_too_large)
+        is BackupLoadException.InvalidFormat -> ctx.getString(R.string.restore_failed_invalid_json)
+        is BackupLoadException.IoError, is IOException -> ctx.getString(R.string.restore_failed_io)
+        else -> ctx.getString(R.string.restore_failed)
+    }
+
+internal fun buildBackupMergeChangeSet(
+    current: Snapshot,
+    incoming: Snapshot,
+    description: String,
+    now: Long = System.currentTimeMillis(),
+    id: String = Ids.next(),
+): ChangeSet {
+    val incomingLive = incoming.live().allRecords().map { it.withMeta(now, null) }
+    val merged = current.putAll(incomingLive)
+    val changes = SnapshotDiff.diff(current, merged)
+    return ChangeSet(
+        id = id,
+        description = description,
+        source = Source.IMPORT,
+        createdAt = now,
+        changes = changes,
+    )
+}
+
+private fun formatBackupTimestamp(millis: Long): String =
+    Instant
+        .ofEpochMilli(millis)
+        .atZone(ZoneId.systemDefault())
+        .format(BACKUP_TIME_FORMATTER)
 
 private fun readIntoBoundedBuffer(
     input: InputStream,
@@ -156,189 +278,623 @@ fun DataScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val st = settingsState()
-    var restoreBundle by remember { mutableStateOf<ExportBundle?>(null) }
+    var restorePreview by remember { mutableStateOf<RestorePreview?>(null) }
+    var confirmReplace by remember { mutableStateOf<RestorePreview?>(null) }
+    var snapshotFailedReplace by remember { mutableStateOf<RestorePreview?>(null) }
+    var deleteTarget by remember { mutableStateOf<AutoBackup.LocalBackupEntry?>(null) }
+    var localBackups by remember { mutableStateOf<List<AutoBackup.LocalBackupEntry>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+
+    fun refreshLocalBackups() {
+        scope.launch {
+            localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
+    }
+
+    fun loadBackupFromUri(uri: Uri) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                val preview =
+                    withContext(Dispatchers.IO) {
+                        val name = readName(ctx, uri).ifBlank { ctx.getString(R.string.restore_json) }
+                        val stream = ctx.contentResolver.openInputStream(uri) ?: throw BackupLoadException.IoError()
+                        val bundle = stream.use { parseBackupStream(it, MAX_BACKUP_BYTES) }
+                        RestorePreview(name, bundle)
+                    }
+                restorePreview = preview
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                actions.toast(backupLoadErrorMessage(ctx, e))
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun loadBackupFromFile(file: File) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                val preview =
+                    withContext(Dispatchers.IO) {
+                        if (!file.exists()) throw BackupLoadException.IoError()
+                        val bundle = file.inputStream().use { parseBackupStream(it, MAX_BACKUP_BYTES) }
+                        RestorePreview(file.name, bundle)
+                    }
+                restorePreview = preview
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                actions.toast(backupLoadErrorMessage(ctx, e))
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun performMerge(preview: RestorePreview) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                val current = app.repo.snapshot.value
+                val desc = ctx.getString(R.string.restore_merge_op_desc, preview.fileName)
+                val cs =
+                    withContext(Dispatchers.Default) {
+                        buildBackupMergeChangeSet(
+                            current = current,
+                            incoming = preview.bundle.snapshot,
+                            description = desc,
+                        )
+                    }
+                if (cs.isEmpty) {
+                    actions.toast(ctx.getString(R.string.restore_merge_noop))
+                } else {
+                    actions.commit(
+                        cs,
+                        ctx.getString(R.string.restore_merged_toast, cs.changes.size),
+                        undoable = true,
+                    )
+                    actions.feedback(FeedbackEvent.SUCCESS)
+                    restorePreview = null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                actions.toast(ctx.getString(R.string.restore_failed))
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun performReplace(
+        preview: RestorePreview,
+        skipPreSnapshot: Boolean = false,
+    ) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                val beforeReplace: (suspend (Snapshot) -> Unit)? =
+                    if (skipPreSnapshot) {
+                        null
+                    } else {
+                        { current ->
+                            val saved = AutoBackup.savePreRestoreSnapshot(ctx, current)
+                            saved.exceptionOrNull()?.let { throw PreSnapshotFailedException(it) }
+                        }
+                    }
+                app.repo.replaceAll(preview.bundle.snapshot, beforeReplace = beforeReplace)
+                localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
+                restorePreview = null
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.toast(ctx.getString(R.string.restored_toast))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: PreSnapshotFailedException) {
+                snapshotFailedReplace = preview
+            } catch (_: Throwable) {
+                actions.toast(ctx.getString(R.string.restore_failed))
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     val pickBackup =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                scope.launch {
-                    val parsed =
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                val text =
-                                    ctx.contentResolver.openInputStream(uri)!!.use { input ->
-                                        readUtf8Bounded(input, MAX_BACKUP_BYTES, ctx.getString(R.string.restore_failed))
-                                    }
-                                ExportBundle.fromJson(text)
-                            }
-                        }
-                    parsed.onSuccess { restoreBundle = it }.onFailure { actions.toast(ctx.getString(R.string.restore_failed)) }
-                }
+                loadBackupFromUri(uri)
             }
         }
 
     MintScreen(title = stringResource(R.string.data_title), onBack = onBack) {
-        LazyColumn(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp)
-                    .navigationBarsPadding(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item(key = "import") {
-                ExpressiveGroup(title = stringResource(R.string.section_import)) {
-                    item {
-                        NavRow(stringResource(R.string.import_file), null, Icons.Rounded.UploadFile) { nav.push(Route.Import(null)) }
-                    }
-                    if (!BuildConfig.STORE_BUILD) {
+        Column(Modifier.fillMaxSize()) {
+            if (busy) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            LazyColumn(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp)
+                        .navigationBarsPadding(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                item(key = "import") {
+                    ExpressiveGroup(title = stringResource(R.string.section_import)) {
                         item {
-                            NavRow(stringResource(R.string.share_import_title), null, Icons.Rounded.Share) { nav.push(Route.ShareImport()) }
+                            NavRow(stringResource(R.string.import_file), null, Icons.Rounded.UploadFile) { nav.push(Route.Import(null)) }
+                        }
+                        if (!BuildConfig.STORE_BUILD) {
+                            item {
+                                NavRow(stringResource(R.string.share_import_title), null, Icons.Rounded.Share) { nav.push(Route.ShareImport()) }
+                            }
                         }
                     }
                 }
-            }
-            item(key = "backup") {
-                ExpressiveGroup(title = stringResource(R.string.section_backup)) {
-                    item {
-                        Column(Modifier.fillMaxWidth()) {
-                            SwitchRow(stringResource(R.string.auto_backup), stringResource(R.string.auto_backup_desc, st.backupKeep), st.autoBackup) { v ->
-                                app.settings.update { it.copy(autoBackup = v) }
-                            }
-                            AnimatedVisibility(
-                                visible = st.autoBackup,
-                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                            ) {
-                                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                                    Text(stringResource(R.string.backup_keep), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
-                                    MinutesChoiceRow(listOf(7, 14, 30), st.backupKeep, 1..365, dialogTitle = stringResource(R.string.backup_keep), label = { stringResource(R.string.backup_keep_n, it) }) { v ->
-                                        app.settings.update { it.copy(backupKeep = v) }
+                item(key = "backup") {
+                    ExpressiveGroup(title = stringResource(R.string.section_backup)) {
+                        item {
+                            Column(Modifier.fillMaxWidth()) {
+                                SwitchRow(stringResource(R.string.auto_backup), stringResource(R.string.auto_backup_desc, st.backupKeep), st.autoBackup) { v ->
+                                    app.settings.update { it.copy(autoBackup = v) }
+                                }
+                                AnimatedVisibility(
+                                    visible = st.autoBackup,
+                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                                ) {
+                                    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                                        Text(stringResource(R.string.backup_keep), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
+                                        MinutesChoiceRow(listOf(7, 14, 30), st.backupKeep, 1..365, dialogTitle = stringResource(R.string.backup_keep), label = { stringResource(R.string.backup_keep_n, it) }) { v ->
+                                            app.settings.update { it.copy(backupKeep = v) }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-            item(key = "export") {
-                ExpressiveGroup(title = stringResource(R.string.section_export)) {
-                    // 商店渠道禁用在线课表分享入口
-                    if (!BuildConfig.STORE_BUILD) {
+                item(key = "local_backups") {
+                    ExpressiveGroup(title = stringResource(R.string.section_local_backups)) {
+                        if (localBackups.isEmpty()) {
+                            item {
+                                Text(
+                                    text = stringResource(R.string.local_backups_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                )
+                            }
+                        } else {
+                            for (entry in localBackups) {
+                                item {
+                                    LocalBackupRow(
+                                        entry = entry,
+                                        enabled = !busy,
+                                        onRestore = { loadBackupFromFile(entry.file) },
+                                        onShare = {
+                                            if (!busy) {
+                                                scope.launch {
+                                                    busy = true
+                                                    try {
+                                                        Sharing.share(ctx, entry.file, Sharing.MIME_JSON)
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (_: Throwable) {
+                                                        actions.toast(ctx.getString(R.string.export_failed))
+                                                    } finally {
+                                                        busy = false
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onDelete = { deleteTarget = entry },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item(key = "export") {
+                    ExpressiveGroup(title = stringResource(R.string.section_export)) {
+                        // 商店渠道禁用在线课表分享入口
+                        if (!BuildConfig.STORE_BUILD) {
+                            item {
+                                NavRow(
+                                    stringResource(R.string.timetable_export_quick_share),
+                                    null,
+                                    Icons.Rounded.IosShare,
+                                    trailing = stringResource(R.string.share_experimental_tag),
+                                    enabled = !busy,
+                                ) {
+                                    nav.push(Route.TimetableShare)
+                                }
+                            }
+                        }
                         item {
                             NavRow(
-                                stringResource(R.string.timetable_export_quick_share),
+                                stringResource(R.string.timetable_export_xlsx),
                                 null,
                                 Icons.Rounded.IosShare,
-                                trailing = stringResource(R.string.share_experimental_tag),
                                 enabled = !busy,
                             ) {
-                                nav.push(Route.TimetableShare)
-                            }
-                        }
-                    }
-                    item {
-                        NavRow(
-                            stringResource(R.string.timetable_export_xlsx),
-                            null,
-                            Icons.Rounded.IosShare,
-                            enabled = !busy,
-                        ) {
-                            scope.launch {
-                                busy = true
-                                try {
-                                    val curSnap = app.repo.snapshot.value
-                                    val shareName =
-                                        app.timetableShare.state.value.displayName
-                                            .takeIf { it.isNotBlank() }
-                                    val f =
-                                        withContext(Dispatchers.IO) {
-                                            Sharing.exportTimetableXlsx(ctx, curSnap, showTeacher = st.showTeacher, displayName = shareName)
-                                        }
-                                    Sharing.share(ctx, f, Sharing.MIME_XLSX)
-                                } catch (_: Throwable) {
-                                    actions.toast(ctx.getString(R.string.export_failed))
-                                } finally {
-                                    busy = false
+                                if (busy) return@NavRow
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val curSnap = app.repo.snapshot.value
+                                        val shareName =
+                                            app.timetableShare.state.value.displayName
+                                                .takeIf { it.isNotBlank() }
+                                        val f =
+                                            withContext(Dispatchers.IO) {
+                                                Sharing.exportTimetableXlsx(ctx, curSnap, showTeacher = st.showTeacher, displayName = shareName)
+                                            }
+                                        Sharing.share(ctx, f, Sharing.MIME_XLSX)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        actions.toast(ctx.getString(R.string.export_failed))
+                                    } finally {
+                                        busy = false
+                                    }
                                 }
                             }
                         }
-                    }
-                    item {
-                        NavRow(stringResource(R.string.export_ics), null, Icons.Rounded.IosShare, enabled = !busy) {
-                            scope.launch {
-                                busy = true
-                                try {
-                                    val curSnap = app.repo.snapshot.value
-                                    val f = withContext(Dispatchers.IO) { Sharing.exportIcs(ctx, curSnap) }
-                                    Sharing.share(ctx, f, "text/calendar")
-                                } finally {
-                                    busy = false
+                        item {
+                            NavRow(stringResource(R.string.export_ics), null, Icons.Rounded.IosShare, enabled = !busy) {
+                                if (busy) return@NavRow
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val curSnap = app.repo.snapshot.value
+                                        val f = withContext(Dispatchers.IO) { Sharing.exportIcs(ctx, curSnap) }
+                                        Sharing.share(ctx, f, Sharing.MIME_ICS)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        actions.toast(ctx.getString(R.string.export_failed))
+                                    } finally {
+                                        busy = false
+                                    }
                                 }
                             }
                         }
-                    }
-                    item {
-                        NavRow(stringResource(R.string.export_image), null, Icons.Rounded.Image, enabled = !busy) {
-                            scope.launch {
-                                busy = true
-                                try {
-                                    val curSnap = app.repo.snapshot.value
-                                    val sem = curSnap.currentSemester
-                                    val week = sem?.let { SemesterCalendar(it).currentWeek(LocalDate.now()) } ?: 1
-                                    val f = withContext(Dispatchers.Default) { Sharing.exportTimetableImage(ctx, curSnap, st, week) }
-                                    if (f != null) Sharing.share(ctx, f, "image/png") else actions.toast(ctx.getString(R.string.export_failed))
-                                } finally {
-                                    busy = false
+                        item {
+                            NavRow(stringResource(R.string.export_image), null, Icons.Rounded.Image, enabled = !busy) {
+                                if (busy) return@NavRow
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val curSnap = app.repo.snapshot.value
+                                        val sem = curSnap.currentSemester
+                                        val week = sem?.let { SemesterCalendar(it).currentWeek(LocalDate.now()) } ?: 1
+                                        val f = withContext(Dispatchers.Default) { Sharing.exportTimetableImage(ctx, curSnap, st, week) }
+                                        if (f != null) Sharing.share(ctx, f, Sharing.MIME_PNG) else actions.toast(ctx.getString(R.string.export_failed))
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        actions.toast(ctx.getString(R.string.export_failed))
+                                    } finally {
+                                        busy = false
+                                    }
                                 }
                             }
                         }
-                    }
-                    item {
-                        NavRow(stringResource(R.string.export_json), null, Icons.Rounded.IosShare, enabled = !busy) {
-                            scope.launch {
-                                busy = true
-                                try {
-                                    val f = withContext(Dispatchers.IO) { Sharing.exportJson(ctx, app.repo.snapshot.value) }
-                                    Sharing.share(ctx, f, "application/json")
-                                } finally {
-                                    busy = false
+                        item {
+                            NavRow(stringResource(R.string.export_json), null, Icons.Rounded.IosShare, enabled = !busy) {
+                                if (busy) return@NavRow
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val f = withContext(Dispatchers.IO) { Sharing.exportJson(ctx, app.repo.snapshot.value) }
+                                        Sharing.share(ctx, f, Sharing.MIME_JSON)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        actions.toast(ctx.getString(R.string.export_failed))
+                                    } finally {
+                                        busy = false
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            item(key = "restore") {
-                ExpressiveGroup(title = stringResource(R.string.section_restore)) {
-                    item {
-                        NavRow(stringResource(R.string.restore_json), null, Icons.Rounded.Restore, enabled = !busy) {
-                            pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
+                item(key = "restore") {
+                    ExpressiveGroup(title = stringResource(R.string.section_restore)) {
+                        item {
+                            NavRow(stringResource(R.string.restore_json), null, Icons.Rounded.Restore, enabled = !busy) {
+                                if (!busy) {
+                                    pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
+                                }
+                            }
                         }
                     }
                 }
-            }
-            item(key = "demo_data") {
-                DebugHooks.DataScreenExtra()
+                item(key = "demo_data") {
+                    DebugHooks.DataScreenExtra()
+                }
             }
         }
     }
-    restoreBundle?.let { b ->
+
+    restorePreview?.let { preview ->
+        RestorePreviewSheet(
+            preview = preview,
+            busy = busy,
+            onDismiss = { if (!busy) restorePreview = null },
+            onMerge = { performMerge(preview) },
+            onRequestReplace = { confirmReplace = preview },
+        )
+    }
+
+    confirmReplace?.let { preview ->
         ConfirmDialog(
-            stringResource(R.string.restore_json),
-            stringResource(R.string.restore_confirm, b.snapshot.courses.size, b.snapshot.events.size, b.snapshot.tasks.size),
-            stringResource(R.string.restore_action),
-            {
+            title = stringResource(R.string.restore_confirm_title),
+            text = stringResource(R.string.restore_confirm),
+            confirm = stringResource(R.string.restore_action),
+            onConfirm = { performReplace(preview, skipPreSnapshot = false) },
+            onDismiss = { confirmReplace = null },
+            danger = true,
+        )
+    }
+
+    snapshotFailedReplace?.let { preview ->
+        ConfirmDialog(
+            title = stringResource(R.string.restore_pre_snapshot_failed_title),
+            text = stringResource(R.string.restore_pre_snapshot_failed_desc),
+            confirm = stringResource(R.string.restore_skip_snapshot_action),
+            onConfirm = { performReplace(preview, skipPreSnapshot = true) },
+            onDismiss = { snapshotFailedReplace = null },
+            danger = true,
+        )
+    }
+
+    deleteTarget?.let { target ->
+        ConfirmDialog(
+            title = stringResource(R.string.local_backup_delete_title),
+            text = stringResource(R.string.local_backup_delete_confirm, target.name),
+            confirm = stringResource(R.string.delete),
+            onConfirm = {
                 scope.launch {
-                    app.repo.replaceAll(b.snapshot)
-                    actions.feedback(FeedbackEvent.SUCCESS)
-                    actions.toast(ctx.getString(R.string.restored_toast))
+                    val deleted = withContext(Dispatchers.IO) { AutoBackup.deleteBackup(target.file) }
+                    refreshLocalBackups()
+                    actions.toast(
+                        ctx.getString(
+                            if (deleted) R.string.local_backup_deleted_toast else R.string.local_backup_delete_failed_toast,
+                        ),
+                    )
                 }
             },
-            { restoreBundle = null },
+            onDismiss = { deleteTarget = null },
             danger = true,
+        )
+    }
+}
+
+@Composable
+private fun LocalBackupRow(
+    entry: AutoBackup.LocalBackupEntry,
+    enabled: Boolean,
+    onRestore: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val kindLabel =
+        stringResource(
+            if (entry.kind == AutoBackup.BackupKind.PRE_RESTORE) {
+                R.string.local_backup_kind_pre_restore
+            } else {
+                R.string.local_backup_kind_auto
+            },
+        )
+    val timeLabel = remember(entry.lastModifiedMs) { formatBackupTimestamp(entry.lastModifiedMs) }
+    val sizeLabel = remember(entry.sizeBytes) { Formatter.formatShortFileSize(ctx, entry.sizeBytes) }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .mintClickable(enabled = enabled, pressedScale = 0.98f, onClick = onRestore)
+                .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (entry.kind == AutoBackup.BackupKind.PRE_RESTORE) Icons.Rounded.Restore else Icons.Rounded.History,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(R.string.local_backup_meta, kindLabel, timeLabel, sizeLabel),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onRestore, enabled = enabled) {
+            Icon(
+                imageVector = Icons.Rounded.Restore,
+                contentDescription = stringResource(R.string.local_backup_restore),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+        IconButton(onClick = onShare, enabled = enabled) {
+            Icon(
+                imageVector = Icons.Rounded.IosShare,
+                contentDescription = stringResource(R.string.share),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onDelete, enabled = enabled) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = stringResource(R.string.delete),
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RestorePreviewSheet(
+    preview: RestorePreview,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onMerge: () -> Unit,
+    onRequestReplace: () -> Unit,
+) {
+    val bundle = preview.bundle
+    val live = remember(bundle) { bundle.snapshot.live() }
+    val exportedLabel = remember(bundle.exportedAt) { if (bundle.exportedAt > 0L) formatBackupTimestamp(bundle.exportedAt) else null }
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.restore_preview_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            MintCard {
+                Text(
+                    text = stringResource(R.string.restore_preview_file_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(6.dp))
+                PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_filename),
+                    value = preview.fileName,
+                )
+                PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_source),
+                    value = stringResource(R.string.restore_preview_source_value, bundle.app, bundle.version),
+                )
+                if (exportedLabel != null) {
+                    PreviewInfoRow(
+                        label = stringResource(R.string.restore_preview_exported_at),
+                        value = exportedLabel,
+                        tabular = true,
+                    )
+                }
+            }
+            MintCard {
+                Text(
+                    text = stringResource(R.string.restore_preview_stats_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(6.dp))
+                PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_semesters),
+                    value = live.semesters.size.toString(),
+                    tabular = true,
+                )
+                PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_courses),
+                    value = live.courses.size.toString(),
+                    tabular = true,
+                )
+                PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_events),
+                    value = live.events.size.toString(),
+                    tabular = true,
+                )
+                PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_tasks),
+                    value = live.tasks.size.toString(),
+                    tabular = true,
+                )
+            }
+            Text(
+                text = stringResource(R.string.restore_merge_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onMerge,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.restore_merge_action))
+            }
+            OutlinedButton(
+                onClick = onRequestReplace,
+                enabled = !busy,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.restore_action))
+            }
+            TextButton(
+                onClick = onDismiss,
+                enabled = !busy,
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewInfoRow(
+    label: String,
+    value: String,
+    tabular: Boolean = false,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = value,
+            style =
+                if (tabular) {
+                    MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -385,12 +941,35 @@ fun ImportScreen(
     val settings = settingsState()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
     val sem = snap.currentSemester
+    val activeSemesters =
+        remember(snap.semesters) {
+            snap.semesters
+                .filter { it.deletedAt == null }
+                .sortedWith(compareByDescending<Semester> { it.isCurrent }.thenBy { it.isReference }.thenByDescending { it.week1Monday })
+        }
     var state by remember { mutableStateOf<ImportState>(if (uri == null) ImportState.Pick else ImportState.Loading) }
     var fileName by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(IcsMode.COURSES) }
     var useSuggestedWeek1 by remember { mutableStateOf(false) }
-    var importAsReference by remember { mutableStateOf(false) }
+    var targetMode by remember { mutableStateOf(ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = false)) }
+    var selectedSemesterId by remember { mutableStateOf<String?>(sem?.id ?: activeSemesters.firstOrNull()?.id) }
+    var replaceImported by remember { mutableStateOf(false) }
     var referenceName by remember { mutableStateOf("") }
+    LaunchedEffect(activeSemesters) {
+        if (activeSemesters.isEmpty()) {
+            if (targetMode == ImportTargetMode.EXISTING_SEMESTER) {
+                targetMode = ImportTargetMode.AUTO_PRIMARY
+            }
+            selectedSemesterId = null
+        } else {
+            if (targetMode == ImportTargetMode.AUTO_PRIMARY) {
+                targetMode = ImportTargetMode.EXISTING_SEMESTER
+            }
+            if (selectedSemesterId == null || activeSemesters.none { it.id == selectedSemesterId }) {
+                selectedSemesterId = sem?.id ?: activeSemesters.first().id
+            }
+        }
+    }
 
     fun load(u: Uri) {
         state = ImportState.Loading
@@ -572,9 +1151,9 @@ fun ImportScreen(
                     }
                     var committed by remember(s) { mutableStateOf(false) }
                     val now = remember(s) { System.currentTimeMillis() }
-                    var wakeUpParsed by remember(s, sem) { mutableStateOf<WakeUpImport?>(null) }
+                    var wakeUpParsed by remember(s) { mutableStateOf<WakeUpImport?>(null) }
                     var applyWakeUpMeta by remember(s) { mutableStateOf(false) }
-                    val refSemId = remember(s) { Ids.next() }
+                    val newSemId = remember(s) { Ids.next() }
                     val defaultRefName =
                         remember(fileName) {
                             fileName.substringBeforeLast('.').ifBlank { ctx.getString(R.string.timetable_badge_reference) }
@@ -599,59 +1178,56 @@ fun ImportScreen(
                     }
                     val isTimetableImport = s.kind == ImportState.Kind.XLSX || s.kind == ImportState.Kind.WAKEUP || mode == IcsMode.COURSES
                     val defaultSemName = stringResource(R.string.semester_create_default_name)
-                    val autoSemId = remember(s) { Ids.next() }
                     val todayMonday = remember { LocalDate.now().with(DayOfWeek.MONDAY) }
-                    val baseSem: Semester =
-                        sem ?: ImportPlanner.defaultSemester(
-                            name = defaultSemName,
-                            week1Monday = suggested ?: todayMonday,
-                            now = now,
-                            id = autoSemId,
-                        )
-                    val effectiveRefName = referenceName.trim().ifBlank { defaultRefName }
-                    val usedSem: Semester =
-                        when {
-                            s.kind == ImportState.Kind.WAKEUP && applyWakeUpMeta && wakeUpParsed != null -> {
-                                val wu = wakeUpParsed!!
-                                baseSem.copy(
-                                    week1Monday = wu.suggestedWeek1Monday ?: baseSem.week1Monday,
-                                    totalWeeks = wu.suggestedTotalWeeks ?: baseSem.totalWeeks,
-                                    periods = wu.suggestedPeriods.ifEmpty { baseSem.periods },
-                                    updatedAt = now,
-                                )
-                            }
-
-                            importAsReference && isTimetableImport -> {
-                                Semester(
-                                    id = refSemId,
-                                    name = effectiveRefName,
-                                    week1Monday = if (useSuggestedWeek1 && suggested != null) suggested else baseSem.week1Monday,
-                                    totalWeeks = baseSem.totalWeeks,
-                                    periods = baseSem.periods,
-                                    isCurrent = false,
-                                    isReference = true,
-                                )
-                            }
-
-                            useSuggestedWeek1 && suggested != null -> {
-                                baseSem.copy(week1Monday = suggested)
-                            }
-
-                            else -> {
-                                baseSem
-                            }
+                    val selectedExistingSem: Semester? =
+                        activeSemesters.firstOrNull { it.id == selectedSemesterId } ?: sem ?: activeSemesters.firstOrNull()
+                    val effectiveMode: ImportTargetMode =
+                        if (activeSemesters.isEmpty() && targetMode == ImportTargetMode.EXISTING_SEMESTER) {
+                            ImportTargetMode.AUTO_PRIMARY
+                        } else {
+                            targetMode
                         }
+                    val effectiveRefName = referenceName.trim().ifBlank { defaultRefName }
+                    val wuMeta = if (s.kind == ImportState.Kind.WAKEUP) wakeUpParsed else null
+                    val applyMetaForResolve =
+                        when {
+                            s.kind == ImportState.Kind.WAKEUP -> applyWakeUpMeta
+                            s.kind == ImportState.Kind.ICS -> useSuggestedWeek1
+                            else -> false
+                        }
+                    val usedSem: Semester =
+                        ImportPlanner.resolveTargetSemester(
+                            mode = effectiveMode,
+                            existingSemester = selectedExistingSem,
+                            baseFallbackSemester = sem ?: selectedExistingSem,
+                            newSemesterId = newSemId,
+                            referenceName = effectiveRefName,
+                            autoPrimaryName = defaultSemName,
+                            fallbackWeek1Monday = todayMonday,
+                            now = now,
+                            applyMetadata = applyMetaForResolve,
+                            suggestedWeek1Monday = suggested,
+                            suggestedTotalWeeks = wuMeta?.suggestedTotalWeeks,
+                            suggestedPeriods = wuMeta?.suggestedPeriods.orEmpty(),
+                        )
+                    val effectiveReplaceImported = effectiveMode == ImportTargetMode.EXISTING_SEMESTER && replaceImported
                     val desc = ctx.getString(R.string.import_op_desc, fileName)
                     // 计算变更集（预览与最终应用用同一个）；XLSX/WakeUp/ICS 解析放在后台，避免大文件卡主线程
                     var plan by remember { mutableStateOf<PlanResult?>(null) }
-                    LaunchedEffect(s, mode, usedSem, snap, desc) {
+                    LaunchedEffect(s, mode, usedSem, snap, desc, effectiveReplaceImported) {
                         plan =
                             withContext(Dispatchers.Default) {
                                 runCatching {
                                     when {
                                         s.kind == ImportState.Kind.XLSX -> {
                                             val r = XlsxTimetableImporter.import(s.bytes ?: ByteArray(0), usedSem, now)
-                                            PlanResult(r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc) }, r.warnings, r.errors, r.value?.skipped.orEmpty(), r.value?.maxWeek ?: 0)
+                                            PlanResult(
+                                                r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
+                                                r.warnings,
+                                                r.errors,
+                                                r.value?.skipped.orEmpty(),
+                                                r.value?.maxWeek ?: 0,
+                                            )
                                         }
 
                                         s.kind == ImportState.Kind.WAKEUP -> {
@@ -664,7 +1240,7 @@ fun ImportScreen(
                                                     emptyList()
                                                 }
                                             PlanResult(
-                                                r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc) },
+                                                r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
                                                 r.warnings,
                                                 mappedErrors,
                                                 r.value?.skipped.orEmpty(),
@@ -678,7 +1254,13 @@ fun ImportScreen(
 
                                         mode == IcsMode.COURSES -> {
                                             val r = IcsImporter.toCourses(cal, usedSem, now)
-                                            PlanResult(r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc) }, r.warnings, r.errors, r.value?.skipped.orEmpty(), r.value?.maxWeek ?: 0)
+                                            PlanResult(
+                                                r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
+                                                r.warnings,
+                                                r.errors,
+                                                r.value?.skipped.orEmpty(),
+                                                r.value?.maxWeek ?: 0,
+                                            )
                                         }
 
                                         else -> {
@@ -693,34 +1275,23 @@ fun ImportScreen(
                             }
                     }
                     val effectiveSem: Semester =
-                        if (sem == null) {
+                        if (effectiveMode == ImportTargetMode.AUTO_PRIMARY || effectiveMode == ImportTargetMode.NEW_REFERENCE) {
                             usedSem.copy(totalWeeks = maxOf(usedSem.totalWeeks, plan?.maxWeek ?: 0))
                         } else {
                             usedSem
                         }
                     val finalCs: ChangeSet? =
                         plan?.cs?.let { cs ->
-                            when {
-                                !isTimetableImport -> {
-                                    cs
-                                }
-
-                                importAsReference -> {
-                                    val adjustedSem = usedSem.copy(totalWeeks = maxOf(usedSem.totalWeeks, plan?.maxWeek ?: usedSem.totalWeeks))
-                                    cs.copy(changes = listOf<Change>(Change.Add(adjustedSem)) + cs.changes)
-                                }
-
-                                sem == null -> {
-                                    ImportPlanner.withAutoSemester(cs, usedSem, plan?.maxWeek ?: 0)
-                                }
-
-                                usedSem.withMeta(0, null) != sem.withMeta(0, null) -> {
-                                    cs.copy(changes = listOf<Change>(Change.Modify(sem, usedSem)) + cs.changes)
-                                }
-
-                                else -> {
-                                    cs
-                                }
+                            if (!isTimetableImport) {
+                                cs
+                            } else {
+                                ImportPlanner.finalizeTimetableChangeSet(
+                                    cs = cs,
+                                    mode = effectiveMode,
+                                    existingSemester = selectedExistingSem,
+                                    usedSemester = usedSem,
+                                    maxWeek = plan?.maxWeek ?: 0,
+                                )
                             }
                         }
 
@@ -742,13 +1313,14 @@ fun ImportScreen(
                             )
                         }
                     }
-                    if (s.kind == ImportState.Kind.WAKEUP) {
+                    if (s.kind == ImportState.Kind.WAKEUP && effectiveMode != ImportTargetMode.AUTO_PRIMARY) {
                         val wu = wakeUpParsed
+                        val compareSem = if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER) selectedExistingSem else sem
                         val hasMeta =
                             wu != null &&
                                 (
-                                    (wu.suggestedWeek1Monday != null && wu.suggestedWeek1Monday != sem?.week1Monday) ||
-                                        (wu.suggestedTotalWeeks != null && wu.suggestedTotalWeeks != sem?.totalWeeks) ||
+                                    (wu.suggestedWeek1Monday != null && wu.suggestedWeek1Monday != compareSem?.week1Monday) ||
+                                        (wu.suggestedTotalWeeks != null && wu.suggestedTotalWeeks != compareSem?.totalWeeks) ||
                                         wu.suggestedPeriods.isNotEmpty()
                                 )
                         if (hasMeta && wu != null) {
@@ -781,33 +1353,26 @@ fun ImportScreen(
                         )
                     }
                     if (isTimetableImport) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(R.string.import_as_reference_toggle), style = MaterialTheme.typography.bodyMedium)
-                                Text(stringResource(R.string.import_as_reference_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(importAsReference, { importAsReference = it })
-                        }
-                        if (importAsReference) {
-                            FieldText(
-                                label = stringResource(R.string.import_reference_name_label),
-                                value = referenceName,
-                                onChange = { referenceName = it },
-                            )
-                        }
-                    }
-                    if (sem == null && isTimetableImport && !importAsReference) {
-                        Text(
-                            stringResource(R.string.import_auto_semester_hint, effectiveSem.name, ctx.fullDate(effectiveSem.week1Monday)),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ImportDestinationSection(
+                            activeSemesters = activeSemesters,
+                            mode = effectiveMode,
+                            onModeChange = { targetMode = it },
+                            selectedSemesterId = selectedExistingSem?.id,
+                            onSelectedSemesterIdChange = { selectedSemesterId = it },
+                            referenceName = referenceName,
+                            onReferenceNameChange = { referenceName = it },
+                            replaceImported = replaceImported,
+                            onReplaceImportedChange = { replaceImported = it },
+                            autoPrimaryName = effectiveSem.name,
+                            autoPrimaryWeek1 = effectiveSem.week1Monday,
                         )
-                    } else if (sem != null && suggested != null && suggested != sem.week1Monday && isTimetableImport) {
+                    }
+                    if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null && suggested != null && suggested != selectedExistingSem.week1Monday && isTimetableImport) {
                         if (s.kind == ImportState.Kind.ICS) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(stringResource(R.string.import_use_week1, ctx.fullDate(suggested)), style = MaterialTheme.typography.bodyMedium)
-                                    Text(stringResource(R.string.import_current_week1, ctx.fullDate(sem.week1Monday)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(stringResource(R.string.import_current_week1, ctx.fullDate(selectedExistingSem.week1Monday)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Switch(useSuggestedWeek1, { useSuggestedWeek1 = it })
                             }
@@ -827,10 +1392,11 @@ fun ImportScreen(
                         p.warnings.take(5).forEach { Text("· $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
                         val cs = finalCs
+                        val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
                         if (cs != null) {
                             if (cs.isEmpty) {
                                 Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
-                            } else if (isTimetableImport && !importAsReference) {
+                            } else if (isTimetableImport && !isRefDestination) {
                                 Text(
                                     stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount),
                                     style = MaterialTheme.typography.labelLarge,
@@ -859,7 +1425,7 @@ fun ImportScreen(
                                         nav.clearToRoot()
                                     },
                                     modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(if (importAsReference && isTimetableImport) R.string.import_reference_apply else R.string.apply_changes)) }
+                                ) { Text(stringResource(if (isRefDestination && isTimetableImport) R.string.import_reference_apply else R.string.apply_changes)) }
                             }
                         }
                     }
@@ -899,6 +1465,12 @@ fun ImportShareScreen(
     val snap = liveSnapshot()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
     val sem = snap.currentSemester
+    val activeSemesters =
+        remember(snap.semesters) {
+            snap.semesters
+                .filter { it.deletedAt == null }
+                .sortedWith(compareByDescending<Semester> { it.isCurrent }.thenBy { it.isReference }.thenByDescending { it.week1Monday })
+        }
 
     var input by remember { mutableStateOf(initialInput.orEmpty()) }
     var loading by remember { mutableStateOf(false) }
@@ -907,9 +1479,31 @@ fun ImportShareScreen(
     var parsedImport by remember { mutableStateOf<SharedTimetableImport?>(null) }
     var warnings by remember { mutableStateOf<List<String>>(emptyList()) }
     var applySemesterMeta by remember { mutableStateOf(false) }
+    var targetMode by remember { mutableStateOf(ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true)) }
+    var selectedSemesterId by remember { mutableStateOf<String?>(sem?.id ?: activeSemesters.firstOrNull()?.id) }
+    var replaceImported by remember { mutableStateOf(false) }
+    var referenceName by remember { mutableStateOf("") }
+    var newSemId by remember { mutableStateOf(Ids.next()) }
+    val todayMonday = remember { LocalDate.now().with(DayOfWeek.MONDAY) }
+
+    LaunchedEffect(activeSemesters) {
+        if (activeSemesters.isEmpty()) {
+            if (targetMode == ImportTargetMode.EXISTING_SEMESTER) {
+                targetMode = ImportTargetMode.AUTO_PRIMARY
+            }
+            selectedSemesterId = null
+        } else {
+            if (targetMode == ImportTargetMode.AUTO_PRIMARY) {
+                targetMode = ImportTargetMode.NEW_REFERENCE
+            }
+            if (selectedSemesterId == null || activeSemesters.none { it.id == selectedSemesterId }) {
+                selectedSemesterId = sem?.id ?: activeSemesters.first().id
+            }
+        }
+    }
 
     fun fetch(raw: String) {
-        if (loading || sem == null) return
+        if (loading) return
         val parsedRef = TimetableShareClient.parseShareInput(raw)
         if (parsedRef == null) {
             errorMsg = ctx.getString(R.string.share_import_invalid_input)
@@ -930,11 +1524,17 @@ fun ImportShareScreen(
         fetchedPayload = null
         parsedImport = null
         warnings = emptyList()
+        val parseBaseSem =
+            sem ?: ImportPlanner.defaultSemester(
+                name = ctx.getString(R.string.semester_create_default_name),
+                week1Monday = todayMonday,
+                now = System.currentTimeMillis(),
+            )
         scope.launch {
             try {
                 val payload = TimetableShareClient(targetServer).getShare(parsedRef.code)
                 val now = System.currentTimeMillis()
-                val res = withContext(Dispatchers.Default) { SharedTimetable.toImport(payload, sem, now) }
+                val res = withContext(Dispatchers.Default) { SharedTimetable.toImport(payload, parseBaseSem, now) }
                 val value = res.value
                 if (!res.ok || value == null) {
                     errorMsg = ctx.getString(R.string.import_failed)
@@ -944,6 +1544,12 @@ fun ImportShareScreen(
                     fetchedPayload = payload
                     parsedImport = value
                     warnings = res.warnings
+                    newSemId = Ids.next()
+                    targetMode = ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true)
+                    referenceName =
+                        value.displayName.ifBlank {
+                            value.semesterName.ifBlank { ctx.getString(R.string.share_import_default_name) }
+                        }
                 }
             } catch (e: ShareException) {
                 errorMsg =
@@ -960,8 +1566,8 @@ fun ImportShareScreen(
         }
     }
 
-    LaunchedEffect(initialInput, sem?.id) {
-        if (!initialInput.isNullOrBlank() && sem != null && fetchedPayload == null && !loading) {
+    LaunchedEffect(initialInput) {
+        if (!initialInput.isNullOrBlank() && fetchedPayload == null && !loading) {
             fetch(initialInput)
         }
     }
@@ -976,16 +1582,6 @@ fun ImportShareScreen(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (sem == null) {
-                EmptyState(
-                    stringResource(R.string.import_no_semester),
-                    icon = Icons.Rounded.Share,
-                    actionLabel = stringResource(R.string.timetable_create_semester),
-                    onAction = { nav.push(Route.EditTimetable) },
-                )
-                return@Column
-            }
-
             MintCard {
                 Text(stringResource(R.string.share_import_hint), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
@@ -1045,18 +1641,35 @@ fun ImportShareScreen(
 
             val imported = parsedImport
             if (imported != null) {
-                val now = System.currentTimeMillis()
+                val now = remember(imported) { System.currentTimeMillis() }
                 val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { ctx.getString(R.string.share_import_default_name) } }
+                val autoPrimaryName = imported.semesterName.ifBlank { ctx.getString(R.string.semester_create_default_name) }
+                val effectiveRefName = referenceName.trim().ifBlank { label }
+                val selectedExistingSem =
+                    activeSemesters.firstOrNull { it.id == selectedSemesterId } ?: sem ?: activeSemesters.firstOrNull()
+                val effectiveMode =
+                    if (activeSemesters.isEmpty() && targetMode == ImportTargetMode.EXISTING_SEMESTER) {
+                        ImportTargetMode.AUTO_PRIMARY
+                    } else {
+                        targetMode
+                    }
                 val desc = ctx.getString(R.string.share_import_op_desc, label)
                 val cs =
-                    remember(snap, sem, imported, applySemesterMeta, desc) {
-                        SharedTimetable.planImport(
+                    remember(snap, effectiveMode, selectedExistingSem, sem, imported, applySemesterMeta, replaceImported, effectiveRefName, autoPrimaryName, newSemId, desc) {
+                        SharedTimetable.planImportForDestination(
                             snapshot = snap,
-                            semester = sem,
+                            mode = effectiveMode,
+                            existingSemester = selectedExistingSem,
+                            baseFallbackSemester = sem ?: selectedExistingSem,
                             imported = imported,
                             now = now,
                             description = desc,
+                            newSemesterId = newSemId,
+                            referenceName = effectiveRefName,
+                            autoPrimaryName = autoPrimaryName,
+                            fallbackWeek1Monday = todayMonday,
                             applySemesterMetadata = applySemesterMeta,
+                            replaceImported = replaceImported,
                         )
                     }
 
@@ -1067,38 +1680,54 @@ fun ImportShareScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (imported.maxWeek > sem.totalWeeks && !applySemesterMeta) {
+                    if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null && imported.maxWeek > selectedExistingSem.totalWeeks && !applySemesterMeta) {
                         Text(
-                            stringResource(R.string.import_weeks_exceed, imported.maxWeek, sem.totalWeeks),
+                            stringResource(R.string.import_weeks_exceed, imported.maxWeek, selectedExistingSem.totalWeeks),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
 
-                val hasMeta =
-                    (imported.suggestedWeek1Monday != null && imported.suggestedWeek1Monday != sem.week1Monday) ||
-                        (imported.suggestedTotalWeeks != null && imported.suggestedTotalWeeks != sem.totalWeeks) ||
-                        imported.suggestedPeriods.isNotEmpty()
-                if (hasMeta) {
-                    val parts =
-                        buildList {
-                            imported.suggestedWeek1Monday?.let { add(ctx.getString(R.string.import_meta_week1, ctx.fullDate(it))) }
-                            imported.suggestedTotalWeeks?.let { add(ctx.getString(R.string.import_meta_weeks, it)) }
-                            if (imported.suggestedPeriods.isNotEmpty()) add(ctx.getString(R.string.import_meta_periods, imported.suggestedPeriods.size))
-                        }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.share_import_apply_semester), style = MaterialTheme.typography.bodyMedium)
-                            if (parts.isNotEmpty()) {
-                                Text(
-                                    stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · ")),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                ImportDestinationSection(
+                    activeSemesters = activeSemesters,
+                    mode = effectiveMode,
+                    onModeChange = { targetMode = it },
+                    selectedSemesterId = selectedExistingSem?.id,
+                    onSelectedSemesterIdChange = { selectedSemesterId = it },
+                    referenceName = referenceName,
+                    onReferenceNameChange = { referenceName = it },
+                    replaceImported = replaceImported,
+                    onReplaceImportedChange = { replaceImported = it },
+                    autoPrimaryName = autoPrimaryName,
+                    autoPrimaryWeek1 = imported.suggestedWeek1Monday ?: todayMonday,
+                )
+
+                if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null) {
+                    val hasMeta =
+                        (imported.suggestedWeek1Monday != null && imported.suggestedWeek1Monday != selectedExistingSem.week1Monday) ||
+                            (imported.suggestedTotalWeeks != null && imported.suggestedTotalWeeks != selectedExistingSem.totalWeeks) ||
+                            imported.suggestedPeriods.isNotEmpty()
+                    if (hasMeta) {
+                        val parts =
+                            buildList {
+                                imported.suggestedWeek1Monday?.let { add(ctx.getString(R.string.import_meta_week1, ctx.fullDate(it))) }
+                                imported.suggestedTotalWeeks?.let { add(ctx.getString(R.string.import_meta_weeks, it)) }
+                                if (imported.suggestedPeriods.isNotEmpty()) add(ctx.getString(R.string.import_meta_periods, imported.suggestedPeriods.size))
                             }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.share_import_apply_semester), style = MaterialTheme.typography.bodyMedium)
+                                if (parts.isNotEmpty()) {
+                                    Text(
+                                        stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · ")),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Switch(applySemesterMeta, { applySemesterMeta = it })
                         }
-                        Switch(applySemesterMeta, { applySemesterMeta = it })
                     }
                 }
 
@@ -1114,24 +1743,139 @@ fun ImportShareScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button(
-                        onClick = {
-                            app.advanced.stagePreview(cs, showOnTimetable = true)
-                            nav.tab = Tab.TIMETABLE
-                            nav.clearToRoot()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
-                    FilledTonalButton(
-                        onClick = {
-                            actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.commit(cs, ctx.getString(R.string.imported_toast))
-                            nav.tab = Tab.TIMETABLE
-                            nav.clearToRoot()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.apply_changes)) }
+                    if (effectiveMode != ImportTargetMode.NEW_REFERENCE) {
+                        Button(
+                            onClick = {
+                                app.advanced.stagePreview(cs, showOnTimetable = true)
+                                nav.tab = Tab.TIMETABLE
+                                nav.clearToRoot()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
+                    }
+                    if (effectiveMode == ImportTargetMode.NEW_REFERENCE) {
+                        Button(
+                            onClick = {
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                                actions.commit(cs, ctx.getString(R.string.imported_toast))
+                                nav.tab = Tab.TIMETABLE
+                                nav.clearToRoot()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.import_reference_apply)) }
+                    } else {
+                        FilledTonalButton(
+                            onClick = {
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                                actions.commit(cs, ctx.getString(R.string.imported_toast))
+                                nav.tab = Tab.TIMETABLE
+                                nav.clearToRoot()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.apply_changes)) }
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportDestinationSection(
+    activeSemesters: List<Semester>,
+    mode: ImportTargetMode,
+    onModeChange: (ImportTargetMode) -> Unit,
+    selectedSemesterId: String?,
+    onSelectedSemesterIdChange: (String) -> Unit,
+    referenceName: String,
+    onReferenceNameChange: (String) -> Unit,
+    replaceImported: Boolean,
+    onReplaceImportedChange: (Boolean) -> Unit,
+    autoPrimaryName: String,
+    autoPrimaryWeek1: LocalDate,
+) {
+    val ctx = LocalContext.current
+    FormSection(stringResource(R.string.import_destination_title)) {
+        if (activeSemesters.isEmpty()) {
+            SegmentedPill(
+                options =
+                    listOf(
+                        ImportTargetMode.AUTO_PRIMARY to stringResource(R.string.import_destination_auto_primary),
+                        ImportTargetMode.NEW_REFERENCE to stringResource(R.string.import_destination_new_reference),
+                    ),
+                selected = mode,
+                onSelect = onModeChange,
+            )
+            if (mode == ImportTargetMode.AUTO_PRIMARY) {
+                Text(
+                    stringResource(R.string.import_auto_semester_hint, autoPrimaryName, ctx.fullDate(autoPrimaryWeek1)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FieldText(
+                    label = stringResource(R.string.import_reference_name_label),
+                    value = referenceName,
+                    onChange = onReferenceNameChange,
+                )
+                Text(
+                    stringResource(R.string.import_as_reference_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            SegmentedPill(
+                options =
+                    listOf(
+                        ImportTargetMode.NEW_REFERENCE to stringResource(R.string.import_destination_new_reference),
+                        ImportTargetMode.EXISTING_SEMESTER to stringResource(R.string.import_destination_existing),
+                    ),
+                selected = mode,
+                onSelect = onModeChange,
+            )
+            if (mode == ImportTargetMode.NEW_REFERENCE) {
+                FieldText(
+                    label = stringResource(R.string.import_reference_name_label),
+                    value = referenceName,
+                    onChange = onReferenceNameChange,
+                )
+                Text(
+                    stringResource(R.string.import_as_reference_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                if (activeSemesters.size > 1) {
+                    FlatOptionGroup<String?>(
+                        options =
+                            activeSemesters.map { semester ->
+                                val label =
+                                    when {
+                                        semester.isReference -> ctx.getString(R.string.import_destination_semester_ref_tag, semester.name)
+                                        semester.isCurrent -> ctx.getString(R.string.import_destination_semester_current_tag, semester.name)
+                                        else -> semester.name
+                                    }
+                                semester.id to label
+                            },
+                        selected = selectedSemesterId,
+                        onSelect = { id -> id?.let(onSelectedSemesterIdChange) },
+                    )
+                }
+                SegmentedPill(
+                    options =
+                        listOf(
+                            false to stringResource(R.string.import_conflict_merge),
+                            true to stringResource(R.string.import_conflict_replace),
+                        ),
+                    selected = replaceImported,
+                    onSelect = onReplaceImportedChange,
+                )
+                Text(
+                    stringResource(if (replaceImported) R.string.import_conflict_replace_desc else R.string.import_conflict_merge_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

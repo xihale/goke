@@ -77,6 +77,7 @@ import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FieldText
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintEditorScreen
@@ -87,6 +88,7 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
 import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.formatRooms
 import app.goke.ui.fullDate
@@ -513,6 +515,31 @@ private fun JxfwSyncCard(sem: Semester) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val state by app.jxfw.state.collectAsStateWithLifecycle()
+    val captchaUsername = state.username?.trim().orEmpty()
+    var triggerCaptcha: (() -> Unit)? = null
+
+    fun runFullSync(allowAutoCaptcha: Boolean) {
+        scope.launch {
+            try {
+                app.jxfw.fullSync()
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.toast(ctx.getString(R.string.jxfw_done_toast))
+            } catch (e: JxfwException) {
+                if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha && captchaUsername.isNotEmpty()) {
+                    triggerCaptcha?.invoke()
+                }
+            }
+        }
+    }
+
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = captchaUsername,
+            scope = scope,
+            onRetry = { runFullSync(allowAutoCaptcha = false) },
+        )
+    triggerCaptcha = captchaRecovery::start
+    val onStartCaptcha: (() -> Unit)? = if (captchaUsername.isNotEmpty()) captchaRecovery::start else null
 
     MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -549,30 +576,26 @@ private fun JxfwSyncCard(sem: Semester) {
                     Text(state.progress.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            val runFullSync: () -> Unit = {
-                scope.launch {
-                    try {
-                        app.jxfw.fullSync()
-                        actions.feedback(FeedbackEvent.SUCCESS)
-                        actions.toast(ctx.getString(R.string.jxfw_done_toast))
-                    } catch (_: JxfwException) {
-                        // 错误已写入 state.lastError / lastErrorKind 并在卡片内联展示
-                    }
-                }
-            }
             if (!state.lastError.isNullOrBlank() || state.lastErrorKind != null) {
                 Spacer(Modifier.height(6.dp))
                 JxfwErrorGuidance(
                     kind = state.lastErrorKind,
                     raw = state.lastError,
-                    onRetry = if (!state.busy) runFullSync else null,
+                    onRetry =
+                        if (!state.busy) {
+                            { runFullSync(allowAutoCaptcha = true) }
+                        } else {
+                            null
+                        },
+                    retryEnabled = !state.busy,
+                    onStartCaptcha = onStartCaptcha,
                 )
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(
                     enabled = !state.busy,
-                    onClick = runFullSync,
+                    onClick = { runFullSync(allowAutoCaptcha = true) },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.jxfw_card_sync_now))
@@ -583,6 +606,8 @@ private fun JxfwSyncCard(sem: Semester) {
             }
         }
     }
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 /** 一门课一行：植物色竖条 + 课名 + 时段摘要（多时段折叠成「前两个 · N 个时段」）+ 教室 + 右箭头。 */

@@ -60,25 +60,35 @@ object XlsxTimetableImporter {
             val dayCols = header.first
             val headerRow = header.second
             val labelCol = (dayCols.values.minOrNull() ?: 2) - 1
-            // 行 → 节次
-            val rowPeriod = HashMap<Int, Int>()
-            for (r in headerRow + 1..sheet.maxRow) {
-                val label = sheet.text(r, labelCol.coerceAtLeast(1))
-                rowPeriod[r] = PERIOD_RE
+            val effectiveLabelCol = labelCol.coerceAtLeast(1)
+            val sheetMaxRow = sheet.maxRow
+
+            fun periodForRow(r: Int): Int {
+                val label = sheet.text(r, effectiveLabelCol)
+                return PERIOD_RE
                     .find(label)
                     ?.groupValues
                     ?.get(1)
                     ?.toIntOrNull() ?: (r - headerRow)
             }
+
+            val rowsByCol = HashMap<Int, MutableList<Int>>()
+            for ((r, c) in sheet.cells.keys) {
+                if (r > headerRow) {
+                    rowsByCol.getOrPut(c) { mutableListOf() }.add(r)
+                }
+            }
             for ((dow, col) in dayCols) {
-                for (r in headerRow + 1..sheet.maxRow) {
+                val rows = rowsByCol[col] ?: continue
+                rows.sort()
+                for (r in rows) {
                     val text = sheet.text(r, col).trim()
                     if (text.isEmpty()) continue
                     val merge = sheet.mergeAt(r, col)
                     if (merge != null && (merge.r1 != r || merge.c1 != col)) continue
                     val r2 = merge?.r2 ?: r
-                    val sp = rowPeriod[r] ?: continue
-                    val ep = rowPeriod[r2] ?: sp
+                    val sp = periodForRow(r)
+                    val ep = if (r2 in (headerRow + 1)..sheetMaxRow) periodForRow(r2) else sp
                     val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
                     raw += Cell(week, dow, sp, maxOf(sp, ep), lines.first(), lines.getOrNull(1).orEmpty(), lines.getOrNull(2).orEmpty())
                 }
@@ -139,9 +149,17 @@ object XlsxTimetableImporter {
 
     /** 找到含「周一…周日」的表头行，返回 (星期 → 列) 与表头行号。 */
     private fun findHeader(sheet: XlsxSheet): Pair<Map<Int, Int>, Int>? {
-        for (r in 1..minOf(sheet.maxRow, 5)) {
+        val headerColsByRow = HashMap<Int, MutableList<Int>>()
+        for ((r, c) in sheet.cells.keys) {
+            if (r in 1..5 && c >= 1) {
+                headerColsByRow.getOrPut(r) { mutableListOf() }.add(c)
+            }
+        }
+        for (r in 1..5) {
+            val rowCols = headerColsByRow[r] ?: continue
+            rowCols.sort()
             val cols = LinkedHashMap<Int, Int>()
-            for (c in 1..sheet.maxCol) {
+            for (c in rowCols) {
                 val t = sheet.text(r, c).trim()
                 val idx =
                     DAY_NAMES.indexOfFirst {

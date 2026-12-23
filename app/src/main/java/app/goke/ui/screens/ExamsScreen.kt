@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -28,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,29 +61,41 @@ import app.goke.core.agenda.ExamSchedule
 import app.goke.core.agenda.ExamScheduleState
 import app.goke.core.agenda.ExamSourceKind
 import app.goke.core.agenda.ExamStatus
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwGradeCheck
 import app.goke.core.jxfw.JxfwSync
+import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
 import app.goke.core.time.SemesterCalendar
+import app.goke.core.util.Ids
 import app.goke.jxfw.JxfwException
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.FieldText
 import app.goke.ui.components.InlineTabStrip
+import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
+import app.goke.ui.components.TimePickerDlg
+import app.goke.ui.components.ValueRow
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberJxfwCaptchaRecovery
+import app.goke.ui.fullDate
 import app.goke.ui.hm
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.ExpandMore
@@ -117,7 +133,11 @@ fun ExamsScreen(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
 
-    val onSync: () -> Unit = {
+    var editingEvent by remember { mutableStateOf<Event?>(null) }
+    val captchaUsername = jxfwState.username?.trim().orEmpty()
+    var triggerCaptcha: (() -> Unit)? = null
+
+    fun runSync(allowAutoCaptcha: Boolean) {
         scope.launch {
             try {
                 if (jxfwState.lastFullAt != null) {
@@ -127,11 +147,22 @@ fun ExamsScreen(onBack: () -> Unit) {
                 }
                 actions.feedback(FeedbackEvent.SUCCESS)
                 actions.toast(ctx.getString(R.string.jxfw_done_toast))
-            } catch (_: JxfwException) {
-                // 错误已写入教务状态
+            } catch (e: JxfwException) {
+                if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha && captchaUsername.isNotEmpty()) {
+                    triggerCaptcha?.invoke()
+                }
             }
         }
     }
+
+    val captchaRecovery =
+        rememberJxfwCaptchaRecovery(
+            username = captchaUsername,
+            scope = scope,
+            onRetry = { runSync(allowAutoCaptcha = false) },
+        )
+    triggerCaptcha = captchaRecovery::start
+    val onStartCaptcha: (() -> Unit)? = if (captchaUsername.isNotEmpty()) captchaRecovery::start else null
 
     val onAddExam: () -> Unit = {
         nav.push(
@@ -148,11 +179,14 @@ fun ExamsScreen(onBack: () -> Unit) {
         loggedIn = jxfwState.loggedIn,
         autoGradeCheck = jxfwState.autoGradeCheck,
         busy = jxfwState.busy,
+        syncError = jxfwState.lastError,
+        syncErrorKind = jxfwState.lastErrorKind,
         grades = gradesState.grades,
         manualDeferredKeys = settings.deferredExamKeys,
         dismissedAutoDeferredKeys = settings.dismissedAutoDeferredExamKeys,
         onBack = onBack,
-        onSync = onSync,
+        onSync = { runSync(allowAutoCaptcha = true) },
+        onStartCaptcha = onStartCaptcha,
         onOpenJxfw = { nav.push(Route.Jxfw) },
         onAddExam = onAddExam,
         onToggleDeferred = { entry ->
@@ -177,12 +211,48 @@ fun ExamsScreen(onBack: () -> Unit) {
         },
         onEditExam = { entry ->
             when (entry.sourceKind) {
-                ExamSourceKind.COURSE -> nav.push(Route.CourseEdit(id = entry.sourceId))
-                ExamSourceKind.TASK -> nav.push(Route.TodoEdit(id = entry.sourceId))
-                ExamSourceKind.EVENT -> Unit
+                ExamSourceKind.COURSE -> {
+                    nav.push(Route.CourseEdit(id = entry.sourceId))
+                }
+
+                ExamSourceKind.TASK -> {
+                    nav.push(Route.TodoEdit(id = entry.sourceId))
+                }
+
+                ExamSourceKind.EVENT -> {
+                    val target = snap.events.firstOrNull { it.deletedAt == null && it.id == entry.sourceId }
+                    if (target != null) {
+                        editingEvent = target
+                    }
+                }
             }
         },
     )
+
+    editingEvent?.let { original ->
+        ExamEventEditSheet(
+            event = original,
+            onDismiss = { editingEvent = null },
+            onSave = { updated ->
+                val nowMillis = System.currentTimeMillis()
+                val next = updated.copy(updatedAt = nowMillis)
+                val desc = ctx.getString(R.string.exams_edit_event_title)
+                val cs =
+                    ChangeSet(
+                        id = Ids.next(),
+                        description = desc,
+                        source = Source.MANUAL,
+                        createdAt = nowMillis,
+                        changes = listOf(Change.Modify(before = original, after = next)),
+                    )
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.commit(cs, ctx.getString(R.string.exams_edit_saved_toast))
+                editingEvent = null
+            },
+        )
+    }
+
+    JxfwCaptchaRecoveryHost(captchaRecovery)
 }
 
 @Composable
@@ -201,6 +271,9 @@ internal fun ExamsContent(
     onEditExam: (ExamEntry) -> Unit,
     onAddExam: () -> Unit = {},
     autoGradeCheck: Boolean = true,
+    syncError: String? = null,
+    syncErrorKind: JxfwException.Kind? = null,
+    onStartCaptcha: (() -> Unit)? = null,
 ) {
     val fallbackBadge = stringResource(R.string.kind_exam)
     val examSemesters = remember(snap) { ExamSchedule.semestersWithExams(snap) }
@@ -275,6 +348,20 @@ internal fun ExamsContent(
                     onSync = onSync,
                     onOpenJxfw = onOpenJxfw,
                 )
+            }
+
+            if (!syncError.isNullOrBlank() || syncErrorKind != null) {
+                item(key = "error") {
+                    MintCard(modifier = Modifier.padding(top = 6.dp)) {
+                        JxfwErrorGuidance(
+                            kind = syncErrorKind,
+                            raw = syncError,
+                            onRetry = if (!busy) onSync else null,
+                            retryEnabled = !busy,
+                            onStartCaptcha = onStartCaptcha,
+                        )
+                    }
+                }
             }
 
             if (examSemesters.size >= 2) {
@@ -389,15 +476,10 @@ internal fun ExamsContent(
                 onToggleDeferred(currentInspecting)
                 inspecting = null
             },
-            onEdit =
-                if (currentInspecting.sourceKind != ExamSourceKind.EVENT) {
-                    {
-                        inspecting = null
-                        onEditExam(currentInspecting)
-                    }
-                } else {
-                    null
-                },
+            onEdit = {
+                inspecting = null
+                onEditExam(currentInspecting)
+            },
         )
     }
 }
@@ -824,5 +906,157 @@ private fun ExamDetailSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ExamEventEditSheet(
+    event: Event,
+    onDismiss: () -> Unit,
+    onSave: (Event) -> Unit,
+) {
+    val ctx = LocalContext.current
+    var title by remember(event.id) { mutableStateOf(event.title) }
+    var date by remember(event.id) { mutableStateOf(event.start.toLocalDate()) }
+    var startTime by remember(event.id) { mutableStateOf(event.start.toLocalTime()) }
+    var endTime by remember(event.id) { mutableStateOf(event.end.toLocalTime()) }
+    var location by remember(event.id) { mutableStateOf(event.location) }
+    var note by remember(event.id) { mutableStateOf(event.note) }
+    var pickDate by remember { mutableStateOf(false) }
+    var pickStart by remember { mutableStateOf(false) }
+    var pickEnd by remember { mutableStateOf(false) }
+
+    val trimmedTitle = title.trim()
+    val timeInvalid = !endTime.isAfter(startTime)
+    val canSave = trimmedTitle.isNotEmpty() && !timeInvalid
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                stringResource(R.string.exams_edit_event_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            FieldText(
+                label = stringResource(R.string.exams_edit_field_title),
+                value = title,
+                onChange = { title = it },
+                isError = trimmedTitle.isEmpty(),
+            )
+            ExpressiveGroup {
+                item {
+                    ValueRow(
+                        label = stringResource(R.string.exams_edit_field_date),
+                        value = "${ctx.fullDate(date)} ${ctx.weekdayShort(date.dayOfWeek.value)}",
+                        onClick = { pickDate = true },
+                    )
+                }
+                item {
+                    ValueRow(
+                        label = stringResource(R.string.exams_edit_field_start),
+                        value = startTime.hm(),
+                        onClick = { pickStart = true },
+                    )
+                }
+                item {
+                    ValueRow(
+                        label = stringResource(R.string.exams_edit_field_end),
+                        value = endTime.hm(),
+                        onClick = { pickEnd = true },
+                        valueColor = if (timeInvalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            if (timeInvalid) {
+                Text(
+                    stringResource(R.string.exams_edit_time_invalid),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            FieldText(
+                label = stringResource(R.string.exams_edit_field_location),
+                value = location,
+                onChange = { location = it },
+            )
+            FieldText(
+                label = stringResource(R.string.exams_edit_field_note),
+                value = note,
+                onChange = { note = it },
+                singleLine = false,
+                minLines = 2,
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.cancel), maxLines = 1)
+                }
+                Button(
+                    enabled = canSave,
+                    onClick = {
+                        onSave(
+                            event.copy(
+                                title = trimmedTitle,
+                                start = LocalDateTime.of(date, startTime),
+                                end = LocalDateTime.of(date, endTime),
+                                location = location.trim(),
+                                note = note.trim(),
+                            ),
+                        )
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.save), maxLines = 1)
+                }
+            }
+        }
+    }
+
+    if (pickDate) {
+        DatePickerDlg(
+            initial = date,
+            onDismiss = { pickDate = false },
+            onPick = { date = it },
+        )
+    }
+    if (pickStart) {
+        TimePickerDlg(
+            initial = startTime,
+            onDismiss = { pickStart = false },
+            onPick = { picked ->
+                startTime = picked
+                if (!endTime.isAfter(picked)) {
+                    val candidate2h = picked.plusHours(2)
+                    val candidate30m = picked.plusMinutes(30)
+                    endTime =
+                        when {
+                            candidate2h.isAfter(picked) -> candidate2h
+                            candidate30m.isAfter(picked) -> candidate30m
+                            else -> java.time.LocalTime.of(23, 59)
+                        }
+                }
+            },
+        )
+    }
+    if (pickEnd) {
+        TimePickerDlg(
+            initial = endTime,
+            onDismiss = { pickEnd = false },
+            onPick = { endTime = it },
+        )
     }
 }

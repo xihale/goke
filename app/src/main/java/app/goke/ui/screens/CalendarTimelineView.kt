@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -94,10 +95,10 @@ import app.goke.core.agenda.UnscheduledFilter
 import app.goke.core.change.Edits
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.core.recurrence.CourseOccurrence
 import app.goke.ui.Actions
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.Nav
-import app.goke.ui.Route
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.mintClickable
@@ -134,6 +135,7 @@ private data class BlockMoveSession(
     val targetDate: LocalDate,
     val snappedMinute: Int,
     val dragOffsetPx: Offset,
+    val rootPointerY: Float? = null,
 )
 
 private data class BlockResizeSession(
@@ -165,6 +167,7 @@ internal fun CalendarTimelineView(
     onDrawerExpandedChange: (Boolean) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onGotoToday: () -> Unit,
+    onOpenCourse: (CourseOccurrence) -> Unit,
     onOpenEvent: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -181,6 +184,7 @@ internal fun CalendarTimelineView(
     var filter by remember { mutableStateOf(UnscheduledFilter.TODAY) }
     var tapToPlaceTask by remember { mutableStateOf<Task?>(null) }
     var activeBlockTask by remember { mutableStateOf<Task?>(null) }
+    var overflowAllDayDate by remember { mutableStateOf<LocalDate?>(null) }
 
     var drawerDrag by remember { mutableStateOf<DrawerDragSession?>(null) }
     var blockMove by remember { mutableStateOf<BlockMoveSession?>(null) }
@@ -237,21 +241,81 @@ internal fun CalendarTimelineView(
         }
     }
 
+    fun computeDropSlot(
+        rootPos: Offset,
+        durationMinutes: Int,
+    ): Pair<LocalDate, Int>? {
+        val colsRect = timelineColumnsBounds ?: return null
+        val vpRect = timelineViewportBounds ?: return null
+        if (!vpRect.contains(rootPos) && rootPos.y > vpRect.bottom) return null
+        if (rootPos.x < colsRect.left || rootPos.x > colsRect.right) return null
+        if (rootPos.y < vpRect.top - 24f || rootPos.y > vpRect.bottom + 24f) return null
+        val colWidth = colsRect.width / dayCount.coerceAtLeast(1)
+        val colIndex = ((rootPos.x - colsRect.left) / colWidth).toInt().coerceIn(0, dayCount - 1)
+        val contentY = (rootPos.y - vpRect.top) + scrollState.value
+        val rawMin = (contentY / minuteHeightPx).roundToInt()
+        val snapped = TimelineLayout.snapStartForDuration(rawMin, durationMinutes)
+        return currentDates[colIndex] to snapped
+    }
+
     // Auto-scroll timeline when dragging near top or bottom edges of the viewport
     LaunchedEffect(drawerDrag != null, blockMove != null) {
         while (isActive && (drawerDrag != null || blockMove != null)) {
             val vp = timelineViewportBounds
-            val pointerY = drawerDrag?.rootPosition?.y
+            val pointerY = drawerDrag?.rootPosition?.y ?: blockMove?.rootPointerY
             if (vp != null && pointerY != null) {
                 val edgeThreshold = with(density) { 56.dp.toPx() }
                 val scrollStep = with(density) { 14.dp.toPx() }.roundToInt()
-                when {
-                    pointerY < vp.top + edgeThreshold && pointerY >= vp.top - edgeThreshold -> {
-                        scrollState.scrollTo((scrollState.value - scrollStep).coerceAtLeast(0))
-                    }
+                val prevScroll = scrollState.value
+                val targetScroll =
+                    when {
+                        pointerY < vp.top + edgeThreshold && pointerY >= vp.top - edgeThreshold -> {
+                            (prevScroll - scrollStep).coerceAtLeast(0)
+                        }
 
-                    pointerY > vp.bottom - edgeThreshold && pointerY <= vp.bottom + edgeThreshold -> {
-                        scrollState.scrollTo((scrollState.value + scrollStep).coerceAtMost(scrollState.maxValue))
+                        pointerY > vp.bottom - edgeThreshold && pointerY <= vp.bottom + edgeThreshold -> {
+                            (prevScroll + scrollStep).coerceAtMost(scrollState.maxValue)
+                        }
+
+                        else -> {
+                            prevScroll
+                        }
+                    }
+                if (targetScroll != prevScroll) {
+                    scrollState.scrollTo(targetScroll)
+                    val scrollDelta = scrollState.value - prevScroll
+                    if (scrollDelta != 0) {
+                        drawerDrag?.let { cur ->
+                            val slot = computeDropSlot(cur.rootPosition, cur.durationMinutes)
+                            if (slot != null && slot != lastSnappedFeedbackKey) {
+                                lastSnappedFeedbackKey = slot
+                                actions.feedback(FeedbackEvent.SOFT_TICK)
+                            }
+                            drawerDrag =
+                                cur.copy(
+                                    targetDate = slot?.first,
+                                    snappedMinute = slot?.second,
+                                )
+                        }
+                        blockMove?.let { cur ->
+                            val nextOffset = cur.dragOffsetPx + Offset(0f, scrollDelta.toFloat())
+                            val deltaMinutes = (nextOffset.y / minuteHeightPx).roundToInt()
+                            val nextMin =
+                                TimelineLayout.snapStartForDuration(
+                                    cur.originalStartMinute + deltaMinutes,
+                                    cur.durationMinutes,
+                                )
+                            val feedbackKey = cur.targetDate to nextMin
+                            if (feedbackKey != lastSnappedFeedbackKey) {
+                                lastSnappedFeedbackKey = feedbackKey
+                                actions.feedback(FeedbackEvent.SOFT_TICK)
+                            }
+                            blockMove =
+                                cur.copy(
+                                    snappedMinute = nextMin,
+                                    dragOffsetPx = nextOffset,
+                                )
+                        }
                     }
                 }
             }
@@ -320,23 +384,6 @@ internal fun CalendarTimelineView(
         actions.feedback(FeedbackEvent.SOFT_TICK)
     }
 
-    fun computeDropSlot(
-        rootPos: Offset,
-        durationMinutes: Int,
-    ): Pair<LocalDate, Int>? {
-        val colsRect = timelineColumnsBounds ?: return null
-        val vpRect = timelineViewportBounds ?: return null
-        if (!vpRect.contains(rootPos) && rootPos.y > vpRect.bottom) return null
-        if (rootPos.x < colsRect.left || rootPos.x > colsRect.right) return null
-        if (rootPos.y < vpRect.top - 24f || rootPos.y > vpRect.bottom + 24f) return null
-        val colWidth = colsRect.width / dayCount.coerceAtLeast(1)
-        val colIndex = ((rootPos.x - colsRect.left) / colWidth).toInt().coerceIn(0, dayCount - 1)
-        val contentY = (rootPos.y - vpRect.top) + scrollState.value
-        val rawMin = (contentY / minuteHeightPx).roundToInt()
-        val snapped = TimelineLayout.snapStartForDuration(rawMin, durationMinutes)
-        return currentDates[colIndex] to snapped
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             // 1. Day column header strip + Back to Today
@@ -394,6 +441,7 @@ internal fun CalendarTimelineView(
                     layouts = currentLayouts,
                     onOpenEvent = onOpenEvent,
                     onOpenTask = { nav.openTask(it) },
+                    onOpenOverflow = { overflowAllDayDate = it },
                 )
             }
 
@@ -567,10 +615,10 @@ internal fun CalendarTimelineView(
                                                 durationMinutes = effectiveDurationMin,
                                                 isBeingMoved = isBeingMoved,
                                                 isResizing = activeResize != null,
-                                                onOpenCourse = { nav.push(Route.CourseEdit(it)) },
+                                                onOpenCourse = onOpenCourse,
                                                 onOpenEvent = onOpenEvent,
                                                 onTapBlock = { task -> activeBlockTask = task },
-                                                onBlockMoveStart = { task ->
+                                                onBlockMoveStart = { task, startRootY ->
                                                     actions.feedback(FeedbackEvent.SOFT_TICK)
                                                     blockMove =
                                                         BlockMoveSession(
@@ -581,11 +629,13 @@ internal fun CalendarTimelineView(
                                                             targetDate = dayLayout.date,
                                                             snappedMinute = positioned.startMinute,
                                                             dragOffsetPx = Offset.Zero,
+                                                            rootPointerY = startRootY,
                                                         )
                                                 },
                                                 onBlockMoveDelta = { delta ->
                                                     val cur = blockMove ?: return@TimelineItemCard
                                                     val nextOffset = cur.dragOffsetPx + delta
+                                                    val nextRootPointerY = cur.rootPointerY?.plus(delta.y)
                                                     val colShift = (nextOffset.x / colWidthPx).roundToInt()
                                                     val nextColIndex = (colIndex + colShift).coerceIn(0, dayCount - 1)
                                                     val nextDate = pageDates[nextColIndex]
@@ -605,6 +655,7 @@ internal fun CalendarTimelineView(
                                                             targetDate = nextDate,
                                                             snappedMinute = nextMin,
                                                             dragOffsetPx = nextOffset,
+                                                            rootPointerY = nextRootPointerY,
                                                         )
                                                 },
                                                 onBlockMoveEnd = { commit ->
@@ -837,6 +888,83 @@ internal fun CalendarTimelineView(
             }
         }
 
+        // All-day overflow bottom sheet for a busy day (>3 all-day items)
+        overflowAllDayDate?.let { date ->
+            val items =
+                currentLayouts.firstOrNull { it.date == date }?.allDayItems
+                    ?: TimelineLayout.layoutDay(date, Agenda.range(snap, date, date, defaultBlockMinutes)[date].orEmpty()).allDayItems
+            MintBottomSheet(onDismissRequest = { overflowAllDayDate = null }) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.timeline_all_day_sheet_title, date.monthValue, date.dayOfMonth, items.size),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(items) { item ->
+                            val label =
+                                when (item) {
+                                    is EventItem -> item.event.title
+                                    is TaskItem -> item.task.title
+                                    else -> ""
+                                }
+                            val bg =
+                                when (item) {
+                                    is EventItem -> MaterialTheme.colorScheme.secondaryContainer
+                                    is TaskItem -> MaterialTheme.colorScheme.tertiaryContainer
+                                    else -> MintTheme.card
+                                }
+                            val fg =
+                                when (item) {
+                                    is EventItem -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    is TaskItem -> MaterialTheme.colorScheme.onTertiaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                            val isDone = (item as? TaskItem)?.task?.done == true
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(bg)
+                                        .mintClickable(role = Role.Button, pressedScale = 0.98f) {
+                                            overflowAllDayDate = null
+                                            when (item) {
+                                                is EventItem -> onOpenEvent(item.event.id)
+                                                is TaskItem -> nav.openTask(item.task.id)
+                                                else -> Unit
+                                            }
+                                        }.padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = fg,
+                                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Quick action sheet when tapping an existing time block
         activeBlockTask?.let { blockTask ->
             val latest = snap.tasks.firstOrNull { it.id == blockTask.id && it.deletedAt == null } ?: blockTask
@@ -1038,6 +1166,7 @@ private fun TimelineAllDayStrip(
     layouts: List<TimelineDayLayout>,
     onOpenEvent: (String) -> Unit,
     onOpenTask: (String) -> Unit,
+    onOpenOverflow: (LocalDate) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1104,6 +1233,28 @@ private fun TimelineAllDayStrip(
                         )
                     }
                 }
+                val overflowCount = dayLayout.allDayItems.size - 3
+                if (overflowCount > 0) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                .mintClickable(role = Role.Button, pressedScale = 0.97f) {
+                                    onOpenOverflow(dayLayout.date)
+                                }.padding(horizontal = 6.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.timeline_all_day_overflow, overflowCount),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1115,10 +1266,10 @@ private fun TimelineItemCard(
     durationMinutes: Int,
     isBeingMoved: Boolean,
     isResizing: Boolean,
-    onOpenCourse: (String) -> Unit,
+    onOpenCourse: (CourseOccurrence) -> Unit,
     onOpenEvent: (String) -> Unit,
     onTapBlock: (Task) -> Unit,
-    onBlockMoveStart: (Task) -> Unit,
+    onBlockMoveStart: (Task, Float) -> Unit,
     onBlockMoveDelta: (Offset) -> Unit,
     onBlockMoveEnd: (Boolean) -> Unit,
     onResizeStart: (Task) -> Unit,
@@ -1194,13 +1345,16 @@ private fun TimelineItemCard(
         }
     val isDone = (item as? BlockItem)?.task?.done == true
     val isBlock = item is BlockItem
+    var cardRootTopY by remember { mutableFloatStateOf(0f) }
 
     val interactionModifier =
         if (item is BlockItem) {
             Modifier
-                .pointerInput(item.task.id, positioned.startMinute, durationMinutes) {
+                .onGloballyPositioned { coords ->
+                    cardRootTopY = coords.boundsInRoot().top
+                }.pointerInput(item.task.id, positioned.startMinute, durationMinutes) {
                     detectDragGesturesAfterLongPress(
-                        onDragStart = { onBlockMoveStart(item.task) },
+                        onDragStart = { localOffset -> onBlockMoveStart(item.task, cardRootTopY + localOffset.y) },
                         onDragEnd = { onBlockMoveEnd(true) },
                         onDragCancel = { onBlockMoveEnd(false) },
                         onDrag = { change, dragAmount ->
@@ -1214,7 +1368,7 @@ private fun TimelineItemCard(
         } else {
             Modifier.mintClickable(role = Role.Button, pressedScale = 0.98f) {
                 when (item) {
-                    is CourseItem -> onOpenCourse(item.occ.course.id)
+                    is CourseItem -> onOpenCourse(item.occ)
                     is EventItem -> onOpenEvent(item.event.id)
                     else -> Unit
                 }
@@ -1404,13 +1558,43 @@ private fun UnscheduledTodoDrawer(
                     }
 
                     if (tasks.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.timeline_unscheduled_empty),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        )
+                        if (totalCount > 0 && filter != UnscheduledFilter.ALL) {
+                            val emptyMessage =
+                                when (filter) {
+                                    UnscheduledFilter.TODAY -> stringResource(R.string.timeline_unscheduled_empty_today)
+                                    UnscheduledFilter.INBOX -> stringResource(R.string.timeline_unscheduled_empty_inbox)
+                                    UnscheduledFilter.ALL -> stringResource(R.string.timeline_unscheduled_empty)
+                                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    text = emptyMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                TextButton(
+                                    onClick = { onFilterChange(UnscheduledFilter.ALL) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.timeline_unscheduled_view_all, totalCount),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = stringResource(R.string.timeline_unscheduled_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            )
+                        }
                     } else {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),

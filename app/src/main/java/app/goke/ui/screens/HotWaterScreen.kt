@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +36,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -407,29 +405,16 @@ fun HotWaterScreen(onBack: () -> Unit) {
                             )
 
                             if (!hasBlePerm) {
-                                Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(MaterialTheme.shapes.medium)
-                                            .background(scheme.errorContainer)
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.hotwater_ble_perm_title),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onErrorContainer,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(onClick = { permLauncher.launch(requiredBlePermissions()) }) {
-                                        Text(stringResource(R.string.hotwater_ble_perm_grant))
-                                    }
-                                }
+                                MintErrorBanner(
+                                    message = stringResource(R.string.hotwater_ble_perm_title),
+                                    primaryActionLabel = stringResource(R.string.hotwater_ble_perm_grant),
+                                    onPrimaryAction = { permLauncher.launch(requiredBlePermissions()) },
+                                )
                             }
 
-                            if (state.errorCode != HotWaterErrorCode.NONE) {
+                            if (state.errorCode != HotWaterErrorCode.NONE &&
+                                !(!hasBlePerm && state.errorCode == HotWaterErrorCode.NO_BLE_PERMISSION)
+                            ) {
                                 val errMsg = hotWaterErrorMessage(state.errorCode, state.errorDetail)
                                 val showDiagnostics =
                                     state.errorCode == HotWaterErrorCode.NETWORK_ERROR ||

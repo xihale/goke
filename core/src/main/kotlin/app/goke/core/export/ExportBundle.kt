@@ -29,7 +29,7 @@ data class ExportBundle(
     val exportedAt: Long,
     val snapshot: Snapshot,
 ) {
-    fun toJson(pretty: Boolean = true): String = (if (pretty) PRETTY else MintJson).encodeToString(serializer(), this)
+    fun toJson(pretty: Boolean = true): String = (if (pretty) PRETTY else MintJson).encodeToString(serializer(), normalize(this))
 
     companion object {
         private val PRETTY = Json(MintJson) { prettyPrint = true }
@@ -44,23 +44,46 @@ data class ExportBundle(
                 } else {
                     MintJson.decodeFromJsonElement(serializer(), root)
                 }
-            return sanitize(bundle)
+            return normalize(bundle)
         }
 
-        private fun sanitize(bundle: ExportBundle): ExportBundle {
+        private fun normalize(bundle: ExportBundle): ExportBundle {
             val tasks = bundle.snapshot.tasks
-            if (tasks.none { t -> t.attachments.any { !isSafeAttachmentFileName(it.file) } }) {
-                return bundle
-            }
-            val cleanedTasks =
+            var changed = false
+            val normalizedTasks =
                 tasks.map { task ->
-                    if (task.attachments.any { !isSafeAttachmentFileName(it.file) }) {
-                        task.copy(attachments = task.attachments.filter { isSafeAttachmentFileName(it.file) })
+                    val cleanedAttachments =
+                        if (task.attachments.any { !isSafeAttachmentFileName(it.file) }) {
+                            task.attachments.filter { isSafeAttachmentFileName(it.file) }
+                        } else {
+                            task.attachments
+                        }
+                    val markedImportant = task.important || task.extra["important"] == "true"
+                    val normalizedExtra =
+                        if (markedImportant && task.extra["important"] != "true") {
+                            task.extra + ("important" to "true")
+                        } else {
+                            task.extra
+                        }
+                    if (cleanedAttachments !== task.attachments ||
+                        markedImportant != task.important ||
+                        normalizedExtra !== task.extra
+                    ) {
+                        changed = true
+                        task.copy(
+                            important = markedImportant,
+                            extra = normalizedExtra,
+                            attachments = cleanedAttachments,
+                        )
                     } else {
                         task
                     }
                 }
-            return bundle.copy(snapshot = bundle.snapshot.copy(tasks = cleanedTasks))
+            return if (changed) {
+                bundle.copy(snapshot = bundle.snapshot.copy(tasks = normalizedTasks))
+            } else {
+                bundle
+            }
         }
 
         private fun fromLegacyWebJson(root: JsonObject): ExportBundle {

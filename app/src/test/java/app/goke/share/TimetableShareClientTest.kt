@@ -44,6 +44,20 @@ class TimetableShareClientTest {
         assertEquals("44332211", deepLinkUrl!!.code)
         assertEquals("https://goke.xeed.ink", deepLinkUrl.serverUrl)
 
+        val doubleNested =
+            TimetableShareClient.parseShareInput(
+                "goke://share?url=goke%3A%2F%2Fshare%3Furl%3Dhttps%253A%252F%252Fgoke.xeed.ink%252Fs%252F44332211",
+            )
+        assertNotNull(doubleNested)
+        assertEquals("44332211", doubleNested!!.code)
+        assertEquals("https://goke.xeed.ink", doubleNested.serverUrl)
+
+        val tripleNested =
+            TimetableShareClient.parseShareInput(
+                "goke://share?url=goke%3A%2F%2Fshare%3Furl%3Dgoke%253A%252F%252Fshare%253Furl%253Dhttps%25253A%25252F%25252Fgoke.xeed.ink%25252Fs%25252F44332211",
+            )
+        assertNull(tripleNested)
+
         assertNull(TimetableShareClient.parseShareInput("not a valid share"))
         assertNull(TimetableShareClient.parseShareInput("123"))
     }
