@@ -507,6 +507,7 @@ fun CourseEditScreen(
             if (origin != null) {
                 Box {
                     IconButton(onClick = { pageMenu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options)) }
+                    // ui-lint-ok: 顶栏溢出菜单
                     DropdownMenu(pageMenu, { pageMenu = false }, properties = noFocusPopup) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.delete)) },
@@ -538,6 +539,7 @@ fun CourseEditScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         val nameHint = stringResource(R.string.course_name_placeholder)
+                        // ui-lint-ok: 课程名称大标题无框编辑器
                         BasicTextField(
                             value = name,
                             onValueChange = { name = it },

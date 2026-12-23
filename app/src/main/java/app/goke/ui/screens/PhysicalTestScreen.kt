@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,7 +84,7 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
-import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -233,25 +232,16 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
 
                     if (reports.size > 1) {
                         item(key = "years") {
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                item(key = "year-all") {
-                                    InlineTabItem(
-                                        label = stringResource(R.string.tzcs_all_years),
-                                        selected = showAllYears,
-                                        onClick = { selectedYear = ALL_YEARS_FILTER },
-                                    )
-                                }
-                                items(reports, key = { it.year }) { report ->
-                                    InlineTabItem(
-                                        label = stringResource(R.string.tzcs_year_chip, report.year),
-                                        selected = !showAllYears && activeReport?.year == report.year,
-                                        onClick = { selectedYear = report.year },
-                                    )
-                                }
-                            }
+                            val yearOptions =
+                                listOf(ALL_YEARS_FILTER to stringResource(R.string.tzcs_all_years)) +
+                                    reports.map { it.year to stringResource(R.string.tzcs_year_chip, it.year) }
+                            InlineTabStrip(
+                                options = yearOptions,
+                                selected = if (showAllYears) ALL_YEARS_FILTER else (activeReport?.year ?: ALL_YEARS_FILTER),
+                                onSelect = { selectedYear = it },
+                                modifier = Modifier.padding(top = 2.dp),
+                                contentPadding = PaddingValues(0.dp),
+                            )
                         }
                     }
 

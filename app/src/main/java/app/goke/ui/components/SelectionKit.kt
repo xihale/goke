@@ -305,7 +305,7 @@ private class RowBoundsCache(
 @Composable
 fun <T> HoldDragMenu(
     options: List<HoldDragOption<T>>,
-    selected: T,
+    selected: T? = null,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     onOpenChange: ((Boolean) -> Unit)? = null,
@@ -786,7 +786,7 @@ fun <T> HoldDragMenu(
                             }.padding(vertical = verticalPadDp, horizontal = 6.dp),
                     ) {
                         options.forEachIndexed { idx, opt ->
-                            val isSelected = opt.value == selected
+                            val isSelected = selected != null && opt.value == selected
                             val isHovered = hoveredIndex == idx
                             val fg by animateColorAsState(
                                 when {

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -73,7 +72,7 @@ import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
-import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -280,25 +279,16 @@ internal fun ExamsContent(
 
             if (examSemesters.size >= 2) {
                 item(key = "semesters") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        item(key = "sem-all") {
-                            InlineTabItem(
-                                label = stringResource(R.string.exams_all_semesters),
-                                selected = activeSemId == null,
-                                onClick = { selectedSemId = null },
-                            )
-                        }
-                        items(examSemesters, key = { it.id }) { sem ->
-                            InlineTabItem(
-                                label = sem.name,
-                                selected = activeSemId == sem.id,
-                                onClick = { selectedSemId = sem.id },
-                            )
-                        }
-                    }
+                    val semesterOptions =
+                        listOf<Pair<String?, String>>(null to stringResource(R.string.exams_all_semesters)) +
+                            examSemesters.map { it.id to it.name }
+                    InlineTabStrip(
+                        options = semesterOptions,
+                        selected = activeSemId,
+                        onSelect = { selectedSemId = it },
+                        modifier = Modifier.padding(top = 4.dp),
+                        contentPadding = PaddingValues(0.dp),
+                    )
                 }
             }
 
