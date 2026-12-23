@@ -2556,8 +2556,17 @@
     <string name="timetable_weekend_show">显示周末</string>
     <string name="timetable_weekend_hide">隐藏周末</string>
     <string name="timetable_reference_primary_blocked">参考课表需先转为个人课表后才能设为主课表</string>
-    <string name="import_as_reference_toggle">导入为独立参考课表</string>
     <string name="import_as_reference_desc">新建独立的参考课表保存本次导入，不影响当前主课表</string>
     <string name="import_reference_name_label">参考课表名称</string>
     <string name="import_reference_apply">导入为参考课表</string>
+    <string name="import_destination_title">导入目标</string>
+    <string name="import_destination_new_reference">新建参考课表</string>
+    <string name="import_destination_existing">导入已有课表</string>
+    <string name="import_destination_auto_primary">自动新建主学期</string>
+    <string name="import_destination_semester_ref_tag">%1$s（参考）</string>
+    <string name="import_destination_semester_current_tag">%1$s（当前）</string>
+    <string name="import_conflict_merge">合并保留已有</string>
+    <string name="import_conflict_replace">替换已导入</string>
+    <string name="import_conflict_merge_desc">保留目标课表已有课程，仅补充本次导入内容</string>
+    <string name="import_conflict_replace_desc">用本次导入内容替换目标课表此前导入的课程（保留手动添加课程）</string>
 </resources>
