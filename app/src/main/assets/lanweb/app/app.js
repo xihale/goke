@@ -5337,6 +5337,8 @@
           el('button', {
             type: 'button',
             className: `btn btn-soft btn-sm${state.inspector.showRescheduleForm ? ' is-active' : ''}`,
+            'aria-expanded': String(Boolean(state.inspector.showRescheduleForm)),
+            'aria-controls': state.inspector.showRescheduleForm ? 'inspector-reschedule-form' : null,
             text: `第 ${ctxWeek} 周调课`,
             onClick: () => {
               state.inspector.showRescheduleForm = !state.inspector.showRescheduleForm;
@@ -5405,14 +5407,13 @@
         exSection.appendChild(
           el(
             'div',
-            { className: 'reschedule-form' },
+            { id: 'inspector-reschedule-form', className: 'reschedule-form' },
             el(
               'div',
               { className: 'field-row' },
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '调至周次' }),
+              renderLabeledField(
+                'inspector-reschedule-week',
+                '调至周次',
                 el(
                   'select',
                   {
@@ -5424,10 +5425,9 @@
                   ),
                 ),
               ),
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '调至星期' }),
+              renderLabeledField(
+                'inspector-reschedule-day',
+                '调至星期',
                 el(
                   'select',
                   {
@@ -5443,13 +5443,12 @@
             el(
               'div',
               { className: 'field-row' },
-              el('div', { className: 'field' }, el('label', { className: 'label-md text-muted', text: '新起始节' }), rdStartSelect),
-              el('div', { className: 'field' }, el('label', { className: 'label-md text-muted', text: '新结束节' }), rdEndSelect),
+              renderLabeledField('inspector-reschedule-start', '新起始节', rdStartSelect),
+              renderLabeledField('inspector-reschedule-end', '新结束节', rdEndSelect),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '新地点' }),
+            renderLabeledField(
+              'inspector-reschedule-room',
+              '新地点',
               el('input', {
                 className: 'tonal-input',
                 type: 'text',
