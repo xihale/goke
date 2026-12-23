@@ -16,7 +16,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,7 +64,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -2704,8 +2702,7 @@ internal fun WeekGrid(
                         shape = RoundedCornerShape(14.dp),
                         color = scheme.surfaceContainerHigh,
                         tonalElevation = 4.dp,
-                        shadowElevation = 6.dp,
-                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                        shadowElevation = 0.dp,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
@@ -4395,62 +4392,75 @@ private fun TimetableExportSheet(
             )
             // 商店渠道禁用在线课表分享（需向开发者服务器上传姓名/学号/课表），仅保留本地导出
             if (!BuildConfig.STORE_BUILD) {
-                NavRow(
-                    title = stringResource(R.string.timetable_export_quick_share),
-                    icon = Icons.Rounded.Cloud,
-                    trailing = stringResource(R.string.share_experimental_tag),
-                    enabled = !busy,
-                    onClick = onQuickShare,
-                )
-                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            }
-            NavRow(
-                title = stringResource(R.string.timetable_export_xlsx),
-                icon = Icons.Rounded.GridView,
-                enabled = !busy,
-            ) {
-                exportAndShare(Sharing.MIME_XLSX) {
-                    Sharing.exportTimetableXlsx(
-                        ctx,
-                        snap,
-                        showTeacher = st.showTeacher,
-                        displayName = shareState.displayName.takeIf { it.isNotBlank() },
-                    )
+                ExpressiveGroup(modifier = Modifier.padding(bottom = 10.dp)) {
+                    item {
+                        NavRow(
+                            title = stringResource(R.string.timetable_export_quick_share),
+                            icon = Icons.Rounded.Cloud,
+                            trailing = stringResource(R.string.share_experimental_tag),
+                            enabled = !busy,
+                            onClick = onQuickShare,
+                        )
+                    }
                 }
             }
-            NavRow(
-                title = stringResource(R.string.timetable_export_ics),
-                icon = Icons.Rounded.DateRange,
-                enabled = !busy,
-            ) {
-                exportAndShare(Sharing.MIME_ICS) {
-                    Sharing.exportTimetableIcs(
-                        ctx,
-                        snap,
-                        displayName = shareState.displayName.takeIf { it.isNotBlank() },
-                    )
+            ExpressiveGroup {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_export_xlsx),
+                        icon = Icons.Rounded.GridView,
+                        enabled = !busy,
+                    ) {
+                        exportAndShare(Sharing.MIME_XLSX) {
+                            Sharing.exportTimetableXlsx(
+                                ctx,
+                                snap,
+                                showTeacher = st.showTeacher,
+                                displayName = shareState.displayName.takeIf { it.isNotBlank() },
+                            )
+                        }
+                    }
                 }
-            }
-            NavRow(
-                title = stringResource(R.string.timetable_export_json),
-                icon = Icons.Rounded.IosShare,
-                enabled = !busy,
-            ) {
-                exportAndShare(Sharing.MIME_JSON) {
-                    Sharing.exportTimetableJson(
-                        ctx,
-                        snap,
-                        displayName = shareState.displayName,
-                    )
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_export_ics),
+                        icon = Icons.Rounded.DateRange,
+                        enabled = !busy,
+                    ) {
+                        exportAndShare(Sharing.MIME_ICS) {
+                            Sharing.exportTimetableIcs(
+                                ctx,
+                                snap,
+                                displayName = shareState.displayName.takeIf { it.isNotBlank() },
+                            )
+                        }
+                    }
                 }
-            }
-            NavRow(
-                title = stringResource(R.string.timetable_export_png),
-                icon = Icons.Rounded.Image,
-                enabled = !busy,
-            ) {
-                exportAndShare(Sharing.MIME_PNG) {
-                    Sharing.exportTimetableImage(ctx, snap, st, week)
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_export_json),
+                        icon = Icons.Rounded.IosShare,
+                        enabled = !busy,
+                    ) {
+                        exportAndShare(Sharing.MIME_JSON) {
+                            Sharing.exportTimetableJson(
+                                ctx,
+                                snap,
+                                displayName = shareState.displayName,
+                            )
+                        }
+                    }
+                }
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_export_png),
+                        icon = Icons.Rounded.Image,
+                        enabled = !busy,
+                    ) {
+                        exportAndShare(Sharing.MIME_PNG) {
+                            Sharing.exportTimetableImage(ctx, snap, st, week)
+                        }
+                    }
                 }
             }
         }

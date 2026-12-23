@@ -1,5 +1,6 @@
 package app.goke.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -58,11 +59,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -74,7 +79,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -117,6 +124,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import app.goke.R
+import app.goke.ui.LocalRouteBackHolder
 import app.goke.ui.Tab
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.CalendarViewWeek
@@ -194,6 +202,125 @@ fun MintScreen(
         ProvideMintModalScope { body() }
     } else {
         body()
+    }
+}
+
+/**
+ * 统一编辑页骨架：封装 [MintScreen]、顶栏 [TextButton] 确认键、未保存修改的返回拦截
+ * （含 [LocalRouteBackHolder] 预测性返回集成）以及放弃/删除二次确认 [ConfirmDialog]。
+ */
+@Composable
+fun MintEditorScreen(
+    title: String,
+    dirty: Boolean,
+    confirmEnabled: Boolean,
+    onConfirm: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    confirmLabel: String = stringResource(R.string.confirm),
+    committed: Boolean = false,
+    guardBack: Boolean = true,
+    interceptCleanBack: Boolean = false,
+    extraActions: @Composable RowScope.() -> Unit = {},
+    deleteTitle: String? = null,
+    deleteText: String = stringResource(R.string.delete_to_trash_hint),
+    deleteConfirmLabel: String = stringResource(R.string.delete),
+    onDelete: (() -> Unit)? = null,
+    onDiscard: () -> Unit = onBack,
+    externalDiscardPrompt: Boolean = false,
+    onDismissExternalDiscardPrompt: () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    var confirmDiscard by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var pageMenu by remember { mutableStateOf(false) }
+    val noFocusPopup = rememberNoFocusPopup()
+
+    fun requestBack() {
+        when {
+            committed -> onBack()
+            dirty -> confirmDiscard = true
+            else -> onBack()
+        }
+    }
+
+    BackHandler(enabled = guardBack && !committed && (dirty || interceptCleanBack)) {
+        requestBack()
+    }
+
+    if (!interceptCleanBack) {
+        val backHolder = LocalRouteBackHolder.current
+        SideEffect {
+            backHolder?.onCommitBack = if (guardBack && !committed && !dirty) ::requestBack else null
+        }
+        DisposableEffect(backHolder) {
+            onDispose { backHolder?.onCommitBack = null }
+        }
+    }
+
+    MintScreen(
+        title = title,
+        onBack = { requestBack() },
+        modifier = modifier,
+        actions = {
+            extraActions()
+            TextButton(
+                enabled = confirmEnabled,
+                onClick = onConfirm,
+            ) {
+                Text(confirmLabel)
+            }
+            if (onDelete != null) {
+                Box {
+                    IconButton(onClick = { pageMenu = true }) {
+                        Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
+                    }
+                    DropdownMenu(pageMenu, { pageMenu = false }, properties = noFocusPopup) {
+                        DropdownMenuItem(
+                            text = { Text(deleteConfirmLabel) },
+                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                            onClick = {
+                                pageMenu = false
+                                confirmDelete = true
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        content = content,
+    )
+
+    if (confirmDiscard || externalDiscardPrompt) {
+        ConfirmDialog(
+            title = stringResource(R.string.detail_editor_discard_title),
+            text = stringResource(R.string.detail_editor_discard_desc),
+            confirm = stringResource(R.string.detail_editor_discard),
+            onConfirm = {
+                confirmDiscard = false
+                onDismissExternalDiscardPrompt()
+                onDiscard()
+            },
+            onDismiss = {
+                confirmDiscard = false
+                onDismissExternalDiscardPrompt()
+            },
+            danger = true,
+        )
+    }
+
+    if (confirmDelete && onDelete != null) {
+        ConfirmDialog(
+            title = deleteTitle ?: deleteConfirmLabel,
+            text = deleteText,
+            confirm = deleteConfirmLabel,
+            onConfirm = {
+                confirmDelete = false
+                onDelete()
+            },
+            onDismiss = { confirmDelete = false },
+            danger = true,
+        )
     }
 }
 

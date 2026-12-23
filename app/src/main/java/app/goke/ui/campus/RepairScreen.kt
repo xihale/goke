@@ -52,7 +52,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -107,6 +106,7 @@ import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.FlatOptionRow
@@ -115,8 +115,8 @@ import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintErrorBanner
-import app.goke.ui.components.MintFab
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.NavRow
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
@@ -579,12 +579,9 @@ fun RepairScreen(onBack: () -> Unit) {
         actions = {
             if (app.repair.isSupported && jxfwState.loggedIn) {
                 IconButton(
-                    onClick = {
-                        returnToSubmitAfterProfile = false
-                        showProfilesSheet = true
-                    },
+                    onClick = { requireCleartextSessionThen { openNewRepairFlow() } },
                 ) {
-                    Icon(Icons.Rounded.Person, contentDescription = stringResource(R.string.repair_profiles_action))
+                    Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.repair_new_action))
                 }
                 IconButton(
                     enabled = !isBusy,
@@ -602,7 +599,7 @@ fun RepairScreen(onBack: () -> Unit) {
                         .fillMaxSize()
                         .padding(horizontal = 16.dp)
                         .navigationBarsPadding(),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (!app.repair.isSupported) {
@@ -631,6 +628,30 @@ fun RepairScreen(onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
+                    }
+                    if (jxfwState.loggedIn) {
+                        item(key = "saved_profiles") {
+                            val prefs = settings.repairDraftPrefs
+                            val activePreset =
+                                prefs.presets.firstOrNull { it.id == prefs.activePresetId }
+                                    ?: prefs.presets.firstOrNull()
+                            val profileTrailing =
+                                activePreset?.label?.takeIf { it.isNotBlank() }
+                                    ?: activePreset?.address?.takeIf { it.isNotBlank() }
+                                    ?: ""
+                            ExpressiveGroup(modifier = Modifier.padding(bottom = 8.dp)) {
+                                item {
+                                    NavRow(
+                                        title = stringResource(R.string.repair_profiles_action),
+                                        icon = Icons.Rounded.Person,
+                                        trailing = profileTrailing,
+                                    ) {
+                                        returnToSubmitAfterProfile = false
+                                        showProfilesSheet = true
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (jxfwState.loggedIn && !sessionAuthenticated) {
                         item(key = "cleartext_gate") {
@@ -774,17 +795,6 @@ fun RepairScreen(onBack: () -> Unit) {
                     }
                 }
             }
-
-            MintFab(
-                visible = app.repair.isSupported && jxfwState.loggedIn,
-                onClick = { requireCleartextSessionThen { openNewRepairFlow() } },
-                description = stringResource(R.string.repair_new_action),
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .navigationBarsPadding()
-                        .padding(end = 20.dp, bottom = 20.dp),
-            )
         }
     }
 
@@ -1318,7 +1328,7 @@ private fun RepairOrderDetailSheet(
                 }
                 val timeline = detail?.timeline.orEmpty()
                 if (timeline.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(4.dp))
                     SectionLabel(stringResource(R.string.repair_detail_timeline))
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         timeline.forEachIndexed { idx, node ->
@@ -1368,7 +1378,7 @@ private fun RepairOrderDetailSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Spacer(Modifier.height(4.dp))
             if (effectivelyActive) {
                 Button(
                     onClick = onMarkComplete,
@@ -2252,7 +2262,6 @@ private fun RepairQuickSubmitSheet(
                             contentPadding = PaddingValues(0.dp),
                         )
                         val group = faultCategories.firstOrNull { it.largeName == selectedCategoryName } ?: faultCategories.first()
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                         FlatOptionGroup(
                             options = group.items.map { it.id to it.name },
                             selected = selectedFaultId,

@@ -2676,7 +2676,7 @@ private fun ClassroomWeekGrid(
                         Surface(
                             shape = CircleShape,
                             color = scheme.primary,
-                            shadowElevation = 4.dp,
+                            shadowElevation = 0.dp,
                             modifier =
                                 Modifier
                                     .offset {

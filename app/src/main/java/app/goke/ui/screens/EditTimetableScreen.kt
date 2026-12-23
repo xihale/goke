@@ -79,6 +79,7 @@ import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SectionLabel
@@ -436,13 +437,37 @@ private fun CreateSemesterScreen(
     val ctx = LocalContext.current
     val actions = LocalActions.current
     val defaultName = stringResource(R.string.semester_create_default_name)
+    val initialWeek1 = remember { LocalDate.now().with(java.time.DayOfWeek.MONDAY) }
     var name by remember { mutableStateOf(defaultName) }
-    var week1 by remember { mutableStateOf(LocalDate.now().with(java.time.DayOfWeek.MONDAY)) }
+    var week1 by remember { mutableStateOf(initialWeek1) }
     var total by remember { mutableIntStateOf(18) }
     var pickDate by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
+    val dirty = name != defaultName || week1 != initialWeek1 || total != 18
 
-    MintScreen(title = stringResource(R.string.semester_create_title), onBack = onBack) {
+    MintEditorScreen(
+        title = stringResource(R.string.semester_create_title),
+        dirty = dirty,
+        confirmEnabled = !submitted && name.isNotBlank(),
+        confirmLabel = stringResource(R.string.semester_create_action),
+        committed = submitted,
+        onConfirm = {
+            if (submitted) return@MintEditorScreen
+            submitted = true
+            val created =
+                Semester(
+                    id = Ids.next(),
+                    name = name.trim(),
+                    week1Monday = week1.with(java.time.DayOfWeek.MONDAY),
+                    totalWeeks = total,
+                    periods = GdutPeriods.default,
+                    isCurrent = true,
+                )
+            val desc = ctx.getString(R.string.semester_create_title)
+            actions.commit(Edits.save(snap, created, desc, System.currentTimeMillis()), desc)
+        },
+        onBack = onBack,
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -471,26 +496,6 @@ private fun CreateSemesterScreen(
                     Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { ctx.getString(R.string.week_n_total, it) }) { total = it }
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Button(
-                enabled = !submitted && name.isNotBlank(),
-                onClick = {
-                    if (submitted) return@Button
-                    submitted = true
-                    val created =
-                        Semester(
-                            id = Ids.next(),
-                            name = name.trim(),
-                            week1Monday = week1.with(java.time.DayOfWeek.MONDAY),
-                            totalWeeks = total,
-                            periods = GdutPeriods.default,
-                            isCurrent = true,
-                        )
-                    val desc = ctx.getString(R.string.semester_create_title)
-                    actions.commit(Edits.save(snap, created, desc, System.currentTimeMillis()), desc)
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text(stringResource(R.string.semester_create_action)) }
         }
     }
     if (pickDate) DatePickerDlg(week1, { pickDate = false }) { week1 = it.with(java.time.DayOfWeek.MONDAY) }

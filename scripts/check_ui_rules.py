@@ -138,7 +138,49 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         )
                     )
 
-    # 6. Primitive guardrails outside ui/components/
+    # 6. no-forbidden-horizontal-divider
+    if path.name != "CalendarTimelineView.kt":
+        for _name, start, call in iter_calls(text, ("HorizontalDivider",)):
+            line_no = text[:start].count("\n") + 1
+            if re.search(r"\bthickness\s*=\s*0\.5\.dp\b", call):
+                continue
+            if not has_opt_out(lines, line_no, KT_OPT_OUT):
+                violations.append(
+                    (
+                        "no-forbidden-horizontal-divider",
+                        rel,
+                        line_no,
+                        "禁止使用行间或分段 HorizontalDivider，请改用 ExpressiveGroup 或留白分隔（仅固定栏交界允许 0.5.dp）",
+                    )
+                )
+
+    # 7. no-unauthorized-shadow-elevation
+    if path.name != "CalendarTimelineView.kt":
+        current_top_fun: str | None = None
+        for i, line in enumerate(lines, 1):
+            top_fun_match = re.match(r"^(?:(?:private|internal|public)\s+)?fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", line)
+            if top_fun_match:
+                current_top_fun = top_fun_match.group(1)
+            stripped = line.lstrip()
+            if stripped.startswith("//") or stripped.startswith("*"):
+                continue
+            shadow_match = re.search(r"\bshadowElevation\s*=\s*(\d+(?:\.\d+)?)\.dp\b(?!\.toPx\b)", line)
+            if shadow_match:
+                dp_val = float(shadow_match.group(1))
+                if dp_val <= 0.0:
+                    continue
+                if path.name == "Kit.kt" and current_top_fun in ("FloatingNavBar", "MintFab"):
+                    continue
+                if not has_opt_out(lines, i, KT_OPT_OUT):
+                    violations.append(
+                        (
+                            "no-unauthorized-shadow-elevation",
+                            rel,
+                            i,
+                            f"禁止非零 shadowElevation = {shadow_match.group(1)}.dp（仅 FloatingNavBar / MintFab 允许 3.dp 轻阴影）",
+                        )
+                    )
+    # 8. Primitive guardrails outside ui/components/
     in_components = "components" in path.relative_to(UI_DIR).parts
     if not in_components:
         primitive_rules = (

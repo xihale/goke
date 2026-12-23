@@ -169,6 +169,7 @@
     <string name="add_task_desc">添加待办「%1$s」</string>
     <string name="edit_task_desc">修改待办「%1$s」</string>
     <string name="delete_course_title">删除课程「%1$s」？</string>
+    <string name="delete_task_title">删除待办「%1$s」？</string>
     <string name="delete_to_trash_hint">可在回收站恢复</string>
     <string name="delete_desc">删除「%1$s」</string>
     <string name="label_course_name">课程名称</string>

@@ -483,7 +483,7 @@ internal fun TelemetryNoticeBanner(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = scheme.surfaceContainerHigh,
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 2.dp,
     ) {
         Column(
@@ -1203,7 +1203,7 @@ private fun UndoButton(
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 3.dp,
+        shadowElevation = 3.dp, // ui-lint-ok: 悬浮撤回键与 MintFab 对齐 3dp 轻阴影
         modifier =
             baseModifier
                 .mintClickable(role = Role.Button) { onUndo() }

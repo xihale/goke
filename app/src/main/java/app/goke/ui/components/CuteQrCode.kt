@@ -219,7 +219,7 @@ fun QqGroupCardDialog(
             shape = RoundedCornerShape(28.dp),
             color = cardColor,
             tonalElevation = 0.dp,
-            shadowElevation = 6.dp,
+            shadowElevation = 0.dp,
         ) {
             Column(Modifier.fillMaxWidth()) {
                 // 单独录制卡片主体（含纯色背景与二维码），底部按钮栏不写入保存的图片
