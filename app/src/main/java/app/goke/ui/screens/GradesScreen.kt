@@ -69,6 +69,7 @@ import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
@@ -382,25 +383,16 @@ internal fun GradesContent(
 
             if (terms.isNotEmpty()) {
                 item(key = "terms") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        item(key = "term-all") {
-                            InlineTabItem(
-                                label = stringResource(R.string.grades_all_terms),
-                                selected = activeTerm == null,
-                                onClick = { selectedTerm = null },
-                            )
-                        }
-                        items(terms, key = { it }) { term ->
-                            InlineTabItem(
-                                label = JxfwParse.termLabel(term),
-                                selected = activeTerm == term,
-                                onClick = { selectedTerm = term },
-                            )
-                        }
-                    }
+                    val termOptions =
+                        listOf<Pair<String?, String>>(null to stringResource(R.string.grades_all_terms)) +
+                            terms.map { it to JxfwParse.termLabel(it) }
+                    InlineTabStrip(
+                        options = termOptions,
+                        selected = activeTerm,
+                        onSelect = { selectedTerm = it },
+                        modifier = Modifier.padding(top = 4.dp),
+                        contentPadding = PaddingValues(0.dp),
+                    )
                 }
             }
 

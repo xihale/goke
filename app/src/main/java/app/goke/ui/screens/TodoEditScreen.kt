@@ -1703,6 +1703,7 @@ private fun SmartTitle(
     val currentTokens by rememberUpdatedState(tokens)
     val currentOnDismissToken by rememberUpdatedState(onDismissToken)
     val hasDismissable = onDismissToken != null && tokens.any { it.kind in DISMISSABLE_TOKEN_KINDS }
+    // ui-lint-ok: 待办详情标题令牌高亮编辑器
     BasicTextField(
         value = value,
         onValueChange = onChange,
@@ -1897,6 +1898,7 @@ private fun SubtaskTitleField(
             tfv = TextFieldValue(value, TextRange(value.length))
         }
     }
+    // ui-lint-ok: 待办详情备注无框正文编辑器
     BasicTextField(
         value = tfv,
         onValueChange = { next ->
@@ -1945,6 +1947,7 @@ private fun FlatField(
     modifier: Modifier = Modifier,
 ) {
     var v by remember(reset) { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    // ui-lint-ok: 待办详情无框单行草稿编辑器
     BasicTextField(
         value = v,
         onValueChange = {

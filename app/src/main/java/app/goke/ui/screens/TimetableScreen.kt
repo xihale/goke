@@ -875,6 +875,7 @@ fun TimetableScreen() {
                         IconButton(onClick = { showMoreMenu = true }) {
                             Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
                         }
+                        // ui-lint-ok: 顶栏溢出菜单
                         DropdownMenu(showMoreMenu, { showMoreMenu = false }, properties = noFocusPopup) {
                             if (topBarLayout != TimetableTopBarLayout.COMPACT_OVERFLOW) {
                                 DropdownMenuItem(

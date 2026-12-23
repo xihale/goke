@@ -682,6 +682,7 @@ fun PeriodsScreen(onBack: () -> Unit) {
         actions = {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options)) }
+                // ui-lint-ok: 顶栏溢出菜单
                 DropdownMenu(menu, { menu = false }, properties = noFocusPopup) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.reset_default)) },

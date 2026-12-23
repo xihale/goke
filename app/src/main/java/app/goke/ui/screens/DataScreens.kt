@@ -32,7 +32,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import app.goke.BuildConfig
 import app.goke.R
@@ -95,6 +95,7 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
+import app.goke.ui.components.TonalField
 import app.goke.ui.fullDate
 import app.goke.ui.icons.Image
 import app.goke.ui.icons.IosShare
@@ -987,12 +988,14 @@ fun ImportShareScreen(
             MintCard {
                 Text(stringResource(R.string.share_import_hint), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                TonalField(
+                    label = "",
                     value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text(stringResource(R.string.share_import_placeholder)) },
+                    onChange = { input = it },
+                    placeholder = stringResource(R.string.share_import_placeholder),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    imeAction = ImeAction.Done,
+                    onImeAction = { if (!loading && input.isNotBlank()) fetch(input) },
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -180,6 +180,38 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                             f"禁止非零 shadowElevation = {shadow_match.group(1)}.dp（仅 FloatingNavBar / MintFab 允许 3.dp 轻阴影）",
                         )
                     )
+    # 8. Primitive guardrails outside ui/components/
+    in_components = "components" in path.relative_to(UI_DIR).parts
+    if not in_components:
+        primitive_rules = (
+            (
+                "no-raw-m3-input",
+                re.compile(r"(?<![.\w])(OutlinedTextField|TextField)\s*\("),
+                "禁止直接使用原始 Material 3 输入框，请改用 TonalField / FieldText",
+            ),
+            (
+                "no-raw-radio-button",
+                re.compile(r"(?<![.\w])RadioButton\s*\("),
+                "禁止直接使用原始 RadioButton，请改用 FlatOptionGroup / FlatOptionRow",
+            ),
+            (
+                "no-screen-basic-text-field",
+                re.compile(r"(?<![.\w])BasicTextField\s*\("),
+                "页面层禁止直接使用 BasicTextField，请改用 MintSearchBar / TonalField / FieldText",
+            ),
+            (
+                "no-raw-dropdown-menu",
+                re.compile(r"(?<![.\w])DropdownMenu\s*\("),
+                "禁止直接使用原始 DropdownMenu，工具栏高频档位请改用 HoldDragMenu（溢出菜单需用 // ui-lint-ok: 显式豁免）",
+            ),
+        )
+        for i, line in enumerate(lines, 1):
+            stripped = line.lstrip()
+            if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+                continue
+            for rule_id, pattern, message in primitive_rules:
+                if pattern.search(line) and not has_opt_out(lines, i, KT_OPT_OUT):
+                    violations.append((rule_id, rel, i, message))
 
 
 class _WidgetXmlHandler(xml.sax.handler.ContentHandler):

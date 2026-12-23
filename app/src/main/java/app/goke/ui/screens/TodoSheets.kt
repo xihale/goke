@@ -1,5 +1,6 @@
 package app.goke.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +44,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,10 +57,11 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.ui.LocalActions
 import app.goke.ui.components.DatePickerDlg
+import app.goke.ui.components.HoldDragMenu
+import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
-import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.dueLabel
 import app.goke.ui.icons.Block
 import app.goke.ui.icons.CalendarMonth
@@ -376,13 +379,13 @@ private fun TidyActionPill(
     }
 }
 
-/** 批量条动作按钮：图标 + 简洁单行文字，触控区保底 48dp 并带按压回弹。 */
+/** 批量条动作按钮：图标 + 简洁单行文字，触控区保底 48dp；[onClick] 为 null 时作 [HoldDragMenu] 非点击视觉触发器。 */
 @Composable
 private fun BulkActionButton(
     icon: ImageVector,
     label: String,
     tint: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier =
@@ -390,8 +393,16 @@ private fun BulkActionButton(
                 .widthIn(min = 56.dp)
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .mintClickable(pressedScale = 0.92f, role = Role.Button, onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .let {
+                    if (onClick != null) {
+                        it.mintClickable(pressedScale = 0.92f, role = Role.Button, onClick = onClick)
+                    } else {
+                        it.semantics {
+                            role = Role.Button
+                            contentDescription = label
+                        }
+                    }
+                }.padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -418,47 +429,47 @@ internal fun BulkBar(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var listMenu by remember { mutableStateOf(false) }
-    var priorityMenu by remember { mutableStateOf(false) }
-    val noFocusPopup = rememberNoFocusPopup()
+    val scheme = MaterialTheme.colorScheme
+    val colors = MintTheme.colors
+    val listOptions =
+        listOf(HoldDragOption<String?>(null, stringResource(R.string.none))) +
+            snap.lists.sortedBy { it.sort }.map { l -> HoldDragOption<String?>(l.id, l.name) }
+    val priorityOptions =
+        listOf(
+            HoldDragOption(3, stringResource(R.string.priority_3), dotColor = colors.priorityColor(3)),
+            HoldDragOption(2, stringResource(R.string.priority_2), dotColor = colors.priorityColor(2)),
+            HoldDragOption(1, stringResource(R.string.priority_1), dotColor = colors.priorityColor(1)),
+            HoldDragOption(0, stringResource(R.string.priority_0), dotColor = scheme.outline),
+        )
     Surface(modifier, shape = CircleShape, color = MintTheme.card, shadowElevation = 0.dp, tonalElevation = 2.dp) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             BulkActionButton(Icons.Rounded.Event, stringResource(R.string.todo_reschedule), onClick = onReschedule)
-            Box {
-                BulkActionButton(Icons.Rounded.FolderOpen, stringResource(R.string.label_list)) { listMenu = true }
-                DropdownMenu(listMenu, { listMenu = false }, properties = noFocusPopup) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.none)) }, onClick = {
-                        listMenu = false
-                        onList(null)
-                    })
-                    snap.lists.sortedBy { it.sort }.forEach { l ->
-                        DropdownMenuItem(text = { Text(l.name) }, onClick = {
-                            listMenu = false
-                            onList(l.id)
-                        })
-                    }
-                }
+            HoldDragMenu(
+                options = listOptions,
+                selected = null,
+                onSelect = onList,
+            ) { expanded ->
+                val tint by animateColorAsState(
+                    if (expanded) scheme.primary else scheme.onSurface,
+                    MintTheme.fastEffects(),
+                    label = "bulk-list-tint",
+                )
+                BulkActionButton(Icons.Rounded.FolderOpen, stringResource(R.string.label_list), tint = tint)
             }
-            Box {
-                BulkActionButton(Icons.Rounded.Flag, stringResource(R.string.label_priority)) { priorityMenu = true }
-                DropdownMenu(priorityMenu, { priorityMenu = false }, properties = noFocusPopup) {
-                    listOf(3 to R.string.priority_3, 2 to R.string.priority_2, 1 to R.string.priority_1, 0 to R.string.priority_0).forEach { (v, label) ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(label)) },
-                            leadingIcon = {
-                                // 旗子色与行内/圈粗同源；0 档无语义色，用次要文字色
-                                Icon(Icons.Rounded.Flag, null, tint = MintTheme.colors.priorityColor(v) ?: MaterialTheme.colorScheme.onSurfaceVariant)
-                            },
-                            onClick = {
-                                priorityMenu = false
-                                onPriority(v)
-                            },
-                        )
-                    }
-                }
+            HoldDragMenu(
+                options = priorityOptions,
+                selected = null,
+                onSelect = onPriority,
+            ) { expanded ->
+                val tint by animateColorAsState(
+                    if (expanded) scheme.primary else scheme.onSurface,
+                    MintTheme.fastEffects(),
+                    label = "bulk-priority-tint",
+                )
+                BulkActionButton(Icons.Rounded.Flag, stringResource(R.string.label_priority), tint = tint)
             }
             BulkActionButton(Icons.Rounded.Check, stringResource(R.string.todo_complete), onClick = onDone)
-            BulkActionButton(Icons.Rounded.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error, onClick = onDelete)
+            BulkActionButton(Icons.Rounded.Delete, stringResource(R.string.delete), tint = scheme.error, onClick = onDelete)
         }
     }
 }

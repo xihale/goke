@@ -436,6 +436,7 @@ fun SingleCourseEditScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         val nameHint = stringResource(R.string.course_name_placeholder)
+                        // ui-lint-ok: 单次课程标题无框编辑器
                         BasicTextField(
                             value = name,
                             onValueChange = { name = it },
