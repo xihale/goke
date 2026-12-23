@@ -269,34 +269,25 @@
             </div>
           </article>
 
-          <!-- Wide Card 4 (span 4): Botanical Timetable & Backup / Sync -->
+          <!-- Wide Card 4 (span 4): Desktop LAN Web Workbench & Local Backup -->
           <article class="feat-card bento-span-4" id="geek-showcase" data-reveal data-delay="1">
             <div class="feat-head">
               <span class="feat-badge feat-badge--iris">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16M3 10h18"/></svg>
-                本地优先 · 8 组植物色板
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 20h8M12 17v3"/></svg>
+                电脑端工作台 · 本地优先
               </span>
-              <h3>整库备份与多端规划</h3>
-              <p>当前版本已支持每日自动 JSON 备份、课表长图与 <code>.ics</code> 导出；自建 Go + SQLite 增量同步与大屏 Web 端持续演进中。</p>
+              <h3>局域网电脑端与本地备份</h3>
+              <p>同局域网 Wi-Fi 下输入手机上的 6 位连接码，即可在电脑浏览器打开五栏大屏工作台，一站管理课表、待办、快递、勤工助学排班与工时工资，并查看本地 MCP 连接状态；日常数据每日自动本地备份，支持课表长图与 <code>.ics</code> 导出。</p>
+              <div class="chip-row">
+                <span class="chip">6 位连接码配对</span>
+                <span class="chip">大屏周课表</span>
+                <span class="chip">勤工助学与工时</span>
+                <span class="chip">本地 MCP 中心</span>
+                <span class="chip">每日本地备份</span>
+              </div>
             </div>
-            <div class="mini-grid" role="img" aria-label="植物色板周课表示意">
-              <div class="mini-day">周一</div>
-              <div class="mini-day">周二</div>
-              <div class="mini-day">周三</div>
-              <div class="mini-day">周四</div>
-              <div class="mini-day">周五</div>
-
-              <div class="mini-blk c-mint"><strong>高等数学</strong><span>教3-101</span></div>
-              <div class="mini-cell"></div>
-              <div class="mini-blk c-sky"><strong>大学物理</strong><span>教2-305</span></div>
-              <div class="mini-blk c-wheat"><strong>线性代数</strong><span>教3-204</span></div>
-              <div class="mini-blk c-iris"><strong>数据结构</strong><span>实4-202</span></div>
-
-              <div class="mini-blk c-peach"><strong>信号系统</strong><span>教2-108</span></div>
-              <div class="mini-blk c-sage"><strong>英语听说</strong><span>教1-402</span></div>
-              <div class="mini-blk c-rose"><strong>软件工程</strong><span>教4-201</span></div>
-              <div class="mini-blk c-sel"><strong>+ 自习框选</strong><span>周四 6–7 节</span></div>
-              <div class="mini-blk c-mist"><strong>物理实验</strong><span>实验楼 B</span></div>
+            <div class="workbench-preview">
+              <img src="./assets/shot-lanweb.webp" data-light="./assets/shot-lanweb.webp" data-dark="./assets/shot-lanweb-dark.webp" width="1440" height="900" alt="Goke 局域网电脑端工作台周课表界面，包含今日、周课表、任务与快递、勤工助学及连接与 MCP 五个视图" loading="lazy" decoding="async">
             </div>
           </article>
 
@@ -618,14 +609,40 @@
             </button>
           </figure>
 
-          <figure class="shot-card" data-cat="geek" data-title="多端同步" data-desc="自建 Go + SQLite 增量同步与账号登录。" data-reveal>
+          <figure class="shot-card shot-card--landscape" data-cat="geek" data-title="电脑端工作台" data-desc="同局域网 Wi-Fi 下输入 6 位连接码，在电脑浏览器大屏查看与管理周课表、待办和快递。" data-reveal>
+            <button type="button" class="shot-btn">
+              <div class="shot-frame">
+                <img src="./assets/shot-lanweb.webp" data-light="./assets/shot-lanweb.webp" data-dark="./assets/shot-lanweb-dark.webp" width="1440" height="900" alt="" loading="lazy">
+              </div>
+              <figcaption class="shot-meta">
+                <span class="shot-title">电脑端工作台</span>
+                <span class="shot-desc">局域网 6 位连接码直连，大屏管理课表与日程</span>
+              </figcaption>
+              <span class="sr-only">，放大查看</span>
+            </button>
+          </figure>
+
+          <figure class="shot-card shot-card--landscape" data-cat="geek" data-title="勤工助学与工时" data-desc="在电脑端按月统计勤工助学排班、已上工时与预计薪酬，支持一键切换节次换算规则。" data-reveal>
+            <button type="button" class="shot-btn">
+              <div class="shot-frame">
+                <img src="./assets/shot-lanweb-workstudy.webp" data-light="./assets/shot-lanweb-workstudy.webp" data-dark="./assets/shot-lanweb-workstudy-dark.webp" width="1440" height="900" alt="" loading="lazy">
+              </div>
+              <figcaption class="shot-meta">
+                <span class="shot-title">勤工助学与工时</span>
+                <span class="shot-desc">按月汇总排班记录、工时与预计工资</span>
+              </figcaption>
+              <span class="sr-only">，放大查看</span>
+            </button>
+          </figure>
+
+          <figure class="shot-card" data-cat="geek" data-title="多端同步" data-desc="可选连接个人自托管同步服务，在多台设备间增量同步课表与待办。" data-reveal>
             <button type="button" class="shot-btn">
               <div class="shot-frame">
                 <img src="./assets/shot-sync.webp" data-light="./assets/shot-sync.webp" data-dark="./assets/shot-sync-dark.webp" width="1233" height="2673" alt="" loading="lazy">
               </div>
               <figcaption class="shot-meta">
                 <span class="shot-title">多端同步</span>
-                <span class="shot-desc">自建服务端增量同步</span>
+                <span class="shot-desc">可选自托管多设备增量同步</span>
               </figcaption>
               <span class="sr-only">，放大查看</span>
             </button>
