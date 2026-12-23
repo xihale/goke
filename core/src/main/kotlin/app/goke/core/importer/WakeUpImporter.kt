@@ -74,6 +74,8 @@ private data class WakeUpCourseDetail(
  * 5. 课程上课时间槽列表（JSON Array，含 `id` / `day` / `startNode` / `step` / `startWeek` / `endWeek` / `type`）
  */
 object WakeUpImporter {
+    private const val MAX_WEEK = 60
+
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -252,7 +254,7 @@ object WakeUpImporter {
         endWeek: Int,
         type: Int,
     ): Set<Int> {
-        if (startWeek < 1 || endWeek < startWeek) return emptySet()
+        if (startWeek < 1 || endWeek < startWeek || endWeek > MAX_WEEK) return emptySet()
         val out = linkedSetOf<Int>()
         for (w in startWeek..endWeek) {
             val include =
