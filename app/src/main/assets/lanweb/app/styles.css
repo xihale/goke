@@ -64,6 +64,10 @@
 
   --rail-w: 220px;
   --topbar-h: 56px;
+  --nav-rail-h: 0px;
+  --scroll-pad-gap: 16px;
+  --scroll-pad-top: calc(var(--topbar-h) + var(--scroll-pad-gap));
+  --scroll-pad-bottom: calc(var(--nav-rail-h) + var(--scroll-pad-gap));
   --inspector-w: 360px;
   --target-min: 24px;
 
@@ -187,6 +191,11 @@
 /* ==================== Reset & Base ==================== */
 *, *::before, *::after {
   box-sizing: border-box;
+}
+
+html {
+  scroll-padding-top: var(--scroll-pad-top);
+  scroll-padding-bottom: var(--scroll-pad-bottom);
 }
 
 html, body {
@@ -1172,7 +1181,9 @@ textarea:focus-visible {
   min-width: 0;
   padding: 20px;
   overflow-y: auto;
-  scroll-margin-top: var(--topbar-h);
+  scroll-margin-top: var(--scroll-pad-top);
+  scroll-padding-top: var(--scroll-pad-top);
+  scroll-padding-bottom: var(--scroll-pad-bottom);
 }
 
 .inspector {
@@ -1257,6 +1268,8 @@ textarea:focus-visible {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scroll-padding-top: var(--scroll-pad-gap);
+  scroll-padding-bottom: var(--scroll-pad-gap);
   padding: 0 18px 18px;
   display: flex;
   flex-direction: column;
@@ -2144,7 +2157,8 @@ textarea:focus-visible {
   justify-content: space-between;
   gap: 12px;
   flex: 1;
-  min-width: 0;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   padding: 0;
   text-align: left;
   border-radius: var(--r-xs);
@@ -2183,11 +2197,16 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 10px 8px;
   border-radius: var(--r-sm);
   cursor: pointer;
   transition: background-color 0.15s ease;
+}
+
+.parcel-row-trigger {
+  flex: 1 1 180px;
 }
 
 .parcel-row:hover {
@@ -2238,8 +2257,11 @@ textarea:focus-visible {
 .parcel-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   flex-shrink: 0;
+  max-width: 100%;
+  margin-left: auto;
 }
 
 .parcel-code {
@@ -2677,6 +2699,11 @@ textarea:focus-visible {
 
 /* ==================== Responsive (< 1024px) ==================== */
 @media (max-width: 1023px) {
+  :root {
+    --nav-rail-h: 62px;
+    --scroll-pad-top: calc(var(--topbar-h) * 2 + 28px);
+  }
+
   .topbar-desktop-only {
     display: none;
   }
@@ -2691,7 +2718,7 @@ textarea:focus-visible {
     right: 0;
     bottom: 0;
     width: 100%;
-    height: 62px;
+    height: var(--nav-rail-h);
     border-right: 0;
     border-top: 0.5px solid var(--outline-variant);
     padding: 4px 8px;
@@ -2728,7 +2755,7 @@ textarea:focus-visible {
 
   .workspace-col {
     margin-left: 0;
-    padding-bottom: 68px;
+    padding-bottom: calc(var(--nav-rail-h) + 6px);
   }
 
   .topbar {
@@ -2807,6 +2834,10 @@ textarea:focus-visible {
 }
 
 @media (max-width: 480px) {
+  :root {
+    --scroll-pad-top: calc(var(--topbar-h) * 3 + 16px);
+  }
+
   .topbar-right {
     gap: 4px;
   }
