@@ -250,10 +250,24 @@
       className: `${baseClass}${isPressed ? 'is-active' : ''}`.trim(),
       'aria-pressed': String(isPressed),
     });
+    if (attrs && attrs.focusKey != null) {
+      merged.dataset = Object.assign({}, attrs.dataset, { focusKey: String(attrs.focusKey) });
+      delete merged.focusKey;
+    }
     return el('button', merged, ...children);
   }
 
-  function renderSegmentedControl({ ariaLabel, options, activeValue, onSelect, layout = 'pill', surface = 'high', optionDataset }) {
+  function renderSegmentedControl({
+    ariaLabel,
+    options,
+    activeValue,
+    onSelect,
+    layout = 'pill',
+    surface = 'high',
+    optionDataset,
+    focusKeyPrefix,
+    optionFocusKey,
+  }) {
     const groupClasses = ['seg-group', `seg-group--${layout}`];
     if (surface === 'surface') groupClasses.push('seg-group--surface');
     return el(
@@ -265,12 +279,20 @@
         const dataset = Array.isArray(opt)
           ? (typeof optionDataset === 'function' ? optionDataset(value) : undefined)
           : opt.dataset || (typeof optionDataset === 'function' ? optionDataset(value) : undefined);
+        const focusKey = !Array.isArray(opt) && opt.focusKey != null
+          ? opt.focusKey
+          : typeof optionFocusKey === 'function'
+            ? optionFocusKey(value, opt)
+            : focusKeyPrefix
+              ? `${focusKeyPrefix}-${value}`
+              : undefined;
         const btnAttrs = {
           className: 'seg-option',
           text: label,
           onClick: () => onSelect(value),
         };
         if (dataset) btnAttrs.dataset = dataset;
+        if (focusKey != null) btnAttrs.focusKey = focusKey;
         return renderToggleButton(btnAttrs, activeValue === value);
       }),
     );
@@ -333,17 +355,19 @@
     return text ? `切换子任务完成：${text}` : '切换子任务完成';
   }
 
-  function renderSubtaskToggleButton({ title, done, onClick }) {
+  function renderSubtaskToggleButton({ title, done, onClick, dataset }) {
     const isDone = Boolean(done);
+    const attrs = {
+      type: 'button',
+      className: `mint-check${isDone ? ' is-checked' : ''}`,
+      'aria-pressed': String(isDone),
+      'aria-label': formatSubtaskToggleLabel(title),
+      onClick,
+    };
+    if (dataset) attrs.dataset = dataset;
     return el(
       'button',
-      {
-        type: 'button',
-        className: `mint-check${isDone ? ' is-checked' : ''}`,
-        'aria-pressed': String(isDone),
-        'aria-label': formatSubtaskToggleLabel(title),
-        onClick,
-      },
+      attrs,
       isDone ? icon('check', 'ic-14') : null,
     );
   }
@@ -550,21 +574,30 @@
   /**
    * Borderless checkable option rows modeled on Android FlatOptionRow (WeekTrack.kt:L1383-L1471).
    */
-  function renderFlatOptionGroup({ ariaLabel, options, isSelected, onToggle }) {
+  function renderFlatOptionGroup({ ariaLabel, options, isSelected, onToggle, focusKeyPrefix, optionFocusKey }) {
     return el(
       'div',
       { className: 'flat-option-group tabular', role: 'group', 'aria-label': ariaLabel },
       options.map((opt) => {
         const selected = Boolean(isSelected(opt.value));
+        const focusKey = opt.focusKey != null
+          ? opt.focusKey
+          : typeof optionFocusKey === 'function'
+            ? optionFocusKey(opt.value, opt)
+            : focusKeyPrefix
+              ? `${focusKeyPrefix}-${opt.value}`
+              : undefined;
+        const btnAttrs = {
+          type: 'button',
+          role: 'checkbox',
+          'aria-checked': String(selected),
+          className: `flat-option-row${selected ? ' is-selected' : ''}`,
+          onClick: () => onToggle(opt.value),
+        };
+        if (focusKey != null) btnAttrs.dataset = { focusKey: String(focusKey) };
         return el(
           'button',
-          {
-            type: 'button',
-            role: 'checkbox',
-            'aria-checked': String(selected),
-            className: `flat-option-row${selected ? ' is-selected' : ''}`,
-            onClick: () => onToggle(opt.value),
-          },
+          btnAttrs,
           el('span', { className: 'flat-option-label', text: opt.label }),
           el('span', { className: 'flat-option-check', 'aria-hidden': 'true' }, selected ? icon('check', 'ic-16') : null),
         );
@@ -4478,6 +4511,26 @@
     return node.matches(OVERLAY_FOCUSABLE_SELECTOR) && (node.getClientRects().length > 0 || node === document.activeElement);
   }
 
+  function findElementByFocusKey(root, focusKey) {
+    if (!root || !focusKey) return null;
+    const key = String(focusKey);
+    return (
+      Array.from(root.querySelectorAll('[data-focus-key]')).find(
+        (node) => node.dataset.focusKey === key && isElementFocusable(node),
+      ) || null
+    );
+  }
+
+  function restoreElementFocus(target, { preventScroll = true } = {}) {
+    if (!target || typeof target.focus !== 'function') return false;
+    try {
+      target.focus(preventScroll ? { preventScroll: true } : undefined);
+    } catch (_) {
+      target.focus();
+    }
+    return document.activeElement === target;
+  }
+
   function createOverlayFocusController({
     mode = 'modal',
     getPanel,
@@ -5009,10 +5062,13 @@
       return;
     }
 
-    const prevActive = bodyEl.contains(document.activeElement) ? document.activeElement : null;
+    const prevActive = panel.contains(document.activeElement) ? document.activeElement : null;
+    const prevActiveFocusKey = prevActive && prevActive.dataset ? prevActive.dataset.focusKey || null : null;
     const prevActiveId = prevActive && prevActive.id ? prevActive.id : null;
     const prevActiveLabelledBy = prevActive ? prevActive.getAttribute('aria-labelledby') : null;
-    const wasFocusedInsideBody = Boolean(prevActive);
+    const wasFocusedInsideInspector = Boolean(prevActive);
+    const explicitFocusKey = options && options.focusKey ? String(options.focusKey) : null;
+    const prevBodyScrollTop = bodyEl.scrollTop;
     panel.classList.remove('hidden');
     renderInspectorBanners();
     bodyEl.replaceChildren();
@@ -5024,20 +5080,26 @@
       renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl);
     }
 
+    bodyEl.scrollTop = prevBodyScrollTop;
+
     const shouldFocusPrimary = Boolean(state.inspector.shouldFocusPrimary || options.focusInitial);
     state.inspector.shouldFocusPrimary = false;
 
     if (shouldFocusPrimary) {
       inspectorFocus.focusInitial();
-    } else if (wasFocusedInsideBody && !panel.contains(document.activeElement)) {
+    } else if (explicitFocusKey || (wasFocusedInsideInspector && !panel.contains(document.activeElement))) {
+      const byId = prevActiveId ? document.getElementById(prevActiveId) : null;
       const sameControl =
-        (prevActiveId && document.getElementById(prevActiveId)) ||
+        findElementByFocusKey(panel, explicitFocusKey) ||
+        findElementByFocusKey(panel, prevActiveFocusKey) ||
+        (byId && panel.contains(byId) && isElementFocusable(byId) ? byId : null) ||
         (prevActiveLabelledBy &&
-          Array.from(bodyEl.querySelectorAll('[aria-labelledby]')).find(
-            (node) => node.getAttribute('aria-labelledby') === prevActiveLabelledBy,
-          ));
-      if (sameControl && typeof sameControl.focus === 'function') {
-        sameControl.focus();
+          Array.from(panel.querySelectorAll('[aria-labelledby]')).find(
+            (node) => node.getAttribute('aria-labelledby') === prevActiveLabelledBy && isElementFocusable(node),
+          )) ||
+        null;
+      if (sameControl) {
+        restoreElementFocus(sameControl, { preventScroll: true });
       } else {
         inspectorFocus.focusInitial();
       }
@@ -5128,6 +5190,7 @@
         renderSegmentedControl({
           ariaLabel: '日程类型',
           layout: 'grid-3',
+          focusKeyPrefix: 'inspector-course-kind',
           options: [
             ['NORMAL', '课程'],
             ['EXAM', '考试'],
@@ -5364,6 +5427,7 @@
               {
                 className: 'color-dot',
                 dataset: { color: idx },
+                focusKey: `inspector-course-color-${idx}`,
                 'aria-label': name,
                 title: name,
                 onClick: () => {
@@ -5387,6 +5451,7 @@
         el('span', { className: 'label-md text-muted', text: '课前提醒' }),
         renderFlatOptionGroup({
           ariaLabel: '课前提醒',
+          focusKeyPrefix: 'inspector-course-remind',
           options: REMIND_PRESETS.map((min) => ({ value: min, label: `课前 ${min} 分钟` })),
           isSelected: (min) => remSet.has(min),
           onToggle: (min) => {
@@ -5507,6 +5572,7 @@
           el('button', {
             type: 'button',
             className: 'btn btn-soft btn-sm',
+            dataset: { focusKey: 'inspector-course-exception-cancel' },
             text: `第 ${ctxWeek} 周停课`,
             onClick: async () => {
               const ex = {
@@ -5549,6 +5615,7 @@
           el('button', {
             type: 'button',
             className: `btn btn-soft btn-sm${state.inspector.showRescheduleForm ? ' is-active' : ''}`,
+            dataset: { focusKey: 'inspector-course-reschedule-toggle' },
             'aria-expanded': String(Boolean(state.inspector.showRescheduleForm)),
             'aria-controls': state.inspector.showRescheduleForm ? 'inspector-reschedule-form' : null,
             text: `第 ${ctxWeek} 周调课`,
@@ -5675,6 +5742,7 @@
               el('button', {
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
+                dataset: { focusKey: 'inspector-course-reschedule-confirm' },
                 text: '确认调课',
                 onClick: async () => {
                   if (Number(rd.newEndPeriod) < Number(rd.newStartPeriod)) {
@@ -5702,17 +5770,18 @@
                   if (ok) {
                     state.inspector.showRescheduleForm = false;
                     state.inspector.rescheduleDraft = null;
-                    renderInspector();
+                    renderInspector({ focusKey: 'inspector-course-reschedule-toggle' });
                   }
                 },
               }),
               el('button', {
                 type: 'button',
                 className: 'btn btn-soft btn-sm',
+                dataset: { focusKey: 'inspector-course-reschedule-cancel' },
                 text: '取消',
                 onClick: () => {
                   state.inspector.showRescheduleForm = false;
-                  renderInspector();
+                  renderInspector({ focusKey: 'inspector-course-reschedule-toggle' });
                 },
               }),
             ),
@@ -5990,6 +6059,7 @@
         renderSegmentedControl({
           ariaLabel: '优先级',
           layout: 'grid-4',
+          focusKeyPrefix: 'inspector-task-priority',
           options: [
             [0, '无'],
             [1, '低'],
@@ -6195,6 +6265,7 @@
         el('span', { className: 'label-md text-muted', text: '提前提醒' }),
         renderFlatOptionGroup({
           ariaLabel: '提前提醒',
+          focusKeyPrefix: 'inspector-task-remind',
           options: REMIND_PRESETS.map((min) => ({ value: min, label: `提前 ${min} 分钟` })),
           isSelected: (min) => remSet.has(min),
           onToggle: (min) => {
@@ -6258,11 +6329,13 @@
     const subWrap = el('div', { className: 'field' }, subCountEl);
     const subList = el('div', { id: 'inspector-subtask-list', className: 'subtask-list' });
 
-    const renderSubtaskRow = (st) => {
+    const renderSubtaskRow = (st, rowIndex) => {
       let lastCommittedTitle = st.title || '';
+      const subtaskId = st.id || `idx-${rowIndex}`;
       const toggleBtn = renderSubtaskToggleButton({
         title: st.title,
         done: st.done,
+        dataset: { subtaskId, subtaskRole: 'toggle', focusKey: `inspector-subtask-${subtaskId}-toggle` },
         onClick: async () => {
           if (isNew) {
             st.done = !st.done;
@@ -6278,6 +6351,11 @@
         type: 'text',
         className: `subtask-title-input${st.done ? ' is-done' : ''}`,
         value: st.title || '',
+        dataset: {
+          subtaskId,
+          subtaskRole: 'title',
+          focusKey: `inspector-subtask-${subtaskId}-title`,
+        },
         'aria-label': '编辑子任务标题',
         onInput: (e) => {
           if (isNew) {
@@ -6327,7 +6405,7 @@
 
       return el(
         'div',
-        { className: 'subtask-row' },
+        { className: 'subtask-row', dataset: { subtaskId } },
         toggleBtn,
         titleInput,
         el(
@@ -6335,6 +6413,11 @@
           {
             type: 'button',
             className: 'icon-btn',
+            dataset: {
+              subtaskId,
+              subtaskRole: 'delete',
+              focusKey: `inspector-subtask-${subtaskId}-delete`,
+            },
             'aria-label': '删除子任务',
             onClick: async () => {
               if (isNew) {
@@ -6372,9 +6455,58 @@
     };
 
     const patchSubtaskSection = () => {
+      const activeEl = subList.contains(document.activeElement) ? document.activeElement : null;
+      let focusSnapshot = null;
+      if (activeEl) {
+        const rows = Array.from(subList.querySelectorAll('.subtask-row'));
+        const activeRow = activeEl.closest('.subtask-row');
+        const rowIndex = activeRow ? rows.indexOf(activeRow) : -1;
+        focusSnapshot = {
+          subtaskId:
+            (activeEl.dataset && activeEl.dataset.subtaskId) ||
+            (activeRow && activeRow.dataset ? activeRow.dataset.subtaskId : null) ||
+            null,
+          role: (activeEl.dataset && activeEl.dataset.subtaskRole) || null,
+          rowIndex,
+        };
+      }
+
       const items = getSubtasks();
       subCountEl.textContent = `子任务 (${items.length})`;
-      subList.replaceChildren(...items.map(renderSubtaskRow));
+      subList.replaceChildren(...items.map((st, idx) => renderSubtaskRow(st, idx)));
+
+      if (focusSnapshot && !subList.contains(document.activeElement)) {
+        let target = null;
+        if (focusSnapshot.subtaskId && focusSnapshot.role) {
+          target =
+            Array.from(subList.querySelectorAll('[data-subtask-id][data-subtask-role]')).find(
+              (node) =>
+                node.dataset.subtaskId === focusSnapshot.subtaskId &&
+                node.dataset.subtaskRole === focusSnapshot.role &&
+                isElementFocusable(node),
+            ) || null;
+        }
+        if (!target) {
+          const nextRows = Array.from(subList.querySelectorAll('.subtask-row'));
+          if (nextRows.length > 0) {
+            const fallbackIndex = Math.min(Math.max(focusSnapshot.rowIndex, 0), nextRows.length - 1);
+            const fallbackRole = focusSnapshot.role || 'delete';
+            const row = nextRows[fallbackIndex];
+            const rowControls = Array.from(row.querySelectorAll('[data-subtask-role]'));
+            target =
+              rowControls.find((node) => node.dataset.subtaskRole === fallbackRole && isElementFocusable(node)) ||
+              rowControls.find((node) => node.dataset.subtaskRole === 'delete' && isElementFocusable(node)) ||
+              rowControls.find(isElementFocusable) ||
+              null;
+          } else {
+            const addInput = document.getElementById('inspector-task-subtask-input');
+            if (isElementFocusable(addInput)) target = addInput;
+          }
+        }
+        if (target) {
+          restoreElementFocus(target, { preventScroll: true });
+        }
+      }
     };
 
     patchSubtaskSection();
@@ -6606,7 +6738,15 @@
     );
   }
 
-  function renderInspectorDeleteZone({ triggerLabel, confirmText, onConfirm }) {
+  function renderInspectorDeleteZone({
+    triggerLabel,
+    confirmText,
+    onConfirm,
+    focusKeyPrefix = 'inspector-delete',
+  }) {
+    const triggerFocusKey = `${focusKeyPrefix}-trigger`;
+    const cancelFocusKey = `${focusKeyPrefix}-cancel`;
+    const confirmFocusKey = `${focusKeyPrefix}-confirm`;
     const zone = el('div', { className: 'inspector-danger-zone' });
     if (state.inspector && state.inspector.confirmDelete) {
       const confirmBtn = el(
@@ -6614,6 +6754,7 @@
         {
           type: 'button',
           className: 'btn btn-danger-solid btn-pill',
+          dataset: { focusKey: confirmFocusKey },
           text: '确认删除',
           onClick: async () => {
             confirmBtn.disabled = true;
@@ -6636,11 +6777,12 @@
             el('button', {
               type: 'button',
               className: 'btn btn-soft btn-pill',
+              dataset: { focusKey: cancelFocusKey },
               text: '取消',
               onClick: () => {
                 if (state.inspector) {
                   state.inspector.confirmDelete = false;
-                  renderInspector();
+                  renderInspector({ focusKey: triggerFocusKey });
                 }
               },
             }),
@@ -6656,11 +6798,11 @@
             type: 'button',
             className: 'btn btn-danger btn-pill btn-block',
             disabled: Boolean(state.inspector.submitting),
-            dataset: { inspectorAction: '1' },
+            dataset: { inspectorAction: '1', focusKey: triggerFocusKey },
             onClick: () => {
               if (state.inspector) {
                 state.inspector.confirmDelete = true;
-                renderInspector();
+                renderInspector({ focusKey: cancelFocusKey });
               }
             },
           },
