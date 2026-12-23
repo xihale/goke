@@ -128,8 +128,13 @@
     <string name="mode_three_day">3日</string>
     <string name="mode_day">日</string>
     <string name="timeline_all_day">全天</string>
+    <string name="timeline_all_day_overflow">+%1$d</string>
+    <string name="timeline_all_day_sheet_title">%1$d月%2$d日 · 全天 (%3$d)</string>
     <string name="timeline_unscheduled_count">未排期 (%1$d)</string>
     <string name="timeline_unscheduled_empty">暂无未排期任务</string>
+    <string name="timeline_unscheduled_empty_today">今天暂无未排期任务</string>
+    <string name="timeline_unscheduled_empty_inbox">收集箱暂无未排期任务</string>
+    <string name="timeline_unscheduled_view_all">查看全部 (%1$d)</string>
     <string name="timeline_filter_today">今天</string>
     <string name="timeline_filter_inbox">收集箱</string>
     <string name="timeline_filter_all">全部</string>
