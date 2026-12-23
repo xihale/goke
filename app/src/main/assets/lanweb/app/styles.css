@@ -406,29 +406,194 @@ textarea:focus-visible {
 .status-dot-err { background: var(--error); }
 .status-dot-off { background: var(--outline); }
 
-.status-pill {
+.badge {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  background: var(--surface-highest);
+  color: var(--on-surface-variant);
+  flex-shrink: 0;
+}
+
+.badge--tag {
+  border-radius: 6px;
+}
+
+.badge--xs {
+  padding: 0;
+  font-size: 9px;
+  line-height: 1.1;
+  font-weight: 600;
+  margin-top: 1px;
+  opacity: 0.9;
+}
+
+.badge--sm {
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.badge--compact {
+  padding: 1px 6px;
+  font-weight: 600;
+}
+
+.badge--lg {
   gap: 8px;
   padding: 6px 12px;
-  border-radius: var(--r-pill);
+  font-size: 12px;
+  color: var(--on-surface);
+}
+
+.badge--surface {
   background: var(--surface-high);
 }
 
-.gate-host-pill {
+.badge--plain {
+  background: transparent;
+  color: inherit;
+}
+
+.badge--primary {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.badge--danger {
+  background: var(--error-container);
+  color: var(--error);
+}
+
+.badge--solid-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.badge--solid-danger {
+  background: var(--error);
+  color: var(--on-primary);
+}
+
+.badge--interactive {
+  min-height: var(--target-min);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.badge--block {
+  display: flex;
   justify-content: space-between;
   width: 100%;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.gate-host-pill[data-status="offline"] {
+.badge--sync {
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  color: var(--on-surface-variant);
+}
+
+.badge--sync:hover {
+  background: var(--surface-highest);
+  color: var(--on-surface);
+}
+
+.badge--semester {
+  max-width: 160px;
+}
+
+.badge--flex-item {
+  display: flex;
+  padding: 4px 8px;
+  overflow: hidden;
+  text-align: left;
+}
+
+#gate-host-pill[data-status="offline"] {
   background: var(--error-container);
   color: var(--error);
 }
 
-.gate-host-pill[data-status="offline"] .text-muted {
+#gate-host-pill[data-status="offline"] .text-muted {
   color: var(--error);
   opacity: 0.85;
+}
+
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: var(--surface-high);
+}
+
+.seg-group--pill {
+  border-radius: var(--r-pill);
+  align-self: flex-start;
+}
+
+.seg-group--surface {
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface);
+}
+
+.seg-group--grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-sm);
+}
+
+.seg-group--grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-sm);
+}
+
+.seg-option {
+  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.seg-option:hover {
+  color: var(--on-surface);
+}
+
+.seg-option.is-active {
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.seg-group--surface .seg-option {
+  padding: 6px 14px;
+}
+
+.seg-group--surface .seg-option.is-active {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.seg-group--grid-3 .seg-option,
+.seg-group--grid-4 .seg-option {
+  padding: 7px 6px;
+  border-radius: 8px;
 }
 
 .gate-host-label {
@@ -555,30 +720,6 @@ textarea:focus-visible {
   margin-top: 20px;
 }
 
-.theme-segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--r-pill);
-  background: var(--surface);
-}
-
-.theme-seg-btn {
-  padding: 6px 14px;
-  border-radius: var(--r-pill);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--on-surface-variant);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.theme-seg-btn.is-active {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-  font-weight: 600;
-}
-
 /* ==================== 2. App Shell ==================== */
 .app-shell {
   display: flex;
@@ -691,19 +832,6 @@ textarea:focus-visible {
   min-width: 0;
 }
 
-.sync-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--r-pill);
-  background: var(--surface-high);
-  color: var(--on-surface-variant);
-  transition: background-color 0.15s ease;
-}
-.sync-pill:hover { background: var(--surface-highest); color: var(--on-surface); }
-
 .connection-banner {
   display: flex;
   align-items: center;
@@ -731,31 +859,6 @@ textarea:focus-visible {
   align-items: center;
   gap: 10px;
   min-width: 0;
-}
-
-.segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--r-pill);
-  background: var(--surface-high);
-}
-
-.seg-btn {
-  padding: 5px 12px;
-  border-radius: var(--r-pill);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--on-surface-variant);
-  white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-.seg-btn:hover { color: var(--on-surface); }
-.seg-btn.is-active {
-  background: var(--surface);
-  color: var(--primary);
-  font-weight: 600;
 }
 
 .week-switcher {
@@ -848,14 +951,6 @@ textarea:focus-visible {
   color: var(--on-primary);
 }
 
-.week-jump-badge {
-  font-size: 9px;
-  line-height: 1.1;
-  font-weight: 600;
-  margin-top: 1px;
-  opacity: 0.9;
-}
-
 .semester-select {
   border: 0;
   background: transparent;
@@ -869,10 +964,6 @@ textarea:focus-visible {
   text-overflow: ellipsis;
 }
 .semester-select:hover { background: var(--surface-high); }
-
-.semester-pill {
-  max-width: 160px;
-}
 
 .topbar-mobile-only {
   display: none;
@@ -1202,6 +1293,8 @@ textarea:focus-visible {
   gap: 6px;
   min-width: 0;
   flex: 1;
+  font-size: 13px;
+  color: var(--on-surface);
 }
 
 .exception-desc {
@@ -1227,16 +1320,6 @@ textarea:focus-visible {
   gap: 8px;
   padding-top: 8px;
   border-top: 0.5px solid var(--outline-variant);
-}
-
-.meta-pill.is-cancel {
-  background: var(--error-container);
-  color: var(--error);
-}
-
-.meta-pill.is-reschedule {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
 }
 
 .chip-row {
@@ -1419,31 +1502,6 @@ textarea:focus-visible {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-}
-
-.tt-flex-pill {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: var(--target-min);
-  padding: 4px 8px;
-  border-radius: var(--r-pill);
-  font-size: 11px;
-  font-weight: 500;
-  background: var(--surface-highest);
-  color: var(--on-surface-variant);
-  overflow: hidden;
-  text-align: left;
-}
-
-.tt-flex-pill.is-exam {
-  background: var(--error-container);
-  color: var(--error);
-}
-
-.tt-flex-pill.is-parcel {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
 }
 
 .tt-grid {
@@ -2087,30 +2145,6 @@ textarea:focus-visible {
 .course-chip[data-color="6"] { background: var(--c6-bg); color: var(--c6-fg); }
 .course-chip[data-color="7"] { background: var(--c7-bg); color: var(--c7-fg); }
 
-.meta-pill {
-  padding: 2px 8px;
-  border-radius: var(--r-pill);
-  font-size: 11px;
-  font-weight: 500;
-  background: var(--surface-highest);
-  color: var(--on-surface-variant);
-  flex-shrink: 0;
-}
-
-.priority-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border-radius: var(--r-pill);
-  background: var(--surface-highest);
-  color: var(--on-surface-variant);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.35;
-  flex-shrink: 0;
-}
-
 .priority-label {
   letter-spacing: 0.01em;
 }
@@ -2451,7 +2485,7 @@ textarea:focus-visible {
     margin-left: auto;
   }
 
-  .segmented {
+  .seg-group--pill {
     max-width: 100%;
     overflow-x: auto;
   }
@@ -2467,7 +2501,7 @@ textarea:focus-visible {
     font-size: 14px;
   }
 
-  .semester-pill {
+  .badge--semester {
     max-width: 130px;
   }
 
@@ -2511,7 +2545,7 @@ textarea:focus-visible {
     height: 30px;
   }
 
-  .topbar-right .sync-pill {
+  .topbar-right .badge--sync {
     min-height: 30px;
     padding: 0 8px;
     gap: 5px;
