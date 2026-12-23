@@ -245,12 +245,35 @@
     return el('button', merged, ...children);
   }
 
+  function renderSegmentedControl({ ariaLabel, options, activeValue, onSelect, layout = 'pill', surface = 'high', optionDataset }) {
+    const groupClasses = ['seg-group', `seg-group--${layout}`];
+    if (surface === 'surface') groupClasses.push('seg-group--surface');
+    return el(
+      'div',
+      { className: groupClasses.join(' '), role: 'group', 'aria-label': ariaLabel },
+      options.map((opt) => {
+        const value = Array.isArray(opt) ? opt[0] : opt.value;
+        const label = Array.isArray(opt) ? opt[1] : opt.label;
+        const dataset = Array.isArray(opt)
+          ? (typeof optionDataset === 'function' ? optionDataset(value) : undefined)
+          : opt.dataset || (typeof optionDataset === 'function' ? optionDataset(value) : undefined);
+        const btnAttrs = {
+          className: 'seg-option',
+          text: label,
+          onClick: () => onSelect(value),
+        };
+        if (dataset) btnAttrs.dataset = dataset;
+        return renderToggleButton(btnAttrs, activeValue === value);
+      }),
+    );
+  }
+
   function renderPriorityIndicator(priority) {
     const meta = PRIORITY_META[priority];
     if (!meta) return null;
     return el(
       'span',
-      { className: 'priority-badge', dataset: { priority } },
+      { className: 'badge badge--compact', dataset: { priority } },
       el('span', { className: 'priority-dot', dataset: { priority }, 'aria-hidden': 'true' }),
       el('span', { className: 'priority-label', 'aria-hidden': 'true', text: meta.short }),
       el('span', { className: 'sr-only', text: meta.label }),
@@ -2177,7 +2200,8 @@
     gate.classList.remove('hidden');
     gate.hidden = false;
     state.weekPopoverOpen = false;
-    closeShortcutHelp();
+    weekPopoverFocus.clearTrigger();
+    closeShortcutHelp({ restoreFocus: false });
     closeInspector(false);
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
@@ -2376,29 +2400,37 @@
     return false;
   }
 
-  function closeWeekPopover(rerender = true) {
+  function closeWeekPopover(rerender = true, { restoreFocus = false } = {}) {
     if (!state.weekPopoverOpen) return;
     state.weekPopoverOpen = false;
     if (rerender) renderTopbar();
+    weekPopoverFocus.syncState();
+    if (restoreFocus) weekPopoverFocus.restoreFocus();
+    else weekPopoverFocus.clearTrigger();
   }
 
   function openShortcutHelp() {
-    state.weekPopoverOpen = false;
+    closeWeekPopover(false, { restoreFocus: false });
+    shortcutHelpFocus.captureTrigger();
     state.shortcutHelpOpen = true;
     renderShortcutHelp();
   }
 
-  function closeShortcutHelp() {
+  function closeShortcutHelp({ restoreFocus = true } = {}) {
+    const wasOpen = state.shortcutHelpOpen;
     state.shortcutHelpOpen = false;
     const modal = document.getElementById('shortcut-help-modal');
     if (modal) {
       modal.classList.add('hidden');
       modal.replaceChildren();
     }
+    shortcutHelpFocus.syncState();
+    if (wasOpen && restoreFocus) shortcutHelpFocus.restoreFocus();
+    else shortcutHelpFocus.clearTrigger();
   }
 
   function toggleShortcutHelp() {
-    if (state.shortcutHelpOpen) closeShortcutHelp();
+    if (state.shortcutHelpOpen) closeShortcutHelp({ restoreFocus: true });
     else openShortcutHelp();
   }
 
@@ -2408,6 +2440,7 @@
     if (!state.shortcutHelpOpen) {
       modal.classList.add('hidden');
       modal.replaceChildren();
+      shortcutHelpFocus.syncState();
       return;
     }
     modal.replaceChildren(
@@ -2429,7 +2462,8 @@
               type: 'button',
               className: 'icon-btn',
               'aria-label': '关闭快捷键帮助',
-              onClick: closeShortcutHelp,
+              dataset: { overlayInitial: 'true' },
+              onClick: () => closeShortcutHelp({ restoreFocus: true }),
             },
             icon('close', 'ic-18'),
           ),
@@ -2449,6 +2483,7 @@
       ),
     );
     modal.classList.remove('hidden');
+    shortcutHelpFocus.syncState();
   }
 
   function renderSemesterControl(sem) {
@@ -2471,7 +2506,7 @@
       );
     }
     if (sem) {
-      return el('span', { className: 'meta-pill semester-pill truncate', text: sem.name, title: sem.name });
+      return el('span', { className: 'badge badge--semester truncate', text: sem.name, title: sem.name });
     }
     return null;
   }
@@ -2486,6 +2521,7 @@
     }
     state.view = view;
     state.weekPopoverOpen = false;
+    weekPopoverFocus.clearTrigger();
     document.querySelectorAll('#nav-list .nav-item').forEach((btn) => {
       const active = btn.dataset.view === view;
       btn.classList.toggle('is-active', active);
@@ -2500,23 +2536,6 @@
       fetchMcpStatus(false);
     }
     renderAll();
-  }
-
-  function renderSegmentedFilterBar({ ariaLabel, options, activeValue, onSelect }) {
-    return el(
-      'div',
-      { className: 'segmented', role: 'group', 'aria-label': ariaLabel },
-      options.map(([value, label]) => {
-        const isActive = activeValue === value;
-        return el('button', {
-          className: `seg-btn${isActive ? ' is-active' : ''}`,
-          type: 'button',
-          'aria-pressed': isActive ? 'true' : 'false',
-          text: label,
-          onClick: () => onSelect(value),
-        });
-      }),
-    );
   }
 
   function renderTopbar() {
@@ -2546,8 +2565,14 @@
         title: '点击快速跳转周次',
         text: `第 ${state.currentWeek} 周`,
         onClick: () => {
-          state.weekPopoverOpen = !state.weekPopoverOpen;
-          renderTopbar();
+          if (state.weekPopoverOpen) {
+            closeWeekPopover(true, { restoreFocus: true });
+          } else {
+            weekPopoverFocus.captureTrigger();
+            state.weekPopoverOpen = true;
+            renderTopbar();
+            weekPopoverFocus.syncState();
+          }
         },
       });
       const weekSwitcher = el(
@@ -2601,12 +2626,16 @@
             if (meta && meta.commit && !meta.wasDrag) {
               state.weekPopoverOpen = false;
               renderTopbar();
+              weekPopoverFocus.syncState();
+              weekPopoverFocus.restoreFocus();
             }
           },
           onJumpToCurrent: () => {
             state.currentWeek = realCurrentWeek;
             state.weekPopoverOpen = false;
             renderAll();
+            weekPopoverFocus.syncState();
+            weekPopoverFocus.restoreFocus();
           },
           onClose: () => {
             closeWeekPopover(true);
@@ -2648,7 +2677,7 @@
         ['SHIFT', '勤工'],
       ];
       center.appendChild(
-        renderSegmentedFilterBar({
+        renderSegmentedControl({
           ariaLabel: '课表筛选',
           options: filters,
           activeValue: state.timetableFilter,
@@ -2668,7 +2697,7 @@
       const title = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${DAY_NAMES[isoDayOfWeek(now)]}`;
       left.appendChild(el('h1', { className: 'title-md', text: title }));
       if (wk) {
-        left.appendChild(el('span', { className: 'meta-pill tabular', text: `第 ${wk} 周` }));
+        left.appendChild(el('span', { className: 'badge tabular', text: `第 ${wk} 周` }));
       }
       const semCtrl = renderSemesterControl(sem);
       if (semCtrl) left.appendChild(semCtrl);
@@ -2705,7 +2734,7 @@
         ['done', '已完成'],
       ];
       center.appendChild(
-        renderSegmentedFilterBar({
+        renderSegmentedControl({
           ariaLabel: '任务筛选',
           options: filters,
           activeValue: state.taskFilter,
@@ -2843,7 +2872,7 @@
             el(
               'button',
               {
-                className: `tt-flex-pill${item.exam ? ' is-exam' : item.parcel ? ' is-parcel' : ''}`,
+                className: `badge badge--interactive badge--flex-item${item.exam ? ' badge--danger' : item.parcel ? ' badge--primary' : ''}`,
                 type: 'button',
                 dataset: { taskId: item.task.id },
                 onClick: () => openTaskInspector(item.task),
@@ -2938,9 +2967,9 @@
         el('span', { className: 'course-block-name', text: c.name || '未命名课程' }),
       );
       if (isExam) {
-        topRow.appendChild(el('span', { className: 'kind-badge kind-badge-exam', text: '考试' }));
+        topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
       } else if (isShift) {
-        topRow.appendChild(el('span', { className: 'kind-badge kind-badge-shift', text: '勤工' }));
+        topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
       } else if (c.remindPersistent) {
         topRow.appendChild(icon('bell', 'ic-14'));
       }
@@ -3087,8 +3116,8 @@
           { className: 'course-block-top' },
           el('span', { className: 'label-lg truncate', text: item.title }),
         );
-        if (item.isExam) head.appendChild(el('span', { className: 'kind-badge kind-badge-exam', text: '考试' }));
-        else if (item.isShift) head.appendChild(el('span', { className: 'kind-badge kind-badge-shift', text: '勤工' }));
+        if (item.isExam) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
+        else if (item.isShift) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
         else if (item.persistent) head.appendChild(icon('bell', 'ic-14'));
 
         list.appendChild(
@@ -3254,7 +3283,7 @@
         icon('parcel', 'ic-18'),
         renderHighlightedPlace(meta.place, task.id),
         meta.company ? el('span', { className: 'label-md text-muted', text: `· ${meta.company}` }) : null,
-        winText ? el('span', { className: 'meta-pill tabular', text: winText }) : null,
+        winText ? el('span', { className: 'badge tabular', text: winText }) : null,
       );
 
       const actions = el('div', { className: 'parcel-actions' });
@@ -3396,7 +3425,7 @@
         }),
       );
     } else if (isExamTask(task)) {
-      left.appendChild(el('span', { className: 'kind-badge kind-badge-exam', text: '考试' }));
+      left.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
     }
 
     if (task.remindPersistent && !isDone && !isDropped) {
@@ -3406,11 +3435,11 @@
     const right = el('span', { className: 'todo-right tabular' });
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       right.appendChild(
-        el('span', { className: 'meta-pill', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
+        el('span', { className: 'badge', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
       );
     }
     if (subtasks.length > 0) {
-      right.appendChild(el('span', { className: 'meta-pill', text: `${subDone}/${subtasks.length}` }));
+      right.appendChild(el('span', { className: 'badge', text: `${subDone}/${subtasks.length}` }));
     }
     const dueStr = formatRelativeDue(task);
     if (dueStr) {
@@ -3724,7 +3753,7 @@
               el(
                 'div',
                 { className: 'todo-left' },
-                el('span', { className: 'kind-badge kind-badge-shift', text: s.worked ? '已上' : '待上' }),
+                el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: s.worked ? '已上' : '待上' }),
                 el('span', { className: 'label-lg truncate', text: s.course.name || '排班' }),
                 s.room ? el('span', { className: 'label-md text-muted truncate', text: `· ${s.room}` }) : null,
               ),
@@ -3732,7 +3761,7 @@
                 'div',
                 { className: 'todo-right tabular' },
                 el('span', { className: 'label-md text-muted', text: `${s.start}–${s.end}` }),
-                el('span', { className: 'meta-pill', text: `${s.hours.toFixed(1)} h` }),
+                el('span', { className: 'badge', text: `${s.hours.toFixed(1)} h` }),
               ),
             ),
           );
@@ -3792,48 +3821,28 @@
       ),
       el('p', { className: 'label-md text-muted', text: '电脑端所有修改均作为独立变更集写入手机，可在手机端一键撤销。' }),
       el('h3', { className: 'label-lg', text: '外观与快捷键' }),
-      el(
-        'div',
-        { className: 'theme-segmented', role: 'group', 'aria-label': '外观主题' },
-        [
+      renderSegmentedControl({
+        ariaLabel: '外观主题',
+        options: [
           ['light', '浅色'],
           ['dark', '深色'],
           ['system', '跟随系统'],
-        ].map(([val, lbl]) =>
-          renderToggleButton(
-            {
-              className: 'theme-seg-btn',
-              dataset: { themeChoice: val },
-              text: lbl,
-              onClick: () => applyTheme(val),
-            },
-            state.theme === val,
-          ),
-        ),
-      ),
-      el(
-        'div',
-        { className: 'switch-row' },
-        el(
-          'div',
-          { className: 'brand-text' },
-          el('span', { className: 'label-lg', text: '单键快捷键' }),
-          el('span', { className: 'label-md text-muted', text: '关闭后停用 1–5、N、/、[、]、?，Esc 保持可用' }),
-        ),
-        el(
-          'button',
-          {
-            id: 'shortcuts-toggle-btn',
-            type: 'button',
-            role: 'switch',
-            'aria-label': '单键快捷键',
-            'aria-checked': String(state.shortcutsEnabled),
-            className: 'switch-btn',
-            dataset: { shortcutsToggle: 'true' },
-            onClick: () => setShortcutsEnabled(!state.shortcutsEnabled),
-          },
-          el('span', { className: 'switch-knob' }),
-        ),
+        ],
+        activeValue: state.theme,
+        onSelect: (val) => applyTheme(val),
+        layout: 'pill',
+        optionDataset: (val) => ({ themeChoice: val }),
+      }),
+      renderSwitchRow(
+        '单键快捷键',
+        '关闭后停用 1–5、N、/、[、]、?，Esc 保持可用',
+        state.shortcutsEnabled,
+        () => setShortcutsEnabled(!state.shortcutsEnabled),
+        'mcp-shortcuts',
+        {
+          buttonId: 'shortcuts-toggle-btn',
+          buttonDataset: { shortcutsToggle: 'true' },
+        },
       ),
       el(
         'div',
@@ -3862,7 +3871,7 @@
       el('div', null, el('h2', { className: 'title-md', text: '本地 MCP 连接中心' }), el('span', { className: 'label-md text-muted', text: 'Local MCP Agent Hub' })),
       el(
         'div',
-        { className: 'status-pill' },
+        { className: 'badge badge--lg badge--surface' },
         el('span', { className: `status-dot ${running ? 'status-dot-ok' : 'status-dot-off'}` }),
         el('span', {
           className: 'label-md tabular',
@@ -4237,7 +4246,7 @@
   }
 
   const MOBILE_INSPECTOR_MQ = window.matchMedia('(max-width: 1023px)');
-  const INSPECTOR_FOCUSABLE_SELECTOR = [
+  const OVERLAY_FOCUSABLE_SELECTOR = [
     'a[href]',
     'button:not([disabled])',
     'input:not([disabled]):not([type="hidden"])',
@@ -4253,50 +4262,42 @@
 
   function isElementFocusable(node) {
     if (!node || !(node instanceof Element)) return false;
-    if (node.closest('.hidden') || node.hasAttribute('disabled') || node.hasAttribute('inert')) return false;
+    if (node.closest('.hidden') || node.hasAttribute('disabled') || node.hasAttribute('inert') || node.closest('[inert]')) return false;
     if (typeof node.matches !== 'function') return false;
-    return node.matches(INSPECTOR_FOCUSABLE_SELECTOR) && (node.getClientRects().length > 0 || node === document.activeElement);
+    return node.matches(OVERLAY_FOCUSABLE_SELECTOR) && (node.getClientRects().length > 0 || node === document.activeElement);
   }
 
-  function createInspectorFocusController() {
+  function createOverlayFocusController({
+    mode = 'modal',
+    getPanel,
+    getInitialFocus,
+    getBackgroundContainers = () => [],
+    isOpen,
+    isModalActive,
+    resolveTrigger,
+    onSyncState,
+  }) {
     let triggerDescriptor = null;
+    let triggerElement = null;
     let trapBound = false;
 
-    const getPanel = () => document.getElementById('inspector');
-    const getScrim = () => document.getElementById('drawer-scrim');
-    const getBackgroundContainers = () => [
-      document.getElementById('skip-to-main'),
-      document.querySelector('.nav-rail'),
-      document.querySelector('.topbar'),
-      document.getElementById('main-stage'),
-    ].filter(Boolean);
-
-    const isOpen = () => Boolean(state.inspector);
-    const isModalViewport = () => MOBILE_INSPECTOR_MQ.matches;
-    const isModalOpen = () => isOpen() && isModalViewport();
+    const isModalMode = () => mode === 'modal' && isOpen() && (typeof isModalActive === 'function' ? isModalActive() : true);
 
     function getFocusableInside(panel) {
       if (!panel) return [];
-      return Array.from(panel.querySelectorAll(INSPECTOR_FOCUSABLE_SELECTOR)).filter(isElementFocusable);
+      return Array.from(panel.querySelectorAll(OVERLAY_FOCUSABLE_SELECTOR)).filter(isElementFocusable);
     }
 
     function focusInitial() {
       const panel = getPanel();
       if (!panel || panel.classList.contains('hidden')) return;
-      const bodyEl = document.getElementById('inspector-body');
-      const closeBtn = document.getElementById('inspector-close-btn');
-      const primaryInput = bodyEl
-        ? Array.from(bodyEl.querySelectorAll('[data-inspector-primary="true"]')).find(isElementFocusable)
-        : null;
-      const firstInput = bodyEl
-        ? Array.from(bodyEl.querySelectorAll(INSPECTOR_INITIAL_INPUT_SELECTOR)).find(isElementFocusable)
-        : null;
-      const target = primaryInput || firstInput || (isElementFocusable(closeBtn) ? closeBtn : null) || getFocusableInside(panel)[0];
+      const custom = typeof getInitialFocus === 'function' ? getInitialFocus(panel) : null;
+      const target = (isElementFocusable(custom) ? custom : null) || getFocusableInside(panel)[0];
       if (target) target.focus();
     }
 
     function handleTrapKeydown(e) {
-      if (e.key !== 'Tab' || !isModalOpen()) return;
+      if (e.key !== 'Tab' || !isModalMode()) return;
       const panel = getPanel();
       if (!panel) return;
       const focusables = getFocusableInside(panel);
@@ -4328,38 +4329,25 @@
       }
     }
 
-    function syncModalState() {
+    function syncState() {
       const panel = getPanel();
-      const scrim = getScrim();
-      const modal = isModalOpen();
+      const modal = isModalMode();
 
-      if (panel) {
-        if (modal) {
-          panel.setAttribute('role', 'dialog');
-          panel.setAttribute('aria-modal', 'true');
-          panel.setAttribute('aria-labelledby', 'inspector-title');
-          panel.removeAttribute('aria-label');
-        } else {
-          panel.removeAttribute('role');
-          panel.removeAttribute('aria-modal');
-          panel.removeAttribute('aria-labelledby');
-          panel.setAttribute('aria-label', '详情检查器');
+      if (typeof onSyncState === 'function') {
+        onSyncState({ panel, modal, open: isOpen() });
+      }
+
+      if (mode === 'modal') {
+        for (const container of getBackgroundContainers()) {
+          container.inert = modal;
+          if (modal) container.setAttribute('inert', '');
+          else container.removeAttribute('inert');
         }
-      }
-
-      if (scrim) {
-        scrim.classList.toggle('hidden', !modal);
-      }
-
-      for (const container of getBackgroundContainers()) {
-        container.inert = modal;
-        if (modal) container.setAttribute('inert', '');
-        else container.removeAttribute('inert');
-      }
-
-      setTrapActive(modal);
-
-      if (modal && panel && !panel.contains(document.activeElement)) {
+        setTrapActive(modal);
+        if (modal && panel && !panel.contains(document.activeElement)) {
+          focusInitial();
+        }
+      } else if (isOpen() && panel && !panel.contains(document.activeElement)) {
         focusInitial();
       }
     }
@@ -4367,26 +4355,39 @@
     function captureTrigger(meta = {}) {
       const panel = getPanel();
       const active = document.activeElement instanceof Element ? document.activeElement : null;
-      const activeOutsideInspector = active && (!panel || !panel.contains(active)) && active !== document.body && active !== document.documentElement
-        ? active
-        : null;
+      const activeOutside =
+        active && (!panel || !panel.contains(active)) && active !== document.body && active !== document.documentElement
+          ? active
+          : null;
 
+      triggerElement = activeOutside;
       triggerDescriptor = {
-        controlId: activeOutsideInspector && activeOutsideInspector.id ? activeOutsideInspector.id : null,
+        controlId: activeOutside && activeOutside.id ? activeOutside.id : null,
         itemKind: meta.itemKind || null,
         itemId: meta.itemId || null,
-        day: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.day || null : null,
-        start: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.start || null : null,
-        shiftDate: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.shiftDate || null : null,
-        navView: activeOutsideInspector && activeOutsideInspector.closest('#nav-list') && activeOutsideInspector.dataset
-          ? activeOutsideInspector.dataset.view || null
-          : null,
+        day: activeOutside && activeOutside.dataset ? activeOutside.dataset.day || null : null,
+        start: activeOutside && activeOutside.dataset ? activeOutside.dataset.start || null : null,
+        shiftDate: activeOutside && activeOutside.dataset ? activeOutside.dataset.shiftDate || null : null,
+        navView:
+          activeOutside && activeOutside.closest('#nav-list') && activeOutside.dataset
+            ? activeOutside.dataset.view || null
+            : null,
       };
     }
 
     function resolveTriggerElement() {
       const desc = triggerDescriptor;
       const stage = document.getElementById('main-stage');
+
+      if (mode === 'popover' && typeof resolveTrigger === 'function') {
+        const popoverTrigger = resolveTrigger(desc);
+        if (isElementFocusable(popoverTrigger)) return popoverTrigger;
+      }
+
+      if (triggerElement && triggerElement.isConnected && isElementFocusable(triggerElement)) {
+        return triggerElement;
+      }
+
       if (!desc) return stage;
 
       if (desc.controlId) {
@@ -4394,32 +4395,9 @@
         if (isElementFocusable(byId)) return byId;
       }
 
-      if (stage && desc.itemKind === 'course' && desc.itemId) {
-        const candidates = Array.from(stage.querySelectorAll('[data-course-id]')).filter(
-          (node) => node.dataset.courseId === desc.itemId,
-        );
-        const exact = candidates.find((node) => {
-          if (desc.shiftDate && node.dataset.shiftDate === desc.shiftDate) return true;
-          if (desc.day && desc.start && node.dataset.day === desc.day && node.dataset.start === desc.start) return true;
-          return false;
-        });
-        const match = exact || candidates[0];
-        if (match) {
-          if (isElementFocusable(match)) return match;
-          const nestedBtn = match.querySelector('button:not([disabled])');
-          if (isElementFocusable(nestedBtn)) return nestedBtn;
-        }
-      }
-
-      if (stage && desc.itemKind === 'task' && desc.itemId) {
-        const match = Array.from(stage.querySelectorAll('[data-task-id]')).find(
-          (node) => node.dataset.taskId === desc.itemId,
-        );
-        if (match) {
-          if (isElementFocusable(match)) return match;
-          const nestedBtn = match.querySelector('button:not([disabled])');
-          if (isElementFocusable(nestedBtn)) return nestedBtn;
-        }
+      if (typeof resolveTrigger === 'function') {
+        const custom = resolveTrigger(desc);
+        if (isElementFocusable(custom)) return custom;
       }
 
       if (desc.navView) {
@@ -4435,6 +4413,7 @@
     function restoreFocus() {
       const target = resolveTriggerElement();
       triggerDescriptor = null;
+      triggerElement = null;
       if (target && typeof target.focus === 'function') {
         target.focus();
       }
@@ -4442,10 +4421,98 @@
 
     function clearTrigger() {
       triggerDescriptor = null;
+      triggerElement = null;
     }
 
+    return {
+      captureTrigger,
+      clearTrigger,
+      focusInitial,
+      isModalOpen: isModalMode,
+      restoreFocus,
+      syncModalState: syncState,
+      syncState,
+    };
+  }
+
+  function createInspectorFocusController() {
+    const controller = createOverlayFocusController({
+      mode: 'modal',
+      getPanel: () => document.getElementById('inspector'),
+      getBackgroundContainers: () =>
+        [
+          document.getElementById('skip-to-main'),
+          document.querySelector('.nav-rail'),
+          document.querySelector('.topbar'),
+          document.getElementById('main-stage'),
+        ].filter(Boolean),
+      isOpen: () => Boolean(state.inspector),
+      isModalActive: () => MOBILE_INSPECTOR_MQ.matches,
+      getInitialFocus: () => {
+        const bodyEl = document.getElementById('inspector-body');
+        const closeBtn = document.getElementById('inspector-close-btn');
+        const primaryInput = bodyEl
+          ? Array.from(bodyEl.querySelectorAll('[data-inspector-primary="true"]')).find(isElementFocusable)
+          : null;
+        const firstInput = bodyEl
+          ? Array.from(bodyEl.querySelectorAll(INSPECTOR_INITIAL_INPUT_SELECTOR)).find(isElementFocusable)
+          : null;
+        return primaryInput || firstInput || (isElementFocusable(closeBtn) ? closeBtn : null);
+      },
+      onSyncState: ({ panel, modal }) => {
+        const scrim = document.getElementById('drawer-scrim');
+        if (panel) {
+          if (modal) {
+            panel.setAttribute('role', 'dialog');
+            panel.setAttribute('aria-modal', 'true');
+            panel.setAttribute('aria-labelledby', 'inspector-title');
+            panel.removeAttribute('aria-label');
+          } else {
+            panel.removeAttribute('role');
+            panel.removeAttribute('aria-modal');
+            panel.removeAttribute('aria-labelledby');
+            panel.setAttribute('aria-label', '详情检查器');
+          }
+        }
+        if (scrim) {
+          scrim.classList.toggle('hidden', !modal);
+        }
+      },
+      resolveTrigger: (desc) => {
+        const stage = document.getElementById('main-stage');
+        if (!stage || !desc) return null;
+        if (desc.itemKind === 'course' && desc.itemId) {
+          const candidates = Array.from(stage.querySelectorAll('[data-course-id]')).filter(
+            (node) => node.dataset.courseId === desc.itemId,
+          );
+          const exact = candidates.find((node) => {
+            if (desc.shiftDate && node.dataset.shiftDate === desc.shiftDate) return true;
+            if (desc.day && desc.start && node.dataset.day === desc.day && node.dataset.start === desc.start) return true;
+            return false;
+          });
+          const match = exact || candidates[0];
+          if (match) {
+            if (isElementFocusable(match)) return match;
+            const nestedBtn = match.querySelector('button:not([disabled])');
+            if (isElementFocusable(nestedBtn)) return nestedBtn;
+          }
+        }
+        if (desc.itemKind === 'task' && desc.itemId) {
+          const match = Array.from(stage.querySelectorAll('[data-task-id]')).find(
+            (node) => node.dataset.taskId === desc.itemId,
+          );
+          if (match) {
+            if (isElementFocusable(match)) return match;
+            const nestedBtn = match.querySelector('button:not([disabled])');
+            if (isElementFocusable(nestedBtn)) return nestedBtn;
+          }
+        }
+        return null;
+      },
+    });
+
     function bindViewportListener() {
-      const onViewportChange = () => syncModalState();
+      const onViewportChange = () => controller.syncState();
       if (typeof MOBILE_INSPECTOR_MQ.addEventListener === 'function') {
         MOBILE_INSPECTOR_MQ.addEventListener('change', onViewportChange);
       } else if (typeof MOBILE_INSPECTOR_MQ.addListener === 'function') {
@@ -4453,16 +4520,26 @@
       }
     }
 
-    return {
-      captureTrigger,
-      clearTrigger,
-      focusInitial,
-      isModalOpen,
-      restoreFocus,
-      syncModalState,
-      bindViewportListener,
-    };
+    return Object.assign({}, controller, { bindViewportListener });
   }
+
+  const shortcutHelpFocus = createOverlayFocusController({
+    mode: 'modal',
+    getPanel: () => document.getElementById('shortcut-help-modal'),
+    getBackgroundContainers: () =>
+      [document.getElementById('app-shell'), document.getElementById('gate-view')].filter(Boolean),
+    isOpen: () => Boolean(state.shortcutHelpOpen),
+    getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
+  });
+
+  const weekPopoverFocus = createOverlayFocusController({
+    mode: 'popover',
+    getPanel: () => document.querySelector('#topbar-left .week-jump-popover'),
+    isOpen: () => Boolean(state.weekPopoverOpen),
+    getInitialFocus: (panel) =>
+      panel.querySelector('.week-jump-btn.is-active') || panel.querySelector('.week-scrubber-track'),
+    resolveTrigger: () => document.querySelector('#topbar-left .week-label-btn'),
+  });
 
   const inspectorFocus = createInspectorFocusController();
 
@@ -4837,33 +4914,26 @@
         'div',
         { className: 'field' },
         el('span', { className: 'label-md text-muted', text: '日程类型' }),
-        el(
-          'div',
-          { className: 'seg-grid-3' },
-          [
+        renderSegmentedControl({
+          ariaLabel: '日程类型',
+          layout: 'grid-3',
+          options: [
             ['NORMAL', '课程'],
             ['EXAM', '考试'],
             ['SHIFT', '勤工'],
-          ].map(([val, lbl]) =>
-            renderToggleButton(
-              {
-                className: 'seg-grid-btn',
-                text: lbl,
-                onClick: () => {
-                  d.kind = val;
-                  if (isNew && !state.inspector.weeksTouched) {
-                    d.weeks = defaultWeeksForKind(val, state.inspector.contextWeek || state.currentWeek, totalWeeks);
-                  }
-                  if (val === 'EXAM' || val === 'SHIFT') {
-                    state.inspector.customTimeEnabled = true;
-                  }
-                  renderInspector();
-                },
-              },
-              d.kind === val,
-            ),
-          ),
-        ),
+          ],
+          activeValue: d.kind,
+          onSelect: (val) => {
+            d.kind = val;
+            if (isNew && !state.inspector.weeksTouched) {
+              d.weeks = defaultWeeksForKind(val, state.inspector.contextWeek || state.currentWeek, totalWeeks);
+            }
+            if (val === 'EXAM' || val === 'SHIFT') {
+              state.inspector.customTimeEnabled = true;
+            }
+            renderInspector();
+          },
+        }),
       ),
     );
 
@@ -5180,7 +5250,7 @@
               el(
                 'div',
                 { className: 'exception-info' },
-                el('span', { className: `meta-pill${isReschedule ? ' is-reschedule' : ' is-cancel'}`, text: `第 ${ex.week} 周` }),
+                el('span', { className: `badge${isReschedule ? ' badge--primary' : ' badge--danger'}`, text: `第 ${ex.week} 周` }),
                 el('span', { className: 'body-md exception-desc', text: detailText }),
               ),
               el('button', {
@@ -5706,28 +5776,21 @@
         'div',
         { className: 'field' },
         el('span', { className: 'label-md text-muted', text: '优先级' }),
-        el(
-          'div',
-          { className: 'seg-grid-4' },
-          [
+        renderSegmentedControl({
+          ariaLabel: '优先级',
+          layout: 'grid-4',
+          options: [
             [0, '无'],
             [1, '低'],
             [2, '中'],
             [3, '高'],
-          ].map(([p, lbl]) =>
-            renderToggleButton(
-              {
-                className: 'seg-grid-btn',
-                text: lbl,
-                onClick: () => {
-                  d.priority = p;
-                  renderInspector();
-                },
-              },
-              (d.priority || 0) === p,
-            ),
-          ),
-        ),
+          ],
+          activeValue: d.priority || 0,
+          onSelect: (p) => {
+            d.priority = p;
+            renderInspector();
+          },
+        }),
       ),
     );
 
@@ -6400,10 +6463,21 @@
     return zone;
   }
 
-  function renderSwitchRow(title, subtitle, checked, onChange, id) {
+  function renderSwitchRow(title, subtitle, checked, onChange, id, options = {}) {
     const baseId = id || `switch-${Array.from(title).map((ch) => ch.codePointAt(0).toString(36)).join('')}`;
     const titleId = `${baseId}-title`;
     const descId = subtitle ? `${baseId}-desc` : null;
+    const buttonAttrs = {
+      type: 'button',
+      role: 'switch',
+      'aria-checked': String(Boolean(checked)),
+      'aria-labelledby': titleId,
+      'aria-describedby': descId,
+      className: 'switch-btn',
+      onClick: () => onChange(!checked),
+    };
+    if (options && options.buttonId) buttonAttrs.id = options.buttonId;
+    if (options && options.buttonDataset) buttonAttrs.dataset = options.buttonDataset;
     return el(
       'div',
       { className: 'switch-row' },
@@ -6415,15 +6489,7 @@
       ),
       el(
         'button',
-        {
-          type: 'button',
-          role: 'switch',
-          'aria-checked': String(Boolean(checked)),
-          'aria-labelledby': titleId,
-          'aria-describedby': descId,
-          className: 'switch-btn',
-          onClick: () => onChange(!checked),
-        },
+        buttonAttrs,
         el('span', { className: 'switch-knob', 'aria-hidden': 'true' }),
       ),
     );
@@ -6668,13 +6734,13 @@
     const shortcutModal = document.getElementById('shortcut-help-modal');
     if (shortcutModal) {
       shortcutModal.addEventListener('click', (e) => {
-        if (e.target === shortcutModal) closeShortcutHelp();
+        if (e.target === shortcutModal) closeShortcutHelp({ restoreFocus: true });
       });
     }
 
     document.addEventListener('click', (e) => {
       if (state.weekPopoverOpen && !(e.target && e.target.closest && e.target.closest('.week-switcher'))) {
-        closeWeekPopover(true);
+        closeWeekPopover(true, { restoreFocus: false });
       }
     });
 
@@ -6712,11 +6778,11 @@
         Boolean(target && target.isContentEditable);
       if (e.key === 'Escape') {
         if (state.shortcutHelpOpen) {
-          closeShortcutHelp();
+          closeShortcutHelp({ restoreFocus: true });
           return;
         }
         if (state.weekPopoverOpen) {
-          closeWeekPopover(true);
+          closeWeekPopover(true, { restoreFocus: true });
           return;
         }
         if (state.inspector) closeInspector();
@@ -6747,20 +6813,20 @@
 
       if (VIEW_SHORTCUT_MAP[e.key]) {
         e.preventDefault();
-        closeShortcutHelp();
+        closeShortcutHelp({ restoreFocus: false });
         switchView(VIEW_SHORTCUT_MAP[e.key]);
       } else if (e.key === '?') {
         e.preventDefault();
         toggleShortcutHelp();
       } else if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
-        closeShortcutHelp();
+        closeShortcutHelp({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
         else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
       } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        closeShortcutHelp();
+        closeShortcutHelp({ restoreFocus: false });
         if (state.view !== 'tasks') switchView('tasks');
         const search = document.getElementById('task-search-input');
         if (search) search.focus();
