@@ -318,11 +318,16 @@ object SharedTimetable {
                 semester
             }
 
+        val normalizedCourses =
+            imported.courses.map { c ->
+                if (c.semesterId == targetSemester.id) c else c.copy(semesterId = targetSemester.id)
+            }
+
         val coursePlan =
             ImportPlanner.planCourses(
                 snapshot = snapshot,
                 semester = targetSemester,
-                imported = imported.courses,
+                imported = normalizedCourses,
                 now = now,
                 description = description,
                 replaceImported = replaceImported,
@@ -334,7 +339,7 @@ object SharedTimetable {
         val existingImported =
             snapshot.courses.filter { it.deletedAt == null && it.semesterId == targetSemester.id && it.source == Source.IMPORT }
         val pool = if (replaceImported) existingImported.toMutableList() else mutableListOf()
-        for (c in imported.courses) {
+        for (c in normalizedCourses) {
             val match = pool.firstOrNull { it.name == c.name && it.dayOfWeek == c.dayOfWeek && it.startPeriod == c.startPeriod && it.endPeriod == c.endPeriod }
             if (match != null) {
                 pool.remove(match)
@@ -375,6 +380,69 @@ object SharedTimetable {
             createdAt = now,
             changes = changes,
         )
+    }
+
+    /**
+     * 按统一目标模式生成分享课表导入的 [ChangeSet]：
+     * - [app.goke.core.importer.ImportTargetMode.NEW_REFERENCE]：新建独立参考课表并写入分享元数据，绝不修改主学期。
+     * - [app.goke.core.importer.ImportTargetMode.AUTO_PRIMARY]：零学期首次导入时自动创建主学期并写入分享元数据。
+     * - [app.goke.core.importer.ImportTargetMode.EXISTING_SEMESTER]：导入到选定已有学期，按 [replaceImported]（默认 false）合并或替换，
+     *   且 [applySemesterMetadata] 仅作用于所选目标学期。
+     */
+    fun planImportForDestination(
+        snapshot: Snapshot,
+        mode: app.goke.core.importer.ImportTargetMode,
+        existingSemester: Semester?,
+        baseFallbackSemester: Semester?,
+        imported: SharedTimetableImport,
+        now: Long,
+        description: String,
+        newSemesterId: String,
+        referenceName: String,
+        autoPrimaryName: String,
+        fallbackWeek1Monday: LocalDate,
+        applySemesterMetadata: Boolean = false,
+        replaceImported: Boolean = false,
+        ids: IdGenerator = Ids,
+    ): ChangeSet {
+        val isNewSemester =
+            mode == app.goke.core.importer.ImportTargetMode.NEW_REFERENCE ||
+                mode == app.goke.core.importer.ImportTargetMode.AUTO_PRIMARY ||
+                existingSemester == null
+        val effectiveApplyMeta = if (isNewSemester) true else applySemesterMetadata
+        val targetSemester =
+            ImportPlanner.resolveTargetSemester(
+                mode = mode,
+                existingSemester = existingSemester,
+                baseFallbackSemester = baseFallbackSemester,
+                newSemesterId = newSemesterId,
+                referenceName = referenceName,
+                autoPrimaryName = autoPrimaryName,
+                fallbackWeek1Monday = fallbackWeek1Monday,
+                now = now,
+                applyMetadata = effectiveApplyMeta,
+                suggestedWeek1Monday = imported.suggestedWeek1Monday,
+                suggestedTotalWeeks = imported.suggestedTotalWeeks,
+                suggestedPeriods = imported.suggestedPeriods,
+                maxWeek = imported.maxWeek,
+            )
+
+        val basePlan =
+            planImport(
+                snapshot = snapshot,
+                semester = if (isNewSemester) targetSemester else existingSemester!!,
+                imported = imported,
+                now = now,
+                description = description,
+                applySemesterMetadata = if (isNewSemester) false else applySemesterMetadata,
+                replaceImported = if (isNewSemester) false else replaceImported,
+                ids = ids,
+            )
+
+        if (!isNewSemester || basePlan.isEmpty) {
+            return basePlan
+        }
+        return basePlan.copy(changes = listOf<Change>(Change.Add(targetSemester)) + basePlan.changes)
     }
 }
 
