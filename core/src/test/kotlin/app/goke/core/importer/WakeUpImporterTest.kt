@@ -111,4 +111,46 @@ class WakeUpImporterTest {
         val emptyCourses = WakeUpImporter.import("{}\n[]\n{\"startDate\":\"2026-09-07\"}\n[]\n[]", sem, now = 1000L)
         assertFalse(emptyCourses.ok)
     }
+
+    @Test
+    fun `import accepts endWeek at upper bound 60 and skips endWeek above 60 without exhausting memory`() {
+        fun singleSlotPayload(endWeek: Int): String =
+            """
+            {"id":1}
+            [{"node":1,"startTime":"08:00","endTime":"08:50"}]
+            {"startDate":"2026-9-7","maxWeek":20,"nodes":12,"tableName":"T"}
+            [{"id":0,"courseName":"TestCourse","note":""}]
+            [{"id":0,"day":1,"startNode":1,"step":2,"startWeek":1,"endWeek":$endWeek,"type":0}]
+            """.trimIndent()
+
+        val atBound = WakeUpImporter.import(singleSlotPayload(60), sem, now = 1000L, ids = seqIds())
+        assertTrue(atBound.ok, "errors=${atBound.errors}")
+        val atBoundValue = atBound.value!!
+        assertEquals(1, atBoundValue.courses.size)
+        assertEquals(60, atBoundValue.maxWeek)
+        assertEquals((1..60).toSet(), atBoundValue.courses.single().weeks)
+
+        for (outOfRangeEndWeek in listOf(61, 50_000_000, Int.MAX_VALUE)) {
+            val res = WakeUpImporter.import(singleSlotPayload(outOfRangeEndWeek), sem, now = 1000L, ids = seqIds())
+            assertFalse(res.ok, "expected endWeek=$outOfRangeEndWeek to be rejected")
+            assertEquals(listOf("wakeup_no_courses"), res.errors)
+            assertTrue(res.warnings.isNotEmpty(), "expected warning for endWeek=$outOfRangeEndWeek")
+        }
+
+        val mixedPayload =
+            """
+            {"id":1}
+            [{"node":1,"startTime":"08:00","endTime":"08:50"}]
+            {"startDate":"2026-9-7","maxWeek":20,"nodes":12,"tableName":"T"}
+            [{"id":0,"courseName":"ValidCourse","note":""},{"id":1,"courseName":"HugeWeekCourse","note":""}]
+            [{"id":0,"day":1,"startNode":1,"step":2,"startWeek":1,"endWeek":60,"type":0},{"id":1,"day":2,"startNode":1,"step":2,"startWeek":1,"endWeek":50000000,"type":0}]
+            """.trimIndent()
+        val mixed = WakeUpImporter.import(mixedPayload, sem, now = 1000L, ids = seqIds())
+        assertTrue(mixed.ok, "errors=${mixed.errors}")
+        val mixedValue = mixed.value!!
+        assertEquals(listOf("ValidCourse"), mixedValue.courses.map { it.name })
+        assertEquals(60, mixedValue.maxWeek)
+        assertEquals(listOf("HugeWeekCourse"), mixedValue.skipped)
+        assertTrue(mixed.warnings.any { it.contains("HugeWeekCourse") })
+    }
 }
