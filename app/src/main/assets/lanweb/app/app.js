@@ -5535,25 +5535,27 @@
                 className: 'btn btn-soft btn-sm',
                 text: '恢复',
                 onClick: async () => {
-                  const wire = buildWireRecord('courseException', 'CourseException', ex, Date.now());
+                  const snap = cloneRecord(ex);
+                  const wire = buildWireRecord('courseException', 'CourseException', snap, Date.now());
                   const ok = await pushWireRecords(
                     [wire],
-                    `已恢复第 ${ex.week} 周原排课`,
+                    null,
                     { preserveInspector: true },
                   );
                   if (ok) {
                     pushUndoableEntry({
-                      message: `已恢复第 ${ex.week} 周原排课`,
-                      undoMessage: `已撤销第 ${ex.week} 周恢复`,
+                      message: `已恢复第 ${snap.week} 周原排课`,
+                      undoMessage: `已撤销第 ${snap.week} 周恢复`,
                       items: [
                         {
                           typeTag: 'courseException',
                           kindName: 'CourseException',
-                          record: Object.assign({}, ex, { updatedAt: wire.updatedAt }),
-                          tombstone: true,
+                          record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
+                          tombstone: false,
                         },
                       ],
                     });
+                    renderInspector();
                   }
                 },
               }),
@@ -5575,6 +5577,7 @@
             dataset: { focusKey: 'inspector-course-exception-cancel' },
             text: `第 ${ctxWeek} 周停课`,
             onClick: async () => {
+              const prevSnap = existingCtxEx ? cloneRecord(existingCtxEx) : null;
               const ex = {
                 id: existingCtxEx ? existingCtxEx.id : uuid(),
                 courseId: d.id,
@@ -5590,7 +5593,7 @@
               const wire = buildWireRecord('courseException', 'CourseException', ex);
               const ok = await pushWireRecords(
                 [wire],
-                `已添加第 ${ctxWeek} 周停课例外`,
+                null,
                 { preserveInspector: true },
               );
               if (ok) {
@@ -5601,8 +5604,10 @@
                     {
                       typeTag: 'courseException',
                       kindName: 'CourseException',
-                      record: Object.assign({}, ex, { updatedAt: wire.updatedAt }),
-                      tombstone: true,
+                      record: prevSnap
+                        ? Object.assign({}, prevSnap, { updatedAt: wire.updatedAt, deletedAt: null })
+                        : Object.assign({}, ex, { updatedAt: wire.updatedAt }),
+                      tombstone: !prevSnap,
                     },
                   ],
                 });
@@ -5749,6 +5754,7 @@
                     toast('调课结束节不能早于起始节', true);
                     return;
                   }
+                  const prevSnap = existingCtxEx ? cloneRecord(existingCtxEx) : null;
                   const trimmedRoom = (rd.newRoom || '').trim();
                   const ex = {
                     id: existingCtxEx ? existingCtxEx.id : uuid(),
@@ -5762,12 +5768,27 @@
                     newRoom: trimmedRoom || null,
                     updatedAt: existingCtxEx ? existingCtxEx.updatedAt || 0 : 0,
                   };
+                  const wire = buildWireRecord('courseException', 'CourseException', ex);
                   const ok = await pushWireRecords(
-                    [buildWireRecord('courseException', 'CourseException', ex)],
-                    `已将第 ${ctxWeek} 周调课并同步`,
+                    [wire],
+                    null,
                     { preserveInspector: true },
                   );
                   if (ok) {
+                    pushUndoableEntry({
+                      message: `已将第 ${ctxWeek} 周调课并同步`,
+                      undoMessage: `已撤销第 ${ctxWeek} 周调课`,
+                      items: [
+                        {
+                          typeTag: 'courseException',
+                          kindName: 'CourseException',
+                          record: prevSnap
+                            ? Object.assign({}, prevSnap, { updatedAt: wire.updatedAt, deletedAt: null })
+                            : Object.assign({}, ex, { updatedAt: wire.updatedAt }),
+                          tombstone: !prevSnap,
+                        },
+                      ],
+                    });
                     state.inspector.showRescheduleForm = false;
                     state.inspector.rescheduleDraft = null;
                     renderInspector({ focusKey: 'inspector-course-reschedule-toggle' });
@@ -5829,9 +5850,31 @@
       }
       d.name = d.name.trim();
       d.remindMinutes = d.remindMinutesList[0] ?? null;
-      return runInspectorSubmit(() =>
-        pushWireRecords([buildWireRecord('course', 'Course', d)], '已同步到手机（可撤销）', { preserveInspector: true }),
-      );
+      return runInspectorSubmit(async () => {
+        const existingCourse = !isNew ? state.courses.get(d.id) : null;
+        const prevSnap = existingCourse ? cloneRecord(existingCourse) : null;
+        const wire = buildWireRecord('course', 'Course', d);
+        const ok = await pushWireRecords([wire], null, { preserveInspector: true });
+        if (ok) {
+          pushUndoableEntry({
+            message: '已同步到手机（可撤销）',
+            undoMessage: prevSnap
+              ? `已撤销对课程「${prevSnap.name || '未命名'}」的修改`
+              : `已撤销新建课程「${d.name || '未命名'}」`,
+            items: [
+              {
+                typeTag: 'course',
+                kindName: 'Course',
+                record: prevSnap
+                  ? Object.assign({}, prevSnap, { updatedAt: wire.updatedAt, deletedAt: null })
+                  : Object.assign({}, cloneRecord(d), { updatedAt: wire.updatedAt }),
+                tombstone: !prevSnap,
+              },
+            ],
+          });
+        }
+        return ok;
+      });
     };
     if (formEl) formEl.onsubmit = submitCourse;
 
@@ -6427,7 +6470,7 @@
               } else {
                 const snap = cloneRecord(st);
                 const wire = buildWireRecord('task', 'Task', snap, Date.now());
-                const ok = await pushWireRecords([wire], '已删除子任务', {
+                const ok = await pushWireRecords([wire], null, {
                   preserveInspector: true,
                   preserveTopbar: true,
                 });
@@ -6627,37 +6670,68 @@
       d.title = d.title.trim();
       d.remindMinutes = d.remindMinutesList[0] ?? null;
       return runInspectorSubmit(async () => {
+        const existingTask = !isNew ? state.tasks.get(d.id) : null;
+        const prevSnap = existingTask ? cloneRecord(existingTask) : null;
         const pendingTitle = (state.inspector.subtaskDraftText || '').trim();
-        const wireRecords = [buildWireRecord('task', 'Task', d)];
-        if (pendingTitle) {
-          const items = getSubtasks();
-          const nextOrder = items.reduce((maxOrder, t) => Math.max(maxOrder, t.sortOrder || 0), 0) + 1;
-          if (isNew) {
-            state.inspector.draftSubtasks.push(
+        const taskWire = buildWireRecord('task', 'Task', d);
+        const wireRecords = [taskWire];
+        const createdSubtasks = [];
+        if (isNew) {
+          const localDrafts = state.inspector.draftSubtasks.slice();
+          if (pendingTitle) {
+            const items = getSubtasks();
+            const nextOrder = items.reduce((maxOrder, t) => Math.max(maxOrder, t.sortOrder || 0), 0) + 1;
+            localDrafts.push(
               createBlankTask({ title: pendingTitle, parentId: d.id, listId: d.listId, sortOrder: nextOrder }),
             );
-          } else {
-            wireRecords.push(buildWireRecord('task', 'Task', createBlankTask({ title: pendingTitle, parentId: d.id, sortOrder: nextOrder })));
           }
-        }
-        if (isNew) {
-          const validDrafts = state.inspector.draftSubtasks
+          const validDrafts = localDrafts
             .map((st) => Object.assign({}, st, { title: (st.title || '').trim() }))
             .filter((st) => st.title.length > 0);
           validDrafts.forEach((st, idx) => {
-            wireRecords.push(
-              buildWireRecord(
-                'task',
-                'Task',
-                Object.assign({}, st, { parentId: d.id, listId: d.listId, sortOrder: idx + 1 }),
-              ),
-            );
+            const subRec = Object.assign({}, st, { parentId: d.id, listId: d.listId, sortOrder: idx + 1 });
+            const subWire = buildWireRecord('task', 'Task', subRec);
+            wireRecords.push(subWire);
+            createdSubtasks.push({ record: subRec, wire: subWire });
           });
+        } else if (pendingTitle) {
+          const items = getSubtasks();
+          const nextOrder = items.reduce((maxOrder, t) => Math.max(maxOrder, t.sortOrder || 0), 0) + 1;
+          const subRec = createBlankTask({ title: pendingTitle, parentId: d.id, sortOrder: nextOrder });
+          const subWire = buildWireRecord('task', 'Task', subRec);
+          wireRecords.push(subWire);
+          createdSubtasks.push({ record: subRec, wire: subWire });
         }
-        const ok = await pushWireRecords(wireRecords, '已同步到手机（可撤销）', { preserveInspector: true });
-        if (ok && isNew) {
-          state.inspector.draftSubtasks = [];
-          state.inspector.subtaskDraftText = '';
+        const ok = await pushWireRecords(wireRecords, null, { preserveInspector: true });
+        if (ok) {
+          if (isNew) {
+            state.inspector.draftSubtasks = [];
+            state.inspector.subtaskDraftText = '';
+          } else if (pendingTitle) {
+            state.inspector.subtaskDraftText = '';
+          }
+          pushUndoableEntry({
+            message: '已同步到手机（可撤销）',
+            undoMessage: prevSnap
+              ? `已撤销对任务「${prevSnap.title || '未命名'}」的修改`
+              : `已撤销新建任务「${d.title || '未命名'}」`,
+            items: [
+              {
+                typeTag: 'task',
+                kindName: 'Task',
+                record: prevSnap
+                  ? Object.assign({}, prevSnap, { updatedAt: taskWire.updatedAt, deletedAt: null })
+                  : Object.assign({}, cloneRecord(d), { updatedAt: taskWire.updatedAt }),
+                tombstone: !prevSnap,
+              },
+              ...createdSubtasks.map(({ record, wire }) => ({
+                typeTag: 'task',
+                kindName: 'Task',
+                record: Object.assign({}, cloneRecord(record), { updatedAt: wire.updatedAt }),
+                tombstone: true,
+              })),
+            ],
+          });
         }
         return ok;
       });
@@ -6870,7 +6944,7 @@
               onClick: async () => {
                 const snap = cloneRecord(st);
                 const wire = buildWireRecord('task', 'Task', snap, Date.now());
-                const ok = await pushWireRecords([wire], '已删除子任务', {
+                const ok = await pushWireRecords([wire], null, {
                   preserveInspector: true,
                   preserveTopbar: true,
                 });

@@ -565,5 +565,501 @@ class LanWebShortcutsTest(unittest.TestCase):
             context.close()
 
 
+class _StatefulLanWebState:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.cursor = 1
+        self.pushed_batches: list[list[dict]] = []
+        self.next_push_status: int | None = None
+        self.records: dict[str, dict] = {}
+        self.reset()
+
+    def reset(self) -> None:
+        today = datetime.date.today()
+        week1_monday = (today - datetime.timedelta(days=today.weekday() + 14)).isoformat()
+        now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+        with self.lock:
+            self.cursor = 1
+            self.pushed_batches = []
+            self.next_push_status = None
+            self.records = {
+                "sem-1": {
+                    "id": "sem-1",
+                    "kind": "Semester",
+                    "updatedAt": now_ms,
+                    "data": {
+                        "_t": "semester",
+                        "id": "sem-1",
+                        "name": "2026 秋季学期",
+                        "week1Monday": week1_monday,
+                        "totalWeeks": 20,
+                        "isCurrent": True,
+                    },
+                },
+                "course-1": {
+                    "id": "course-1",
+                    "kind": "Course",
+                    "updatedAt": now_ms,
+                    "data": {
+                        "_t": "course",
+                        "id": "course-1",
+                        "semesterId": "sem-1",
+                        "name": "高等数学",
+                        "room": "A101",
+                        "teacher": "张老师",
+                        "dayOfWeek": 1,
+                        "startPeriod": 1,
+                        "endPeriod": 2,
+                        "weeks": list(range(1, 21)),
+                        "colorIndex": 0,
+                        "kind": "NORMAL",
+                        "remindMinutesList": [],
+                    },
+                },
+                "course-2": {
+                    "id": "course-2",
+                    "kind": "Course",
+                    "updatedAt": now_ms,
+                    "data": {
+                        "_t": "course",
+                        "id": "course-2",
+                        "semesterId": "sem-1",
+                        "name": "大学物理",
+                        "room": "B102",
+                        "teacher": "李老师",
+                        "dayOfWeek": 2,
+                        "startPeriod": 3,
+                        "endPeriod": 4,
+                        "weeks": list(range(1, 21)),
+                        "colorIndex": 1,
+                        "kind": "NORMAL",
+                        "remindMinutesList": [],
+                    },
+                },
+                "ex-resched": {
+                    "id": "ex-resched",
+                    "kind": "CourseException",
+                    "updatedAt": now_ms,
+                    "data": {
+                        "_t": "courseException",
+                        "id": "ex-resched",
+                        "courseId": "course-1",
+                        "week": 3,
+                        "type": "RESCHEDULE",
+                        "newWeek": 3,
+                        "newDayOfWeek": 3,
+                        "newStartPeriod": 5,
+                        "newEndPeriod": 6,
+                        "newRoom": "B201",
+                    },
+                },
+                "task-1": {
+                    "id": "task-1",
+                    "kind": "Task",
+                    "updatedAt": now_ms,
+                    "data": {
+                        "_t": "task",
+                        "id": "task-1",
+                        "title": "期末复习",
+                        "done": False,
+                        "priority": 1,
+                        "sortOrder": 1,
+                        "remindMinutesList": [],
+                    },
+                },
+                "sub-1": {
+                    "id": "sub-1",
+                    "kind": "Task",
+                    "updatedAt": now_ms,
+                    "data": {
+                        "_t": "task",
+                        "id": "sub-1",
+                        "parentId": "task-1",
+                        "title": "整理错题",
+                        "done": False,
+                        "priority": 0,
+                        "sortOrder": 1,
+                        "remindMinutesList": [],
+                    },
+                },
+            }
+
+    def pull_payload(self) -> dict:
+        with self.lock:
+            return {
+                "cursor": self.cursor,
+                "more": False,
+                "records": list(self.records.values()),
+                "parcelHighlights": {},
+                "workStudy": {"hourlyWage": 25, "onePeriodOneHour": False},
+            }
+
+    def handle_push(self, records: list[dict]) -> tuple[int, dict]:
+        with self.lock:
+            if self.next_push_status is not None:
+                status = self.next_push_status
+                self.next_push_status = None
+                return status, {"message": "模拟推送失败"}
+            self.pushed_batches.append(records)
+            self.cursor += 1
+            for rec in records:
+                rec_id = rec.get("id")
+                if not rec_id:
+                    continue
+                deleted = rec.get("deletedAt") is not None or (rec.get("data") or {}).get("deletedAt") is not None
+                if deleted:
+                    self.records.pop(rec_id, None)
+                else:
+                    self.records[rec_id] = rec
+            return 200, {"cursor": self.cursor}
+
+
+def _make_stateful_handler(mock_state: _StatefulLanWebState):
+    class _StatefulLanWebMockHandler(_LanWebMockHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            path = urlparse(self.path).path
+            if path == "/api/v1/sync/pull":
+                self._send_json(mock_state.pull_payload())
+            else:
+                super().do_GET()
+
+        def do_POST(self) -> None:  # noqa: N802
+            path = urlparse(self.path).path
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_body = self.rfile.read(length) if length else b""
+            if path == "/api/v1/sync/push":
+                body = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                status, payload = mock_state.handle_push(body.get("records", []))
+                self._send_json(payload, status=status)
+            elif path == "/api/v1/login":
+                self._send_json({"token": "test-token", "user": {"username": "TestUser"}})
+            elif path == "/api/v1/logout":
+                self._send_json({"ok": True})
+            else:
+                self.send_error(404)
+
+    return _StatefulLanWebMockHandler
+
+
+class LanWebUndoToastRetryTest(unittest.TestCase):
+    mock_state: _StatefulLanWebState
+    server: _ReusableTCPServer
+    server_thread: threading.Thread
+    base_url: str
+    pw_ctx = None
+    browser = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mock_state = _StatefulLanWebState()
+        handler_cls = _make_stateful_handler(cls.mock_state)
+        cls.server = _ReusableTCPServer(("127.0.0.1", 0), handler_cls)
+        port = cls.server.server_address[1]
+        cls.base_url = f"http://127.0.0.1:{port}/app/"
+        cls.server_thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.server_thread.start()
+
+        cls.pw_ctx = sync_playwright().start()
+        cls.browser = cls.pw_ctx.chromium.launch(headless=True)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls.browser is not None:
+            cls.browser.close()
+        if cls.pw_ctx is not None:
+            cls.pw_ctx.stop()
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self) -> None:
+        self.mock_state.reset()
+
+    def _open_page(self) -> tuple:
+        context = self.browser.new_context(viewport={"width": 1280, "height": 900})
+        context.add_init_script("sessionStorage.setItem('goke_lan_token', 'test-token');")
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.goto(self.base_url, wait_until="networkidle")
+        page.wait_for_selector("#app-shell:not(.hidden)")
+        page.wait_for_selector("#topbar-left .week-label")
+        return context, page, errors
+
+    def _wait_for_push_count(self, page: Page, expected: int) -> None:
+        page.wait_for_timeout(120)
+        for _ in range(30):
+            if len(self.mock_state.pushed_batches) >= expected:
+                return
+            page.wait_for_timeout(50)
+        self.fail(f"Expected at least {expected} push batches, got {len(self.mock_state.pushed_batches)}")
+
+    def test_exception_restore_undo_restores_exception_with_single_toast(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            page.locator("text=高等数学").first.click()
+            page.wait_for_selector(".exception-row")
+
+            page.locator(".exception-row button", has_text="恢复").click()
+            self._wait_for_push_count(page, 1)
+
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            self.assertEqual(page.locator(".exception-row").count(), 0)
+            restore_wire = self.mock_state.pushed_batches[0][0]
+            self.assertEqual(restore_wire["id"], "ex-resched")
+            self.assertIsNotNone(restore_wire["deletedAt"])
+
+            # Click undo on the single toast
+            page.locator("#toast-root .toast .toast-action").click()
+            self._wait_for_push_count(page, 2)
+
+            undo_wire = self.mock_state.pushed_batches[1][0]
+            self.assertEqual(undo_wire["id"], "ex-resched")
+            self.assertIsNone(undo_wire["deletedAt"])
+            self.assertIsNone(undo_wire["data"]["deletedAt"])
+            self.assertEqual(undo_wire["data"]["type"], "RESCHEDULE")
+            self.assertEqual(undo_wire["data"]["newRoom"], "B201")
+            self.assertGreater(undo_wire["updatedAt"], restore_wire["updatedAt"])
+            self.assertEqual(page.locator(".exception-row").count(), 1)
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_exception_cancel_overwriting_reschedule_restores_reschedule_on_undo(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            page.locator("text=高等数学").first.click()
+            page.wait_for_selector(".exception-row")
+
+            page.locator(".exception-actions button", has_text="第 3 周停课").click()
+            self._wait_for_push_count(page, 1)
+
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            cancel_wire = self.mock_state.pushed_batches[0][0]
+            self.assertEqual(cancel_wire["id"], "ex-resched")
+            self.assertEqual(cancel_wire["data"]["type"], "CANCEL")
+            self.assertIsNone(cancel_wire["deletedAt"])
+
+            page.locator("#toast-root .toast .toast-action").click()
+            self._wait_for_push_count(page, 2)
+
+            undo_wire = self.mock_state.pushed_batches[1][0]
+            self.assertEqual(undo_wire["id"], "ex-resched")
+            self.assertIsNone(undo_wire["deletedAt"])
+            self.assertEqual(undo_wire["data"]["type"], "RESCHEDULE")
+            self.assertEqual(undo_wire["data"]["newDayOfWeek"], 3)
+            self.assertEqual(undo_wire["data"]["newRoom"], "B201")
+            self.assertGreater(undo_wire["updatedAt"], cancel_wire["updatedAt"])
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_exception_reschedule_create_and_overwrite_undo_with_single_toast(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            page.locator("text=大学物理").first.click()
+            page.wait_for_selector(".exception-section")
+
+            # Create a new reschedule exception on week 3
+            page.locator(".exception-actions button", has_text="第 3 周调课").click()
+            page.locator(".reschedule-form input").fill("C305")
+            page.locator(".reschedule-form button", has_text="确认调课").click()
+            self._wait_for_push_count(page, 1)
+
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            create_wire = self.mock_state.pushed_batches[0][0]
+            self.assertEqual(create_wire["data"]["type"], "RESCHEDULE")
+            self.assertEqual(create_wire["data"]["newRoom"], "C305")
+            self.assertIsNone(create_wire["deletedAt"])
+
+            # Undo newly created reschedule -> tombstones the exception
+            page.locator("#toast-root .toast .toast-action").click()
+            self._wait_for_push_count(page, 2)
+
+            undo_create_wire = self.mock_state.pushed_batches[1][0]
+            self.assertEqual(undo_create_wire["id"], create_wire["id"])
+            self.assertIsNotNone(undo_create_wire["deletedAt"])
+            self.assertGreater(undo_create_wire["updatedAt"], create_wire["updatedAt"])
+
+            # Now create CANCEL first, then overwrite with RESCHEDULE, and undo -> restores CANCEL
+            page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")
+            page.locator(".exception-actions button", has_text="第 3 周停课").click()
+            self._wait_for_push_count(page, 3)
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+
+            page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")
+            page.locator(".exception-actions button", has_text="第 3 周调课").click()
+            page.locator(".reschedule-form input").fill("D404")
+            page.locator(".reschedule-form button", has_text="确认调课").click()
+            self._wait_for_push_count(page, 4)
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            overwrite_wire = self.mock_state.pushed_batches[3][0]
+            self.assertEqual(overwrite_wire["data"]["type"], "RESCHEDULE")
+
+            page.locator("#toast-root .toast .toast-action").click()
+            self._wait_for_push_count(page, 5)
+            undo_overwrite_wire = self.mock_state.pushed_batches[4][0]
+            self.assertEqual(undo_overwrite_wire["id"], overwrite_wire["id"])
+            self.assertIsNone(undo_overwrite_wire["deletedAt"])
+            self.assertEqual(undo_overwrite_wire["data"]["type"], "CANCEL")
+            self.assertGreater(undo_overwrite_wire["updatedAt"], overwrite_wire["updatedAt"])
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_course_save_edit_and_create_undo_with_single_toast(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            # Edit existing course
+            page.locator("text=大学物理").first.click()
+            page.wait_for_selector("#inspector-course-name")
+            page.locator("#inspector-course-name").fill("大学物理（实验）")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 1)
+
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            edit_wire = self.mock_state.pushed_batches[0][0]
+            self.assertEqual(edit_wire["id"], "course-2")
+            self.assertEqual(edit_wire["data"]["name"], "大学物理（实验）")
+
+            # Undo via Ctrl+Z
+            page.keyboard.press("Control+z")
+            self._wait_for_push_count(page, 2)
+            undo_edit_wire = self.mock_state.pushed_batches[1][0]
+            self.assertEqual(undo_edit_wire["id"], "course-2")
+            self.assertIsNone(undo_edit_wire["deletedAt"])
+            self.assertEqual(undo_edit_wire["data"]["name"], "大学物理")
+            self.assertGreater(undo_edit_wire["updatedAt"], edit_wire["updatedAt"])
+
+            # Create new course
+            page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")
+            page.click("#primary-create-btn")
+            page.wait_for_selector("#inspector-course-name")
+            page.locator("#inspector-course-name").fill("编译原理")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 3)
+
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            create_wire = self.mock_state.pushed_batches[2][0]
+            self.assertEqual(create_wire["data"]["name"], "编译原理")
+
+            page.keyboard.press("Control+z")
+            self._wait_for_push_count(page, 4)
+            undo_create_wire = self.mock_state.pushed_batches[3][0]
+            self.assertEqual(undo_create_wire["id"], create_wire["id"])
+            self.assertIsNotNone(undo_create_wire["deletedAt"])
+            self.assertGreater(undo_create_wire["updatedAt"], create_wire["updatedAt"])
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_task_save_and_subtask_delete_undo_with_single_toast(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            page.click('#nav-list .nav-item[data-view="tasks"]')
+            page.locator("text=期末复习").first.click()
+            page.wait_for_selector("#inspector-task-title")
+
+            # Delete subtask -> single toast, undo restores subtask
+            page.locator('#inspector button[aria-label="删除子任务"]').first.click()
+            self._wait_for_push_count(page, 1)
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            del_sub_wire = self.mock_state.pushed_batches[0][0]
+            self.assertEqual(del_sub_wire["id"], "sub-1")
+            self.assertIsNotNone(del_sub_wire["deletedAt"])
+
+            page.locator("#toast-root .toast .toast-action").click()
+            self._wait_for_push_count(page, 2)
+            undo_sub_wire = self.mock_state.pushed_batches[1][0]
+            self.assertEqual(undo_sub_wire["id"], "sub-1")
+            self.assertIsNone(undo_sub_wire["deletedAt"])
+            self.assertGreater(undo_sub_wire["updatedAt"], del_sub_wire["updatedAt"])
+
+            # Edit task title -> single toast, Ctrl+Z restores prior title
+            page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")
+            page.locator("#inspector-task-title").fill("期末总复习")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 3)
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            edit_task_wire = self.mock_state.pushed_batches[2][0]
+            self.assertEqual(edit_task_wire["id"], "task-1")
+            self.assertEqual(edit_task_wire["data"]["title"], "期末总复习")
+
+            page.keyboard.press("Control+z")
+            self._wait_for_push_count(page, 4)
+            undo_task_wire = self.mock_state.pushed_batches[3][0]
+            self.assertEqual(undo_task_wire["id"], "task-1")
+            self.assertIsNone(undo_task_wire["deletedAt"])
+            self.assertEqual(undo_task_wire["data"]["title"], "期末复习")
+            self.assertGreater(undo_task_wire["updatedAt"], edit_task_wire["updatedAt"])
+
+            # Create new task with subtask -> single toast, Ctrl+Z tombstones both
+            page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")
+            page.click("#primary-create-btn")
+            page.wait_for_selector("#inspector-task-title")
+            page.locator("#inspector-task-title").fill("新建待办")
+            page.locator("#inspector-task-subtask-input").fill("待办子项")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 5)
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+
+            create_batch = self.mock_state.pushed_batches[4]
+            self.assertEqual(len(create_batch), 2)
+            created_ids = {rec["id"]: rec["updatedAt"] for rec in create_batch}
+
+            page.keyboard.press("Control+z")
+            self._wait_for_push_count(page, 6)
+            undo_create_batch = self.mock_state.pushed_batches[5]
+            self.assertEqual(len(undo_create_batch), 2)
+            for rec in undo_create_batch:
+                self.assertIn(rec["id"], created_ids)
+                self.assertIsNotNone(rec["deletedAt"])
+                self.assertGreater(rec["updatedAt"], created_ids[rec["id"]])
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_failed_new_task_save_retry_does_not_duplicate_subtasks(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            page.click('#nav-list .nav-item[data-view="tasks"]')
+            page.click("#primary-create-btn")
+            page.wait_for_selector("#inspector-task-title")
+
+            page.locator("#inspector-task-title").fill("重试测试任务")
+            sub_input = page.locator("#inspector-task-subtask-input")
+            sub_input.fill("已添加子任务")
+            sub_input.press("Enter")
+            sub_input.fill("未提交子任务")
+
+            # First save fails with 500
+            self.mock_state.next_push_status = 500
+            page.locator("#inspector button[type='submit']").click()
+            page.wait_for_selector("#toast-root .toast.is-error")
+            self.assertEqual(len(self.mock_state.pushed_batches), 0)
+            self.assertEqual(page.locator("#toast-root .toast.has-action").count(), 0)
+            self.assertFalse(page.locator("#inspector").evaluate("el => el.classList.contains('hidden')"))
+
+            # Retry save succeeds without duplicating the pending subtask
+            page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 1)
+
+            self.assertEqual(page.locator("#toast-root .toast").count(), 1)
+            batch = self.mock_state.pushed_batches[0]
+            self.assertEqual(len(batch), 3)
+            titles = [rec["data"]["title"] for rec in batch]
+            self.assertEqual(titles, ["重试测试任务", "已添加子任务", "未提交子任务"])
+
+            # Undo tombstones the parent task and both subtasks
+            page.keyboard.press("Control+z")
+            self._wait_for_push_count(page, 2)
+            undo_batch = self.mock_state.pushed_batches[1]
+            self.assertEqual(len(undo_batch), 3)
+            self.assertTrue(all(rec["deletedAt"] is not None for rec in undo_batch))
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+
 if __name__ == "__main__":
     unittest.main()
