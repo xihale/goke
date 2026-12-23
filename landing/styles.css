@@ -1384,10 +1384,10 @@ code {
   border: 1px solid var(--outline-variant);
 }
 .sidestore-guide-head {
+  margin: 0 0 12px;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
-  margin-bottom: 12px;
 }
 .sidestore-steps {
   margin: 0;
@@ -1434,12 +1434,6 @@ code {
   color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
-.step-body a {
-  color: var(--primary);
-  text-decoration: none;
-  font-weight: 500;
-}
-.step-body a:hover { text-decoration: underline; }
 .dl-act {
   display: flex;
   align-items: center;
@@ -1674,6 +1668,7 @@ code {
 }
 /* Shared underlined inline links (WCAG 2.2 SC 1.4.1) */
 .dl-info p a,
+.step-body a,
 .doc-chip a,
 .doc-toc-contact a,
 .card a {
@@ -1684,6 +1679,7 @@ code {
   text-decoration-thickness: 1.5px;
 }
 .dl-info p a:hover,
+.step-body a:hover,
 .doc-chip a:hover,
 .doc-toc-contact a:hover,
 .card a:hover {
