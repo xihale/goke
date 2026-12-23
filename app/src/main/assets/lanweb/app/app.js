@@ -105,6 +105,14 @@
     5: 'mcp',
   };
 
+  const VIEW_LABELS = {
+    today: '今日',
+    timetable: '周课表',
+    tasks: '任务与快递',
+    workstudy: '勤工助学',
+    mcp: '连接与 MCP',
+  };
+
   function readSavedHourlyWage() {
     const raw = readLocalStorage(STORAGE.wage);
     if (raw === null || raw.trim() === '') return null;
@@ -2512,10 +2520,12 @@
   }
 
   function switchView(view, options = {}) {
-    if (view === 'mcp' && state.inspector && !options.force && isInspectorDirty()) {
+    const incompatibleInspector = Boolean(state.inspector && !isInspectorCompatible(state.inspector.kind, view));
+    if (incompatibleInspector && !options.force && isInspectorDirty()) {
+      const viewLabel = VIEW_LABELS[view] || view;
       requestInspectorAction({
-        label: '切换到「连接与 MCP」',
-        run: () => switchView('mcp', { force: true }),
+        label: `切换到「${viewLabel}」`,
+        run: () => switchView(view, { force: true }),
       });
       return;
     }
@@ -2528,11 +2538,10 @@
       if (active) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     });
-    if (state.inspector && !isInspectorCompatible(state.inspector.kind, view)) {
-      closeInspector(false);
+    if (incompatibleInspector) {
+      closeInspector(false, true);
     }
     if (view === 'mcp') {
-      closeInspector(false, true);
       fetchMcpStatus(false);
     }
     renderAll();
@@ -4768,7 +4777,7 @@
     if (!force && isInspectorDirty()) {
       requestInspectorAction({
         label: '关闭检查器',
-        run: () => closeInspector(rerender, true),
+        run: () => closeInspector(true, true),
       });
       return;
     }
@@ -6819,6 +6828,7 @@
         e.preventDefault();
         toggleShortcutHelp();
       } else if (e.key === 'n' || e.key === 'N') {
+        if (state.view === 'mcp') return;
         e.preventDefault();
         closeShortcutHelp({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
@@ -6835,11 +6845,11 @@
           if (state.currentWeek > 1) {
             state.currentWeek -= 1;
             state.weekPopoverOpen = false;
-            renderAll();
+            renderAll({ skipInspectorRender: true });
           }
         } else if (state.view === 'workstudy') {
           state.workStudyMonth = shiftYearMonth(state.workStudyMonth, -1);
-          renderAll();
+          renderAll({ skipInspectorRender: true });
         }
       } else if (e.key === ']') {
         if (state.view === 'timetable') {
@@ -6848,11 +6858,11 @@
           if (state.currentWeek < maxW) {
             state.currentWeek += 1;
             state.weekPopoverOpen = false;
-            renderAll();
+            renderAll({ skipInspectorRender: true });
           }
         } else if (state.view === 'workstudy') {
           state.workStudyMonth = shiftYearMonth(state.workStudyMonth, 1);
-          renderAll();
+          renderAll({ skipInspectorRender: true });
         }
       }
     });

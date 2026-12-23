@@ -349,6 +349,154 @@ class LanWebShortcutsTest(unittest.TestCase):
         finally:
             context.close()
 
+    def test_dirty_incompatible_view_switch_keep_editing_and_discard(self) -> None:
+        context, page, errors = self._open_authenticated_page()
+        try:
+            # Open course inspector on timetable and make it dirty
+            page.click("#primary-create-btn")
+            self.assertTrue(self._is_inspector_open(page))
+            first_input = page.locator("#inspector-body input").first
+            first_input.fill("数据结构实验")
+
+            # Incompatible view switch via nav click must stay on timetable and show warning banner
+            page.click('#nav-list .nav-item[data-view="tasks"]')
+            self.assertEqual(
+                page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
+                "timetable",
+            )
+            self.assertEqual(page.locator("#task-search-input").count(), 0)
+            self.assertTrue(self._is_inspector_open(page))
+            keep_btn = page.locator("#inspector-keep-editing-btn")
+            keep_btn.wait_for(state="visible")
+            self.assertTrue(keep_btn.evaluate("el => el === document.activeElement"))
+
+            # Keep editing clears warning banner, preserves draft, and stays on timetable
+            keep_btn.click()
+            self.assertEqual(page.locator("#inspector-keep-editing-btn").count(), 0)
+            self.assertEqual(
+                page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
+                "timetable",
+            )
+            self.assertTrue(self._is_inspector_open(page))
+            self.assertEqual(first_input.input_value(), "数据结构实验")
+
+            # Pressing / while dirty course inspector is open must stay on timetable and focus warning banner
+            page.evaluate("() => document.activeElement && document.activeElement.blur()")
+            page.keyboard.press("/")
+            self.assertEqual(
+                page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
+                "timetable",
+            )
+            self.assertEqual(page.locator("#task-search-input").count(), 0)
+            keep_btn = page.locator("#inspector-keep-editing-btn")
+            keep_btn.wait_for(state="visible")
+            self.assertTrue(keep_btn.evaluate("el => el === document.activeElement"))
+
+            # Discard draft closes inspector and completes switch to tasks
+            page.click("#inspector-discard-draft-btn")
+            page.wait_for_selector("#task-search-input")
+            self.assertFalse(self._is_inspector_open(page))
+            self.assertEqual(
+                page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
+                "tasks",
+            )
+
+            # Compatible view switch (timetable -> today with dirty course inspector) stays open without warning
+            page.click('#nav-list .nav-item[data-view="timetable"]')
+            page.click("#primary-create-btn")
+            self.assertTrue(self._is_inspector_open(page))
+            page.locator("#inspector-body input").first.fill("高等数学")
+            page.click('#nav-list .nav-item[data-view="today"]')
+            self.assertEqual(
+                page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
+                "today",
+            )
+            self.assertTrue(self._is_inspector_open(page))
+            self.assertEqual(page.locator("#inspector-keep-editing-btn").count(), 0)
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_n_shortcut_does_not_open_inspector_on_mcp(self) -> None:
+        context, page, errors = self._open_authenticated_page()
+        try:
+            page.click('#nav-list .nav-item[data-view="mcp"]')
+            page.wait_for_selector("#shortcuts-toggle-btn")
+            self.assertFalse(self._is_inspector_open(page))
+
+            page.keyboard.press("n")
+            self.assertFalse(self._is_inspector_open(page))
+            page.keyboard.press("Shift+N")
+            self.assertFalse(self._is_inspector_open(page))
+            self.assertEqual(
+                page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
+                "mcp",
+            )
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_bracket_navigation_preserves_open_inspector_dom_state(self) -> None:
+        context, page, errors = self._open_authenticated_page()
+        try:
+            # Timetable: [ and ] shift weeks without rebuilding #inspector-body DOM
+            initial_week = self._current_week_text(page)
+            page.click("#primary-create-btn")
+            self.assertTrue(self._is_inspector_open(page))
+            first_input = page.locator("#inspector-body input").first
+            first_input.fill("编译原理")
+            first_input.evaluate("el => { el.__sentinel = 'timetable-kept'; el.blur(); }")
+
+            page.keyboard.press("]")
+            next_week = self._current_week_text(page)
+            self.assertNotEqual(next_week, initial_week)
+            self.assertTrue(self._is_inspector_open(page))
+            self.assertEqual(
+                page.locator("#inspector-body input").first.evaluate("el => el.__sentinel"),
+                "timetable-kept",
+            )
+            self.assertEqual(page.locator("#inspector-body input").first.input_value(), "编译原理")
+
+            page.keyboard.press("[")
+            self.assertEqual(self._current_week_text(page), initial_week)
+            self.assertEqual(
+                page.locator("#inspector-body input").first.evaluate("el => el.__sentinel"),
+                "timetable-kept",
+            )
+
+            # Workstudy: [ and ] shift months without rebuilding #inspector-body DOM
+            page.click("#inspector-close-btn")
+            page.click("#inspector-discard-draft-btn")
+            self.assertFalse(self._is_inspector_open(page))
+            page.click('#nav-list .nav-item[data-view="workstudy"]')
+            page.wait_for_selector("#topbar-left .week-label")
+            initial_month = self._current_week_text(page)
+
+            page.click("#primary-create-btn")
+            self.assertTrue(self._is_inspector_open(page))
+            ws_input = page.locator("#inspector-body input").first
+            ws_input.fill("图书馆值班")
+            ws_input.evaluate("el => { el.__sentinel = 'workstudy-kept'; el.blur(); }")
+
+            page.keyboard.press("[")
+            prev_month = self._current_week_text(page)
+            self.assertNotEqual(prev_month, initial_month)
+            self.assertEqual(
+                page.locator("#inspector-body input").first.evaluate("el => el.__sentinel"),
+                "workstudy-kept",
+            )
+            self.assertEqual(page.locator("#inspector-body input").first.input_value(), "图书馆值班")
+
+            page.keyboard.press("]")
+            self.assertEqual(self._current_week_text(page), initial_month)
+            self.assertEqual(
+                page.locator("#inspector-body input").first.evaluate("el => el.__sentinel"),
+                "workstudy-kept",
+            )
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
 
 if __name__ == "__main__":
     unittest.main()
