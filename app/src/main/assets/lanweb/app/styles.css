@@ -306,6 +306,7 @@ textarea:focus-visible {
 
 /* Icons */
 .ic { display: inline-block; fill: currentColor; flex-shrink: 0; vertical-align: middle; }
+.ic-wrap { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
 .ic-14 { width: 14px; height: 14px; }
 .ic-16 { width: 16px; height: 16px; }
 .ic-18 { width: 18px; height: 18px; }

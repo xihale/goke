@@ -280,7 +280,7 @@
     );
   }
 
-  function icon(name, sizeClass = 'ic-18') {
+  function icon(name, sizeClass = 'ic-18', srLabel = '') {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
@@ -288,7 +288,56 @@
     const path = document.createElementNS(SVG_NS, 'path');
     path.setAttribute('d', ICON_PATHS[name] || ICON_PATHS.tasks);
     svg.appendChild(path);
+    const label = typeof srLabel === 'string' ? srLabel.trim() : '';
+    if (label) {
+      return el('span', { className: 'ic-wrap' }, svg, el('span', { className: 'sr-only', text: label }));
+    }
     return svg;
+  }
+
+  function renderIconButton({
+    iconName,
+    sizeClass = 'ic-16',
+    ariaLabel,
+    title,
+    className = 'icon-btn',
+    onClick,
+    dataset,
+    attrs,
+  }) {
+    const label = typeof ariaLabel === 'string' ? ariaLabel.trim() : '';
+    if (!label) {
+      throw new Error('renderIconButton requires a non-empty ariaLabel');
+    }
+    const merged = Object.assign({}, attrs, {
+      type: 'button',
+      className,
+      'aria-label': label,
+      onClick,
+    });
+    if (title) merged.title = title;
+    if (dataset) merged.dataset = dataset;
+    return el('button', merged, icon(iconName, sizeClass));
+  }
+
+  function formatSubtaskToggleLabel(title) {
+    const text = typeof title === 'string' ? title.trim() : '';
+    return text ? `切换子任务完成：${text}` : '切换子任务完成';
+  }
+
+  function renderSubtaskToggleButton({ title, done, onClick }) {
+    const isDone = Boolean(done);
+    return el(
+      'button',
+      {
+        type: 'button',
+        className: `mint-check${isDone ? ' is-checked' : ''}`,
+        'aria-pressed': String(isDone),
+        'aria-label': formatSubtaskToggleLabel(title),
+        onClick,
+      },
+      isDone ? icon('check', 'ic-14') : null,
+    );
   }
 
   function svgEl(tag, attrs, ...children) {
@@ -2971,7 +3020,7 @@
       } else if (isShift) {
         topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
       } else if (c.remindPersistent) {
-        topRow.appendChild(icon('bell', 'ic-14'));
+        topRow.appendChild(icon('bell', 'ic-14', '持续提醒'));
       }
 
       const metaLines = el('div', { className: 'course-block-meta' });
@@ -3118,7 +3167,7 @@
         );
         if (item.isExam) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
         else if (item.isShift) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
-        else if (item.persistent) head.appendChild(icon('bell', 'ic-14'));
+        else if (item.persistent) head.appendChild(icon('bell', 'ic-14', '持续提醒'));
 
         list.appendChild(
           el(
@@ -3429,13 +3478,19 @@
     }
 
     if (task.remindPersistent && !isDone && !isDropped) {
-      left.appendChild(icon('bell', 'ic-16'));
+      left.appendChild(icon('bell', 'ic-16', '持续提醒'));
     }
 
     const right = el('span', { className: 'todo-right tabular' });
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       right.appendChild(
-        el('span', { className: 'badge', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
+        el(
+          'span',
+          { className: 'badge', title: '附件保存在手机本机' },
+          icon('attach', 'ic-14'),
+          ` ${task.attachments.length}`,
+          el('span', { className: 'sr-only', text: '个本地附件' }),
+        ),
       );
     }
     if (subtasks.length > 0) {
@@ -3909,7 +3964,13 @@
               'div',
               { className: 'todo-right' },
               el('span', { className: 'label-md mono truncate', text: mcp.endpoint }),
-              el('button', { type: 'button', className: 'icon-btn', title: '复制端点', onClick: () => copyText(mcp.endpoint, '已复制本机端点') }, icon('copy', 'ic-16')),
+              renderIconButton({
+                iconName: 'copy',
+                sizeClass: 'ic-16',
+                ariaLabel: '复制端点',
+                title: '复制端点',
+                onClick: () => copyText(mcp.endpoint, '已复制本机端点'),
+              }),
             ),
           ),
         );
@@ -3925,7 +3986,13 @@
               'div',
               { className: 'todo-right' },
               el('span', { className: 'label-md mono truncate', text: mcp.lanEndpoint }),
-              el('button', { type: 'button', className: 'icon-btn', title: '复制局域网端点', onClick: () => copyText(mcp.lanEndpoint, '已复制局域网端点') }, icon('copy', 'ic-16')),
+              renderIconButton({
+                iconName: 'copy',
+                sizeClass: 'ic-16',
+                ariaLabel: '复制局域网端点',
+                title: '复制局域网端点',
+                onClick: () => copyText(mcp.lanEndpoint, '已复制局域网端点'),
+              }),
             ),
           ),
         );
@@ -6048,6 +6115,20 @@
 
     const renderSubtaskRow = (st) => {
       let lastCommittedTitle = st.title || '';
+      const toggleBtn = renderSubtaskToggleButton({
+        title: st.title,
+        done: st.done,
+        onClick: async () => {
+          if (isNew) {
+            st.done = !st.done;
+            st.doneAt = st.done ? Date.now() : null;
+            patchSubtaskSection();
+          } else {
+            const ok = await toggleTaskDone(st);
+            if (ok) patchSubtaskSection();
+          }
+        },
+      });
       const titleInput = el('input', {
         type: 'text',
         className: `subtask-title-input${st.done ? ' is-done' : ''}`,
@@ -6076,6 +6157,7 @@
             st.title = trimmed;
             titleInput.value = trimmed;
             lastCommittedTitle = trimmed;
+            toggleBtn.setAttribute('aria-label', formatSubtaskToggleLabel(trimmed));
             return;
           }
           if (trimmed === lastCommittedTitle) {
@@ -6091,6 +6173,7 @@
             st.title = trimmed;
             lastCommittedTitle = trimmed;
             titleInput.value = trimmed;
+            toggleBtn.setAttribute('aria-label', formatSubtaskToggleLabel(trimmed));
           } else {
             titleInput.value = lastCommittedTitle;
           }
@@ -6100,25 +6183,7 @@
       return el(
         'div',
         { className: 'subtask-row' },
-        el(
-          'button',
-          {
-            type: 'button',
-            className: `mint-check${st.done ? ' is-checked' : ''}`,
-            'aria-label': '切换子任务完成',
-            onClick: async () => {
-              if (isNew) {
-                st.done = !st.done;
-                st.doneAt = st.done ? Date.now() : null;
-                patchSubtaskSection();
-              } else {
-                const ok = await toggleTaskDone(st);
-                if (ok) patchSubtaskSection();
-              }
-            },
-          },
-          st.done ? icon('check', 'ic-14') : null,
-        ),
+        toggleBtn,
         titleInput,
         el(
           'button',
@@ -6503,16 +6568,11 @@
         el(
           'div',
           { className: 'subtask-row' },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: `mint-check${st.done ? ' is-checked' : ''}`,
-              'aria-label': '切换子任务完成',
-              onClick: () => toggleTaskDone(st),
-            },
-            st.done ? icon('check', 'ic-14') : null,
-          ),
+          renderSubtaskToggleButton({
+            title: st.title,
+            done: st.done,
+            onClick: () => toggleTaskDone(st),
+          }),
           el('span', { className: `subtask-title truncate${st.done ? ' is-done' : ''}`, text: st.title }),
           el(
             'button',
