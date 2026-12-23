@@ -168,36 +168,53 @@ class LiveClassNotifierTest {
                     course("c2", "Linear Algebra", startPeriod = 3, endPeriod = 4),
                 ),
             )
-        // Before 30-min lead window -> schedules at 07:30
-        assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(7, 30, 0)),
-            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(7, 0, 0))),
-        )
-        // Inside UPCOMING at 07:45 (15/30 min left = 50%) -> next 5% reverse bucket is 45% at 07:46:30
-        assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(7, 46, 30)),
-            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(7, 45, 0))),
-        )
-        // Inside final UPCOMING bucket at 07:59 (1/30 min left = 3%) -> aligns to class start 08:00
-        assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(8, 0, 0)),
-            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(7, 59, 0))),
-        )
-        // Inside IN_PROGRESS at 08:30 (30% of 100 min) -> next 5% bucket is 35% at 08:35
-        assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(8, 35, 0)),
-            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(8, 30, 0))),
-        )
-        // Inside final IN_PROGRESS bucket at 09:36 (96% of 100 min) -> aligns to class end 09:40
-        assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(9, 40, 0)),
-            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(9, 36, 0))),
-        )
-        // Right at class end (09:40) -> next course starts at 10:00 (20/30 min left = 66%), next reverse bucket is 65% at 09:40:30
-        assertEquals(
-            LocalDateTime.of(monday, LocalTime.of(9, 40, 30)),
-            LiveClassNotifier.nextRefreshAt(snap, LocalDateTime.of(monday, LocalTime.of(9, 40, 0))),
-        )
+        // Before 30-min lead window -> idle, phase boundary at 07:30, no progress step
+        val beforeLead = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(7, 0, 0)))
+        assertNull(beforeLead.state)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(7, 30, 0)), beforeLead.nextPhaseBoundaryAt)
+        assertNull(beforeLead.nextProgressStepAt)
+
+        // Inside UPCOMING at 07:45 (15/30 min left = 50%) -> phase boundary 08:00, progress step floored to 5 min (07:50)
+        val upcomingMid = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(7, 45, 0)))
+        assertEquals(LiveClassPhase.UPCOMING, upcomingMid.state?.phase)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 0, 0)), upcomingMid.nextPhaseBoundaryAt)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(7, 50, 0)), upcomingMid.nextProgressStepAt)
+
+        // Inside final UPCOMING bucket at 07:59 (1/30 min left = 3%) -> phase boundary 08:00, no intermediate progress step
+        val upcomingFinal = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(7, 59, 0)))
+        assertEquals(LiveClassPhase.UPCOMING, upcomingFinal.state?.phase)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 0, 0)), upcomingFinal.nextPhaseBoundaryAt)
+        assertNull(upcomingFinal.nextProgressStepAt)
+
+        // Inside IN_PROGRESS at 08:30 (30% of 100 min) -> phase boundary 09:40, next 10% bucket is 40% at 08:40
+        val inProgressMid = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(8, 30, 0)))
+        assertEquals(LiveClassPhase.IN_PROGRESS, inProgressMid.state?.phase)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 40, 0)), inProgressMid.nextPhaseBoundaryAt)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 40, 0)), inProgressMid.nextProgressStepAt)
+
+        // Inside IN_PROGRESS at 08:38 (38% of 100 min) -> 40% is 2 min away (< 5 min floor), so progress step floors to 08:43
+        val inProgressFloored = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(8, 38, 0)))
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 40, 0)), inProgressFloored.nextPhaseBoundaryAt)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 43, 0)), inProgressFloored.nextProgressStepAt)
+
+        // Inside final IN_PROGRESS bucket at 09:36 (96% of 100 min) -> phase boundary 09:40, no intermediate progress step
+        val inProgressFinal = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(9, 36, 0)))
+        assertEquals(LiveClassPhase.IN_PROGRESS, inProgressFinal.state?.phase)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 40, 0)), inProgressFinal.nextPhaseBoundaryAt)
+        assertNull(inProgressFinal.nextProgressStepAt)
+
+        // Right at class end (09:40) -> next course starts at 10:00 (20/30 min left = 66%), phase boundary 10:00, progress step floored to 09:45
+        val betweenClasses = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(9, 40, 0)))
+        assertEquals(LiveClassPhase.UPCOMING, betweenClasses.state?.phase)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(10, 0, 0)), betweenClasses.nextPhaseBoundaryAt)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 45, 0)), betweenClasses.nextProgressStepAt)
+
+        // Short 45-min class at 08:00 (0%) -> 10% is 4.5 min (< 5 min floor), so progress step floors to 08:05
+        val shortSnap = baseSnapshot(listOf(course("short", "Short Seminar", startPeriod = 1, endPeriod = 1)))
+        val shortEval = LiveClassNotifier.evaluate(shortSnap, LocalDateTime.of(monday, LocalTime.of(8, 0, 0)))
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 45, 0)), shortEval.nextPhaseBoundaryAt)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 5, 0)), shortEval.nextProgressStepAt)
+
         // After all courses in horizon -> returns null
         assertNull(
             LiveClassNotifier.nextRefreshAt(
@@ -235,18 +252,26 @@ class LiveClassNotifierTest {
         for (now in checkpoints) {
             val evaluation = LiveClassNotifier.evaluate(snap, now)
             assertEquals(LiveClassNotifier.resolve(snap, now), evaluation.state)
-            assertEquals(LiveClassNotifier.nextRefreshAt(snap, now), evaluation.nextRefreshAt)
+            assertEquals(LiveClassNotifier.nextRefreshAt(snap, now), evaluation.nextPhaseBoundaryAt)
+            if (evaluation.state == null) {
+                assertNull(evaluation.nextProgressStepAt)
+            } else if (evaluation.nextProgressStepAt != null) {
+                assertTrue(evaluation.nextProgressStepAt.isAfter(now))
+                assertTrue(evaluation.nextProgressStepAt.isBefore(evaluation.nextPhaseBoundaryAt))
+            }
         }
 
-        // After Monday's last class ends, state is null while nextRefreshAt points to Tuesday's lead window
+        // After Monday's last class ends, state is null while nextPhaseBoundaryAt falls back to 7-day horizon (Tuesday's lead window)
         val afterMonday = LiveClassNotifier.evaluate(snap, LocalDateTime.of(monday, LocalTime.of(12, 0, 0)))
         assertNull(afterMonday.state)
-        assertEquals(LocalDateTime.of(monday.plusDays(1), LocalTime.of(7, 30, 0)), afterMonday.nextRefreshAt)
+        assertEquals(LocalDateTime.of(monday.plusDays(1), LocalTime.of(7, 30, 0)), afterMonday.nextPhaseBoundaryAt)
+        assertNull(afterMonday.nextProgressStepAt)
 
-        // Empty snapshot returns nulls for both fields
+        // Empty snapshot returns nulls for all fields
         val emptyEval = LiveClassNotifier.evaluate(baseSnapshot(emptyList()), LocalDateTime.of(monday, LocalTime.of(8, 0, 0)))
         assertNull(emptyEval.state)
-        assertNull(emptyEval.nextRefreshAt)
+        assertNull(emptyEval.nextPhaseBoundaryAt)
+        assertNull(emptyEval.nextProgressStepAt)
     }
 
     @Test
@@ -305,7 +330,8 @@ class LiveClassNotifierTest {
         assertEquals(legacyFirst.tasks.size, singlePass.state!!.pendingTaskCount)
         assertEquals(legacyFollowing?.course?.name, singlePass.state!!.nextCourseName)
         assertEquals(legacyFollowing?.room, singlePass.state!!.nextCourseRoom)
-        // 8:15 距 8:00 开课已进行 15%（课程共 100 分钟），下一个 5% 进度档位在 8:20
-        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 20, 0)), singlePass.nextRefreshAt)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 40, 0)), singlePass.nextPhaseBoundaryAt)
+        // 8:15 距 8:00 开课已进行 15%（课程共 100 分钟），下一个 10% 进度档位在 8:20（恰好满足 5 分钟下限）
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 20, 0)), singlePass.nextProgressStepAt)
     }
 }

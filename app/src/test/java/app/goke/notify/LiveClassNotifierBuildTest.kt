@@ -1,20 +1,30 @@
 package app.goke.notify
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.os.Looper
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
+import app.goke.MainActivity
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.change.Edits
 import app.goke.core.model.Course
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
@@ -24,6 +34,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
@@ -38,6 +49,11 @@ import java.util.concurrent.atomic.AtomicReference
 class LiveClassNotifierBuildTest {
     @Before
     fun resetNotifierState() {
+        LiveClassNotifier.resetPostedStateForTest()
+    }
+
+    @After
+    fun cleanupNotifierState() {
         LiveClassNotifier.resetPostedStateForTest()
     }
 
@@ -444,5 +460,360 @@ class LiveClassNotifierBuildTest {
 
         Notifications.postQuickAdd(ctx)
         assertSame(first, shadowNm.getNotification(Notifications.NOTIFY_QUICK_ID))
+    }
+
+    @Test
+    fun refreshSchedulesRtcWakeupOnlyForPhaseBoundariesAndNonWakingRtcForProgress() =
+        runBlocking {
+            val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            Shadows.shadowOf(ctx).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val shadowAm = Shadows.shadowOf(am)
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            Shadows.shadowOf(pm).setIsInteractive(true)
+
+            val day = LocalDate.of(2026, 3, 2)
+            val zone = ZoneId.of("Asia/Shanghai")
+            val snap = singleClassSnapshot(day)
+
+            // 1. Idle before lead window (07:00): only 1 RTC_WAKEUP at leadStart (07:30), 0 progress RTC alarms, no receiver
+            LiveClassNotifier.refresh(ctx, snap, enabled = true, now = LocalDateTime.of(day, LocalTime.of(7, 0)), zoneId = zone)
+            val idleAlarms = shadowAm.scheduledAlarms
+            assertEquals(1, idleAlarms.size)
+            assertEquals(AlarmManager.RTC_WAKEUP, idleAlarms[0].type)
+            assertEquals(LiveClassNotifier.ACTION_REFRESH, Shadows.shadowOf(idleAlarms[0].operation).savedIntent.action)
+            assertEquals(
+                LocalDateTime
+                    .of(day, LocalTime.of(7, 30))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli() + 1_000L,
+                idleAlarms[0].triggerAtTime,
+            )
+            assertFalse(LiveClassNotifier.isScreenStateReceiverRegistered())
+
+            // 2. UPCOMING at 07:45 while interactive: 1 RTC_WAKEUP at occ.start (08:00), 1 non-waking RTC at 07:50
+            LiveClassNotifier.refresh(ctx, snap, enabled = true, now = LocalDateTime.of(day, LocalTime.of(7, 45)), zoneId = zone)
+            val upcomingAlarms = shadowAm.scheduledAlarms
+            val upcomingWakeups = upcomingAlarms.filter { it.type == AlarmManager.RTC_WAKEUP }
+            val upcomingProgress = upcomingAlarms.filter { it.type == AlarmManager.RTC }
+            assertEquals(1, upcomingWakeups.size)
+            assertEquals(LiveClassNotifier.ACTION_REFRESH, Shadows.shadowOf(upcomingWakeups[0].operation).savedIntent.action)
+            assertEquals(
+                LocalDateTime
+                    .of(day, LocalTime.of(8, 0))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli() + 1_000L,
+                upcomingWakeups[0].triggerAtTime,
+            )
+            assertEquals(1, upcomingProgress.size)
+            assertEquals(LiveClassNotifier.ACTION_REFRESH_PROGRESS, Shadows.shadowOf(upcomingProgress[0].operation).savedIntent.action)
+            assertEquals(
+                LocalDateTime
+                    .of(day, LocalTime.of(7, 50))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli() + 1_000L,
+                upcomingProgress[0].triggerAtTime,
+            )
+            assertTrue(LiveClassNotifier.isScreenStateReceiverRegistered())
+
+            // 3. IN_PROGRESS at 08:30 while interactive: 1 RTC_WAKEUP at occ.end (09:40), 1 non-waking RTC at 08:40
+            LiveClassNotifier.refresh(ctx, snap, enabled = true, now = LocalDateTime.of(day, LocalTime.of(8, 30)), zoneId = zone)
+            val inProgressAlarms = shadowAm.scheduledAlarms
+            val inProgressWakeups = inProgressAlarms.filter { it.type == AlarmManager.RTC_WAKEUP }
+            val inProgressRtc = inProgressAlarms.filter { it.type == AlarmManager.RTC }
+            assertEquals(1, inProgressWakeups.size)
+            assertEquals(
+                LocalDateTime
+                    .of(day, LocalTime.of(9, 40))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli() + 1_000L,
+                inProgressWakeups[0].triggerAtTime,
+            )
+            assertEquals(1, inProgressRtc.size)
+            assertEquals(
+                LocalDateTime
+                    .of(day, LocalTime.of(8, 40))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli() + 1_000L,
+                inProgressRtc[0].triggerAtTime,
+            )
+
+            // 4. IN_PROGRESS final bucket at 09:35: 1 RTC_WAKEUP at occ.end (09:40), 0 progress RTC alarms
+            LiveClassNotifier.refresh(ctx, snap, enabled = true, now = LocalDateTime.of(day, LocalTime.of(9, 35)), zoneId = zone)
+            val finalAlarms = shadowAm.scheduledAlarms
+            assertEquals(1, finalAlarms.size)
+            assertEquals(AlarmManager.RTC_WAKEUP, finalAlarms[0].type)
+            assertEquals(
+                LocalDateTime
+                    .of(day, LocalTime.of(9, 40))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli() + 1_000L,
+                finalAlarms[0].triggerAtTime,
+            )
+        }
+
+    @Test
+    fun turningScreenOffCancelsNonWakingProgressAlarmAndKeepsPhaseBoundaryAlarm() =
+        runBlocking {
+            val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            Shadows.shadowOf(ctx).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val shadowAm = Shadows.shadowOf(am)
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            Shadows.shadowOf(pm).setIsInteractive(true)
+
+            val day = LocalDate.of(2026, 3, 2)
+            val zone = ZoneId.of("Asia/Shanghai")
+            val snap = singleClassSnapshot(day)
+
+            LiveClassNotifier.refresh(ctx, snap, enabled = true, now = LocalDateTime.of(day, LocalTime.of(8, 20)), zoneId = zone)
+            assertEquals(2, shadowAm.scheduledAlarms.size)
+            assertEquals(1, shadowAm.scheduledAlarms.count { it.type == AlarmManager.RTC_WAKEUP })
+            assertEquals(1, shadowAm.scheduledAlarms.count { it.type == AlarmManager.RTC })
+
+            // Screen turns off -> dynamic receiver cancels non-waking RTC progress alarm, keeps RTC_WAKEUP phase alarm
+            Shadows.shadowOf(pm).setIsInteractive(false)
+            ctx.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1, shadowAm.scheduledAlarms.size)
+            assertEquals(AlarmManager.RTC_WAKEUP, shadowAm.scheduledAlarms[0].type)
+            assertEquals(LiveClassNotifier.ACTION_REFRESH, Shadows.shadowOf(shadowAm.scheduledAlarms[0].operation).savedIntent.action)
+
+            // Refresh while non-interactive still keeps only the phase-boundary RTC_WAKEUP alarm
+            LiveClassNotifier.refresh(ctx, snap, enabled = true, now = LocalDateTime.of(day, LocalTime.of(8, 30)), zoneId = zone)
+            assertEquals(1, shadowAm.scheduledAlarms.size)
+            assertEquals(AlarmManager.RTC_WAKEUP, shadowAm.scheduledAlarms[0].type)
+            assertEquals(
+                LocalDateTime
+                    .of(day, LocalTime.of(9, 40))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli() + 1_000L,
+                shadowAm.scheduledAlarms[0].triggerAtTime,
+            )
+        }
+
+    @Test
+    fun screenOnAndMainActivityResumeRefreshProgressAndShortCriticalText() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val nm = app.getSystemService(NotificationManager::class.java)!!
+            val shadowNm = Shadows.shadowOf(nm)
+            val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val shadowAm = Shadows.shadowOf(am)
+            val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+            @Suppress("DEPRECATION")
+            Shadows.shadowOf(pm).setIsInteractive(true)
+
+            val day = LocalDate.of(2026, 3, 2)
+            val zone = ZoneId.of("Asia/Shanghai")
+            if (!app.repo.ready.value) {
+                app.repo.ready.first { it }
+            }
+            val existingSem =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester
+            val sem =
+                (
+                    existingSem ?: Semester(
+                        id = "sem-live-screen",
+                        name = "2026 Spring",
+                        week1Monday = day,
+                        totalWeeks = 16,
+                        periods = emptyList(),
+                        isCurrent = true,
+                    )
+                ).copy(
+                    week1Monday = day,
+                    totalWeeks = 16,
+                    periods =
+                        listOf(
+                            PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+                            PeriodTime(2, LocalTime.of(8, 55), LocalTime.of(9, 40)),
+                        ),
+                    isCurrent = true,
+                )
+            val course =
+                Course(
+                    id = "c-live-screen",
+                    semesterId = sem.id,
+                    name = "高等数学",
+                    teacher = "林老师",
+                    room = "A101",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1),
+                )
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(sem, course), "seed-live-class", 1L))
+            app.settings.update { it.copy(liveClassEnabled = true) }
+
+            var fakeNow = LocalDateTime.of(day, LocalTime.of(8, 5))
+            LiveClassNotifier.clockNow = { fakeNow }
+            LiveClassNotifier.clockZone = { zone }
+
+            // Initial refresh at 08:05 (5% elapsed, 95 min remaining)
+            val initialState = LiveClassNotifier.refresh(app, app.repo.snapshot.value, enabled = true)
+            assertNotNull(initialState)
+            val initialNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)
+            assertNotNull(initialNotif)
+            assertEquals(5, initialNotif!!.extras.getInt(Notification.EXTRA_PROGRESS))
+            assertEquals(
+                "剩95分",
+                LiveClassNotifier.buildPromotedNotification(app, initialState!!, zone).extras.getString("android.shortCriticalText"),
+            )
+
+            // Turn screen off -> progress alarm cancelled
+            @Suppress("DEPRECATION")
+            Shadows.shadowOf(pm).setIsInteractive(false)
+            app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(0, shadowAm.scheduledAlarms.count { it.type == AlarmManager.RTC })
+
+            // Advance clock to 08:30 (30% elapsed, 70 min remaining) and turn screen on
+            fakeNow = LocalDateTime.of(day, LocalTime.of(8, 30))
+            @Suppress("DEPRECATION")
+            Shadows.shadowOf(pm).setIsInteractive(true)
+            app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+            awaitCondition {
+                shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)?.extras?.getInt(Notification.EXTRA_PROGRESS) == 30
+            }
+            val screenOnNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)!!
+            assertEquals(30, screenOnNotif.extras.getInt(Notification.EXTRA_PROGRESS))
+            val screenOnState = LiveClassNotifier.resolve(app.repo.snapshot.value, fakeNow)!!
+            assertEquals(
+                "剩70分",
+                LiveClassNotifier.buildPromotedNotification(app, screenOnState, zone).extras.getString("android.shortCriticalText"),
+            )
+            assertEquals(1, shadowAm.scheduledAlarms.count { it.type == AlarmManager.RTC })
+
+            // Advance clock to 08:40 (40% elapsed, 60 min remaining) and deliver ACTION_USER_PRESENT
+            fakeNow = LocalDateTime.of(day, LocalTime.of(8, 40))
+            app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+            awaitCondition {
+                shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)?.extras?.getInt(Notification.EXTRA_PROGRESS) == 40
+            }
+            val userPresentState = LiveClassNotifier.resolve(app.repo.snapshot.value, fakeNow)!!
+            assertEquals(
+                "剩60分",
+                LiveClassNotifier.buildPromotedNotification(app, userPresentState, zone).extras.getString("android.shortCriticalText"),
+            )
+
+            // Advance clock to 08:50 (50% elapsed, 50 min remaining) and resume MainActivity
+            fakeNow = LocalDateTime.of(day, LocalTime.of(8, 50))
+            val controller =
+                Robolectric
+                    .buildActivity(MainActivity::class.java)
+                    .create()
+                    .start()
+                    .resume()
+            awaitCondition {
+                shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)?.extras?.getInt(Notification.EXTRA_PROGRESS) == 50
+            }
+            val resumedNotif = shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID)!!
+            assertEquals(50, resumedNotif.extras.getInt(Notification.EXTRA_PROGRESS))
+            val resumedState = LiveClassNotifier.resolve(app.repo.snapshot.value, fakeNow)!!
+            assertEquals(
+                "剩50分",
+                LiveClassNotifier.buildPromotedNotification(app, resumedState, zone).extras.getString("android.shortCriticalText"),
+            )
+            controller.pause().stop().destroy()
+            Unit
+        }
+
+    @Test
+    fun dismissAndDisabledCancelBothAlarmsAndUnregisterScreenStateReceiver() =
+        runBlocking {
+            val ctx = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            Shadows.shadowOf(ctx).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val nm = ctx.getSystemService(NotificationManager::class.java)!!
+            val shadowNm = Shadows.shadowOf(nm)
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val shadowAm = Shadows.shadowOf(am)
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            Shadows.shadowOf(pm).setIsInteractive(true)
+
+            val day = LocalDate.of(2026, 3, 2)
+            val zone = ZoneId.of("Asia/Shanghai")
+            val snap = singleClassSnapshot(day)
+            val now = LocalDateTime.of(day, LocalTime.of(8, 20))
+
+            // Active notification registers receiver and schedules both phase-boundary and progress alarms
+            LiveClassNotifier.refresh(ctx, snap, enabled = true, now = now, zoneId = zone)
+            assertNotNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
+            assertEquals(2, shadowAm.scheduledAlarms.size)
+            assertTrue(LiveClassNotifier.isScreenStateReceiverRegistered())
+
+            // dismiss() cancels notification, both alarms, and unregisters screen-state receiver
+            LiveClassNotifier.dismiss(ctx)
+            assertNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
+            assertEquals(0, shadowAm.scheduledAlarms.size)
+            assertFalse(LiveClassNotifier.isScreenStateReceiverRegistered())
+
+            // Re-activate then disable via enabled = false
+            LiveClassNotifier.refresh(ctx, snap, enabled = true, now = now, zoneId = zone)
+            assertEquals(2, shadowAm.scheduledAlarms.size)
+            assertTrue(LiveClassNotifier.isScreenStateReceiverRegistered())
+
+            LiveClassNotifier.refresh(ctx, snap, enabled = false, now = now, zoneId = zone)
+            assertNull(shadowNm.getNotification(LiveClassNotifier.NOTIFY_LIVE_CLASS_ID))
+            assertEquals(0, shadowAm.scheduledAlarms.size)
+            assertFalse(LiveClassNotifier.isScreenStateReceiverRegistered())
+        }
+
+    private fun singleClassSnapshot(day: LocalDate): Snapshot =
+        Snapshot(
+            semesters =
+                listOf(
+                    Semester(
+                        id = "sem-1",
+                        name = "2026 Spring",
+                        week1Monday = day,
+                        totalWeeks = 16,
+                        periods =
+                            listOf(
+                                PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+                                PeriodTime(2, LocalTime.of(8, 55), LocalTime.of(9, 40)),
+                            ),
+                        isCurrent = true,
+                    ),
+                ),
+            courses =
+                listOf(
+                    Course(
+                        id = "c1",
+                        semesterId = "sem-1",
+                        name = "高等数学",
+                        teacher = "林老师",
+                        room = "A101",
+                        dayOfWeek = 1,
+                        startPeriod = 1,
+                        endPeriod = 2,
+                        weeks = setOf(1),
+                    ),
+                ),
+        )
+
+    private fun awaitCondition(
+        timeoutMs: Long = 3_000L,
+        predicate: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            if (predicate()) return
+            Thread.sleep(20L)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Condition was not satisfied within ${timeoutMs}ms", predicate())
     }
 }
