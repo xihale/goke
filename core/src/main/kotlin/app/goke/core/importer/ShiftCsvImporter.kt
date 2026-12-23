@@ -114,18 +114,17 @@ object ShiftCsvImporter {
         val dataCells = mutableListOf<String>()
 
         for (sheet in sheets) {
-            val maxRow = maxOf(sheet.maxRow, sheet.merges.maxOfOrNull { it.r2 } ?: 0)
-            val maxCol = maxOf(sheet.maxCol, sheet.merges.maxOfOrNull { it.c2 } ?: 0)
-            if (maxRow < 2 || maxCol < 2) continue
+            val (candidateRows, colsByRow) = candidateRowsAndCols(sheet)
+            if (candidateRows.size < 2) continue
 
             var dateCols = emptyList<Int>()
             var headerRow = 0
             var firstDateCol = 2
 
-            for (r in 1..maxRow) {
+            for (r in candidateRows) {
                 val foundCols = mutableListOf<Int>()
                 val distinctTokens = mutableSetOf<String>()
-                for (c in 1..maxCol) {
+                for (c in colsByRow[r].orEmpty()) {
                     val text = rawHeaderText(sheet, r, c)
                     if (looksLikeDateCell(text)) {
                         foundCols += c
@@ -186,17 +185,16 @@ object ShiftCsvImporter {
         val firstOrder = LinkedHashMap<String, Int>()
 
         for (sheet in sheets) {
-            val maxRow = maxOf(sheet.maxRow, sheet.merges.maxOfOrNull { it.r2 } ?: 0)
-            val maxCol = maxOf(sheet.maxCol, sheet.merges.maxOfOrNull { it.c2 } ?: 0)
-            if (maxRow < 2 || maxCol < 2) continue
+            val (candidateRows, colsByRow) = candidateRowsAndCols(sheet)
+            if (candidateRows.size < 2) continue
 
             var colDates = emptyMap<Int, LocalDate>()
             var headerRow = 0
             var firstDateCol = 2
 
-            for (r in 1..maxRow) {
+            for (r in candidateRows) {
                 val headerDates = LinkedHashMap<Int, LocalDate>()
-                for (c in 1..maxCol) {
+                for (c in colsByRow[r].orEmpty()) {
                     val text = rawHeaderText(sheet, r, c)
                     if (text.isEmpty()) continue
                     val aboveHint = if (r > 1) rawHeaderText(sheet, r - 1, c) else null
@@ -506,6 +504,28 @@ object ShiftCsvImporter {
             return lines.any { ROOM_HINT_RE.containsMatchIn(it) || it.length >= 4 }
         }
         return lines.drop(1).any { ROOM_HINT_RE.containsMatchIn(it) }
+    }
+
+    private fun candidateRowsAndCols(sheet: XlsxSheet): Pair<List<Int>, Map<Int, List<Int>>> {
+        val rows = sortedSetOf<Int>()
+        val colsByRow = HashMap<Int, MutableList<Int>>()
+        for ((r, c) in sheet.cells.keys) {
+            if (r !in 1..XlsxReader.MAX_ROW || c !in 1..XlsxReader.MAX_COL) continue
+            rows += r
+            colsByRow.getOrPut(r) { mutableListOf() }.add(c)
+        }
+        for (m in sheet.merges) {
+            if (m.r1 !in 1..XlsxReader.MAX_ROW ||
+                m.r2 !in m.r1..XlsxReader.MAX_ROW ||
+                m.c1 !in 1..XlsxReader.MAX_COL ||
+                m.c2 !in m.c1..XlsxReader.MAX_COL
+            ) {
+                continue
+            }
+            for (r in m.r1..m.r2) rows += r
+        }
+        for (cols in colsByRow.values) cols.sort()
+        return rows.toList() to colsByRow
     }
 
     private fun rawHeaderText(

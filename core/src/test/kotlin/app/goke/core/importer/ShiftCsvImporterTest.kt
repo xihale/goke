@@ -454,4 +454,49 @@ class ShiftCsvImporterTest {
         assertEquals(4, conflicts[0].endPeriod)
         assertEquals("高等数学", conflicts[0].existingName)
     }
+
+    @Test
+    fun ignoresExtremeCoordinatesAndMergeRangesWithoutHanging() {
+        val sheetXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""" +
+                """<sheetData>""" +
+                """<row r="1">""" +
+                """<c r="XFD1048576" t="inlineStr"><is><t>canary</t></is></c>""" +
+                """<c r="A20000000" t="inlineStr"><is><t>canary</t></is></c>""" +
+                """<c r="A9999999999" t="inlineStr"><is><t>canary</t></is></c>""" +
+                """<c r="AAAAAAAAAAAAAA1" t="inlineStr"><is><t>canary</t></is></c>""" +
+                """</row>""" +
+                """</sheetData>""" +
+                """<mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>""" +
+                """</worksheet>"""
+        val wbXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" """ +
+                """xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">""" +
+                """<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+        val relsXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""" +
+                """<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" """ +
+                """Target="worksheets/sheet1.xml"/></Relationships>"""
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zip ->
+            fun put(
+                name: String,
+                content: String,
+            ) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(content.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            put("xl/workbook.xml", wbXml)
+            put("xl/_rels/workbook.xml.rels", relsXml)
+            put("xl/worksheets/sheet1.xml", sheetXml)
+        }
+        val bytes = baos.toByteArray()
+
+        assertFalse(ShiftCsvImporter.looksLikeShiftXlsx(bytes))
+        assertEquals(null, ShiftCsvImporter.parseXlsx(bytes, sem))
+    }
 }
