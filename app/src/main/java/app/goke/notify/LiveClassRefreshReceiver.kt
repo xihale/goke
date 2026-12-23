@@ -16,6 +16,10 @@ class LiveClassRefreshReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent?,
     ) {
+        if (intent?.action == LiveClassNotifier.ACTION_REFRESH_PROGRESS && !LiveClassNotifier.isInteractive(context)) {
+            LiveClassNotifier.cancelProgressRefresh(context)
+            return
+        }
         val app = context.applicationContext as? GokeApp ?: return
         val pending = goAsync()
         app.scope.launch {
