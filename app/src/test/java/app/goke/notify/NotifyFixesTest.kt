@@ -13,11 +13,14 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Process
+import android.os.SystemClock
 import android.provider.Telephony
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.test.core.app.ApplicationProvider
+import app.goke.BuildConfig
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
@@ -51,9 +54,11 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowNotificationManager
+import org.robolectric.shadows.ShadowPowerManager
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = SmokeTestApp::class)
@@ -803,6 +808,503 @@ class NotifyFixesTest {
                 .filter { it.source == Source.PARCEL && it.extra["code"] == "5-4-2288" }
         assertEquals(1, allMatches.size)
         assertTrue(allMatches.single().done)
+    }
+
+    @Test
+    fun parcelListenerSkipsNonActionableNotificationsWithoutWakeLockOrParsing() {
+        app.settings.update { it.copy(parcelEnabled = true, showSmsEnabled = true) }
+        ShadowPowerManager.reset()
+        val acquires = AtomicInteger(0)
+        val active = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        ParcelCapture.onWakeLockEventForTest = { acquired ->
+            if (acquired) {
+                acquires.incrementAndGet()
+                val cur = active.incrementAndGet()
+                maxConcurrent.accumulateAndGet(cur, ::maxOf)
+            } else {
+                active.decrementAndGet()
+            }
+        }
+        val service = Robolectric.buildService(ParcelListenerService::class.java).create().get()
+        try {
+            val parcelText = "【菜鸟驿站】您的快递已到南门菜鸟驿站，凭取件码 9-9-9999 领取。"
+            val baseBuilder = {
+                NotificationCompat
+                    .Builder(app, Notifications.CHANNEL_PARCEL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("菜鸟驿站")
+                    .setContentText(parcelText)
+            }
+
+            fun buildSbn(
+                pkg: String,
+                notification: Notification,
+                id: Int,
+            ): StatusBarNotification =
+                StatusBarNotification(
+                    pkg,
+                    pkg,
+                    id,
+                    null,
+                    1000,
+                    1000,
+                    0,
+                    notification,
+                    Process.myUserHandle(),
+                    System.currentTimeMillis(),
+                )
+
+            val skippedCases =
+                listOf(
+                    // Self package
+                    buildSbn(app.packageName, baseBuilder().build(), 1),
+                    // Ongoing
+                    buildSbn("com.other.app", baseBuilder().setOngoing(true).build(), 2),
+                    // Foreground service
+                    buildSbn(
+                        "com.other.app",
+                        baseBuilder().build().apply { flags = flags or Notification.FLAG_FOREGROUND_SERVICE },
+                        3,
+                    ),
+                    // Group summary
+                    buildSbn("com.other.app", baseBuilder().setGroup("g").setGroupSummary(true).build(), 4),
+                    // Determinate progress
+                    buildSbn("com.other.app", baseBuilder().setProgress(100, 40, false).build(), 5),
+                    // Indeterminate progress
+                    buildSbn("com.other.app", baseBuilder().setProgress(0, 0, true).build(), 6),
+                    // Media transport category
+                    buildSbn("com.other.music", baseBuilder().setCategory(Notification.CATEGORY_TRANSPORT).build(), 7),
+                    // Media session extra
+                    buildSbn(
+                        "com.other.music",
+                        baseBuilder().build().apply { extras.putString(Notification.EXTRA_MEDIA_SESSION, "session") },
+                        8,
+                    ),
+                    // Call, navigation, and system categories
+                    buildSbn("com.other.phone", baseBuilder().setCategory(Notification.CATEGORY_CALL).build(), 9),
+                    buildSbn("com.other.maps", baseBuilder().setCategory(Notification.CATEGORY_NAVIGATION).build(), 10),
+                    buildSbn("android", baseBuilder().setCategory(Notification.CATEGORY_SYSTEM).build(), 11),
+                    buildSbn("android", baseBuilder().setCategory(Notification.CATEGORY_SERVICE).build(), 12),
+                    buildSbn("android", baseBuilder().setCategory(Notification.CATEGORY_STATUS).build(), 13),
+                )
+
+            for (sbn in skippedCases) {
+                assertTrue("expected sbn id=${sbn.id} to be skipped", ParcelListenerService.shouldSkipNotification(sbn, app.packageName))
+                service.onNotificationPosted(sbn)
+            }
+            shadowOf(app.mainLooper).idle()
+            Thread.sleep(50)
+            shadowOf(app.mainLooper).idle()
+
+            assertEquals(0, acquires.get())
+            assertNull(ShadowPowerManager.getLatestWakeLock())
+            assertTrue(
+                app.repo.snapshot.value.tasks
+                    .none { it.source == Source.PARCEL && it.extra["code"] == "9-9-9999" },
+            )
+
+            // Normal actionable notification still captures with a single non-nested WakeLock
+            val actionable =
+                buildSbn(
+                    "com.android.mms",
+                    NotificationCompat
+                        .Builder(app, Notifications.CHANNEL_PARCEL)
+                        .setSmallIcon(R.drawable.ic_notification)
+                        .setCategory(Notification.CATEGORY_MESSAGE)
+                        .setContentTitle("信息")
+                        .setContentText("【菜鸟驿站】您的快递已到北门菜鸟驿站，凭取件码 3-2-1045 领取。")
+                        .build(),
+                    14,
+                )
+            assertFalse(ParcelListenerService.shouldSkipNotification(actionable, app.packageName))
+            service.onNotificationPosted(actionable)
+            awaitMainCondition {
+                app.repo.snapshot.value.tasks
+                    .any { it.source == Source.PARCEL && it.extra["code"] == "3-2-1045" } &&
+                    active.get() == 0
+            }
+            assertTrue(
+                app.repo.snapshot.value.tasks
+                    .any { it.source == Source.PARCEL && it.extra["code"] == "3-2-1045" },
+            )
+            assertEquals(1, acquires.get())
+            assertEquals(1, maxConcurrent.get())
+            assertEquals(0, active.get())
+        } finally {
+            ParcelCapture.onWakeLockEventForTest = null
+            service.onDestroy()
+        }
+    }
+
+    @Test
+    fun parcelCaptureCachesSystemRedactedMessageLookup() {
+        val resolverCalls = AtomicInteger(0)
+        ParcelCapture.resetSystemRedactedMessageCacheForTest {
+            resolverCalls.incrementAndGet()
+            "Hidden sensitive alert"
+        }
+        try {
+            assertTrue(ParcelCapture.isRedactedText("Hidden sensitive alert"))
+            assertTrue(ParcelCapture.isRedactedText("Prefix Hidden sensitive alert suffix"))
+            assertFalse(ParcelCapture.isRedactedText("普通快递通知"))
+            assertTrue(ParcelCapture.isRedactedText("敏感通知内容已隐藏"))
+            assertEquals(1, resolverCalls.get())
+        } finally {
+            ParcelCapture.resetSystemRedactedMessageCacheForTest()
+        }
+    }
+
+    @Test
+    fun parcelCaptureWakeLockIsMatchGatedAndNeverNested() {
+        app.settings.update { it.copy(parcelEnabled = true, showSmsEnabled = true) }
+        app
+            .getSharedPreferences("parcel_sms_scan", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        ShadowPowerManager.reset()
+
+        val acquires = AtomicInteger(0)
+        val active = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        ParcelCapture.onWakeLockEventForTest = { acquired ->
+            if (acquired) {
+                acquires.incrementAndGet()
+                val cur = active.incrementAndGet()
+                maxConcurrent.accumulateAndGet(cur, ::maxOf)
+            } else {
+                active.decrementAndGet()
+            }
+        }
+        try {
+            // Non-matching candidate does not acquire any WakeLock
+            val nonMatch = runBlocking { ParcelCapture.ingestCandidates(app, listOf("普通聊天消息，今晚吃什么？")) }
+            assertFalse(nonMatch)
+            assertEquals(0, acquires.get())
+            assertNull(ShadowPowerManager.getLatestWakeLock())
+
+            // Matching candidate acquires exactly 1 non-nested WakeLock
+            val matched =
+                runBlocking {
+                    ParcelCapture.ingestCandidates(app, listOf("【菜鸟驿站】您的快递已到东门菜鸟驿站，凭取件码 6-1-7788 领取。"))
+                }
+            assertTrue(matched)
+            assertEquals(1, acquires.get())
+            assertEquals(1, maxConcurrent.get())
+            assertEquals(0, active.get())
+
+            // scheduleInboxCatchUp -> scanRecentSmsInbox -> ingestCandidates acquires at most 1 non-nested WakeLock
+            acquires.set(0)
+            maxConcurrent.set(0)
+            val nowMs = System.currentTimeMillis()
+            val smsBody = "【菜鸟驿站】您的快递已到西门菜鸟驿站，凭取件码 6-2-8899 领取。"
+            ShadowContentResolver.registerProviderInternal(
+                "sms",
+                object : ContentProvider() {
+                    override fun onCreate(): Boolean = true
+
+                    override fun query(
+                        uri: Uri,
+                        projection: Array<out String>?,
+                        selection: String?,
+                        selectionArgs: Array<out String>?,
+                        sortOrder: String?,
+                    ): Cursor =
+                        MatrixCursor(arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE)).apply {
+                            addRow(arrayOf<Any>(201L, smsBody, nowMs - 2_000L))
+                        }
+
+                    override fun getType(uri: Uri): String? = null
+
+                    override fun insert(
+                        uri: Uri,
+                        values: ContentValues?,
+                    ): Uri? = null
+
+                    override fun delete(
+                        uri: Uri,
+                        selection: String?,
+                        selectionArgs: Array<out String>?,
+                    ): Int = 0
+
+                    override fun update(
+                        uri: Uri,
+                        values: ContentValues?,
+                        selection: String?,
+                        selectionArgs: Array<out String>?,
+                    ): Int = 0
+                },
+            )
+            val catchUpJob = ParcelCapture.launchInboxCatchUp(app)
+            assertNotNull(catchUpJob)
+            awaitMainCondition { !catchUpJob!!.isActive }
+            assertTrue(
+                app.repo.snapshot.value.tasks
+                    .any { it.source == Source.PARCEL && it.extra["code"] == "6-2-8899" },
+            )
+            assertEquals(1, acquires.get())
+            assertEquals(1, maxConcurrent.get())
+            assertEquals(0, active.get())
+        } finally {
+            ParcelCapture.onWakeLockEventForTest = null
+        }
+    }
+
+    @Test
+    fun parcelListenerUnlockCatchUpIsDemandDrivenAndPermissionGated() {
+        app.settings.update { it.copy(parcelEnabled = true) }
+        app
+            .getSharedPreferences("parcel_sms_scan", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+
+        val queryCount = AtomicInteger(0)
+        ShadowContentResolver.registerProviderInternal(
+            "sms",
+            object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?,
+                ): Cursor {
+                    queryCount.incrementAndGet()
+                    return MatrixCursor(arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE))
+                }
+
+                override fun getType(uri: Uri): String? = null
+
+                override fun insert(
+                    uri: Uri,
+                    values: ContentValues?,
+                ): Uri? = null
+
+                override fun delete(
+                    uri: Uri,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+            },
+        )
+
+        var fakeElapsed = 100_000L
+        ParcelListenerService.elapsedRealtimeProvider = { fakeElapsed }
+        val service = Robolectric.buildService(ParcelListenerService::class.java).create().get()
+        try {
+            // Without READ_SMS: no unlock/screen receiver registered and no inbox scan
+            shadowOf(app).denyPermissions(Manifest.permission.READ_SMS)
+            service.onListenerConnected()
+            shadowOf(app.mainLooper).idle()
+            val receiversWithoutPerm = shadowOf(app).registeredReceivers
+            assertTrue(receiversWithoutPerm.none { it.intentFilter.hasAction(Intent.ACTION_SCREEN_ON) })
+            assertTrue(receiversWithoutPerm.none { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) })
+            assertEquals(0, queryCount.get())
+
+            // Reconnect with READ_SMS granted
+            service.onListenerDisconnected()
+            shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+            service.onListenerConnected()
+            shadowOf(app.mainLooper).idle()
+
+            val receiversWithPerm = shadowOf(app).registeredReceivers
+            assertTrue(
+                "ParcelListenerService must never register ACTION_SCREEN_ON",
+                receiversWithPerm.none { it.intentFilter.hasAction(Intent.ACTION_SCREEN_ON) },
+            )
+
+            if (BuildConfig.STORE_BUILD) {
+                assertTrue(
+                    "Store build must not register ACTION_USER_PRESENT receiver",
+                    receiversWithPerm.none { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) },
+                )
+                assertEquals(0, queryCount.get())
+            } else {
+                val unlockWrapper =
+                    receiversWithPerm.firstOrNull { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }
+                assertNotNull("Direct build with READ_SMS should register ACTION_USER_PRESENT", unlockWrapper)
+
+                // Wait for initial onListenerConnected scan to finish, then reset counter
+                awaitMainCondition { queryCount.get() >= 1 }
+                queryCount.set(0)
+
+                // Routine unlock without redacted alert or fallback interval does not query inbox
+                unlockWrapper!!.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
+                shadowOf(app.mainLooper).idle()
+                Thread.sleep(50)
+                shadowOf(app.mainLooper).idle()
+                assertEquals(0, queryCount.get())
+
+                // Observe a redacted notification -> marks pending catch-up
+                val redactedNotif =
+                    NotificationCompat
+                        .Builder(app, Notifications.CHANNEL_PARCEL)
+                        .setSmallIcon(R.drawable.ic_notification)
+                        .setContentTitle("信息")
+                        .setContentText("敏感通知内容已隐藏")
+                        .build()
+                val redactedSbn =
+                    StatusBarNotification(
+                        "com.android.mms",
+                        "com.android.mms",
+                        501,
+                        null,
+                        1000,
+                        1000,
+                        0,
+                        redactedNotif,
+                        Process.myUserHandle(),
+                        System.currentTimeMillis(),
+                    )
+                service.onNotificationPosted(redactedSbn)
+                awaitMainCondition { queryCount.get() >= 1 }
+                ParcelCapture.cancelPendingCatchUpForTest()
+                queryCount.set(0)
+
+                // First unlock after redacted alert triggers one inbox catch-up
+                fakeElapsed += 10_000L
+                unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
+                awaitMainCondition { queryCount.get() >= 1 }
+                assertEquals(1, queryCount.get())
+
+                // Subsequent unlock without new redacted alert does not query inbox
+                fakeElapsed += 10_000L
+                unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
+                shadowOf(app.mainLooper).idle()
+                Thread.sleep(50)
+                shadowOf(app.mainLooper).idle()
+                assertEquals(1, queryCount.get())
+
+                // After long fallback interval elapses, unlock triggers one fallback scan
+                fakeElapsed += ParcelListenerService.UNLOCK_FALLBACK_INTERVAL_MS
+                unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
+                awaitMainCondition { queryCount.get() >= 2 }
+                assertEquals(2, queryCount.get())
+            }
+        } finally {
+            ParcelCapture.cancelPendingCatchUpForTest()
+            ParcelListenerService.elapsedRealtimeProvider = SystemClock::elapsedRealtime
+            service.onDestroy()
+        }
+    }
+
+    @Test
+    fun parcelScanRecentSmsInboxSkipsPrefWritesWhenEmptyAfterInit() {
+        app.settings.update { it.copy(parcelEnabled = true) }
+        val sp = app.getSharedPreferences("parcel_sms_scan", Context.MODE_PRIVATE)
+        sp.edit().clear().commit()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+
+        var currentRows: List<Triple<Long, String, Long>> = emptyList()
+        ShadowContentResolver.registerProviderInternal(
+            "sms",
+            object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?,
+                ): Cursor =
+                    MatrixCursor(arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE)).apply {
+                        for ((id, body, date) in currentRows) {
+                            addRow(arrayOf<Any>(id, body, date))
+                        }
+                    }
+
+                override fun getType(uri: Uri): String? = null
+
+                override fun insert(
+                    uri: Uri,
+                    values: ContentValues?,
+                ): Uri? = null
+
+                override fun delete(
+                    uri: Uri,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+            },
+        )
+
+        val prefWriteCount = AtomicInteger(0)
+        val listener =
+            android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+                prefWriteCount.incrementAndGet()
+            }
+        sp.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            // Initial scan initializes watermark
+            assertEquals(0, runBlocking { ParcelCapture.scanRecentSmsInbox(app) })
+            shadowOf(app.mainLooper).idle()
+            assertTrue(sp.getLong("last_scan_ms", 0L) > 0L)
+            assertTrue(prefWriteCount.get() > 0)
+
+            // Subsequent empty scan performs zero SharedPreferences writes
+            val fixedWatermark = System.currentTimeMillis() - 120_000L
+            sp
+                .edit()
+                .putLong("last_scan_ms", fixedWatermark)
+                .putString("seen_ids", "301")
+                .commit()
+            shadowOf(app.mainLooper).idle()
+            prefWriteCount.set(0)
+
+            assertEquals(0, runBlocking { ParcelCapture.scanRecentSmsInbox(app) })
+            shadowOf(app.mainLooper).idle()
+            assertEquals(0, prefWriteCount.get())
+            assertEquals(fixedWatermark, sp.getLong("last_scan_ms", 0L))
+
+            // Scan returning only already-seen IDs also performs zero SharedPreferences writes
+            currentRows = listOf(Triple(301L, "【菜鸟驿站】取件码 1-2-3456，请到东门菜鸟驿站领取。", System.currentTimeMillis() - 5_000L))
+            assertEquals(0, runBlocking { ParcelCapture.scanRecentSmsInbox(app) })
+            shadowOf(app.mainLooper).idle()
+            assertEquals(0, prefWriteCount.get())
+            assertEquals(fixedWatermark, sp.getLong("last_scan_ms", 0L))
+
+            // Scan with a new unseen SMS row updates SharedPreferences
+            currentRows = listOf(Triple(302L, "【菜鸟驿站】取件码 4-5-6789，请到东门菜鸟驿站领取。", System.currentTimeMillis() - 1_000L))
+            assertEquals(1, runBlocking { ParcelCapture.scanRecentSmsInbox(app) })
+            shadowOf(app.mainLooper).idle()
+            assertTrue(prefWriteCount.get() > 0)
+            assertTrue(sp.getLong("last_scan_ms", 0L) > fixedWatermark)
+            assertTrue(sp.getString("seen_ids", "").orEmpty().contains("302"))
+        } finally {
+            sp.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
+    private fun awaitMainCondition(
+        timeoutMs: Long = 2_000L,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            shadowOf(app.mainLooper).idle()
+            Thread.sleep(10)
+        }
+        shadowOf(app.mainLooper).idle()
     }
 
     @Test

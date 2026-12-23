@@ -11,8 +11,10 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import app.goke.BuildConfig
 import app.goke.gokeApp
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 快递取件通知识别（用户在设置里开启并授权「通知使用权」后才工作）。
@@ -20,12 +22,16 @@ import kotlinx.coroutines.launch
  */
 class ParcelListenerService : NotificationListenerService() {
     private var unlockReceiver: BroadcastReceiver? = null
-    private var lastScreenScanElapsedMs: Long = 0L
+    private val pendingRedactedCatchUp = AtomicBoolean(false)
+
+    @Volatile
+    private var lastUnlockCatchUpElapsedMs: Long = 0L
 
     override fun onListenerConnected() {
         isConnected = true
+        lastUnlockCatchUpElapsedMs = elapsedRealtimeProvider()
         registerUnlockCatchUp()
-        if (gokeApp.settings.value.smsCaptureEnabled) {
+        if (gokeApp.settings.value.smsCaptureEnabled && canUseSmsCatchUp()) {
             ParcelCapture.scheduleInboxCatchUp(this)
         }
     }
@@ -47,46 +53,45 @@ class ParcelListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val app = gokeApp
         if (!app.settings.value.smsCaptureEnabled) return
-        if (sbn.packageName == packageName) return
+        if (shouldSkipNotification(sbn, packageName)) return
         val candidates = extractCandidates(sbn.notification)
         if (candidates.isEmpty()) return
-        val wl = ParcelCapture.acquireWakeLock(this)
         app.scope.launch {
-            try {
-                val captured = ParcelCapture.ingestCandidates(this@ParcelListenerService, candidates)
-                if (!captured && candidates.any { ParcelCapture.isRedactedText(it) }) {
+            val result = ParcelCapture.ingestCandidatesWithResult(this@ParcelListenerService, candidates)
+            if (!result.captured && result.redactedDetected) {
+                pendingRedactedCatchUp.set(true)
+                if (canUseSmsCatchUp()) {
+                    registerUnlockCatchUp()
                     // 息屏/锁屏或 Android 15+ 脱敏时，延迟兜底扫一次系统短信收件箱
                     ParcelCapture.scheduleInboxCatchUp(this@ParcelListenerService, retryDelayMs = 1_200L)
                 }
-            } finally {
-                ParcelCapture.releaseWakeLock(wl)
             }
         }
     }
 
+    private fun canUseSmsCatchUp(): Boolean = !BuildConfig.STORE_BUILD && ParcelCapture.hasReadSmsPermission(this)
+
     private fun registerUnlockCatchUp() {
         if (unlockReceiver != null) return
+        if (!canUseSmsCatchUp()) return
         val receiver =
             object : BroadcastReceiver() {
                 override fun onReceive(
                     context: Context,
                     intent: Intent,
                 ) {
-                    val action = intent.action ?: return
+                    if (intent.action != Intent.ACTION_USER_PRESENT) return
                     if (!gokeApp.settings.value.smsCaptureEnabled) return
-                    val nowElapsed = SystemClock.elapsedRealtime()
-                    if (action == Intent.ACTION_SCREEN_ON && nowElapsed - lastScreenScanElapsedMs < SCREEN_SCAN_THROTTLE_MS) {
-                        return
-                    }
-                    lastScreenScanElapsedMs = nowElapsed
+                    if (!canUseSmsCatchUp()) return
+                    val nowElapsed = elapsedRealtimeProvider()
+                    val hasPendingRedacted = pendingRedactedCatchUp.compareAndSet(true, false)
+                    val fallbackElapsed = nowElapsed - lastUnlockCatchUpElapsedMs >= UNLOCK_FALLBACK_INTERVAL_MS
+                    if (!hasPendingRedacted && !fallbackElapsed) return
+                    lastUnlockCatchUpElapsedMs = nowElapsed
                     ParcelCapture.scheduleInboxCatchUp(this@ParcelListenerService)
                 }
             }
-        val filter =
-            IntentFilter().apply {
-                addAction(Intent.ACTION_USER_PRESENT)
-                addAction(Intent.ACTION_SCREEN_ON)
-            }
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
         runCatching {
             ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             unlockReceiver = receiver
@@ -100,11 +105,55 @@ class ParcelListenerService : NotificationListenerService() {
     }
 
     companion object {
-        private const val SCREEN_SCAN_THROTTLE_MS = 10_000L
+        internal const val UNLOCK_FALLBACK_INTERVAL_MS = 6L * 3600_000L
+
+        private const val SKIPPED_FLAGS =
+            Notification.FLAG_ONGOING_EVENT or
+                Notification.FLAG_FOREGROUND_SERVICE or
+                Notification.FLAG_GROUP_SUMMARY
+
+        private val SKIPPED_CATEGORIES =
+            setOf(
+                Notification.CATEGORY_ALARM,
+                Notification.CATEGORY_CALL,
+                Notification.CATEGORY_NAVIGATION,
+                Notification.CATEGORY_PROGRESS,
+                Notification.CATEGORY_SERVICE,
+                Notification.CATEGORY_STATUS,
+                Notification.CATEGORY_SYSTEM,
+                Notification.CATEGORY_TRANSPORT,
+            )
+
+        @Volatile
+        internal var elapsedRealtimeProvider: () -> Long = SystemClock::elapsedRealtime
 
         @Volatile
         var isConnected: Boolean = false
             internal set
+
+        internal fun shouldSkipNotification(
+            sbn: StatusBarNotification,
+            selfPackage: String,
+        ): Boolean {
+            if (sbn.packageName == selfPackage) return true
+            if (sbn.isOngoing) return true
+            return shouldSkipNotification(sbn.notification)
+        }
+
+        internal fun shouldSkipNotification(notification: Notification): Boolean {
+            if ((notification.flags and SKIPPED_FLAGS) != 0) return true
+            val category = notification.category
+            if (category != null && category in SKIPPED_CATEGORIES) return true
+            val extras = notification.extras
+            if (extras != null) {
+                if (extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)) return true
+                if (extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0) return true
+                if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return true
+                val template = extras.getString(Notification.EXTRA_TEMPLATE)
+                if (template != null && template.endsWith("MediaStyle")) return true
+            }
+            return false
+        }
 
         internal fun extractCandidates(notification: Notification): List<String> {
             val out = LinkedHashSet<String>()
