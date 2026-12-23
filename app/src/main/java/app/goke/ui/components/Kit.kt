@@ -1061,6 +1061,8 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     danger: Boolean = false,
+    neutral: String? = null,
+    onNeutral: (() -> Unit)? = null,
 ) {
     var handled by remember { mutableStateOf(false) }
     MintAlertDialog(
@@ -1080,7 +1082,22 @@ fun ConfirmDialog(
                 Text(confirm, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+            if (neutral != null && onNeutral != null) {
+                TextButton(
+                    enabled = !handled,
+                    onClick = {
+                        if (handled) return@TextButton
+                        handled = true
+                        onNeutral()
+                        onDismiss()
+                    },
+                ) {
+                    Text(neutral)
+                }
+            }
+        },
         shape = RoundedCornerShape(28.dp),
     )
 }

@@ -85,6 +85,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Tab
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
@@ -565,7 +566,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                             actions.toast(
                                 ctx.getString(
                                     R.string.work_study_submit_failed_toast,
-                                    err.message.orEmpty().ifBlank { err.javaClass.simpleName },
+                                    ErrorMessageMapper.mapMessage(ctx, err),
                                 ),
                             )
                         }

@@ -135,6 +135,7 @@ fun GradesScreen(onBack: () -> Unit) {
                             actions.toast(ctx.getString(R.string.grades_transcript_success_toast, list.size))
                         }.onFailure { err ->
                             val kind = (err as? JxfwException)?.kind
+                            // ui-lint-ok: mapped via ErrorMessageMapper.mapJxfwMessage in GradesErrorBanner; raw preserved for diagnostics
                             val message = err.message?.takeIf { it.isNotBlank() } ?: err.toString()
                             localError = kind to message
                         }

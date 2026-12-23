@@ -81,6 +81,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
@@ -392,7 +393,7 @@ private fun TzcsLoginPanel(
                         val te = err as? TzcsException
                         captchaErrorKind = te?.kind
                         if (te != null && te.kind != TzcsException.Kind.NETWORK) {
-                            captchaError = te.message?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.tzcs_err_unknown)
+                            captchaError = ErrorMessageMapper.mapMessage(ctx, te, R.string.tzcs_err_unknown)
                             captchaErrorUnexpected = te.kind == TzcsException.Kind.PROTOCOL || te.kind == TzcsException.Kind.OTHER
                         } else {
                             captchaError = ctx.getString(R.string.tzcs_campus_net_hint)
@@ -456,10 +457,11 @@ private fun TzcsLoginPanel(
                 state.lastErrorKind == TzcsException.Kind.PROTOCOL || state.lastErrorKind == TzcsException.Kind.OTHER
             }
         if (!submitError.isNullOrBlank()) {
+            val mappedSubmitError = ErrorMessageMapper.mapMessage(submitError, R.string.tzcs_err_unknown)
             if (submitUnexpected) {
                 SelectionContainer {
                     Text(
-                        submitError,
+                        mappedSubmitError,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -483,7 +485,7 @@ private fun TzcsLoginPanel(
                 )
             } else {
                 Text(
-                    submitError,
+                    mappedSubmitError,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -539,7 +541,7 @@ private fun TzcsLoginPanel(
                         actions.toast(ctx.getString(R.string.tzcs_refreshed_toast, list.size))
                     }.onFailure { err ->
                         val te = err as? TzcsException
-                        localError = err.message
+                        localError = ErrorMessageMapper.mapMessage(ctx, err, R.string.tzcs_err_unknown)
                         localErrorKind = te?.kind
                         localErrorUnexpected = te == null || te.kind == TzcsException.Kind.PROTOCOL || te.kind == TzcsException.Kind.OTHER
                         vercode = ""
@@ -933,7 +935,7 @@ private fun TzcsVerifyRefreshDialog(
                         val te = err as? TzcsException
                         captchaError =
                             if (te != null && te.kind != TzcsException.Kind.NETWORK) {
-                                te.message?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.tzcs_err_unknown)
+                                ErrorMessageMapper.mapMessage(ctx, te, R.string.tzcs_err_unknown)
                             } else {
                                 ctx.getString(R.string.tzcs_campus_net_hint)
                             }
@@ -954,7 +956,7 @@ private fun TzcsVerifyRefreshDialog(
                 .onSuccess { list ->
                     onRefreshed(list.size)
                 }.onFailure { err ->
-                    errorMsg = err.message
+                    errorMsg = ErrorMessageMapper.mapMessage(ctx, err, R.string.tzcs_err_unknown)
                     if ((err as? TzcsException)?.kind == TzcsException.Kind.CREDENTIALS) {
                         revealPassword = true
                     }

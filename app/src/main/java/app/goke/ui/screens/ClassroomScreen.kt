@@ -524,6 +524,7 @@ fun ClassroomScreen(
                 selectedCampus = ClassroomGridHelper.defaultCampusName(list)
             }
         } catch (e: JxfwException) {
+            // ui-lint-ok: mapped via ErrorMessageMapper.mapJxfwMessage in ClassroomErrorBanner; raw preserved for diagnostics
             buildingsError = e.message
             buildingsErrorKind = e.kind
         } finally {
@@ -567,6 +568,7 @@ fun ClassroomScreen(
                 occupancyByKey = occupancyByKey + (key to occMap)
             }
         } catch (e: JxfwException) {
+            // ui-lint-ok: mapped via ErrorMessageMapper.mapJxfwMessage in ClassroomErrorBanner; raw preserved for diagnostics
             roomError = e.message
             roomErrorKind = e.kind
         } finally {

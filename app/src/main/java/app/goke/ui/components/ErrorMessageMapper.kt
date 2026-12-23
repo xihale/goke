@@ -264,6 +264,13 @@ object ErrorMessageMapper {
         return ctx.getString(messageRes(classify(text), fallbackRes))
     }
 
+    /** Non-composable overload mapping a [Throwable] without exposing raw exception text or class names. */
+    fun mapMessage(
+        ctx: Context,
+        error: Throwable?,
+        @StringRes fallbackRes: Int = R.string.error_banner_generic,
+    ): String = mapMessage(ctx, error?.message, fallbackRes)
+
     /** Composable overload of [mapMessage]. */
     @Composable
     fun mapMessage(
@@ -275,6 +282,65 @@ object ErrorMessageMapper {
         if (!looksTechnical(text)) return text
         return stringResource(messageRes(classify(text), fallbackRes))
     }
+
+    /**
+     * Non-composable overload mapping a [JxfwException.Kind] + optional [raw] string to plain-language copy.
+     */
+    fun mapJxfwMessage(
+        ctx: Context,
+        kind: JxfwException.Kind?,
+        raw: String?,
+        @StringRes fallbackRes: Int = R.string.error_banner_generic,
+    ): String =
+        when (kind) {
+            JxfwException.Kind.CREDENTIALS -> {
+                ctx.getString(R.string.jxfw_err_credentials)
+            }
+
+            JxfwException.Kind.SESSION -> {
+                ctx.getString(R.string.error_banner_session_expired)
+            }
+
+            JxfwException.Kind.CAPTCHA -> {
+                ctx.getString(R.string.jxfw_err_captcha)
+            }
+
+            JxfwException.Kind.SMS -> {
+                ctx.getString(R.string.jxfw_err_sms)
+            }
+
+            JxfwException.Kind.BLOCKED -> {
+                ctx.getString(R.string.jxfw_err_blocked)
+            }
+
+            JxfwException.Kind.NETWORK -> {
+                if (raw.isNullOrBlank() || looksTechnical(raw)) {
+                    val cat = classify(raw)
+                    if (cat == ErrorCategory.TIMEOUT) {
+                        ctx.getString(R.string.error_banner_timeout)
+                    } else {
+                        ctx.getString(R.string.jxfw_err_network)
+                    }
+                } else {
+                    raw.trim()
+                }
+            }
+
+            JxfwException.Kind.UNSUPPORTED -> {
+                ctx.getString(R.string.jxfw_err_unsupported)
+            }
+
+            JxfwException.Kind.PROTOCOL, JxfwException.Kind.OTHER, null -> {
+                mapMessage(ctx, raw, fallbackRes)
+            }
+        }
+
+    /** Non-composable overload mapping a [Throwable] (including [JxfwException]) to plain-language copy. */
+    fun mapJxfwMessage(
+        ctx: Context,
+        error: Throwable?,
+        @StringRes fallbackRes: Int = R.string.error_banner_generic,
+    ): String = mapJxfwMessage(ctx, (error as? JxfwException)?.kind, error?.message, fallbackRes)
 
     /**
      * Maps a [JxfwException.Kind] + optional [raw] string to plain-language copy,

@@ -68,6 +68,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.InlineTabStrip
@@ -144,7 +145,7 @@ fun EvaluationScreen(
                         activeForm = form
                         formLoading = false
                     }.onFailure { err ->
-                        formError = err.message
+                        formError = ErrorMessageMapper.mapJxfwMessage(ctx, err)
                         formLoading = false
                     }
             }
@@ -230,7 +231,7 @@ fun EvaluationScreen(
                     activeForm = null
                     formError = null
                 }.onFailure { err ->
-                    formError = err.message
+                    formError = ErrorMessageMapper.mapJxfwMessage(ctx, err)
                 }
         }
     }

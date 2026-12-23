@@ -13,9 +13,22 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_SRC_DIR = ROOT / "app" / "src" / "main" / "java"
 UI_DIR = APP_SRC_DIR / "app" / "goke" / "ui"
 LAYOUT_DIR = ROOT / "app" / "src" / "main" / "res" / "layout"
+STRINGS_XML = ROOT / "app" / "src" / "main" / "res" / "values" / "strings.xml"
 
 KT_OPT_OUT = "// ui-lint-ok:"
 XML_OPT_OUT = "<!-- ui-lint-ok:"
+
+RAW_EXCEPTION_PATTERNS = (
+    (
+        re.compile(r"\b(?:err|e|ex|error|throwable|te)\s*\??\.message\b"),
+        "UI 层禁止直接使用原始异常 .message，请改用 ErrorMessageMapper.mapMessage / mapJxfwMessage（诊断用途请加 // ui-lint-ok:）",
+    ),
+    (
+        re.compile(r"\.javaClass\.simpleName\b"),
+        "UI 层禁止直接暴露 Kotlin 类名 .javaClass.simpleName，请改用 ErrorMessageMapper.mapMessage（诊断用途请加 // ui-lint-ok:）",
+    ),
+)
+BANNED_INTERNAL_JARGON_RE = re.compile(r"(半开源|逆向|协议适配器|私有协议)")
 
 
 def has_opt_out(lines: list[str], line_no: int, marker: str) -> bool:
@@ -214,6 +227,27 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 if pattern.search(line) and not has_opt_out(lines, i, KT_OPT_OUT):
                     violations.append((rule_id, rel, i, message))
 
+    # 9. no-raw-exception-message & 10. no-internal-adapter-jargon
+    if path.name != "ErrorMessageMapper.kt":
+        for i, line in enumerate(lines, 1):
+            stripped = line.lstrip()
+            if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+                continue
+            code_part = line.split("//", 1)[0]
+            for pattern, message in RAW_EXCEPTION_PATTERNS:
+                if pattern.search(code_part) and not has_opt_out(lines, i, KT_OPT_OUT):
+                    violations.append(("no-raw-exception-message", rel, i, message))
+            m_jargon = BANNED_INTERNAL_JARGON_RE.search(code_part)
+            if m_jargon and not has_opt_out(lines, i, KT_OPT_OUT):
+                violations.append(
+                    (
+                        "no-internal-adapter-jargon",
+                        rel,
+                        i,
+                        f"UI 代码禁止包含内部构建或逆向术语「{m_jargon.group(1)}」，请改用面向学生的平实中文文案",
+                    )
+                )
+
 
 class _WidgetXmlHandler(xml.sax.handler.ContentHandler):
     def __init__(self, rel: str, lines: list[str], violations: list[tuple[str, str, int, str]]) -> None:
@@ -284,6 +318,27 @@ def check_no_collect_as_state(path: pathlib.Path, violations: list[tuple[str, st
                 )
 
 
+def check_strings_xml(path: pathlib.Path, violations: list[tuple[str, str, int, str]]) -> None:
+    if not path.exists():
+        return
+    rel = path.relative_to(ROOT).as_posix()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines, 1):
+        stripped = line.lstrip()
+        if stripped.startswith("<!--"):
+            continue
+        m_jargon = BANNED_INTERNAL_JARGON_RE.search(line)
+        if m_jargon and not has_opt_out(lines, i, XML_OPT_OUT):
+            violations.append(
+                (
+                    "no-internal-adapter-jargon",
+                    rel,
+                    i,
+                    f"面向用户的字符串资源禁止包含内部构建或逆向术语「{m_jargon.group(1)}」，请改用平实中文文案（关于页许可说明可加 <!-- ui-lint-ok: -->）",
+                )
+            )
+
+
 def main() -> int:
     violations: list[tuple[str, str, int, str]] = []
     app_kt_files = sorted(APP_SRC_DIR.rglob("*.kt"))
@@ -295,6 +350,7 @@ def main() -> int:
         check_kotlin_file(p, violations)
     for p in xml_files:
         check_widget_xml(p, violations)
+    check_strings_xml(STRINGS_XML, violations)
 
     if violations:
         for rule, rel, line_no, msg in violations:

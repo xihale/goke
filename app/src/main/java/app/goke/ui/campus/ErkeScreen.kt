@@ -453,7 +453,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                             )
                         val page =
                             result.getOrElse { err ->
-                                squareError = err.message ?: ctx.getString(R.string.erke_load_failed)
+                                squareError = ErrorMessageMapper.mapMessage(ctx, err, R.string.erke_load_failed)
                                 break
                             }
                         accumulated = (accumulated + page.items).distinctBy { it.id }
@@ -819,7 +819,11 @@ fun ErkeScreen(onBack: () -> Unit) {
                                     modifier = Modifier.padding(bottom = 10.dp),
                                     color = MaterialTheme.colorScheme.errorContainer,
                                 ) {
-                                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                                    Text(
+                                        ErrorMessageMapper.mapMessage(err, R.string.erke_load_failed),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
                                 }
                             }
                         }
@@ -1430,7 +1434,7 @@ private fun ErkeActivityDetailSheet(
                                 detail = refreshed
                             }
                         }.onFailure { err ->
-                            applyError = err.message ?: ctx.getString(R.string.erke_apply_failed)
+                            applyError = ErrorMessageMapper.mapMessage(ctx, err, R.string.erke_apply_failed)
                         }
                     applying = false
                 }

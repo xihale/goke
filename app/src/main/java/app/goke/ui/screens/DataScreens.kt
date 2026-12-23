@@ -98,6 +98,7 @@ import app.goke.ui.Tab
 import app.goke.ui.components.ChangeList
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.FlatOptionGroup
@@ -1555,10 +1556,10 @@ fun ImportShareScreen(
                     if (e.status == 404 || e.status == 410) {
                         ctx.getString(R.string.share_import_expired_or_not_found)
                     } else {
-                        e.message ?: ctx.getString(R.string.import_failed)
+                        ErrorMessageMapper.mapMessage(ctx, e, R.string.import_failed)
                     }
             } catch (e: Throwable) {
-                errorMsg = e.message ?: ctx.getString(R.string.import_failed)
+                errorMsg = ErrorMessageMapper.mapMessage(ctx, e, R.string.import_failed)
             } finally {
                 loading = false
             }
