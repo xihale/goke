@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -1284,7 +1283,7 @@ private fun ErkeActivityDetailSheet(
                 }
             } else {
                 detail?.content?.takeIf { it.isNotBlank() }?.let { content ->
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = content,
                         style = MaterialTheme.typography.bodyMedium,
@@ -1293,7 +1292,7 @@ private fun ErkeActivityDetailSheet(
                 }
                 val records = detail?.participateRecords.orEmpty()
                 if (records.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(4.dp))
                     SectionLabel(stringResource(R.string.erke_detail_participate_records))
                     records.forEach { rec ->
                         val range =

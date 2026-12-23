@@ -70,7 +70,7 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.time.WeekSets
 import app.goke.core.util.Ids
-import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
@@ -246,8 +246,7 @@ internal fun CourseSlotGridPicker(
         mutableStateOf(seed)
     }
     var dragRect by remember { mutableStateOf<GridDragRect?>(null) }
-
-    BackHandler(enabled = true) { onDismiss() }
+    val dirty = workingSlots != initialSlots
 
     val screenTitle =
         when (kind) {
@@ -281,24 +280,19 @@ internal fun CourseSlotGridPicker(
     val weekdayShorts = remember(ctx) { (1..7).map { ctx.weekdayShort(it) } }
     val boundaries = remember(periodCount) { listOf(4, 8).filter { it < periodCount } }
 
-    MintScreen(
+    MintEditorScreen(
         title = screenTitle,
+        dirty = dirty,
+        confirmEnabled = workingSlots.isNotEmpty(),
+        confirmLabel =
+            if (workingSlots.isEmpty()) {
+                stringResource(R.string.quick_slot_brush_done)
+            } else {
+                stringResource(R.string.slot_picker_confirm_count, workingSlots.size)
+            },
+        interceptCleanBack = true,
+        onConfirm = { onConfirm(workingSlots) },
         onBack = onDismiss,
-        actions = {
-            FilledTonalButton(
-                onClick = { onConfirm(workingSlots) },
-                enabled = workingSlots.isNotEmpty(),
-                modifier = Modifier.padding(end = 8.dp),
-            ) {
-                Text(
-                    if (workingSlots.isEmpty()) {
-                        stringResource(R.string.quick_slot_brush_done)
-                    } else {
-                        stringResource(R.string.slot_picker_confirm_count, workingSlots.size)
-                    },
-                )
-            }
-        },
     ) {
         Column(
             modifier =

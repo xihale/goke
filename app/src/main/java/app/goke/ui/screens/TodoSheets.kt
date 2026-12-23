@@ -421,7 +421,7 @@ internal fun BulkBar(
     var listMenu by remember { mutableStateOf(false) }
     var priorityMenu by remember { mutableStateOf(false) }
     val noFocusPopup = rememberNoFocusPopup()
-    Surface(modifier, shape = CircleShape, color = MintTheme.card, shadowElevation = 8.dp, tonalElevation = 2.dp) {
+    Surface(modifier, shape = CircleShape, color = MintTheme.card, shadowElevation = 0.dp, tonalElevation = 2.dp) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             BulkActionButton(Icons.Rounded.Event, stringResource(R.string.todo_reschedule), onClick = onReschedule)
             Box {

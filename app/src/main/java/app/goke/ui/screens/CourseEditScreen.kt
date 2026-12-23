@@ -101,7 +101,7 @@ import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintBottomSheet
-import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
@@ -280,10 +280,6 @@ fun CourseEditScreen(
     var showSlotGridPicker by remember(id, openSlotPicker) { mutableStateOf(openSlotPicker) }
     var committed by remember { mutableStateOf(false) }
     var remindDlg by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var confirmDiscard by remember { mutableStateOf(false) }
-    var pageMenu by remember { mutableStateOf(false) }
-    val noFocusPopup = rememberNoFocusPopup()
     val nameFocus = remember { FocusRequester() }
     val reduce = reduceMotion()
     LaunchedEffect(existing == null, openSlotPicker) {
@@ -455,23 +451,6 @@ fun CourseEditScreen(
         if (leave) onBack()
     }
 
-    fun requestBack() {
-        when {
-            committed -> onBack()
-            dirty -> confirmDiscard = true
-            else -> onBack()
-        }
-    }
-    val needsDiscardConfirm = dirty
-    BackHandler(enabled = !showSlotGridPicker && !committed && needsDiscardConfirm) { requestBack() }
-    val backHolder = LocalRouteBackHolder.current
-    SideEffect {
-        backHolder?.onCommitBack = if (!showSlotGridPicker && !committed && !needsDiscardConfirm) ::requestBack else null
-    }
-    DisposableEffect(backHolder) {
-        onDispose { backHolder?.onCommitBack = null }
-    }
-
     val defaultRemindSummary =
         stringResource(
             R.string.remind_follow_default,
@@ -494,32 +473,43 @@ fun CourseEditScreen(
             },
         )
 
-    MintScreen(
+    MintEditorScreen(
         title = "",
-        onBack = { requestBack() },
-        actions = {
-            TextButton(
-                enabled = !committed && valid && (origin == null || dirty),
-                onClick = { persist(leave = true) },
-            ) {
-                Text(stringResource(R.string.confirm))
-            }
-            if (origin != null) {
-                Box {
-                    IconButton(onClick = { pageMenu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options)) }
-                    DropdownMenu(pageMenu, { pageMenu = false }, properties = noFocusPopup) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.delete)) },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
-                            onClick = {
-                                pageMenu = false
-                                confirmDelete = true
-                            },
-                        )
-                    }
-                }
+        dirty = dirty,
+        confirmEnabled = !committed && valid && (origin == null || dirty),
+        committed = committed,
+        guardBack = !showSlotGridPicker,
+        onConfirm = { persist(leave = true) },
+        onBack = onBack,
+        onDiscard = {
+            if (!committed) {
+                committed = true
+                onBack()
             }
         },
+        deleteTitle = origin?.let { stringResource(R.string.delete_course_title, it.name) },
+        onDelete =
+            if (origin != null) {
+                {
+                    if (!committed) {
+                        committed = true
+                        val desc = ctx.getString(R.string.delete_desc, origin.name)
+                        val changes =
+                            buildList {
+                                initialSlots.mapNotNull { it.base }.forEach { b ->
+                                    add(Change.Remove(b))
+                                    snap.exceptions
+                                        .filter { it.deletedAt == null && it.courseId == b.id }
+                                        .forEach { add(Change.Remove(it)) }
+                                }
+                            }
+                        actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes), desc)
+                        onBack()
+                    }
+                }
+            } else {
+                null
+            },
     ) {
         Column(
             Modifier
@@ -939,48 +929,6 @@ fun CourseEditScreen(
                 showSlotGridPicker = false
             },
             onDismiss = { showSlotGridPicker = false },
-        )
-    }
-
-    if (confirmDiscard) {
-        ConfirmDialog(
-            stringResource(R.string.detail_editor_discard_title),
-            stringResource(R.string.detail_editor_discard_desc),
-            stringResource(R.string.detail_editor_discard),
-            onConfirm = {
-                if (!committed) {
-                    committed = true
-                    confirmDiscard = false
-                    onBack()
-                }
-            },
-            onDismiss = { confirmDiscard = false },
-            danger = true,
-        )
-    }
-    if (confirmDelete && origin != null) {
-        ConfirmDialog(
-            stringResource(R.string.delete_course_title, origin.name),
-            stringResource(R.string.delete_to_trash_hint),
-            stringResource(R.string.delete),
-            onConfirm = {
-                if (!committed) {
-                    committed = true
-                    confirmDelete = false
-                    val desc = ctx.getString(R.string.delete_desc, origin.name)
-                    val changes =
-                        buildList {
-                            initialSlots.mapNotNull { it.base }.forEach { b ->
-                                add(Change.Remove(b))
-                                snap.exceptions.filter { it.deletedAt == null && it.courseId == b.id }.forEach { add(Change.Remove(it)) }
-                            }
-                        }
-                    actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes), desc)
-                    onBack()
-                }
-            },
-            onDismiss = { confirmDelete = false },
-            danger = true,
         )
     }
 }

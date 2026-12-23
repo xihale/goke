@@ -763,7 +763,7 @@ fun <T> HoldDragMenu(
                         },
                     shape = RoundedCornerShape(16.dp),
                     color = scheme.surfaceContainerHigh,
-                    shadowElevation = 3.dp,
+                    shadowElevation = 3.dp, // ui-lint-ok: 按住滑选浮层菜单保留 3dp 轻阴影
                 ) {
                     Column(
                         Modifier

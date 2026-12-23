@@ -138,7 +138,7 @@ import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.MintCheck
-import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.WeekTrackMath
@@ -780,32 +780,19 @@ fun TodoEditScreen(
         onBack()
     }
 
-    // 修改：返回即保存（空标题等于放弃）；新建：返回一律不落库——带内容的草稿先确认放弃，空白直接走
     val hasDraftContent = title.isNotBlank() || draftSubs.isNotEmpty() || newSub.isNotBlank()
+    val dirty = if (existing != null) hasChanges else hasDraftContent
 
-    fun requestBack() {
-        when {
-            committed -> onBack()
-            existing != null -> if (title.isNotBlank() && hasChanges) commit() else onBack()
-            !hasDraftContent -> onBack()
-            else -> confirmDiscard = true
-        }
-    }
-    val needsDiscardConfirm = existing == null && hasDraftContent
-    BackHandler(enabled = !committed && needsDiscardConfirm) { requestBack() }
-    val backHolder = LocalRouteBackHolder.current
-    SideEffect {
-        backHolder?.onCommitBack = if (!committed && !needsDiscardConfirm) ::requestBack else null
-    }
-    DisposableEffect(backHolder) {
-        onDispose { backHolder?.onCommitBack = null }
-    }
-
-    var pageMenu by remember { mutableStateOf(false) }
-    MintScreen(
+    MintEditorScreen(
         title = "",
-        onBack = { requestBack() },
-        actions = {
+        dirty = dirty,
+        confirmEnabled = !committed && title.isNotEmpty() && (existing == null || hasChanges),
+        committed = committed,
+        onConfirm = { commit() },
+        onBack = onBack,
+        externalDiscardPrompt = confirmDiscard,
+        onDismissExternalDiscardPrompt = { confirmDiscard = false },
+        extraActions = {
             if (existing != null) {
                 MintCheck(
                     checked = existing.done,
@@ -816,32 +803,25 @@ fun TodoEditScreen(
                         },
                     size = 18.dp,
                 )
-                Box {
-                    IconButton(onClick = { pageMenu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options)) }
-                    DropdownMenu(pageMenu, { pageMenu = false }, properties = noFocusPopup) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.delete)) },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
-                            onClick = {
-                                pageMenu = false
-                                if (committed) return@DropdownMenuItem
-                                committed = true
-                                // 删除不做二次确认：落库后出撤回浮钮（4.5s），回收站也能恢复
-                                actions.feedback(FeedbackEvent.DELETE)
-                                actions.commit(
-                                    Edits.delete(snap, existing, ctx.getString(R.string.delete_desc, existing.title), System.currentTimeMillis()),
-                                    ctx.getString(R.string.delete_desc, existing.title),
-                                )
-                                onBack()
-                            },
+            }
+        },
+        deleteTitle = existing?.let { stringResource(R.string.delete_task_title, it.title) },
+        onDelete =
+            if (existing != null) {
+                {
+                    if (!committed) {
+                        committed = true
+                        actions.feedback(FeedbackEvent.DELETE)
+                        actions.commit(
+                            Edits.delete(snap, existing, ctx.getString(R.string.delete_desc, existing.title), System.currentTimeMillis()),
+                            ctx.getString(R.string.delete_desc, existing.title),
                         )
+                        onBack()
                     }
                 }
             } else {
-                // 新建：明确一个「确定」键，返回就是丢弃
-                TextButton(enabled = !committed && title.isNotEmpty(), onClick = { commit() }) { Text(stringResource(R.string.confirm)) }
-            }
-        },
+                null
+            },
     ) {
         Column(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -922,13 +902,12 @@ fun TodoEditScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
                                         .mintClickable(pressedScale = 0.98f) {
-                                            if (existing == null && hasChanges) {
-                                                // 新建草稿尚未落库：走确认提示，不静默丢弃草稿
+                                            if (dirty) {
+                                                // 未保存修改尚未落库：走确认提示，不静默丢弃
                                                 confirmDiscard = true
                                             } else {
                                                 nav.focusDate = c.at.toLocalDate()
                                                 nav.tab = Tab.TIMETABLE
-                                                if (existing != null && title.isNotEmpty()) commit()
                                                 nav.clearToRoot()
                                             }
                                         }.padding(vertical = 6.dp),
@@ -1702,16 +1681,6 @@ fun TodoEditScreen(
                 }
                 timeSheet = false
             },
-        )
-    }
-    if (confirmDiscard) {
-        ConfirmDialog(
-            stringResource(R.string.detail_editor_discard_title),
-            stringResource(R.string.detail_editor_discard_desc),
-            stringResource(R.string.detail_editor_discard),
-            onConfirm = { onBack() },
-            onDismiss = { confirmDiscard = false },
-            danger = true,
         )
     }
 }
