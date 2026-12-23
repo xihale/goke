@@ -366,6 +366,7 @@ private fun TzcsLoginPanel(
     var localErrorKind by remember { mutableStateOf<TzcsException.Kind?>(null) }
     var localErrorUnexpected by remember { mutableStateOf(false) }
     var localBusy by remember { mutableStateOf(false) }
+    var showCleartextConsent by remember { mutableStateOf(false) }
 
     LaunchedEffect(defaultStudentId) {
         if (user.isBlank() && defaultStudentId.isNotBlank()) {
@@ -523,30 +524,37 @@ private fun TzcsLoginPanel(
             }
         }
         Spacer(Modifier.height(4.dp))
+        val submitLogin: (Boolean) -> Unit = { allowCleartext ->
+            localBusy = true
+            localError = null
+            localErrorKind = null
+            localErrorUnexpected = false
+            scope.launch {
+                app.tzcs
+                    .loginAndFetch(user, password, vercode, allowCleartextLogin = allowCleartext)
+                    .onSuccess { list ->
+                        password = ""
+                        vercode = ""
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.toast(ctx.getString(R.string.tzcs_refreshed_toast, list.size))
+                    }.onFailure { err ->
+                        val te = err as? TzcsException
+                        localError = err.message
+                        localErrorKind = te?.kind
+                        localErrorUnexpected = te == null || te.kind == TzcsException.Kind.PROTOCOL || te.kind == TzcsException.Kind.OTHER
+                        vercode = ""
+                        reloadCaptcha()
+                    }
+                localBusy = false
+            }
+        }
         Button(
             enabled = !busy && user.isNotBlank() && password.isNotEmpty() && vercode.isNotBlank(),
             onClick = {
-                localBusy = true
-                localError = null
-                localErrorKind = null
-                localErrorUnexpected = false
-                scope.launch {
-                    app.tzcs
-                        .loginAndFetch(user, password, vercode)
-                        .onSuccess { list ->
-                            password = ""
-                            vercode = ""
-                            actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(ctx.getString(R.string.tzcs_refreshed_toast, list.size))
-                        }.onFailure { err ->
-                            val te = err as? TzcsException
-                            localError = err.message
-                            localErrorKind = te?.kind
-                            localErrorUnexpected = te == null || te.kind == TzcsException.Kind.PROTOCOL || te.kind == TzcsException.Kind.OTHER
-                            vercode = ""
-                            reloadCaptcha()
-                        }
-                    localBusy = false
+                if (app.tzcs.requiresCleartextLogin) {
+                    showCleartextConsent = true
+                } else {
+                    submitLogin(false)
                 }
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
@@ -559,6 +567,18 @@ private fun TzcsLoginPanel(
             } else {
                 Text(stringResource(R.string.tzcs_login_action))
             }
+        }
+        if (showCleartextConsent) {
+            ConfirmDialog(
+                title = stringResource(R.string.tzcs_cleartext_consent_title),
+                text = stringResource(R.string.tzcs_cleartext_consent_body),
+                confirm = stringResource(R.string.tzcs_cleartext_consent_confirm),
+                onConfirm = {
+                    showCleartextConsent = false
+                    submitLogin(true)
+                },
+                onDismiss = { showCleartextConsent = false },
+            )
         }
     }
 }
@@ -895,6 +915,7 @@ private fun TzcsVerifyRefreshDialog(
     var captchaError by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var showCleartextConsent by remember { mutableStateOf(false) }
 
     val reloadCaptcha: () -> Unit = {
         if (!captchaLoading) {
@@ -923,6 +944,26 @@ private fun TzcsVerifyRefreshDialog(
     }
 
     LaunchedEffect(Unit) { reloadCaptcha() }
+
+    val submitVerify: (Boolean) -> Unit = { allowCleartext ->
+        busy = true
+        errorMsg = null
+        scope.launch {
+            app.tzcs
+                .loginAndFetch(username, password, vercode, allowCleartextLogin = allowCleartext)
+                .onSuccess { list ->
+                    onRefreshed(list.size)
+                }.onFailure { err ->
+                    errorMsg = err.message
+                    if ((err as? TzcsException)?.kind == TzcsException.Kind.CREDENTIALS) {
+                        revealPassword = true
+                    }
+                    vercode = ""
+                    reloadCaptcha()
+                }
+            busy = false
+        }
+    }
 
     MintAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -984,22 +1025,10 @@ private fun TzcsVerifyRefreshDialog(
             TextButton(
                 enabled = !busy && password.isNotEmpty() && vercode.isNotBlank(),
                 onClick = {
-                    busy = true
-                    errorMsg = null
-                    scope.launch {
-                        app.tzcs
-                            .loginAndFetch(username, password, vercode)
-                            .onSuccess { list ->
-                                onRefreshed(list.size)
-                            }.onFailure { err ->
-                                errorMsg = err.message
-                                if ((err as? TzcsException)?.kind == TzcsException.Kind.CREDENTIALS) {
-                                    revealPassword = true
-                                }
-                                vercode = ""
-                                reloadCaptcha()
-                            }
-                        busy = false
+                    if (app.tzcs.requiresCleartextLogin) {
+                        showCleartextConsent = true
+                    } else {
+                        submitVerify(false)
                     }
                 },
             ) {
@@ -1016,6 +1045,18 @@ private fun TzcsVerifyRefreshDialog(
             }
         },
     )
+    if (showCleartextConsent) {
+        ConfirmDialog(
+            title = stringResource(R.string.tzcs_cleartext_consent_title),
+            text = stringResource(R.string.tzcs_cleartext_consent_body),
+            confirm = stringResource(R.string.tzcs_cleartext_consent_confirm),
+            onConfirm = {
+                showCleartextConsent = false
+                submitVerify(true)
+            },
+            onDismiss = { showCleartextConsent = false },
+        )
+    }
 }
 
 @Composable
