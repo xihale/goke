@@ -1165,6 +1165,15 @@
     <string name="exams_action_mark_deferred">标记缓考</string>
     <string name="exams_action_unmark_deferred">取消缓考</string>
     <string name="exams_action_edit">编辑</string>
+    <string name="exams_edit_event_title">编辑考试</string>
+    <string name="exams_edit_field_title">考试名称</string>
+    <string name="exams_edit_field_date">日期</string>
+    <string name="exams_edit_field_start">开始时间</string>
+    <string name="exams_edit_field_end">结束时间</string>
+    <string name="exams_edit_field_location">考场 / 地点</string>
+    <string name="exams_edit_field_note">备注（含座位号等）</string>
+    <string name="exams_edit_saved_toast">已更新考试信息</string>
+    <string name="exams_edit_time_invalid">结束时间需晚于开始时间</string>
     <string name="exams_deferred_by_grade_tag">成绩单已记缓考</string>
     <string name="exams_week_label">第%1$d周</string>
     <!-- Physical fitness test (tzcs) -->
