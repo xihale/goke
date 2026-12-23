@@ -39,6 +39,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             )
         }
         manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list)
+        WidgetKit.syncTickAlarm(context)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -61,6 +62,11 @@ class TodoWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         TodoWidgetPrefs.deleteAll(context, appWidgetIds)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetKit.syncTickAlarm(context, excludingProvider = TodoWidgetProvider::class.java)
     }
 
     data class Row(
@@ -114,9 +120,13 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 },
             )
             mgr.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
+            WidgetKit.syncTickAlarm(ctx)
         }
 
-        fun refreshAll(ctx: Context) {
+        fun refreshAll(
+            ctx: Context,
+            rescheduleTick: Boolean = true,
+        ) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, TodoWidgetProvider::class.java))
             if (ids.isEmpty()) return
@@ -129,6 +139,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
                 )
             }
             mgr.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx)
         }
 
         /** 当前该显示的行：逾期 + 指定范围内的未完成顶层待办；超出 [MAX_ROWS] 时末尾追加「还有 N 项」。 */

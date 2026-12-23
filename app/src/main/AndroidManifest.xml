@@ -183,10 +183,11 @@
             </intent-filter>
         </receiver>
 
+        <receiver android:name=".widget.WidgetTickReceiver" android:exported="false" />
+
         <receiver android:name=".widget.TodayWidgetProvider" android:exported="true" android:label="@string/widget_today_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="app.goke.widget.TODAY_TICK" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today_info" />
         </receiver>
@@ -198,7 +199,6 @@
         <receiver android:name=".widget.ScheduleWidgetProvider" android:exported="true" android:label="@string/widget_schedule_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="app.goke.widget.SCHEDULE_TICK" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_schedule_info" />
         </receiver>
@@ -210,7 +210,6 @@
         <receiver android:name=".widget.NextWidgetProvider" android:exported="true" android:label="@string/widget_next_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="app.goke.widget.NEXT_TICK" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_next_info" />
         </receiver>

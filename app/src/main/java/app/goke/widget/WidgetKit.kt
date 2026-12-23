@@ -3,6 +3,7 @@ package app.goke.widget
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -19,6 +20,7 @@ import androidx.core.os.BundleCompat
 import app.goke.GokeApp
 import app.goke.MainActivity
 import app.goke.R
+import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
@@ -27,6 +29,7 @@ import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
+import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
@@ -54,7 +57,21 @@ internal object WidgetKit {
     /** 单行矮高阈值（dp）：小于此值时折叠顶栏/多行看板，让单行卡片占满 1 行高度（兼容 4×5 高屏网格 1 行约 135dp）。 */
     const val COMPACT_HEIGHT_DP = 145
     const val PROGRESS_MAX = 1000
-    const val ONGOING_TICK_MINUTES = 5L
+
+    enum class WidgetTarget {
+        TODAY,
+        SCHEDULE,
+        NEXT,
+        TODO,
+        PARCEL,
+    }
+
+    data class WidgetRefreshPlan(
+        val targets: Set<WidgetTarget>,
+        val rescheduleTick: Boolean,
+    ) {
+        val isEmpty: Boolean get() = targets.isEmpty() && !rescheduleTick
+    }
 
     data class SizeClass(
         val compactWidth: Boolean = false,
@@ -320,49 +337,218 @@ internal object WidgetKit {
             }
         }
 
-    /** 计算下一次小组件定时刷新时刻：存在进行中项时按 ONGOING_TICK_MINUTES 截断，无后续节点时回落次日 00:01。 */
+    /** 计算下一次小组件定时刷新时刻：仅在区间起止边界触发，无更早节点时回落次日 00:01。 */
     fun nextTickTime(
         intervals: Iterable<Pair<LocalDateTime, LocalDateTime>>,
         now: LocalDateTime,
     ): LocalDateTime {
-        val hasOngoing = intervals.any { (start, end) -> timePhase(start, end, now) == TimePhase.ONGOING }
+        val midnightRollover =
+            now
+                .toLocalDate()
+                .plusDays(1)
+                .atStartOfDay()
+                .plusMinutes(1)
         val nextTransition =
             intervals
                 .asSequence()
                 .flatMap { (start, end) -> sequenceOf(start, end) }
                 .filter { it.isAfter(now) }
                 .minOrNull()
-                ?: now
-                    .toLocalDate()
-                    .plusDays(1)
-                    .atStartOfDay()
-                    .plusMinutes(1)
-        return if (hasOngoing) {
-            minOf(nextTransition, now.plusMinutes(ONGOING_TICK_MINUTES))
-        } else {
+        return if (nextTransition != null && nextTransition.isBefore(midnightRollover)) {
             nextTransition
+        } else {
+            midnightRollover
         }
     }
 
-    /** 注册下一次小组件 RTC 定时广播。 */
-    fun scheduleTick(
+    /** 查询当前仍有实例的时间敏感型桌面小组件（不含纯事件驱动的 HotWater）。 */
+    fun activeTimeAwareWidgets(
         ctx: Context,
-        receiverClass: Class<*>,
-        action: String,
-        requestCode: Int,
-        intervals: Iterable<Pair<LocalDateTime, LocalDateTime>>,
+        excludingProvider: Class<*>? = null,
+    ): Set<WidgetTarget> {
+        val mgr = AppWidgetManager.getInstance(ctx)
+
+        fun hasIds(cls: Class<*>): Boolean = cls != excludingProvider && mgr.getAppWidgetIds(ComponentName(ctx, cls)).isNotEmpty()
+        return buildSet {
+            if (hasIds(TodayWidgetProvider::class.java)) add(WidgetTarget.TODAY)
+            if (hasIds(ScheduleWidgetProvider::class.java)) add(WidgetTarget.SCHEDULE)
+            if (hasIds(NextWidgetProvider::class.java)) add(WidgetTarget.NEXT)
+            if (hasIds(TodoWidgetProvider::class.java)) add(WidgetTarget.TODO)
+            if (hasIds(ParcelWidgetProvider::class.java)) add(WidgetTarget.PARCEL)
+        }
+    }
+
+    /** 取消统一的桌面小组件 RTC 闹钟。 */
+    fun cancelTickAlarm(ctx: Context) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi =
+            PendingIntent.getBroadcast(
+                ctx,
+                WidgetTickReceiver.REQUEST_CODE,
+                Intent(ctx, WidgetTickReceiver::class.java).setAction(WidgetTickReceiver.ACTION_TICK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+            )
+        if (pi != null) {
+            am.cancel(pi)
+            pi.cancel()
+        }
+    }
+
+    /** 统一协调器：按当前活跃的时间敏感小组件合并且只注册 1 个非唤醒 RTC 边界闹钟；无活跃实例时取消闹钟。 */
+    fun syncTickAlarm(
+        ctx: Context,
+        snap: Snapshot?,
+        st: Settings,
         now: LocalDateTime = LocalDateTime.now(),
-    ) {
+        excludingProvider: Class<*>? = null,
+    ): LocalDateTime? {
+        val active = activeTimeAwareWidgets(ctx, excludingProvider)
+        if (active.isEmpty()) {
+            cancelTickAlarm(ctx)
+            return null
+        }
+        val intervals: List<Pair<LocalDateTime, LocalDateTime>> =
+            when {
+                snap == null -> {
+                    emptyList()
+                }
+
+                WidgetTarget.TODAY in active || WidgetTarget.NEXT in active -> {
+                    timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes))
+                }
+
+                WidgetTarget.SCHEDULE in active -> {
+                    Agenda
+                        .forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
+                        .filterIsInstance<CourseItem>()
+                        .map { it.occ.start to it.occ.end }
+                }
+
+                else -> {
+                    emptyList()
+                }
+            }
         val next = nextTickTime(intervals, now)
         val pi =
             PendingIntent.getBroadcast(
                 ctx,
-                requestCode,
-                Intent(ctx, receiverClass).setAction(action),
+                WidgetTickReceiver.REQUEST_CODE,
+                Intent(ctx, WidgetTickReceiver::class.java).setAction(WidgetTickReceiver.ACTION_TICK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.set(AlarmManager.RTC, next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
+        return next
+    }
+
+    /** 便捷重载：从 GokeApp 读取当前快照与设置后同步共享闹钟。 */
+    fun syncTickAlarm(
+        ctx: Context,
+        now: LocalDateTime = LocalDateTime.now(),
+        excludingProvider: Class<*>? = null,
+    ): LocalDateTime? {
+        val app = ctx.applicationContext as? GokeApp
+        val snap = if (app != null && app.repo.ready.value) app.repo.snapshot.value else null
+        val st = app?.settings?.value ?: Settings()
+        return syncTickAlarm(ctx, snap, st, now, excludingProvider)
+    }
+
+    /** 对比前后快照切片与小组件相关设置，计算仅需刷新的小组件集合及是否需要重算共享边界闹钟。 */
+    fun planRefresh(
+        prevSnap: Snapshot?,
+        currSnap: Snapshot,
+        prevSettings: Settings?,
+        currSettings: Settings,
+    ): WidgetRefreshPlan {
+        if (prevSnap == null || prevSettings == null) {
+            return WidgetRefreshPlan(
+                targets = WidgetTarget.entries.toSet(),
+                rescheduleTick = true,
+            )
+        }
+
+        val semestersChanged = prevSnap.semesters !== currSnap.semesters && prevSnap.semesters != currSnap.semesters
+        val coursesChanged = prevSnap.courses !== currSnap.courses && prevSnap.courses != currSnap.courses
+        val exceptionsChanged = prevSnap.exceptions !== currSnap.exceptions && prevSnap.exceptions != currSnap.exceptions
+        val eventsChanged = prevSnap.events !== currSnap.events && prevSnap.events != currSnap.events
+        val listsChanged = prevSnap.lists !== currSnap.lists && prevSnap.lists != currSnap.lists
+        val tasksRefChanged = prevSnap.tasks !== currSnap.tasks && prevSnap.tasks != currSnap.tasks
+        val parcelTasksChanged =
+            tasksRefChanged && prevSnap.tasks.filter(::isParcel) != currSnap.tasks.filter(::isParcel)
+        val nonParcelTasksChanged =
+            tasksRefChanged && prevSnap.tasks.filterNot(::isParcel) != currSnap.tasks.filterNot(::isParcel)
+
+        val defaultBlockChanged = prevSettings.defaultBlockMinutes != currSettings.defaultBlockMinutes
+        val showTeacherChanged = prevSettings.showTeacher != currSettings.showTeacher
+        val themeScopeChanged = prevSettings.themeScopeWidgets != currSettings.themeScopeWidgets
+        val courseColorChanged = prevSettings.courseColorMode != currSettings.courseColorMode
+
+        val courseSliceChanged = semestersChanged || coursesChanged || exceptionsChanged
+        val courseAppearanceChanged = showTeacherChanged || themeScopeChanged || courseColorChanged
+
+        val targets = mutableSetOf<WidgetTarget>()
+        if (courseSliceChanged || eventsChanged || nonParcelTasksChanged || parcelTasksChanged || listsChanged || defaultBlockChanged || courseAppearanceChanged) {
+            targets += WidgetTarget.TODAY
+            targets += WidgetTarget.NEXT
+        }
+        if (courseSliceChanged || courseAppearanceChanged) {
+            targets += WidgetTarget.SCHEDULE
+        }
+        if (nonParcelTasksChanged || parcelTasksChanged || listsChanged) {
+            targets += WidgetTarget.TODO
+        }
+        if (parcelTasksChanged) {
+            targets += WidgetTarget.PARCEL
+        }
+
+        val rescheduleTick =
+            courseSliceChanged || eventsChanged || nonParcelTasksChanged || parcelTasksChanged || defaultBlockChanged
+
+        return WidgetRefreshPlan(targets = targets, rescheduleTick = rescheduleTick)
+    }
+
+    /** 按 [WidgetRefreshPlan] 定向刷新受影响的小组件，并在需要时仅协调一次共享闹钟。 */
+    fun applyRefreshPlan(
+        ctx: Context,
+        plan: WidgetRefreshPlan,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime = LocalDateTime.now(),
+    ) {
+        if (WidgetTarget.TODO in plan.targets) {
+            TodoWidgetProvider.refreshAll(ctx, rescheduleTick = false)
+        }
+        if (WidgetTarget.PARCEL in plan.targets) {
+            ParcelWidgetProvider.refreshAll(ctx, rescheduleTick = false)
+        }
+        if (WidgetTarget.TODAY in plan.targets) {
+            TodayWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+        }
+        if (WidgetTarget.SCHEDULE in plan.targets) {
+            ScheduleWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+        }
+        if (WidgetTarget.NEXT in plan.targets) {
+            NextWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+        }
+        if (plan.rescheduleTick) {
+            syncTickAlarm(ctx, snap, st, now)
+        }
+    }
+
+    /** 刷新全部活跃的时间敏感型小组件并统一协调一次共享边界闹钟。 */
+    fun refreshActiveTimeAwareWidgets(
+        ctx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime = LocalDateTime.now(),
+    ) {
+        applyRefreshPlan(
+            ctx = ctx,
+            plan = WidgetRefreshPlan(targets = WidgetTarget.entries.toSet(), rescheduleTick = true),
+            snap = snap,
+            st = st,
+            now = now,
+        )
     }
 
     /** 当前桌面/系统是否处于深色模式（与小组件 XML values-night 解析保持一致）。 */
@@ -570,12 +756,6 @@ internal object WidgetKit {
     }
 
     fun refreshAllWidgets(app: GokeApp) {
-        val snap = app.repo.snapshot.value
-        val st = app.settings.value
-        TodoWidgetProvider.refreshAll(app)
-        ParcelWidgetProvider.refreshAll(app)
-        TodayWidgetProvider.refreshAll(app, snap, st)
-        ScheduleWidgetProvider.refreshAll(app, snap, st)
-        NextWidgetProvider.refreshAll(app, snap, st)
+        refreshActiveTimeAwareWidgets(app, app.repo.snapshot.value, app.settings.value)
     }
 }

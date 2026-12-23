@@ -48,7 +48,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             )
         }
         manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.sched_list)
-        if (snap != null) scheduleTick(context, snap, st)
+        WidgetKit.syncTickAlarm(context, snap, st)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -69,15 +69,9 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.sched_list)
     }
 
-    override fun onReceive(
-        context: Context,
-        intent: Intent,
-    ) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_TICK) {
-            val app = context.gokeApp
-            if (app.repo.ready.value) refreshAll(context, app.repo.snapshot.value, app.settings.value)
-        }
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetKit.syncTickAlarm(context, excludingProvider = ScheduleWidgetProvider::class.java)
     }
 
     internal data class Row(
@@ -96,12 +90,11 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
     )
 
     companion object {
-        const val ACTION_TICK = "app.goke.widget.SCHEDULE_TICK"
-
         fun refreshAll(
             ctx: Context,
             snap: Snapshot,
             st: Settings,
+            rescheduleTick: Boolean = true,
         ) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, ScheduleWidgetProvider::class.java))
@@ -115,21 +108,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 )
             }
             mgr.notifyAppWidgetViewDataChanged(ids, R.id.sched_list)
-            scheduleTick(ctx, snap, st)
-        }
-
-        private fun scheduleTick(
-            ctx: Context,
-            snap: Snapshot,
-            st: Settings,
-            now: LocalDateTime = LocalDateTime.now(),
-        ) {
-            val intervals =
-                Agenda
-                    .forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
-                    .filterIsInstance<CourseItem>()
-                    .map { it.occ.start to it.occ.end }
-            WidgetKit.scheduleTick(ctx, ScheduleWidgetProvider::class.java, ACTION_TICK, 7, intervals, now)
+            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx, snap, st)
         }
 
         internal fun rows(

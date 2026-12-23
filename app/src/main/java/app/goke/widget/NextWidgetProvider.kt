@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
@@ -47,7 +46,7 @@ class NextWidgetProvider : AppWidgetProvider() {
                 },
             )
         }
-        if (snap != null) scheduleTick(context, snap, st)
+        WidgetKit.syncTickAlarm(context, snap, st)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -67,19 +66,9 @@ class NextWidgetProvider : AppWidgetProvider() {
         )
     }
 
-    override fun onReceive(
-        context: Context,
-        intent: Intent,
-    ) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_TICK) {
-            val app = context.gokeApp
-            if (app.repo.ready.value) {
-                val snap = app.repo.snapshot.value
-                val st = app.settings.value
-                refreshAll(context, snap, st)
-            }
-        }
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetKit.syncTickAlarm(context, excludingProvider = NextWidgetProvider::class.java)
     }
 
     internal enum class BadgeTone { MUTED, CODE, OVERDUE }
@@ -112,13 +101,13 @@ class NextWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        const val ACTION_TICK = "app.goke.widget.NEXT_TICK"
         internal const val MAX_PREVIEW_SUMMARIES = 20
 
         fun refreshAll(
             ctx: Context,
             snap: Snapshot,
             st: Settings,
+            rescheduleTick: Boolean = true,
         ) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, NextWidgetProvider::class.java))
@@ -131,17 +120,7 @@ class NextWidgetProvider : AppWidgetProvider() {
                     },
                 )
             }
-            scheduleTick(ctx, snap, st)
-        }
-
-        internal fun scheduleTick(
-            ctx: Context,
-            snap: Snapshot,
-            st: Settings,
-            now: LocalDateTime = LocalDateTime.now(),
-        ) {
-            val intervals = WidgetKit.timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes))
-            WidgetKit.scheduleTick(ctx, NextWidgetProvider::class.java, ACTION_TICK, 27, intervals, now)
+            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx, snap, st)
         }
 
         private fun timeRange(

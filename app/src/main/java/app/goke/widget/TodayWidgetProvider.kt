@@ -50,7 +50,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
             )
         }
         manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.today_list)
-        if (snap != null) scheduleTick(context, snap, st)
+        WidgetKit.syncTickAlarm(context, snap, st)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -71,15 +71,9 @@ class TodayWidgetProvider : AppWidgetProvider() {
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.today_list)
     }
 
-    override fun onReceive(
-        context: Context,
-        intent: Intent,
-    ) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_TICK) {
-            val app = context.gokeApp
-            if (app.repo.ready.value) refreshAll(context, app.repo.snapshot.value, app.settings.value)
-        }
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetKit.syncTickAlarm(context, excludingProvider = TodayWidgetProvider::class.java)
     }
 
     data class Row(
@@ -109,13 +103,13 @@ class TodayWidgetProvider : AppWidgetProvider() {
     )
 
     companion object {
-        const val ACTION_TICK = "app.goke.widget.TODAY_TICK"
         private const val MAX_ROWS = 40
 
         fun refreshAll(
             ctx: Context,
             snap: Snapshot,
             st: Settings,
+            rescheduleTick: Boolean = true,
         ) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, TodayWidgetProvider::class.java))
@@ -129,17 +123,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 )
             }
             mgr.notifyAppWidgetViewDataChanged(ids, R.id.today_list)
-            scheduleTick(ctx, snap, st)
-        }
-
-        private fun scheduleTick(
-            ctx: Context,
-            snap: Snapshot,
-            st: Settings,
-            now: LocalDateTime = LocalDateTime.now(),
-        ) {
-            val intervals = WidgetKit.timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes))
-            WidgetKit.scheduleTick(ctx, TodayWidgetProvider::class.java, ACTION_TICK, 17, intervals, now)
+            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx, snap, st)
         }
 
         fun rows(
