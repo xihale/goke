@@ -776,6 +776,8 @@
     };
   }
 
+  let weekRangeTrackSeq = 0;
+
   /**
    * CSP-compliant SVG multi-segment WeekRangeTrack (zero inline styles).
    * Supports tap-to-toggle, drag-to-paint/erase, endpoint resizing, and keyboard navigation.
@@ -786,8 +788,10 @@
     currentWeek,
     isInvalid,
     errorId,
+    labelledBy,
     onChange,
   }) {
+    const trackUid = `week-range-track-${++weekRangeTrackSeq}`;
     const safeTotal = Math.max(1, Number(totalWeeks) || 1);
     const clampedCurrent = currentWeek ? Math.min(Math.max(Number(currentWeek), 1), safeTotal) : null;
 
@@ -857,17 +861,37 @@
     svg.appendChild(dragHalo);
     svg.appendChild(bubbleGroup);
 
+    const optionEls = [];
+    for (let w = 1; w <= safeTotal; w += 1) {
+      const isCurrent = clampedCurrent !== null && w === clampedCurrent;
+      const label = isCurrent ? `第 ${w} 周（本周）` : `第 ${w} 周`;
+      optionEls.push(
+        el('div', {
+          id: `${trackUid}-opt-${w}`,
+          className: 'sr-only',
+          role: 'option',
+          'aria-selected': weekSet.has(w) ? 'true' : 'false',
+          text: label,
+        }),
+      );
+    }
+
     const trackBox = el(
       'div',
       {
         className: `week-range-track${isInvalid ? ' is-invalid' : ''}`,
-        role: 'group',
+        role: 'listbox',
         tabindex: '0',
-        'aria-label': '上课周次时间轴（左右方向键移动，空格切换，Shift 加方向键连选）',
+        'aria-multiselectable': 'true',
+        'aria-orientation': 'horizontal',
+        'aria-labelledby': labelledBy || null,
+        'aria-label': labelledBy ? null : '上课周次时间轴（左右方向键移动，空格切换，Shift 加方向键连选）',
+        'aria-activedescendant': optionEls[cursorWeek - 1] ? optionEls[cursorWeek - 1].id : null,
         'aria-invalid': isInvalid ? 'true' : null,
         'aria-describedby': isInvalid && errorId ? errorId : null,
       },
       svg,
+      optionEls,
     );
 
     const boundsEl = el(
@@ -877,6 +901,22 @@
       el('span', { text: String(safeTotal) }),
     );
     const summaryEl = el('div', { className: 'week-range-summary tabular' });
+    const statusEl = el('div', {
+      className: 'sr-only',
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-atomic': 'true',
+    });
+
+    function formatWeekSummary() {
+      if (weekSet.size === 0) return '未选择周次';
+      const formatted = WeekTrackMath.formatWeekSet(weekSet);
+      return `第 ${formatted} 周 · 共 ${weekSet.size} 周`;
+    }
+
+    function announceStatus(message) {
+      statusEl.textContent = message;
+    }
 
     function renderSegments() {
       const segs = WeekTrackMath.weeksToSegments(weekSet);
@@ -956,17 +996,17 @@
         dragHalo.classList.add('is-hidden');
       }
 
-      if (weekSet.size === 0) {
-        summaryEl.textContent = '未选择周次';
-        summaryEl.classList.add('is-empty');
-        trackBox.setAttribute('aria-valuetext', '未选择周次');
-      } else {
-        const formatted = WeekTrackMath.formatWeekSet(weekSet);
-        const text = `第 ${formatted} 周 · 共 ${weekSet.size} 周`;
-        summaryEl.textContent = text;
-        summaryEl.classList.remove('is-empty');
-        trackBox.setAttribute('aria-valuetext', text);
+      for (let w = 1; w <= safeTotal; w += 1) {
+        optionEls[w - 1].setAttribute('aria-selected', weekSet.has(w) ? 'true' : 'false');
       }
+      const activeOption = optionEls[cursorWeek - 1];
+      if (activeOption) {
+        trackBox.setAttribute('aria-activedescendant', activeOption.id);
+      }
+
+      const summaryText = formatWeekSummary();
+      summaryEl.textContent = summaryText;
+      summaryEl.classList.toggle('is-empty', weekSet.size === 0);
     }
 
     function clientXToSvgX(clientX) {
@@ -975,11 +1015,12 @@
       return ((clientX - rect.left) / rect.width) * VB_W;
     }
 
-    function commitWeekSet(nextSet) {
+    function commitWeekSet(nextSet, { announce = false } = {}) {
       weekSet.clear();
       for (const w of nextSet) weekSet.add(w);
       onChange();
       renderSegments();
+      if (announce) announceStatus(formatWeekSummary());
     }
 
     let pointerId = null;
@@ -1053,9 +1094,10 @@
         const sx = clientXToSvgX(e.clientX);
         const w = WeekTrackMath.xToWeek(sx, TRACK_START, TRACK_END, 1, safeTotal);
         cursorWeek = w;
-        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, w));
+        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, w), { announce: true });
       } else {
         renderSegments();
+        announceStatus(formatWeekSummary());
       }
     }
 
@@ -1080,22 +1122,25 @@
         else if (e.key === 'End') cursorWeek = safeTotal;
         if (e.shiftKey) {
           const adding = weekSet.has(prev) || !weekSet.has(cursorWeek);
-          commitWeekSet(WeekTrackMath.applyDragRange(weekSet, prev, cursorWeek, adding));
+          commitWeekSet(WeekTrackMath.applyDragRange(weekSet, prev, cursorWeek, adding), { announce: true });
         } else {
           renderSegments();
         }
       } else if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
-        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, cursorWeek));
+        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, cursorWeek), { announce: true });
       }
     });
 
     renderSegments();
 
     return {
-      el: el('div', { className: 'week-range-wrap' }, trackBox, boundsEl, summaryEl),
+      el: el('div', { className: 'week-range-wrap' }, trackBox, boundsEl, summaryEl, statusEl),
       focusEl: trackBox,
-      sync: renderSegments,
+      sync: ({ announce = false } = {}) => {
+        renderSegments();
+        if (announce) announceStatus(formatWeekSummary());
+      },
     };
   }
 
@@ -5105,7 +5150,7 @@
         weekSet.clear();
         for (const w of opt.weeks) weekSet.add(w);
         syncWeeksModel();
-        if (wTrack) wTrack.sync();
+        if (wTrack) wTrack.sync({ announce: true });
       },
     });
 
@@ -5115,6 +5160,7 @@
       currentWeek: ctxWeek,
       isInvalid: Boolean(errors.weeks),
       errorId: 'inspector-course-weeks-error',
+      labelledBy: 'inspector-course-weeks-label',
       onChange: () => {
         syncWeeksModel();
       },
@@ -5128,7 +5174,7 @@
         el(
           'div',
           { className: 'week-picker-title-row' },
-          el('span', { className: 'label-md text-muted', text: '上课周次' }),
+          el('span', { id: 'inspector-course-weeks-label', className: 'label-md text-muted', text: '上课周次' }),
           weekCountLabel,
         ),
         presetStrip.el,
