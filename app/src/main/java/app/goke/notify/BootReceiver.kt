@@ -4,13 +4,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import app.goke.gokeApp
+import app.goke.widget.WidgetKit
 
-/** 开机 / 升级 / 改时间或时区后：应用进程启动时会自动重新排提醒、刷新小组件，这里只需确保进程被拉起。 */
+/** 开机 / 升级 / 改时间或时区后：冷启动由 GokeApp 首帧自动刷新；热进程立即刷新活跃小组件并重排边界闹钟。 */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(
         context: Context,
         intent: Intent,
     ) {
-        context.gokeApp
+        val app = context.gokeApp
+        if (app.repo.ready.value) {
+            WidgetKit.refreshActiveTimeAwareWidgets(context, app.repo.snapshot.value, app.settings.value)
+        }
     }
 }

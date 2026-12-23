@@ -2,6 +2,7 @@ package app.goke.widget
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.view.View
 import android.widget.FrameLayout
@@ -14,13 +15,22 @@ import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
 import app.goke.core.agenda.TaskItem
 import app.goke.core.model.Course
+import app.goke.core.model.CourseException
 import app.goke.core.model.Event
+import app.goke.core.model.ExceptionType
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.model.TaskList
 import app.goke.core.recurrence.CourseOccurrence
+import app.goke.data.CourseColorMode
 import app.goke.data.Settings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -128,7 +138,7 @@ class WidgetKitHelpersTest {
     }
 
     @Test
-    fun nextTickTimeHandlesUpcomingOngoingCompletedAndEmptyCases() {
+    fun nextTickTimeSchedulesStrictlyOnBoundariesAndMidnightRollover() {
         val day = LocalDate.of(2026, 9, 14)
 
         // Upcoming item: wakes at earliest future start
@@ -140,17 +150,18 @@ class WidgetKitHelpersTest {
             )
         assertEquals(day.atTime(8, 30), WidgetKit.nextTickTime(intervalsUpcoming, nowUpcoming))
 
-        // Ongoing item with >5 min remaining: clamps to now + ONGOING_TICK_MINUTES
-        val nowOngoingClamped = day.atTime(9, 0)
+        // Ongoing item with >5 min remaining: wakes strictly at exact end boundary (no 5-min clamp)
+        val nowOngoing = day.atTime(9, 0)
         val ongoingInterval = listOf(day.atTime(8, 30) to day.atTime(10, 5))
-        assertEquals(
-            nowOngoingClamped.plusMinutes(WidgetKit.ONGOING_TICK_MINUTES),
-            WidgetKit.nextTickTime(ongoingInterval, nowOngoingClamped),
-        )
+        assertEquals(day.atTime(10, 5), WidgetKit.nextTickTime(ongoingInterval, nowOngoing))
 
         // Ongoing item with <5 min remaining: wakes at exact end time
         val nowOngoingEndingSoon = day.atTime(10, 2)
         assertEquals(day.atTime(10, 5), WidgetKit.nextTickTime(ongoingInterval, nowOngoingEndingSoon))
+
+        // Overnight interval ending after midnight still rolls over at 00:01 next day
+        val overnight = listOf(day.atTime(23, 0) to day.plusDays(1).atTime(1, 0))
+        assertEquals(day.plusDays(1).atTime(0, 1), WidgetKit.nextTickTime(overnight, day.atTime(23, 30)))
 
         // Completed items only: falls back to 00:01 next day
         val nowAfterAll = day.atTime(12, 0)
@@ -230,7 +241,43 @@ class WidgetKitHelpersTest {
     }
 
     @Test
-    fun scheduleTickRegistersRtcAlarmWithExpectedActionRequestCodeAndFlags() {
+    fun allSixWidgetMetadataFilesDisableOsPolling() {
+        val infoXmls =
+            listOf(
+                R.xml.widget_today_info,
+                R.xml.widget_schedule_info,
+                R.xml.widget_parcel_info,
+                R.xml.widget_todo_info,
+                R.xml.widget_next_info,
+                R.xml.widget_hotwater_info,
+            )
+        for (xmlRes in infoXmls) {
+            ctx.resources.getXml(xmlRes).use { parser ->
+                var event = parser.eventType
+                var found = false
+                while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                    if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "appwidget-provider") {
+                        found = true
+                        val attrs = android.util.Xml.asAttributeSet(parser)
+                        val period =
+                            ctx.obtainStyledAttributes(attrs, intArrayOf(android.R.attr.updatePeriodMillis)).let { ta ->
+                                try {
+                                    ta.getInt(0, -1)
+                                } finally {
+                                    ta.recycle()
+                                }
+                            }
+                        assertEquals("Expected updatePeriodMillis=0 for xmlRes=$xmlRes", 0, period)
+                    }
+                    event = parser.next()
+                }
+                assertTrue("appwidget-provider tag missing in xmlRes=$xmlRes", found)
+            }
+        }
+    }
+
+    @Test
+    fun syncTickAlarmCoalescesActiveProvidersIntoSingleBoundaryRtcAlarmAndCancelsOnDisabled() {
         val day = LocalDate.of(2026, 9, 14)
         val now = day.atTime(9, 10)
         val ongoingEvent =
@@ -244,24 +291,217 @@ class WidgetKitHelpersTest {
         val snap = Snapshot(events = listOf(ongoingEvent))
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val shadowAm = Shadows.shadowOf(am)
+        val shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(ctx))
 
-        NextWidgetProvider.scheduleTick(ctx, snap, Settings(), now)
+        // Pin Today, Schedule, and Next together
+        shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today)
+        shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule)
+        shadowMgr.createWidget(NextWidgetProvider::class.java, R.layout.widget_next)
 
+        // Calling syncTickAlarm multiple times still leaves exactly ONE shared RTC alarm
+        WidgetKit.syncTickAlarm(ctx, snap, Settings(), now)
+        WidgetKit.syncTickAlarm(ctx, snap, Settings(), now)
+
+        assertEquals(1, shadowAm.scheduledAlarms.size)
         val scheduled = shadowAm.nextScheduledAlarm
         assertNotNull(scheduled)
         assertEquals(AlarmManager.RTC, scheduled!!.type)
-        val expectedMillis =
-            now
-                .plusMinutes(WidgetKit.ONGOING_TICK_MINUTES)
+        val expectedBoundaryMillis =
+            day
+                .atTime(10, 0)
                 .atZone(ZoneId.systemDefault())
                 .toInstant()
                 .toEpochMilli()
-        assertEquals(expectedMillis, scheduled.triggerAtTime)
+        assertEquals(expectedBoundaryMillis, scheduled.triggerAtTime)
 
         val shadowPi = Shadows.shadowOf(scheduled.operation)
-        assertEquals(27, shadowPi.requestCode)
+        assertEquals(WidgetTickReceiver.REQUEST_CODE, shadowPi.requestCode)
         assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, shadowPi.flags)
-        assertEquals(NextWidgetProvider.ACTION_TICK, shadowPi.savedIntent.action)
-        assertEquals(NextWidgetProvider::class.java.name, shadowPi.savedIntent.component?.className)
+        assertEquals(WidgetTickReceiver.ACTION_TICK, shadowPi.savedIntent.action)
+        assertEquals(WidgetTickReceiver::class.java.name, shadowPi.savedIntent.component?.className)
+
+        // Remove all pinned instances (simulated by passing excludingProvider on a single active provider)
+        WidgetKit.cancelTickAlarm(ctx)
+        assertEquals(0, shadowAm.scheduledAlarms.size)
+        assertNull(shadowAm.nextScheduledAlarm)
+    }
+
+    @Test
+    fun todoAndParcelWidgetsScheduleMidnightRolloverAndOnDisabledCancelsWhenLastRemoved() {
+        val day = LocalDate.of(2026, 9, 14)
+        val now = day.atTime(9, 10)
+        val ongoingEvent =
+            Event(
+                id = "e_ongoing",
+                title = "Lab",
+                start = day.atTime(9, 0),
+                end = day.atTime(10, 0),
+                allDay = false,
+            )
+        val snap = Snapshot(events = listOf(ongoingEvent))
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAm = Shadows.shadowOf(am)
+        val shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(ctx))
+
+        // Only HotWater pinned -> zero alarms
+        shadowMgr.createWidget(HotWaterWidgetProvider::class.java, R.layout.widget_hotwater)
+        assertNull(WidgetKit.syncTickAlarm(ctx, snap, Settings(), now))
+        assertEquals(0, shadowAm.scheduledAlarms.size)
+
+        // Pin TodoWidgetProvider -> schedules 00:01 midnight rollover (ignores intraday event)
+        shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo)
+        val scheduledAt = WidgetKit.syncTickAlarm(ctx, snap, Settings(), now)
+        assertEquals(day.plusDays(1).atTime(0, 1), scheduledAt)
+        assertEquals(1, shadowAm.scheduledAlarms.size)
+
+        // Removing the last TodoWidgetProvider via onDisabled cancels the shared alarm
+        TodoWidgetProvider().onDisabled(ctx)
+        assertEquals(0, shadowAm.scheduledAlarms.size)
+        assertNull(shadowAm.nextScheduledAlarm)
+    }
+
+    @Test
+    fun planRefreshRoutesOnlyAffectedWidgetsPerSnapshotSliceAndSettings() {
+        val baseSem = Semester(id = "sem1", name = "2026 Fall", week1Monday = LocalDate.of(2026, 9, 1))
+        val baseCourse =
+            Course(
+                id = "c1",
+                semesterId = "sem1",
+                name = "Algorithms",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1),
+            )
+        val baseTask = Task(id = "t1", title = "Read paper", done = false)
+        val baseParcel =
+            Task(
+                id = "p1",
+                title = "取件 12-34",
+                source = Source.PARCEL,
+                extra = mapOf("code" to "12-34"),
+            )
+        val baseList = TaskList(id = "l1", name = "Study")
+        val baseSnap =
+            Snapshot(
+                semesters = listOf(baseSem),
+                courses = listOf(baseCourse),
+                tasks = listOf(baseTask, baseParcel),
+                lists = listOf(baseList),
+            )
+        val baseSettings = Settings()
+
+        // 1. Initial emission refreshes all 5 providers and reschedules tick
+        val initialPlan = WidgetKit.planRefresh(null, baseSnap, null, baseSettings)
+        assertEquals(WidgetKit.WidgetTarget.entries.toSet(), initialPlan.targets)
+        assertTrue(initialPlan.rescheduleTick)
+
+        // 2. No-op emission produces empty plan
+        val noopPlan = WidgetKit.planRefresh(baseSnap, baseSnap, baseSettings, baseSettings)
+        assertTrue(noopPlan.isEmpty)
+
+        // 3. Mutating only non-parcel tasks refreshes Todo, Today, Next (skips Schedule and Parcel)
+        val nonParcelSnap = baseSnap.put(baseTask.copy(done = true))
+        val nonParcelPlan = WidgetKit.planRefresh(baseSnap, nonParcelSnap, baseSettings, baseSettings)
+        assertEquals(
+            setOf(WidgetKit.WidgetTarget.TODO, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT),
+            nonParcelPlan.targets,
+        )
+        assertTrue(nonParcelPlan.rescheduleTick)
+
+        // 4. Mutating only parcel tasks refreshes Parcel, Todo, Today, Next (skips Schedule)
+        val parcelSnap = baseSnap.put(baseParcel.copy(done = true))
+        val parcelPlan = WidgetKit.planRefresh(baseSnap, parcelSnap, baseSettings, baseSettings)
+        assertEquals(
+            setOf(
+                WidgetKit.WidgetTarget.PARCEL,
+                WidgetKit.WidgetTarget.TODO,
+                WidgetKit.WidgetTarget.TODAY,
+                WidgetKit.WidgetTarget.NEXT,
+            ),
+            parcelPlan.targets,
+        )
+        assertTrue(parcelPlan.rescheduleTick)
+
+        // 5. Mutating only courses, semesters, or exceptions refreshes Schedule, Today, Next (skips Todo and Parcel)
+        val coursePlan = WidgetKit.planRefresh(baseSnap, baseSnap.put(baseCourse.copy(name = "OS")), baseSettings, baseSettings)
+        val semesterPlan = WidgetKit.planRefresh(baseSnap, baseSnap.put(baseSem.copy(name = "2026 Winter")), baseSettings, baseSettings)
+        val exceptionPlan =
+            WidgetKit.planRefresh(
+                baseSnap,
+                baseSnap.put(CourseException(id = "ex1", courseId = "c1", week = 1, type = ExceptionType.CANCEL)),
+                baseSettings,
+                baseSettings,
+            )
+        val expectedCourseTargets =
+            setOf(WidgetKit.WidgetTarget.SCHEDULE, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT)
+        assertEquals(expectedCourseTargets, coursePlan.targets)
+        assertEquals(expectedCourseTargets, semesterPlan.targets)
+        assertEquals(expectedCourseTargets, exceptionPlan.targets)
+        assertTrue(coursePlan.rescheduleTick)
+        assertTrue(semesterPlan.rescheduleTick)
+        assertTrue(exceptionPlan.rescheduleTick)
+
+        // 6. Mutating only events refreshes Today and Next
+        val eventSnap =
+            baseSnap.put(
+                Event(
+                    id = "e1",
+                    title = "Talk",
+                    start = LocalDate.of(2026, 9, 14).atTime(15, 0),
+                    end = LocalDate.of(2026, 9, 14).atTime(16, 0),
+                ),
+            )
+        val eventPlan = WidgetKit.planRefresh(baseSnap, eventSnap, baseSettings, baseSettings)
+        assertEquals(setOf(WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT), eventPlan.targets)
+        assertTrue(eventPlan.rescheduleTick)
+
+        // 7. Mutating only lists refreshes Todo, Today, Next without rescheduling alarm
+        val listPlan = WidgetKit.planRefresh(baseSnap, baseSnap.put(baseList.copy(name = "Work")), baseSettings, baseSettings)
+        assertEquals(
+            setOf(WidgetKit.WidgetTarget.TODO, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT),
+            listPlan.targets,
+        )
+        assertFalse(listPlan.rescheduleTick)
+
+        // 8. Widget-affecting settings vs unrelated settings
+        val blockSettingsPlan =
+            WidgetKit.planRefresh(baseSnap, baseSnap, baseSettings, baseSettings.copy(defaultBlockMinutes = 45))
+        assertEquals(setOf(WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT), blockSettingsPlan.targets)
+        assertTrue(blockSettingsPlan.rescheduleTick)
+
+        val teacherPlan =
+            WidgetKit.planRefresh(baseSnap, baseSnap, baseSettings, baseSettings.copy(showTeacher = !baseSettings.showTeacher))
+        assertEquals(expectedCourseTargets, teacherPlan.targets)
+        assertFalse(teacherPlan.rescheduleTick)
+
+        val themeScopePlan =
+            WidgetKit.planRefresh(
+                baseSnap,
+                baseSnap,
+                baseSettings,
+                baseSettings.copy(themeScopeWidgets = !baseSettings.themeScopeWidgets),
+            )
+        assertEquals(expectedCourseTargets, themeScopePlan.targets)
+        assertFalse(themeScopePlan.rescheduleTick)
+
+        val colorModePlan =
+            WidgetKit.planRefresh(
+                baseSnap,
+                baseSnap,
+                baseSettings,
+                baseSettings.copy(courseColorMode = CourseColorMode.PLANT_CLASSIC),
+            )
+        assertEquals(expectedCourseTargets, colorModePlan.targets)
+        assertFalse(colorModePlan.rescheduleTick)
+
+        val unrelatedSettingsPlan =
+            WidgetKit.planRefresh(
+                baseSnap,
+                baseSnap,
+                baseSettings,
+                baseSettings.copy(autoBackup = !baseSettings.autoBackup, remindCourse = !baseSettings.remindCourse),
+            )
+        assertTrue(unrelatedSettingsPlan.isEmpty)
     }
 }

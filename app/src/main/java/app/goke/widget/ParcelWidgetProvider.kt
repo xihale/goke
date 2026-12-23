@@ -38,6 +38,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             )
         }
         manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.parcel_list)
+        WidgetKit.syncTickAlarm(context)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -55,6 +56,11 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.parcel_list)
     }
 
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        WidgetKit.syncTickAlarm(context, excludingProvider = ParcelWidgetProvider::class.java)
+    }
+
     data class Row(
         val id: String,
         val code: String,
@@ -66,7 +72,10 @@ class ParcelWidgetProvider : AppWidgetProvider() {
     companion object {
         private const val MAX_ROWS = 30
 
-        fun refreshAll(ctx: Context) {
+        fun refreshAll(
+            ctx: Context,
+            rescheduleTick: Boolean = true,
+        ) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, ParcelWidgetProvider::class.java))
             if (ids.isEmpty()) return
@@ -79,6 +88,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
                 )
             }
             mgr.notifyAppWidgetViewDataChanged(ids, R.id.parcel_list)
+            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx)
         }
 
         fun rows(

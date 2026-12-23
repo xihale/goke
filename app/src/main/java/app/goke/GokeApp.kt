@@ -30,11 +30,13 @@ import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.data.AutoBackup
+import app.goke.data.CourseColorMode
 import app.goke.data.ErrorReporter
 import app.goke.data.MintDb
 import app.goke.data.ParcelRuleStore
 import app.goke.data.Repository
 import app.goke.data.SecretStore
+import app.goke.data.Settings
 import app.goke.data.SettingsStore
 import app.goke.data.TelemetryClient
 import app.goke.data.UpdateChecker
@@ -58,11 +60,7 @@ import app.goke.sync.PeriodicSync
 import app.goke.ui.campus.clearRepairBitmapCache
 import app.goke.ui.components.clearWallpaperCache
 import app.goke.widget.HotWaterWidgetProvider
-import app.goke.widget.NextWidgetProvider
-import app.goke.widget.ParcelWidgetProvider
-import app.goke.widget.ScheduleWidgetProvider
-import app.goke.widget.TodayWidgetProvider
-import app.goke.widget.TodoWidgetProvider
+import app.goke.widget.WidgetKit
 import app.goke.workstudy.WorkStudySyncManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -314,7 +312,7 @@ open class GokeApp : Application() {
                         if (enabled) Notifications.postQuickAdd(this@GokeApp) else Notifications.cancelQuickAdd(this@GokeApp)
                     }
             }
-            // 数据或设置变化后重新排提醒并刷新全部 5 款桌面小组件（防抖，避免连续编辑时反复调度；仅监听影响提醒/备份/小组件的设置字段）
+            // 数据或设置变化后重新排提醒并按切片差异定向刷新受影响的桌面小组件（防抖，避免连续编辑时反复调度）
             val relevantSettings =
                 settings.flow
                     .map { st ->
@@ -322,6 +320,7 @@ open class GokeApp : Application() {
                             autoBackup = st.autoBackup,
                             autoMute = st.autoMute,
                             backupKeep = st.backupKeep,
+                            courseColorMode = st.courseColorMode,
                             dailyDigest = st.dailyDigest,
                             defaultBlockMinutes = st.defaultBlockMinutes,
                             digestHour = st.digestHour,
@@ -337,20 +336,24 @@ open class GokeApp : Application() {
                             remindTask = st.remindTask,
                             showSmsEnabled = st.showSmsEnabled,
                             showTeacher = st.showTeacher,
+                            themeScopeWidgets = st.themeScopeWidgets,
                         ) to st
                     }.distinctUntilChanged { old, new -> old.first == new.first }
+            var prevSnap: Snapshot? = null
+            var prevSettings: Settings? = null
             combine(repo.snapshot, relevantSettings) { s, (_, st) -> s to st }
                 .debounce(800)
                 .collect { (snap, st) ->
                     reminders.reschedule(snap, st)
                     LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
                     launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
-                    launch(Dispatchers.Default) {
-                        TodayWidgetProvider.refreshAll(this@GokeApp, snap, st)
-                        TodoWidgetProvider.refreshAll(this@GokeApp)
-                        ParcelWidgetProvider.refreshAll(this@GokeApp)
-                        ScheduleWidgetProvider.refreshAll(this@GokeApp, snap, st)
-                        NextWidgetProvider.refreshAll(this@GokeApp, snap, st)
+                    val refreshPlan = WidgetKit.planRefresh(prevSnap, snap, prevSettings, st)
+                    prevSnap = snap
+                    prevSettings = st
+                    if (!refreshPlan.isEmpty) {
+                        launch(Dispatchers.Default) {
+                            WidgetKit.applyRefreshPlan(this@GokeApp, refreshPlan, snap, st)
+                        }
                     }
                 }
         }
@@ -368,6 +371,7 @@ open class GokeApp : Application() {
         val autoBackup: Boolean,
         val autoMute: Boolean,
         val backupKeep: Int,
+        val courseColorMode: CourseColorMode,
         val dailyDigest: Boolean,
         val defaultBlockMinutes: Int,
         val digestHour: Int,
@@ -383,6 +387,7 @@ open class GokeApp : Application() {
         val remindTask: Boolean,
         val showSmsEnabled: Boolean,
         val showTeacher: Boolean,
+        val themeScopeWidgets: Boolean,
     )
 
     private fun loadCampusAdapterFactory(): CampusAdapterFactory =
