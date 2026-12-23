@@ -65,6 +65,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CuteQrCode
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -171,7 +172,7 @@ fun TimetableShareScreen(onBack: () -> Unit) {
                 actions.feedback(FeedbackEvent.SUCCESS)
                 actions.toast(ctx.getString(if (isUpdate) R.string.share_updated_toast else R.string.share_published_toast))
             } catch (e: ShareException) {
-                actions.toast(e.message ?: ctx.getString(R.string.export_failed))
+                actions.toast(ErrorMessageMapper.mapMessage(ctx, e, R.string.export_failed))
             }
         }
     }
@@ -506,7 +507,7 @@ fun TimetableShareScreen(onBack: () -> Unit) {
                         actions.feedback(FeedbackEvent.DELETE)
                         actions.toast(ctx.getString(R.string.share_deleted_toast))
                     } catch (e: ShareException) {
-                        actions.toast(e.message ?: ctx.getString(R.string.export_failed))
+                        actions.toast(ErrorMessageMapper.mapMessage(ctx, e, R.string.export_failed))
                     }
                 }
             },

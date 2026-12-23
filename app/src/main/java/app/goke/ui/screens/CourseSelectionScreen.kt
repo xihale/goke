@@ -102,6 +102,7 @@ import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
@@ -214,7 +215,7 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
                             }
                         }
                     }.onFailure { err ->
-                        actions.toast(err.message ?: ctx.getString(R.string.xk_err_other_default))
+                        actions.toast(ErrorMessageMapper.mapJxfwMessage(ctx, err, R.string.xk_err_other_default))
                     }
             }
         },
@@ -234,7 +235,7 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
                             }
                         }
                     }.onFailure { err ->
-                        actions.toast(err.message ?: ctx.getString(R.string.xk_err_other_default))
+                        actions.toast(ErrorMessageMapper.mapJxfwMessage(ctx, err, R.string.xk_err_other_default))
                     }
             }
         },

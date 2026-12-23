@@ -964,6 +964,11 @@ fun RepairScreen(onBack: () -> Unit) {
                 app.repair.grantCleartextLoginConsent()
                 action?.invoke()
             },
+            neutral = stringResource(R.string.repair_open_portal_action),
+            onNeutral = {
+                pendingConsentedAction = null
+                openRepairWebPortal(ctx)
+            },
             onDismiss = {
                 showCleartextConsentDialog = false
                 pendingConsentedAction = null
@@ -986,7 +991,7 @@ fun RepairScreen(onBack: () -> Unit) {
                             actions.feedback(FeedbackEvent.SUCCESS)
                             actions.toast(ctx.getString(R.string.repair_cancel_success))
                         }.onFailure { err ->
-                            actions.toast(err.message ?: ctx.getString(R.string.repair_action_failed))
+                            actions.toast(ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_action_failed))
                         }
                 }
             },
@@ -1583,7 +1588,7 @@ private fun RepairRatingSheet(
                             ).onSuccess { msg ->
                                 onSubmitted(msg)
                             }.onFailure { err ->
-                                errorMsg = err.message ?: ctx.getString(R.string.repair_action_failed)
+                                errorMsg = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_action_failed)
                             }
                         submitting = false
                     }
@@ -2110,7 +2115,7 @@ private fun RepairQuickSubmitSheet(
                         .onSuccess { serverIndex ->
                             uploadedPhotos.add(UploadedRepairPhoto(serverIndex = serverIndex, preview = preview))
                         }.onFailure { err ->
-                            errorMsg = err.message ?: ctx.getString(R.string.repair_photo_upload_failed)
+                            errorMsg = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_photo_upload_failed)
                         }
                 }
                 uploadingPhoto = false
@@ -2444,7 +2449,7 @@ private fun RepairQuickSubmitSheet(
                                         app.repair.resetPendingPhotos()
                                         onSubmitted(msg)
                                     }.onFailure { err ->
-                                        errorMsg = err.message ?: ctx.getString(R.string.repair_action_failed)
+                                        errorMsg = ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_action_failed)
                                     }
                                 submitting = false
                             }

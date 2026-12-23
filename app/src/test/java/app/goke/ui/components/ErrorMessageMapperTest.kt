@@ -84,4 +84,11 @@ class ErrorMessageMapperTest {
         assertTrue(ErrorMessageMapper.suggestsRelogin("HTTP 401 Unauthorized"))
         assertFalse(ErrorMessageMapper.suggestsRelogin("java.net.SocketTimeoutException: timeout"))
     }
+
+    @Test
+    fun detectsClassNamesAndBlankMessagesAsTechnical() {
+        assertTrue(ErrorMessageMapper.looksTechnical("IllegalStateException"))
+        assertTrue(ErrorMessageMapper.looksTechnical("SocketTimeoutException"))
+        assertTrue(ErrorMessageMapper.looksTechnical("   "))
+    }
 }
