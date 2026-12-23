@@ -1,12 +1,14 @@
 package app.goke.notify
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.os.PowerManager
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.model.Source
@@ -15,6 +17,7 @@ import app.goke.core.show.ShowInfo
 import app.goke.core.show.ShowParser
 import app.goke.gokeApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +46,33 @@ object ParcelCapture {
     private val _redactedDetected = MutableStateFlow(false)
     val redactedDetected: StateFlow<Boolean> = _redactedDetected.asStateFlow()
 
+    @Volatile
+    private var systemRedactedResolved: Boolean = false
+
+    @Volatile
+    private var cachedSystemRedactedMessage: String? = null
+
+    private val systemRedactedLock = Any()
+
+    @SuppressLint("DiscouragedApi")
+    private val defaultSystemRedactedResolver: () -> String? = {
+        runCatching {
+            val sysRes = Resources.getSystem()
+            val sysId = sysRes.getIdentifier("redacted_notification_message", "string", "android")
+            if (sysId != 0) sysRes.getString(sysId).takeIf { it.isNotBlank() } else null
+        }.getOrNull()
+    }
+
+    @Volatile
+    private var systemRedactedResolver: () -> String? = defaultSystemRedactedResolver
+
+    internal var onWakeLockEventForTest: ((acquired: Boolean) -> Unit)? = null
+
+    internal data class IngestResult(
+        val captured: Boolean,
+        val redactedDetected: Boolean,
+    )
+
     fun hasReadSmsPermission(ctx: Context): Boolean = ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
 
     fun hasSmsPermissions(ctx: Context): Boolean =
@@ -55,12 +85,16 @@ object ParcelCapture {
             pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
                 setReferenceCounted(false)
                 acquire(WAKE_LOCK_TIMEOUT_MS)
+                onWakeLockEventForTest?.invoke(true)
             }
         }.getOrNull()
 
     internal fun releaseWakeLock(wl: PowerManager.WakeLock?) {
         runCatching {
-            if (wl?.isHeld == true) wl.release()
+            if (wl?.isHeld == true) {
+                wl.release()
+                onWakeLockEventForTest?.invoke(false)
+            }
         }
     }
 
@@ -76,14 +110,30 @@ object ParcelCapture {
         }
     }
 
+    private fun getSystemRedactedMessage(): String? {
+        if (systemRedactedResolved) return cachedSystemRedactedMessage
+        return synchronized(systemRedactedLock) {
+            if (!systemRedactedResolved) {
+                cachedSystemRedactedMessage = systemRedactedResolver()
+                systemRedactedResolved = true
+            }
+            cachedSystemRedactedMessage
+        }
+    }
+
+    internal fun resetSystemRedactedMessageCacheForTest(customResolver: (() -> String?)? = null) {
+        synchronized(systemRedactedLock) {
+            systemRedactedResolved = false
+            cachedSystemRedactedMessage = null
+            systemRedactedResolver = customResolver ?: defaultSystemRedactedResolver
+        }
+    }
+
     fun isRedactedText(text: String): Boolean {
         val t = text.trim()
         if (t.isEmpty()) return false
-        val sysId = Resources.getSystem().getIdentifier("redacted_notification_message", "string", "android")
-        if (sysId != 0) {
-            val sysText = runCatching { Resources.getSystem().getString(sysId) }.getOrNull()
-            if (!sysText.isNullOrBlank() && t.contains(sysText)) return true
-        }
+        val sysText = getSystemRedactedMessage()
+        if (!sysText.isNullOrBlank() && t.contains(sysText)) return true
         return t.contains("敏感通知内容") ||
             t.contains("Sensitive notification content", ignoreCase = true)
     }
@@ -103,23 +153,42 @@ object ParcelCapture {
         ctx: Context,
         candidates: List<String>,
         smsDateMs: Long? = null,
-    ): Boolean =
-        withWakeLock(ctx) {
-            withContext(Dispatchers.Default) {
-                val app = ctx.gokeApp
-                val st = app.settings.value
-                if (!st.smsCaptureEnabled) return@withContext false
-                var info: ParcelInfo? = null
-                var showInfo: ShowInfo? = null
-                val now = LocalDateTime.now()
-                for (raw in candidates) {
-                    val t = raw.trim()
-                    if (t.isEmpty()) continue
-                    if (noteIfRedacted(t)) continue
-                    if (st.parcelEnabled && info == null) info = app.parcelRules.value.parse(t, now)
-                    if (st.showSmsEnabled && showInfo == null) showInfo = ShowParser.parse(t, now)
+    ): Boolean = ingestCandidatesInternal(ctx, candidates, smsDateMs, holdWakeLock = true).captured
+
+    internal suspend fun ingestCandidatesWithResult(
+        ctx: Context,
+        candidates: List<String>,
+        smsDateMs: Long? = null,
+    ): IngestResult = ingestCandidatesInternal(ctx, candidates, smsDateMs, holdWakeLock = true)
+
+    private suspend fun ingestCandidatesInternal(
+        ctx: Context,
+        candidates: List<String>,
+        smsDateMs: Long?,
+        holdWakeLock: Boolean,
+    ): IngestResult =
+        withContext(Dispatchers.Default) {
+            val app = ctx.gokeApp
+            val st = app.settings.value
+            if (!st.smsCaptureEnabled) return@withContext IngestResult(captured = false, redactedDetected = false)
+            var info: ParcelInfo? = null
+            var showInfo: ShowInfo? = null
+            var sawRedacted = false
+            val now = LocalDateTime.now()
+            for (raw in candidates) {
+                val t = raw.trim()
+                if (t.isEmpty()) continue
+                if (noteIfRedacted(t)) {
+                    sawRedacted = true
+                    continue
                 }
-                if (info == null && showInfo == null) return@withContext false
+                if (st.parcelEnabled && info == null) info = app.parcelRules.value.parse(t, now)
+                if (st.showSmsEnabled && showInfo == null) showInfo = ShowParser.parse(t, now)
+            }
+            if (info == null && showInfo == null) {
+                return@withContext IngestResult(captured = false, redactedDetected = sawRedacted)
+            }
+            val persistBlock: suspend () -> Boolean = {
                 mutex.withLock {
                     app.repo.ready.first { it }
                     var captured = false
@@ -187,6 +256,8 @@ object ParcelCapture {
                     captured
                 }
             }
+            val captured = if (holdWakeLock) withWakeLock(ctx, persistBlock) else persistBlock()
+            IngestResult(captured = captured, redactedDetected = sawRedacted)
         }
 
     /**
@@ -249,46 +320,61 @@ object ParcelCapture {
 
                     var captured = 0
                     for ((id, body, date) in rows) {
-                        if (ingestCandidates(appCtx, listOf(body), smsDateMs = date)) {
+                        if (ingestCandidatesInternal(appCtx, listOf(body), smsDateMs = date, holdWakeLock = false).captured) {
                             captured++
                         }
                         if (seenSet.add(id)) seenIds += id
                     }
-                    val trimmedIds =
-                        if (seenIds.size > MAX_SEEN_IDS) {
-                            seenIds.takeLast(MAX_SEEN_IDS)
-                        } else {
-                            seenIds
+                    val shouldPersistCursor = rows.isNotEmpty() || (lastScanMs == 0L && queried)
+                    if (shouldPersistCursor) {
+                        val trimmedIds =
+                            if (seenIds.size > MAX_SEEN_IDS) {
+                                seenIds.takeLast(MAX_SEEN_IDS)
+                            } else {
+                                seenIds
+                            }
+                        val nextScanMs = if (queried) maxOf(maxDate, nowMs) else maxDate
+                        sp.edit {
+                            putLong(KEY_LAST_SCAN_MS, nextScanMs)
+                            putString(KEY_SEEN_IDS, trimmedIds.joinToString(","))
                         }
-                    val nextScanMs = if (queried) maxOf(maxDate, nowMs) else maxDate
-                    sp
-                        .edit()
-                        .putLong(KEY_LAST_SCAN_MS, nextScanMs)
-                        .putString(KEY_SEEN_IDS, trimmedIds.joinToString(","))
-                        .apply()
+                    }
                     captured
                 }
             }
         }
 
+    @Volatile
+    private var pendingCatchUpJob: Job? = null
+
     fun scheduleInboxCatchUp(
         ctx: Context,
         retryDelayMs: Long = 0L,
     ) {
+        launchInboxCatchUp(ctx, retryDelayMs)
+    }
+
+    internal fun launchInboxCatchUp(
+        ctx: Context,
+        retryDelayMs: Long = 0L,
+    ): Job? {
         val appCtx = ctx.applicationContext
         val app = appCtx.gokeApp
-        if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return
-        val wl = acquireWakeLock(appCtx)
-        app.scope.launch {
-            try {
+        if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return null
+        val job =
+            app.scope.launch {
                 val first = scanRecentSmsInbox(appCtx)
                 if (first == 0 && retryDelayMs > 0L) {
                     delay(retryDelayMs)
                     scanRecentSmsInbox(appCtx)
                 }
-            } finally {
-                releaseWakeLock(wl)
             }
-        }
+        pendingCatchUpJob = job
+        return job
+    }
+
+    internal fun cancelPendingCatchUpForTest() {
+        pendingCatchUpJob?.cancel()
+        pendingCatchUpJob = null
     }
 }
