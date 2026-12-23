@@ -199,6 +199,9 @@
   if (tablist && screen) {
     var imgs = Array.prototype.slice.call(screen.querySelectorAll('.screen-img'));
     var lightLayer = screen.querySelector('.hero-layer--light');
+    var lightImgs = lightLayer
+      ? Array.prototype.slice.call(lightLayer.querySelectorAll('.screen-img'))
+      : [];
     var darkLayer = screen.querySelector('.hero-layer--dark');
     var hotspots = Array.prototype.slice.call(screen.querySelectorAll('.phone-nav-hotspot button'));
     var thumb = tablist.querySelector('.seg-thumb');
@@ -246,6 +249,19 @@
       imgs.forEach(function (img) {
         img.classList.remove('is-animating', 'is-leaving');
         img.style.transform = '';
+      });
+    }
+
+    function syncHeroSlideA11y(activeKey) {
+      lightImgs.forEach(function (img) {
+        var isActive = img.getAttribute('data-tab') === activeKey;
+        if (isActive) {
+          img.removeAttribute('aria-hidden');
+          img.removeAttribute('inert');
+        } else {
+          img.setAttribute('aria-hidden', 'true');
+          img.setAttribute('inert', '');
+        }
       });
     }
 
@@ -298,6 +314,8 @@
             img.classList.toggle('is-active', img.getAttribute('data-tab') === key);
           });
         }
+
+        syncHeroSlideA11y(key);
 
         if (thumb) thumb.style.transform = 'translateX(' + (i * 100) + '%)';
       }
@@ -414,6 +432,8 @@
       pgBoxSel.classList.remove('is-active', 'is-manual');
       pgBoxSel.style.height = '0%';
       pgPill.classList.remove('is-shown');
+      pgPill.setAttribute('aria-hidden', 'true');
+      pgPill.setAttribute('inert', '');
       if (pgRipple) pgRipple.classList.remove('is-pop');
       syncSlotButtons(0);
     }
@@ -432,6 +452,8 @@
         ? '+ 教3-101 · 周四 6–7 节 · 14:40–16:15'
         : '+ 教3-101 · 周四 第 6 节 · 14:40–15:25';
       pgPill.classList.add('is-shown');
+      pgPill.removeAttribute('aria-hidden');
+      pgPill.removeAttribute('inert');
       syncSlotButtons(twoSlots ? 2 : 1);
       if (pgStatus) {
         pgStatus.textContent = statusText || (twoSlots

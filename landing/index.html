@@ -98,11 +98,11 @@
           <div class="phone-shell">
             <div class="phone-frame" id="heroScreen" role="tabpanel" aria-labelledby="heroTabTimetable">
               <div class="hero-layer hero-layer--light">
-                <img class="screen-img" data-tab="today" data-src="./assets/shot-today.webp" width="1233" height="2673" alt="今日视图" loading="lazy" decoding="async">
+                <img class="screen-img" data-tab="today" data-src="./assets/shot-today.webp" width="1233" height="2673" alt="今日视图" loading="lazy" decoding="async" aria-hidden="true" inert>
                 <img class="screen-img is-active" data-tab="timetable" src="./assets/shot-timetable.webp" width="1233" height="2673" alt="课表视图" fetchpriority="high">
-                <img class="screen-img" data-tab="calendar" data-src="./assets/shot-calendar.webp" width="1233" height="2673" alt="日历视图" loading="lazy" decoding="async">
-                <img class="screen-img" data-tab="todo" data-src="./assets/shot-todo.webp" width="1233" height="2673" alt="待办视图" loading="lazy" decoding="async">
-                <img class="screen-img" data-tab="settings" data-src="./assets/shot-settings.webp" width="1233" height="2673" alt="我的与设置" loading="lazy" decoding="async">
+                <img class="screen-img" data-tab="calendar" data-src="./assets/shot-calendar.webp" width="1233" height="2673" alt="日历视图" loading="lazy" decoding="async" aria-hidden="true" inert>
+                <img class="screen-img" data-tab="todo" data-src="./assets/shot-todo.webp" width="1233" height="2673" alt="待办视图" loading="lazy" decoding="async" aria-hidden="true" inert>
+                <img class="screen-img" data-tab="settings" data-src="./assets/shot-settings.webp" width="1233" height="2673" alt="我的与设置" loading="lazy" decoding="async" aria-hidden="true" inert>
               </div>
               <div class="hero-layer hero-layer--dark" aria-hidden="true">
                 <img class="screen-img" data-tab="today" data-src="./assets/shot-today-dark.webp" width="1233" height="2673" alt="" loading="lazy" decoding="async">
@@ -208,7 +208,7 @@
                   <div class="pg-ripple" id="pgRipple" aria-hidden="true"></div>
                   <div class="pg-boxsel" id="pgBoxSel" aria-hidden="true"></div>
                 </div>
-                <div class="pg-pill" id="pgPill">+ 教3-101 · 周四 6–7 节 · 14:40–16:15</div>
+                <div class="pg-pill" id="pgPill" aria-hidden="true" inert>+ 教3-101 · 周四 6–7 节 · 14:40–16:15</div>
               </div>
             </div>
           </div>
@@ -714,8 +714,8 @@
               尚未安装 SideStore？直接点「添加到 SideStore 源」可能无响应，请先按下方步骤准备 SideStore，或点「复制源地址」手动添加，也可直接下载 IPA。
             </p>
 
-            <div class="sidestore-guide" aria-label="SideStore 3 步安装指南">
-              <div class="sidestore-guide-head">SideStore 3 步安装与更新指南</div>
+            <section class="sidestore-guide" aria-labelledby="sidestoreGuideHead">
+              <h3 class="sidestore-guide-head" id="sidestoreGuideHead">SideStore 3 步安装与更新指南</h3>
               <ol class="sidestore-steps">
                 <li>
                   <span class="step-num mono" aria-hidden="true">1</span>
@@ -739,7 +739,7 @@
                   </div>
                 </li>
               </ol>
-            </div>
+            </section>
           </div>
         </div>
       </div>

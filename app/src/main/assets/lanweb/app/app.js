@@ -302,7 +302,7 @@
     );
   }
 
-  function icon(name, sizeClass = 'ic-18') {
+  function icon(name, sizeClass = 'ic-18', srLabel = '') {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
@@ -310,7 +310,58 @@
     const path = document.createElementNS(SVG_NS, 'path');
     path.setAttribute('d', ICON_PATHS[name] || ICON_PATHS.tasks);
     svg.appendChild(path);
+    const label = typeof srLabel === 'string' ? srLabel.trim() : '';
+    if (label) {
+      return el('span', { className: 'ic-wrap' }, svg, el('span', { className: 'sr-only', text: label }));
+    }
     return svg;
+  }
+
+  function renderIconButton({
+    iconName,
+    sizeClass = 'ic-16',
+    ariaLabel,
+    title,
+    className = 'icon-btn',
+    onClick,
+    dataset,
+    attrs,
+  }) {
+    const label = typeof ariaLabel === 'string' ? ariaLabel.trim() : '';
+    if (!label) {
+      throw new Error('renderIconButton requires a non-empty ariaLabel');
+    }
+    const merged = Object.assign({}, attrs, {
+      type: 'button',
+      className,
+      'aria-label': label,
+      onClick,
+    });
+    if (title) merged.title = title;
+    if (dataset) merged.dataset = dataset;
+    return el('button', merged, icon(iconName, sizeClass));
+  }
+
+  function formatSubtaskToggleLabel(title) {
+    const text = typeof title === 'string' ? title.trim() : '';
+    return text ? `切换子任务完成：${text}` : '切换子任务完成';
+  }
+
+  function renderSubtaskToggleButton({ title, done, onClick, dataset }) {
+    const isDone = Boolean(done);
+    const attrs = {
+      type: 'button',
+      className: `mint-check${isDone ? ' is-checked' : ''}`,
+      'aria-pressed': String(isDone),
+      'aria-label': formatSubtaskToggleLabel(title),
+      onClick,
+    };
+    if (dataset) attrs.dataset = dataset;
+    return el(
+      'button',
+      attrs,
+      isDone ? icon('check', 'ic-14') : null,
+    );
   }
 
   function svgEl(tag, attrs, ...children) {
@@ -807,6 +858,8 @@
     };
   }
 
+  let weekRangeTrackSeq = 0;
+
   /**
    * CSP-compliant SVG multi-segment WeekRangeTrack (zero inline styles).
    * Supports tap-to-toggle, drag-to-paint/erase, endpoint resizing, and keyboard navigation.
@@ -817,8 +870,10 @@
     currentWeek,
     isInvalid,
     errorId,
+    labelledBy,
     onChange,
   }) {
+    const trackUid = `week-range-track-${++weekRangeTrackSeq}`;
     const safeTotal = Math.max(1, Number(totalWeeks) || 1);
     const clampedCurrent = currentWeek ? Math.min(Math.max(Number(currentWeek), 1), safeTotal) : null;
 
@@ -888,17 +943,37 @@
     svg.appendChild(dragHalo);
     svg.appendChild(bubbleGroup);
 
+    const optionEls = [];
+    for (let w = 1; w <= safeTotal; w += 1) {
+      const isCurrent = clampedCurrent !== null && w === clampedCurrent;
+      const label = isCurrent ? `第 ${w} 周（本周）` : `第 ${w} 周`;
+      optionEls.push(
+        el('div', {
+          id: `${trackUid}-opt-${w}`,
+          className: 'sr-only',
+          role: 'option',
+          'aria-selected': weekSet.has(w) ? 'true' : 'false',
+          text: label,
+        }),
+      );
+    }
+
     const trackBox = el(
       'div',
       {
         className: `week-range-track${isInvalid ? ' is-invalid' : ''}`,
-        role: 'group',
+        role: 'listbox',
         tabindex: '0',
-        'aria-label': '上课周次时间轴（左右方向键移动，空格切换，Shift 加方向键连选）',
+        'aria-multiselectable': 'true',
+        'aria-orientation': 'horizontal',
+        'aria-labelledby': labelledBy || null,
+        'aria-label': labelledBy ? null : '上课周次时间轴（左右方向键移动，空格切换，Shift 加方向键连选）',
+        'aria-activedescendant': optionEls[cursorWeek - 1] ? optionEls[cursorWeek - 1].id : null,
         'aria-invalid': isInvalid ? 'true' : null,
         'aria-describedby': isInvalid && errorId ? errorId : null,
       },
       svg,
+      optionEls,
     );
 
     const boundsEl = el(
@@ -908,6 +983,22 @@
       el('span', { text: String(safeTotal) }),
     );
     const summaryEl = el('div', { className: 'week-range-summary tabular' });
+    const statusEl = el('div', {
+      className: 'sr-only',
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-atomic': 'true',
+    });
+
+    function formatWeekSummary() {
+      if (weekSet.size === 0) return '未选择周次';
+      const formatted = WeekTrackMath.formatWeekSet(weekSet);
+      return `第 ${formatted} 周 · 共 ${weekSet.size} 周`;
+    }
+
+    function announceStatus(message) {
+      statusEl.textContent = message;
+    }
 
     function renderSegments() {
       const segs = WeekTrackMath.weeksToSegments(weekSet);
@@ -987,17 +1078,17 @@
         dragHalo.classList.add('is-hidden');
       }
 
-      if (weekSet.size === 0) {
-        summaryEl.textContent = '未选择周次';
-        summaryEl.classList.add('is-empty');
-        trackBox.setAttribute('aria-valuetext', '未选择周次');
-      } else {
-        const formatted = WeekTrackMath.formatWeekSet(weekSet);
-        const text = `第 ${formatted} 周 · 共 ${weekSet.size} 周`;
-        summaryEl.textContent = text;
-        summaryEl.classList.remove('is-empty');
-        trackBox.setAttribute('aria-valuetext', text);
+      for (let w = 1; w <= safeTotal; w += 1) {
+        optionEls[w - 1].setAttribute('aria-selected', weekSet.has(w) ? 'true' : 'false');
       }
+      const activeOption = optionEls[cursorWeek - 1];
+      if (activeOption) {
+        trackBox.setAttribute('aria-activedescendant', activeOption.id);
+      }
+
+      const summaryText = formatWeekSummary();
+      summaryEl.textContent = summaryText;
+      summaryEl.classList.toggle('is-empty', weekSet.size === 0);
     }
 
     function clientXToSvgX(clientX) {
@@ -1006,11 +1097,12 @@
       return ((clientX - rect.left) / rect.width) * VB_W;
     }
 
-    function commitWeekSet(nextSet) {
+    function commitWeekSet(nextSet, { announce = false } = {}) {
       weekSet.clear();
       for (const w of nextSet) weekSet.add(w);
       onChange();
       renderSegments();
+      if (announce) announceStatus(formatWeekSummary());
     }
 
     let pointerId = null;
@@ -1084,9 +1176,10 @@
         const sx = clientXToSvgX(e.clientX);
         const w = WeekTrackMath.xToWeek(sx, TRACK_START, TRACK_END, 1, safeTotal);
         cursorWeek = w;
-        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, w));
+        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, w), { announce: true });
       } else {
         renderSegments();
+        announceStatus(formatWeekSummary());
       }
     }
 
@@ -1111,22 +1204,25 @@
         else if (e.key === 'End') cursorWeek = safeTotal;
         if (e.shiftKey) {
           const adding = weekSet.has(prev) || !weekSet.has(cursorWeek);
-          commitWeekSet(WeekTrackMath.applyDragRange(weekSet, prev, cursorWeek, adding));
+          commitWeekSet(WeekTrackMath.applyDragRange(weekSet, prev, cursorWeek, adding), { announce: true });
         } else {
           renderSegments();
         }
       } else if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
-        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, cursorWeek));
+        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, cursorWeek), { announce: true });
       }
     });
 
     renderSegments();
 
     return {
-      el: el('div', { className: 'week-range-wrap' }, trackBox, boundsEl, summaryEl),
+      el: el('div', { className: 'week-range-wrap' }, trackBox, boundsEl, summaryEl, statusEl),
       focusEl: trackBox,
-      sync: renderSegments,
+      sync: ({ announce = false } = {}) => {
+        renderSegments();
+        if (announce) announceStatus(formatWeekSummary());
+      },
     };
   }
 
@@ -2580,10 +2676,12 @@
     if (state.view === 'timetable') {
       const sem = getActiveSemester();
       const semCtrl = renderSemesterControl(sem);
+      const headingWeek = el('span', { className: 'sr-only', text: ` · 第 ${state.currentWeek} 周` });
+      left.appendChild(
+        el('h1', { id: 'timetable-heading', className: 'title-md' }, '周课表', headingWeek),
+      );
       if (semCtrl) {
         left.appendChild(semCtrl);
-      } else {
-        left.appendChild(el('span', { className: 'title-md', text: '周课表' }));
       }
 
       const maxW = (sem && sem.totalWeeks) || 20;
@@ -2653,6 +2751,7 @@
             const changed = state.currentWeek !== w;
             state.currentWeek = w;
             weekLabelBtn.textContent = `第 ${w} 周`;
+            headingWeek.textContent = ` · 第 ${w} 周`;
             if (changed) renderMainStage();
             if (meta && meta.commit && !meta.wasDrag) {
               state.weekPopoverOpen = false;
@@ -2936,12 +3035,22 @@
       grid.appendChild(el('div', { className: 'tt-today-col', dataset: { day: todayColDay } }));
     }
 
-    const occs = expandWeekCourses(sem, state.currentWeek).filter((occ) => {
-      if (state.timetableFilter === 'all') return true;
-      if (state.timetableFilter === 'SHIFT') return isShiftCourse(occ.course);
-      if (state.timetableFilter === 'EXAM') return occ.course.kind === 'EXAM';
-      return occ.course.kind === 'NORMAL' && !isShiftCourse(occ.course);
-    });
+    const occs = expandWeekCourses(sem, state.currentWeek)
+      .filter((occ) => {
+        if (state.timetableFilter === 'all') return true;
+        if (state.timetableFilter === 'SHIFT') return isShiftCourse(occ.course);
+        if (state.timetableFilter === 'EXAM') return occ.course.kind === 'EXAM';
+        return occ.course.kind === 'NORMAL' && !isShiftCourse(occ.course);
+      })
+      .sort((a, b) => {
+        const dayDiff = (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
+        if (dayDiff !== 0) return dayDiff;
+        const startDiff = (a.startPeriod || 1) - (b.startPeriod || 1);
+        if (startDiff !== 0) return startDiff;
+        const endDiff = (a.endPeriod || a.startPeriod || 1) - (b.endPeriod || b.startPeriod || 1);
+        if (endDiff !== 0) return endDiff;
+        return String((a.course && a.course.name) || '').localeCompare(String((b.course && b.course.name) || ''));
+      });
 
     const occupiedSlots = new Set();
     for (const occ of occs) {
@@ -2949,31 +3058,6 @@
       const endP = Math.min(Math.max(occ.endPeriod || startP, startP), 12);
       for (let p = startP; p <= endP; p += 1) {
         occupiedSlots.add(`${occ.dayOfWeek}-${p}`);
-      }
-    }
-
-    for (let d = 1; d <= 7; d += 1) {
-      for (let p = 1; p <= 12; p += 1) {
-        if (occupiedSlots.has(`${d}-${p}`)) continue;
-        grid.appendChild(
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'tt-empty-slot',
-              dataset: { day: d, start: p, span: 1 },
-              'aria-label': `在${DAY_NAMES[d]}第 ${p} 节新建日程`,
-              title: `${DAY_NAMES[d]} 第 ${p} 节 · 点击新建`,
-              onClick: () =>
-                openCourseInspector(null, state.currentWeek, null, {
-                  dayOfWeek: d,
-                  startPeriod: p,
-                  endPeriod: p,
-                }),
-            },
-            el('span', { className: 'tt-empty-slot-plus', 'aria-hidden': 'true', text: '+' }),
-          ),
-        );
       }
     }
 
@@ -2991,18 +3075,19 @@
       const colorIdx = ((c.colorIndex || 0) % 8 + 8) % 8;
       const isExam = c.kind === 'EXAM';
       const isShift = isShiftCourse(c);
+      const courseName = c.name || '未命名课程';
 
       const topRow = el(
         'div',
         { className: 'course-block-top' },
-        el('span', { className: 'course-block-name', text: c.name || '未命名课程' }),
+        el('span', { className: 'course-block-name', text: courseName }),
       );
       if (isExam) {
         topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
       } else if (isShift) {
         topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
       } else if (c.remindPersistent) {
-        topRow.appendChild(icon('bell', 'ic-14'));
+        topRow.appendChild(icon('bell', 'ic-14', '持续提醒'));
       }
 
       const metaLines = el('div', { className: 'course-block-meta' });
@@ -3011,11 +3096,27 @@
       const timeLabel = range.custom ? `${range.start}-${range.end}` : `${startP}-${endP}节`;
       metaLines.appendChild(el('span', { className: 'tabular', text: c.teacher ? `${timeLabel} · ${c.teacher}` : timeLabel }));
 
+      const dayLabel = DAY_NAMES[occ.dayOfWeek] || '';
+      const periodLabel = startP === endP ? `第 ${startP} 节` : `第 ${startP}-${endP} 节`;
+      const kindLabel = isExam ? '考试' : isShift ? '勤工' : '';
+      const courseAriaLabel = [
+        dayLabel,
+        periodLabel,
+        range.custom ? `${range.start}-${range.end}` : '',
+        courseName,
+        kindLabel,
+        roomText,
+        c.teacher || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
       const block = el(
         'button',
         {
           type: 'button',
           className: `course-block${isPast ? ' is-past' : ''}${isSelected ? ' is-selected' : ''}${isExam ? ' is-exam' : ''}`,
+          'aria-label': courseAriaLabel,
           dataset: {
             courseId: c.id,
             day: occ.dayOfWeek,
@@ -3031,6 +3132,91 @@
       grid.appendChild(block);
     }
 
+    const emptySlots = [];
+    let activeEmptySlot = null;
+    const setActiveEmptySlot = (slotItem) => {
+      if (!slotItem || activeEmptySlot === slotItem) return;
+      if (activeEmptySlot) {
+        activeEmptySlot.btn.setAttribute('tabindex', '-1');
+      }
+      activeEmptySlot = slotItem;
+      activeEmptySlot.btn.setAttribute('tabindex', '0');
+    };
+    const findEmptySlotInDay = (targetDay, targetPeriod) => {
+      let best = null;
+      let bestDist = Infinity;
+      for (const item of emptySlots) {
+        if (item.day !== targetDay) continue;
+        const dist = Math.abs(item.period - targetPeriod);
+        if (dist < bestDist) {
+          best = item;
+          bestDist = dist;
+        }
+      }
+      return best;
+    };
+
+    for (let d = 1; d <= 7; d += 1) {
+      for (let p = 1; p <= 12; p += 1) {
+        if (occupiedSlots.has(`${d}-${p}`)) continue;
+        const isFirst = emptySlots.length === 0;
+        const slotItem = { btn: null, day: d, period: p };
+        const btn = el(
+          'button',
+          {
+            type: 'button',
+            className: 'tt-empty-slot',
+            tabindex: isFirst ? '0' : '-1',
+            dataset: { day: d, start: p, span: 1 },
+            'aria-label': `在${DAY_NAMES[d]}第 ${p} 节新建日程`,
+            title: `${DAY_NAMES[d]} 第 ${p} 节 · 点击新建`,
+            onFocus: () => setActiveEmptySlot(slotItem),
+            onKeydown: (e) => {
+              let next = null;
+              const idx = emptySlots.indexOf(slotItem);
+              if (e.key === 'ArrowDown') {
+                if (idx >= 0 && idx < emptySlots.length - 1) next = emptySlots[idx + 1];
+              } else if (e.key === 'ArrowUp') {
+                if (idx > 0) next = emptySlots[idx - 1];
+              } else if (e.key === 'ArrowRight') {
+                for (let td = d + 1; td <= 7; td += 1) {
+                  next = findEmptySlotInDay(td, p);
+                  if (next) break;
+                }
+              } else if (e.key === 'ArrowLeft') {
+                for (let td = d - 1; td >= 1; td -= 1) {
+                  next = findEmptySlotInDay(td, p);
+                  if (next) break;
+                }
+              } else if (e.key === 'Home') {
+                next = emptySlots[0] || null;
+              } else if (e.key === 'End') {
+                next = emptySlots[emptySlots.length - 1] || null;
+              } else {
+                return;
+              }
+              e.preventDefault();
+              if (next && next !== slotItem) {
+                setActiveEmptySlot(next);
+                next.btn.focus();
+              }
+            },
+            onClick: () =>
+              openCourseInspector(null, state.currentWeek, null, {
+                dayOfWeek: d,
+                startPeriod: p,
+                endPeriod: p,
+              }),
+          },
+          el('span', { className: 'tt-empty-slot-plus', 'aria-hidden': 'true', text: '+' }),
+        );
+        slotItem.btn = btn;
+        emptySlots.push(slotItem);
+        if (isFirst) activeEmptySlot = slotItem;
+        grid.appendChild(btn);
+      }
+    }
+
     card.appendChild(grid);
     const scrollWrap = el(
       'div',
@@ -3038,7 +3224,7 @@
         className: 'timetable-scroll-wrap',
         role: 'region',
         tabindex: '0',
-        'aria-label': `第 ${state.currentWeek} 周课表`,
+        'aria-labelledby': 'timetable-heading',
       },
       card,
     );
@@ -3149,7 +3335,7 @@
         );
         if (item.isExam) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
         else if (item.isShift) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
-        else if (item.persistent) head.appendChild(icon('bell', 'ic-14'));
+        else if (item.persistent) head.appendChild(icon('bell', 'ic-14', '持续提醒'));
 
         list.appendChild(
           el(
@@ -3460,13 +3646,19 @@
     }
 
     if (task.remindPersistent && !isDone && !isDropped) {
-      left.appendChild(icon('bell', 'ic-16'));
+      left.appendChild(icon('bell', 'ic-16', '持续提醒'));
     }
 
     const right = el('span', { className: 'todo-right tabular' });
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       right.appendChild(
-        el('span', { className: 'badge', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
+        el(
+          'span',
+          { className: 'badge', title: '附件保存在手机本机' },
+          icon('attach', 'ic-14'),
+          ` ${task.attachments.length}`,
+          el('span', { className: 'sr-only', text: '个本地附件' }),
+        ),
       );
     }
     if (subtasks.length > 0) {
@@ -3940,7 +4132,13 @@
               'div',
               { className: 'todo-right' },
               el('span', { className: 'label-md mono truncate', text: mcp.endpoint }),
-              el('button', { type: 'button', className: 'icon-btn', title: '复制端点', onClick: () => copyText(mcp.endpoint, '已复制本机端点') }, icon('copy', 'ic-16')),
+              renderIconButton({
+                iconName: 'copy',
+                sizeClass: 'ic-16',
+                ariaLabel: '复制端点',
+                title: '复制端点',
+                onClick: () => copyText(mcp.endpoint, '已复制本机端点'),
+              }),
             ),
           ),
         );
@@ -3956,7 +4154,13 @@
               'div',
               { className: 'todo-right' },
               el('span', { className: 'label-md mono truncate', text: mcp.lanEndpoint }),
-              el('button', { type: 'button', className: 'icon-btn', title: '复制局域网端点', onClick: () => copyText(mcp.lanEndpoint, '已复制局域网端点') }, icon('copy', 'ic-16')),
+              renderIconButton({
+                iconName: 'copy',
+                sizeClass: 'ic-16',
+                ariaLabel: '复制局域网端点',
+                title: '复制局域网端点',
+                onClick: () => copyText(mcp.lanEndpoint, '已复制局域网端点'),
+              }),
             ),
           ),
         );
@@ -5166,7 +5370,7 @@
         weekSet.clear();
         for (const w of opt.weeks) weekSet.add(w);
         syncWeeksModel();
-        if (wTrack) wTrack.sync();
+        if (wTrack) wTrack.sync({ announce: true });
       },
     });
 
@@ -5176,6 +5380,7 @@
       currentWeek: ctxWeek,
       isInvalid: Boolean(errors.weeks),
       errorId: 'inspector-course-weeks-error',
+      labelledBy: 'inspector-course-weeks-label',
       onChange: () => {
         syncWeeksModel();
       },
@@ -5189,7 +5394,7 @@
         el(
           'div',
           { className: 'week-picker-title-row' },
-          el('span', { className: 'label-md text-muted', text: '上课周次' }),
+          el('span', { id: 'inspector-course-weeks-label', className: 'label-md text-muted', text: '上课周次' }),
           weekCountLabel,
         ),
         presetStrip.el,
@@ -5402,6 +5607,8 @@
             type: 'button',
             className: `btn btn-soft btn-sm${state.inspector.showRescheduleForm ? ' is-active' : ''}`,
             dataset: { focusKey: 'inspector-course-reschedule-toggle' },
+            'aria-expanded': String(Boolean(state.inspector.showRescheduleForm)),
+            'aria-controls': state.inspector.showRescheduleForm ? 'inspector-reschedule-form' : null,
             text: `第 ${ctxWeek} 周调课`,
             onClick: () => {
               state.inspector.showRescheduleForm = !state.inspector.showRescheduleForm;
@@ -5470,14 +5677,13 @@
         exSection.appendChild(
           el(
             'div',
-            { className: 'reschedule-form' },
+            { id: 'inspector-reschedule-form', className: 'reschedule-form' },
             el(
               'div',
               { className: 'field-row' },
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '调至周次' }),
+              renderLabeledField(
+                'inspector-reschedule-week',
+                '调至周次',
                 el(
                   'select',
                   {
@@ -5489,10 +5695,9 @@
                   ),
                 ),
               ),
-              el(
-                'div',
-                { className: 'field' },
-                el('label', { className: 'label-md text-muted', text: '调至星期' }),
+              renderLabeledField(
+                'inspector-reschedule-day',
+                '调至星期',
                 el(
                   'select',
                   {
@@ -5508,13 +5713,12 @@
             el(
               'div',
               { className: 'field-row' },
-              el('div', { className: 'field' }, el('label', { className: 'label-md text-muted', text: '新起始节' }), rdStartSelect),
-              el('div', { className: 'field' }, el('label', { className: 'label-md text-muted', text: '新结束节' }), rdEndSelect),
+              renderLabeledField('inspector-reschedule-start', '新起始节', rdStartSelect),
+              renderLabeledField('inspector-reschedule-end', '新结束节', rdEndSelect),
             ),
-            el(
-              'div',
-              { className: 'field' },
-              el('label', { className: 'label-md text-muted', text: '新地点' }),
+            renderLabeledField(
+              'inspector-reschedule-room',
+              '新地点',
               el('input', {
                 className: 'tonal-input',
                 type: 'text',
@@ -6119,6 +6323,21 @@
     const renderSubtaskRow = (st, rowIndex) => {
       let lastCommittedTitle = st.title || '';
       const subtaskId = st.id || `idx-${rowIndex}`;
+      const toggleBtn = renderSubtaskToggleButton({
+        title: st.title,
+        done: st.done,
+        dataset: { subtaskId, subtaskRole: 'toggle', focusKey: `inspector-subtask-${subtaskId}-toggle` },
+        onClick: async () => {
+          if (isNew) {
+            st.done = !st.done;
+            st.doneAt = st.done ? Date.now() : null;
+            patchSubtaskSection();
+          } else {
+            const ok = await toggleTaskDone(st);
+            if (ok) patchSubtaskSection();
+          }
+        },
+      });
       const titleInput = el('input', {
         type: 'text',
         className: `subtask-title-input${st.done ? ' is-done' : ''}`,
@@ -6152,6 +6371,7 @@
             st.title = trimmed;
             titleInput.value = trimmed;
             lastCommittedTitle = trimmed;
+            toggleBtn.setAttribute('aria-label', formatSubtaskToggleLabel(trimmed));
             return;
           }
           if (trimmed === lastCommittedTitle) {
@@ -6167,6 +6387,7 @@
             st.title = trimmed;
             lastCommittedTitle = trimmed;
             titleInput.value = trimmed;
+            toggleBtn.setAttribute('aria-label', formatSubtaskToggleLabel(trimmed));
           } else {
             titleInput.value = lastCommittedTitle;
           }
@@ -6176,30 +6397,7 @@
       return el(
         'div',
         { className: 'subtask-row', dataset: { subtaskId } },
-        el(
-          'button',
-          {
-            type: 'button',
-            className: `mint-check${st.done ? ' is-checked' : ''}`,
-            dataset: {
-              subtaskId,
-              subtaskRole: 'toggle',
-              focusKey: `inspector-subtask-${subtaskId}-toggle`,
-            },
-            'aria-label': '切换子任务完成',
-            onClick: async () => {
-              if (isNew) {
-                st.done = !st.done;
-                st.doneAt = st.done ? Date.now() : null;
-                patchSubtaskSection();
-              } else {
-                const ok = await toggleTaskDone(st);
-                if (ok) patchSubtaskSection();
-              }
-            },
-          },
-          st.done ? icon('check', 'ic-14') : null,
-        ),
+        toggleBtn,
         titleInput,
         el(
           'button',
@@ -6648,16 +6846,11 @@
         el(
           'div',
           { className: 'subtask-row' },
-          el(
-            'button',
-            {
-              type: 'button',
-              className: `mint-check${st.done ? ' is-checked' : ''}`,
-              'aria-label': '切换子任务完成',
-              onClick: () => toggleTaskDone(st),
-            },
-            st.done ? icon('check', 'ic-14') : null,
-          ),
+          renderSubtaskToggleButton({
+            title: st.title,
+            done: st.done,
+            onClick: () => toggleTaskDone(st),
+          }),
           el('span', { className: `subtask-title truncate${st.done ? ' is-done' : ''}`, text: st.title }),
           el(
             'button',

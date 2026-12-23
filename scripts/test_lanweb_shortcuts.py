@@ -39,7 +39,25 @@ def _build_mock_sync_payload() -> dict:
                     "totalWeeks": 20,
                     "isCurrent": True,
                 },
-            }
+            },
+            {
+                "id": "course-1",
+                "kind": "Course",
+                "updatedAt": now_ms,
+                "data": {
+                    "_t": "course",
+                    "id": "course-1",
+                    "semesterId": "sem-1",
+                    "name": "高等数学",
+                    "room": "教A-101",
+                    "teacher": "王老师",
+                    "dayOfWeek": 1,
+                    "startPeriod": 1,
+                    "endPeriod": 2,
+                    "weeks": list(range(1, 17)),
+                    "kind": "NORMAL",
+                },
+            },
         ],
         "parcelHighlights": {},
         "workStudy": {"hourlyWage": 25, "onePeriodOneHour": False},
@@ -345,6 +363,55 @@ class LanWebShortcutsTest(unittest.TestCase):
             page.click('#nav-list .nav-item[data-view="timetable"]')
             page.keyboard.press("n")
             self.assertFalse(self._is_inspector_open(page))
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_reschedule_form_labels_and_disclosure_aria(self) -> None:
+        context, page, errors = self._open_authenticated_page()
+        try:
+            course_block = page.locator(".course-block").first
+            course_block.wait_for()
+            course_block.click()
+            self.assertTrue(self._is_inspector_open(page))
+
+            toggle = page.locator('#inspector .exception-section button:has-text("周调课")')
+            toggle.wait_for()
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+            self.assertIsNone(toggle.get_attribute("aria-controls"))
+            self.assertEqual(page.locator("#inspector-reschedule-form").count(), 0)
+
+            toggle.click()
+            form = page.locator("#inspector-reschedule-form")
+            form.wait_for()
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+            self.assertEqual(toggle.get_attribute("aria-controls"), "inspector-reschedule-form")
+
+            expected_fields = [
+                ("inspector-reschedule-week", "调至周次", "SELECT"),
+                ("inspector-reschedule-day", "调至星期", "SELECT"),
+                ("inspector-reschedule-start", "新起始节", "SELECT"),
+                ("inspector-reschedule-end", "新结束节", "SELECT"),
+                ("inspector-reschedule-room", "新地点", "INPUT"),
+            ]
+            for control_id, label_text, expected_tag in expected_fields:
+                label = form.locator(f'label[for="{control_id}"]')
+                self.assertEqual(label.count(), 1, f"Missing label[for={control_id}]")
+                self.assertEqual(label.inner_text().strip(), label_text)
+
+                control = form.locator(f"#{control_id}")
+                self.assertEqual(control.count(), 1, f"Missing control #{control_id}")
+                self.assertEqual(control.evaluate("el => el.tagName"), expected_tag)
+                self.assertEqual(
+                    control.evaluate("el => Array.from(el.labels || []).map(l => l.getAttribute('for'))"),
+                    [control_id],
+                )
+                self.assertEqual(page.get_by_label(label_text, exact=True).get_attribute("id"), control_id)
+
+            toggle.click()
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+            self.assertIsNone(toggle.get_attribute("aria-controls"))
+            self.assertEqual(page.locator("#inspector-reschedule-form").count(), 0)
             self.assertEqual(errors, [])
         finally:
             context.close()
