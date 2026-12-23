@@ -147,6 +147,23 @@ class CourseOccurrenceIndex(
 object CourseExpander {
     internal val expandOneCounter: ThreadLocal<AtomicInteger?> = ThreadLocal()
 
+    /** 统计 [block] 在当前线程执行期间调用单课次展开的次数（用于性能与缓存回归测试）。 */
+    fun measureExpansions(block: () -> Unit): Int {
+        val prev = expandOneCounter.get()
+        val counter = AtomicInteger(0)
+        expandOneCounter.set(counter)
+        try {
+            block()
+        } finally {
+            if (prev != null) {
+                expandOneCounter.set(prev)
+            } else {
+                expandOneCounter.remove()
+            }
+        }
+        return counter.get()
+    }
+
     /** 展开 [from, to]（含）内所有课程出现，按开始时间排序。课程按「规则」存储，查询时按周展开。 */
     fun occurrences(
         semester: Semester,

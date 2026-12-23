@@ -123,7 +123,7 @@ fun todoIndexOf(
                         if (cache.containsKey(cacheKey)) {
                             cache[cacheKey]
                         } else {
-                            TaskLogic.effectiveDue(t.copy(due = null), sem, snap.courses, snap.exceptions, now).also { cache[cacheKey] = it }
+                            TaskLogic.effectiveDue(t.copy(due = null), snap.courseOccurrenceIndex, now).also { cache[cacheKey] = it }
                         }
                     nextStart ?: t.due
                 } else {
@@ -184,7 +184,13 @@ fun buildTodoRowModel(
     selected: Boolean = false,
     context: android.content.Context,
 ): TodoRowModel {
-    val due = if (task.id in index.due) index.due[task.id] else TaskLogic.effectiveDue(task, snap.currentSemester, snap.courses, snap.exceptions, now)
+    val due =
+        if (task.id in index.due) {
+            index.due[task.id]
+        } else {
+            val courseIndex = if (task.dueBeforeNextClass && task.courseId != null) snap.courseOccurrenceIndex else null
+            TaskLogic.effectiveDue(task, courseIndex, now)
+        }
     val overdue =
         if (task.dueBeforeNextClass && task.courseWeek != null) {
             due != null && !task.done && task.blockStart == null && due.isBefore(now)

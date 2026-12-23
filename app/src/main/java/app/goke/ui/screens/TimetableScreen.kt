@@ -647,11 +647,17 @@ fun TimetableScreen() {
         }
     val occurrenceEpoch by rememberTimeBoundaryEpoch(nowState = nowState, inclusiveBoundaries = occurrenceBoundaries)
     val courseTodoCounts =
-        remember(snap.tasks, snap.courses, snap.exceptions, sem, today, occurrenceEpoch, isViewingReference) {
+        remember(snap, sem, today, occurrenceEpoch, isViewingReference) {
             if (isViewingReference) {
                 emptyMap()
             } else {
-                TaskLogic.occurrenceCounts(snap.tasks, sem, snap.courses, snap.exceptions, nowState.peek())
+                val courseIndex =
+                    if (sem == snap.currentSemester) {
+                        snap.courseOccurrenceIndex
+                    } else {
+                        CourseOccurrenceIndex(sem, snap.courses, snap.exceptions)
+                    }
+                TaskLogic.occurrenceCounts(snap.tasks, courseIndex, nowState.peek())
             }
         }
 

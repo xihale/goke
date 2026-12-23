@@ -1,6 +1,7 @@
 package app.goke.core
 
 import app.goke.core.agenda.Agenda
+import app.goke.core.agenda.NextUps
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.EventKind
@@ -11,14 +12,19 @@ import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrenceIndex
 import app.goke.core.todo.TaskLogic
+import app.goke.core.util.MintJson
+import kotlinx.serialization.json.jsonObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class CourseOccurrenceIndexTest {
@@ -278,6 +284,135 @@ class CourseOccurrenceIndexTest {
         assertTrue(
             agendaExpansions <= 40 * 16 + 40 * 2,
             "Agenda.range expansions ($agendaExpansions) exceeded bounded budget",
+        )
+    }
+
+    @Test
+    fun `Snapshot courseOccurrenceIndex is lazy, cached per instance, recomputed on copy, and excluded from JSON`() {
+        val course =
+            Course(
+                id = "c-1",
+                semesterId = sem.id,
+                name = "数据结构",
+                room = "教2-201",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = (1..16).toSet(),
+            )
+        val snap = Snapshot(semesters = listOf(sem), courses = listOf(course))
+
+        // 0 expansions before first access
+        val idleExpansions =
+            measureExpansions {
+                assertEquals(1, snap.courses.size)
+            }
+        assertEquals(0, idleExpansions)
+
+        // First access builds once; second access returns exact same instance with 0 expansions
+        var firstIdx: CourseOccurrenceIndex? = null
+        val firstBuildExpansions =
+            measureExpansions {
+                firstIdx = snap.courseOccurrenceIndex
+            }
+        assertNotNull(firstIdx)
+        assertEquals(16, firstBuildExpansions)
+
+        var secondIdx: CourseOccurrenceIndex? = null
+        val secondReadExpansions =
+            measureExpansions {
+                secondIdx = snap.courseOccurrenceIndex
+            }
+        assertSame(firstIdx, secondIdx)
+        assertEquals(0, secondReadExpansions)
+
+        // Snapshot without currentSemester returns null
+        assertNull(Snapshot(courses = listOf(course)).courseOccurrenceIndex)
+
+        // Snapshot.copy produces a fresh Snapshot that recomputes on demand and reflects exceptions
+        val cancelWeek1 = CourseException("ex-1", course.id, week = 1, type = ExceptionType.CANCEL)
+        val copied = snap.copy(exceptions = listOf(cancelWeek1))
+        val copiedIdx = copied.courseOccurrenceIndex
+        assertNotNull(copiedIdx)
+        assertNotSame(firstIdx, copiedIdx)
+        assertNotNull(firstIdx!!.occurrence(course.id, 1))
+        assertNull(copiedIdx.occurrence(course.id, 1))
+
+        // Equality and JSON serialization omit the lazy property
+        val equalSnap = Snapshot(semesters = listOf(sem), courses = listOf(course))
+        assertEquals(snap, equalSnap)
+        val encoded = MintJson.encodeToString(Snapshot.serializer(), snap)
+        assertFalse(
+            "courseOccurrenceIndex" in MintJson.parseToJsonElement(encoded).jsonObject,
+            "Lazy courseOccurrenceIndex must not appear in serialized JSON",
+        )
+        assertEquals(snap, MintJson.decodeFromString(Snapshot.serializer(), encoded))
+    }
+
+    @Test
+    fun `NextUps find and Agenda range reuse Snapshot courseOccurrenceIndex across repeated calls`() {
+        val weeks = (1..16).toSet()
+        val courses =
+            (0 until 40).map { i ->
+                val dow = (i % 5) + 1
+                val sp = ((i / 5) % 4) * 2 + 1
+                Course(
+                    id = "c-$i",
+                    semesterId = sem.id,
+                    name = "Course ${i % 20}",
+                    room = "R-$i",
+                    dayOfWeek = dow,
+                    startPeriod = sp,
+                    endPeriod = sp + 1,
+                    weeks = weeks,
+                )
+            }
+        val exceptions =
+            (0 until 20).map { i ->
+                CourseException(
+                    id = "ex-$i",
+                    courseId = "c-$i",
+                    week = 3,
+                    type = ExceptionType.CANCEL,
+                )
+            }
+        val tasks =
+            (0 until 40).map { i ->
+                Task(
+                    id = "t-$i",
+                    title = "HW $i",
+                    courseId = "c-$i",
+                    dueBeforeNextClass = true,
+                    sortOrder = i,
+                )
+            } + Task(id = "t-deleted", title = "Old", deletedAt = 123L)
+        val snap = Snapshot(semesters = listOf(sem), courses = courses, exceptions = exceptions, tasks = tasks)
+        val now = LocalDateTime.of(2026, 9, 7, 7, 30)
+
+        // Repeated NextUps.find calls on the same Snapshot share a single CourseOccurrenceIndex build
+        val nextUpExpansions =
+            measureExpansions {
+                repeat(5) { step ->
+                    val found = NextUps.find(snap, now.plusMinutes(step.toLong()))
+                    assertNotNull(found)
+                    assertTrue(found.tasks.isNotEmpty())
+                }
+            }
+        // 1 index build (40*16 = 640) + 5 short window scans (<= 40*2 per call = 400); unindexed would be >= 5*640 = 3200
+        assertTrue(
+            nextUpExpansions <= 40 * 16 + 5 * 40 * 2,
+            "Repeated NextUps.find expansions ($nextUpExpansions) exceeded cached single-index budget",
+        )
+
+        // Subsequent Agenda.range call reuses the already-cached Snapshot.courseOccurrenceIndex (0 extra index builds)
+        val agendaExpansions =
+            measureExpansions {
+                val range = Agenda.range(snap, now.toLocalDate(), now.toLocalDate().plusDays(6), includeDoneTasks = false)
+                assertTrue(range.isNotEmpty())
+            }
+        assertTrue(
+            agendaExpansions <= 40 * 2,
+            "Agenda.range should reuse cached Snapshot.courseOccurrenceIndex, got $agendaExpansions expansions",
         )
     }
 }

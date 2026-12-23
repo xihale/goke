@@ -1,5 +1,6 @@
 package app.goke.core.model
 
+import app.goke.core.recurrence.CourseOccurrenceIndex
 import kotlinx.serialization.Serializable
 
 /**
@@ -43,6 +44,11 @@ data class Snapshot(
                 lists.filter { it.deletedAt == null },
             )
         }
+
+    /** 按当前学期懒建课程出现索引，避免跨调用重复展开整学期课次。声明在类体中，不参与 data class 相等性、copy 与序列化。 */
+    val courseOccurrenceIndex: CourseOccurrenceIndex? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        currentSemester?.let { sem -> CourseOccurrenceIndex(sem, courses, exceptions) }
+    }
 
     /** 按 id 懒建索引，首次 [find] 后 O(1) 命中。声明在类体中，不参与 data class 相等性、copy 与序列化。 */
     private val byId: Map<String, Record> by lazy(LazyThreadSafetyMode.PUBLICATION) {
