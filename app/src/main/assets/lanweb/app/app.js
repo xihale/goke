@@ -245,12 +245,35 @@
     return el('button', merged, ...children);
   }
 
+  function renderSegmentedControl({ ariaLabel, options, activeValue, onSelect, layout = 'pill', surface = 'high', optionDataset }) {
+    const groupClasses = ['seg-group', `seg-group--${layout}`];
+    if (surface === 'surface') groupClasses.push('seg-group--surface');
+    return el(
+      'div',
+      { className: groupClasses.join(' '), role: 'group', 'aria-label': ariaLabel },
+      options.map((opt) => {
+        const value = Array.isArray(opt) ? opt[0] : opt.value;
+        const label = Array.isArray(opt) ? opt[1] : opt.label;
+        const dataset = Array.isArray(opt)
+          ? (typeof optionDataset === 'function' ? optionDataset(value) : undefined)
+          : opt.dataset || (typeof optionDataset === 'function' ? optionDataset(value) : undefined);
+        const btnAttrs = {
+          className: 'seg-option',
+          text: label,
+          onClick: () => onSelect(value),
+        };
+        if (dataset) btnAttrs.dataset = dataset;
+        return renderToggleButton(btnAttrs, activeValue === value);
+      }),
+    );
+  }
+
   function renderPriorityIndicator(priority) {
     const meta = PRIORITY_META[priority];
     if (!meta) return null;
     return el(
       'span',
-      { className: 'priority-badge', dataset: { priority } },
+      { className: 'badge badge--compact', dataset: { priority } },
       el('span', { className: 'priority-dot', dataset: { priority }, 'aria-hidden': 'true' }),
       el('span', { className: 'priority-label', 'aria-hidden': 'true', text: meta.short }),
       el('span', { className: 'sr-only', text: meta.label }),
@@ -266,6 +289,814 @@
     path.setAttribute('d', ICON_PATHS[name] || ICON_PATHS.tasks);
     svg.appendChild(path);
     return svg;
+  }
+
+  function svgEl(tag, attrs, ...children) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === 'text') node.textContent = String(v);
+        else node.setAttribute(k, String(v));
+      }
+    }
+    for (const child of children) {
+      if (child === null || child === undefined || child === false) continue;
+      if (Array.isArray(child)) {
+        for (const c of child) {
+          if (c) node.appendChild(c);
+        }
+      } else {
+        node.appendChild(child);
+      }
+    }
+    return node;
+  }
+
+  /* ==================== WeekTrackMath & Continuous Track Controls ==================== */
+  const WeekTrackMath = {
+    weeksToSegments(weeks) {
+      const sorted = Array.from(weeks).sort((a, b) => a - b);
+      if (sorted.length === 0) return [];
+      const result = [];
+      let start = sorted[0];
+      let end = start;
+      for (let i = 1; i < sorted.length; i += 1) {
+        const cur = sorted[i];
+        if (cur === end + 1) {
+          end = cur;
+        } else {
+          result.push([start, end]);
+          start = cur;
+          end = cur;
+        }
+      }
+      result.push([start, end]);
+      return result;
+    },
+
+    formatWeekSet(weeks) {
+      const segs = WeekTrackMath.weeksToSegments(weeks);
+      if (segs.length === 0) return '';
+      return segs
+        .map(([s, e]) => {
+          if (s === e) return String(s);
+          if (e === s + 1) return `${s},${e}`;
+          return `${s}-${e}`;
+        })
+        .join(',');
+    },
+
+    toggleWeekPoint(weeks, week) {
+      const next = new Set(weeks);
+      if (next.has(week)) next.delete(week);
+      else next.add(week);
+      return next;
+    },
+
+    applyDragRange(baseWeeks, startWeek, endWeek, adding) {
+      const next = new Set(baseWeeks);
+      const lo = Math.min(startWeek, endWeek);
+      const hi = Math.max(startWeek, endWeek);
+      for (let w = lo; w <= hi; w += 1) {
+        if (adding) next.add(w);
+        else next.delete(w);
+      }
+      return next;
+    },
+
+    adjustSegmentEndpoint(weeks, segment, draggingStart, targetWeek) {
+      const [segStart, segEnd] = segment;
+      const next = new Set(weeks);
+      for (let w = segStart; w <= segEnd; w += 1) next.delete(w);
+      const newStart = draggingStart ? Math.min(targetWeek, segEnd) : segStart;
+      const newEnd = draggingStart ? segEnd : Math.max(targetWeek, segStart);
+      for (let w = newStart; w <= newEnd; w += 1) next.add(w);
+      return next;
+    },
+
+    weekToXFloat(week, trackStartX, trackEndX, minWeek, maxWeek) {
+      if (minWeek >= maxWeek) return (trackStartX + trackEndX) * 0.5;
+      const fraction = (week - minWeek) / (maxWeek - minWeek);
+      return trackStartX + fraction * (trackEndX - trackStartX);
+    },
+
+    xToWeekFloat(x, trackStartX, trackEndX, minWeek, maxWeek) {
+      if (minWeek >= maxWeek || trackEndX <= trackStartX) return minWeek;
+      const fraction = Math.min(Math.max((x - trackStartX) / (trackEndX - trackStartX), 0), 1);
+      return minWeek + fraction * (maxWeek - minWeek);
+    },
+
+    applyMagneticDetent(rawWeek, minWeek, maxWeek, strength = 0.28) {
+      if (minWeek >= maxWeek) return minWeek;
+      const clamped = Math.min(Math.max(rawWeek, minWeek), maxWeek);
+      const nearest = Math.min(Math.max(Math.round(clamped), minWeek), maxWeek);
+      const delta = clamped - nearest;
+      return nearest + delta - strength * (Math.sin(2 * Math.PI * delta) / (2 * Math.PI));
+    },
+
+    rubberBandOffset(x, minX, maxX, maxOvershoot) {
+      if (maxOvershoot <= 0) return 0;
+      const lo = Math.min(minX, maxX);
+      const hi = Math.max(minX, maxX);
+      if (x < lo) {
+        const over = lo - x;
+        return -maxOvershoot * (1 - Math.exp(-over / (maxOvershoot * 3)));
+      }
+      if (x > hi) {
+        const over = x - hi;
+        return maxOvershoot * (1 - Math.exp(-over / (maxOvershoot * 3)));
+      }
+      return 0;
+    },
+
+    weekToX(week, trackStartX, trackEndX, minWeek, maxWeek) {
+      return WeekTrackMath.weekToXFloat(week, trackStartX, trackEndX, minWeek, maxWeek);
+    },
+
+    xToWeek(x, trackStartX, trackEndX, minWeek, maxWeek) {
+      if (minWeek >= maxWeek || trackEndX <= trackStartX) return minWeek;
+      const fraction = Math.min(Math.max((x - trackStartX) / (trackEndX - trackStartX), 0), 1);
+      return minWeek + Math.round(fraction * (maxWeek - minWeek));
+    },
+
+    hitTestEndpoint(x, segments, trackStartX, trackEndX, minWeek, maxWeek, hitRadius) {
+      let best = null;
+      let bestDist = hitRadius;
+      for (const seg of segments) {
+        const [segStart, segEnd] = seg;
+        if (segStart >= segEnd) continue;
+        if (segStart >= minWeek && segStart <= maxWeek) {
+          const sx = WeekTrackMath.weekToX(segStart, trackStartX, trackEndX, minWeek, maxWeek);
+          const d = Math.abs(x - sx);
+          if (d <= bestDist) {
+            bestDist = d;
+            best = { segment: seg, isStart: true };
+          }
+        }
+        if (segEnd >= minWeek && segEnd <= maxWeek) {
+          const ex = WeekTrackMath.weekToX(segEnd, trackStartX, trackEndX, minWeek, maxWeek);
+          const d = Math.abs(x - ex);
+          if (d <= bestDist) {
+            bestDist = d;
+            best = { segment: seg, isStart: false };
+          }
+        }
+      }
+      return best;
+    },
+  };
+
+  function setsEqual(setA, arrOrSetB) {
+    const setB = arrOrSetB instanceof Set ? arrOrSetB : new Set(arrOrSetB);
+    if (setA.size !== setB.size) return false;
+    for (const v of setA) {
+      if (!setB.has(v)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Borderless horizontal preset strip (DESIGN.md InlineTabStrip).
+   */
+  function renderInlinePresetStrip({ ariaLabel, options, activePredicate, onSelect }) {
+    const buttons = [];
+    const strip = el(
+      'div',
+      { className: 'inline-tab-strip', role: 'group', 'aria-label': ariaLabel },
+      options.map((opt) => {
+        const isActive = Boolean(activePredicate(opt));
+        const btn = el('button', {
+          type: 'button',
+          className: `inline-tab-item${isActive ? ' is-active' : ''}${opt.destructive ? ' is-destructive' : ''}`,
+          'aria-pressed': String(isActive),
+          text: opt.label,
+          onClick: () => onSelect(opt),
+        });
+        buttons.push({ opt, btn });
+        return btn;
+      }),
+    );
+
+    return {
+      el: strip,
+      sync() {
+        for (const { opt, btn } of buttons) {
+          const isActive = Boolean(activePredicate(opt));
+          btn.classList.toggle('is-active', isActive);
+          btn.setAttribute('aria-pressed', String(isActive));
+        }
+      },
+    };
+  }
+
+  /**
+   * Borderless checkable option rows modeled on Android FlatOptionRow (WeekTrack.kt:L1383-L1471).
+   */
+  function renderFlatOptionGroup({ ariaLabel, options, isSelected, onToggle }) {
+    return el(
+      'div',
+      { className: 'flat-option-group tabular', role: 'group', 'aria-label': ariaLabel },
+      options.map((opt) => {
+        const selected = Boolean(isSelected(opt.value));
+        return el(
+          'button',
+          {
+            type: 'button',
+            role: 'checkbox',
+            'aria-checked': String(selected),
+            className: `flat-option-row${selected ? ' is-selected' : ''}`,
+            onClick: () => onToggle(opt.value),
+          },
+          el('span', { className: 'flat-option-label', text: opt.label }),
+          el('span', { className: 'flat-option-check', 'aria-hidden': 'true' }, selected ? icon('check', 'ic-16') : null),
+        );
+      }),
+    );
+  }
+
+  /**
+   * CSP-compliant SVG single-week horizontal scrubber (zero inline styles).
+   * Supports pointer drag with magnetic detents & edge rubber-banding, click, and keyboard arrows.
+   */
+  function renderWeekScrubber({
+    selectedWeek,
+    currentWeek,
+    totalWeeks,
+    onSelect,
+    onJumpToCurrent,
+    onClose,
+  }) {
+    const safeTotal = Math.max(1, Number(totalWeeks) || 1);
+    const clampedCurrent = Math.min(Math.max(Number(currentWeek) || 1, 1), safeTotal);
+    let activeWeek = Math.min(Math.max(Number(selectedWeek) || 1, 1), safeTotal);
+    let visualWeek = activeWeek;
+    let edgeOvershoot = 0;
+    let isDragging = false;
+    let showBubble = false;
+
+    const VB_W = 264;
+    const VB_H = 62;
+    const TRACK_START = 14;
+    const TRACK_END = VB_W - 14;
+    const CY = 42;
+    const MAX_OVERSHOOT = 8;
+
+    const titleEl = el('span', { className: 'week-scrubber-title tabular', text: `第 ${activeWeek} 周` });
+    const badgeEl = el('span', {
+      className: `week-scrubber-current-tag${activeWeek === clampedCurrent ? '' : ' hidden'}`,
+      text: '本周',
+    });
+    const jumpBtn = el('button', {
+      type: 'button',
+      className: `week-scrubber-jump${activeWeek === clampedCurrent ? ' hidden' : ''}`,
+      text: '回本周',
+      onClick: (e) => {
+        e.stopPropagation();
+        onJumpToCurrent();
+      },
+    });
+
+    const headerEl = el(
+      'div',
+      { className: 'week-scrubber-head' },
+      el('div', { className: 'week-scrubber-title-wrap' }, titleEl, badgeEl),
+      jumpBtn,
+    );
+
+    const svg = svgEl('svg', {
+      class: 'week-scrubber-svg',
+      viewBox: `0 0 ${VB_W} ${VB_H}`,
+      'aria-hidden': 'true',
+    });
+
+    const baseLine = svgEl('line', {
+      class: 'wt-base-track',
+      x1: TRACK_START,
+      y1: CY,
+      x2: TRACK_END,
+      y2: CY,
+    });
+    const progressLine = svgEl('line', {
+      class: 'wt-progress-track',
+      x1: TRACK_START,
+      y1: CY,
+      x2: TRACK_START,
+      y2: CY,
+    });
+    const ticksGroup = svgEl('g', { class: 'wt-ticks' });
+    const tickCircles = [];
+    for (let w = 1; w <= safeTotal; w += 1) {
+      const tx = WeekTrackMath.weekToX(w, TRACK_START, TRACK_END, 1, safeTotal);
+      const dot = svgEl('circle', { class: 'wt-tick', cx: tx.toFixed(2), cy: CY, r: '2' });
+      tickCircles.push({ w, dot });
+      ticksGroup.appendChild(dot);
+    }
+
+    const currentDot = svgEl('circle', {
+      class: 'wt-current-dot',
+      cx: WeekTrackMath.weekToX(clampedCurrent, TRACK_START, TRACK_END, 1, safeTotal).toFixed(2),
+      cy: CY,
+      r: '4',
+    });
+    const thumbHalo = svgEl('circle', { class: 'wt-thumb-halo', cx: TRACK_START, cy: CY, r: '12' });
+    const thumbOuter = svgEl('circle', { class: 'wt-thumb-outer', cx: TRACK_START, cy: CY, r: '8' });
+    const thumbInner = svgEl('circle', { class: 'wt-thumb-inner', cx: TRACK_START, cy: CY, r: '3' });
+
+    const bubbleRect = svgEl('rect', { class: 'wt-bubble-bg', x: '-26', y: '-11', width: '52', height: '20', rx: '10' });
+    const bubbleText = svgEl('text', { class: 'wt-bubble-text', x: '0', y: '3', 'text-anchor': 'middle', text: '' });
+    const bubbleGroup = svgEl('g', { class: 'wt-bubble is-hidden', transform: `translate(${TRACK_START}, 14)` }, bubbleRect, bubbleText);
+
+    svg.appendChild(baseLine);
+    svg.appendChild(progressLine);
+    svg.appendChild(ticksGroup);
+    svg.appendChild(currentDot);
+    svg.appendChild(thumbHalo);
+    svg.appendChild(thumbOuter);
+    svg.appendChild(thumbInner);
+    svg.appendChild(bubbleGroup);
+
+    const sliderEl = el(
+      'div',
+      {
+        className: 'week-scrubber-track',
+        role: 'slider',
+        tabindex: '0',
+        'aria-label': '切换周次',
+        'aria-valuemin': '1',
+        'aria-valuemax': String(safeTotal),
+        'aria-valuenow': String(activeWeek),
+        'aria-valuetext': activeWeek === clampedCurrent ? `第 ${activeWeek} 周（本周）` : `第 ${activeWeek} 周`,
+      },
+      svg,
+    );
+
+    function syncVisuals() {
+      const thumbX =
+        WeekTrackMath.weekToXFloat(visualWeek, TRACK_START, TRACK_END, 1, safeTotal) + edgeOvershoot;
+      const clampedProgressX = Math.min(Math.max(thumbX, TRACK_START), TRACK_END);
+      progressLine.setAttribute('x2', clampedProgressX.toFixed(2));
+
+      for (const { w, dot } of tickCircles) {
+        const proximity = Math.max(0, Math.min(1, 1 - Math.abs(w - visualWeek) / 1.5));
+        dot.setAttribute('r', (2 * (1 + 0.35 * proximity)).toFixed(2));
+        dot.classList.toggle('is-near', proximity > 0.25);
+      }
+
+      currentDot.classList.toggle('is-hidden', clampedCurrent === activeWeek);
+      thumbHalo.setAttribute('cx', thumbX.toFixed(2));
+      thumbHalo.setAttribute('r', isDragging ? '18' : '12');
+      thumbHalo.classList.toggle('is-dragging', isDragging);
+      thumbOuter.setAttribute('cx', thumbX.toFixed(2));
+      thumbOuter.setAttribute('r', isDragging ? '10.5' : '8');
+      thumbInner.setAttribute('cx', thumbX.toFixed(2));
+
+      const bubbleX = Math.min(Math.max(thumbX, 28), VB_W - 28);
+      bubbleGroup.setAttribute('transform', `translate(${bubbleX.toFixed(2)}, 13)`);
+      bubbleText.textContent = `第 ${activeWeek} 周`;
+      bubbleGroup.classList.toggle('is-hidden', !showBubble);
+
+      titleEl.textContent = `第 ${activeWeek} 周`;
+      badgeEl.classList.toggle('hidden', activeWeek !== clampedCurrent);
+      jumpBtn.classList.toggle('hidden', activeWeek === clampedCurrent);
+      sliderEl.setAttribute('aria-valuenow', String(activeWeek));
+      sliderEl.setAttribute(
+        'aria-valuetext',
+        activeWeek === clampedCurrent ? `第 ${activeWeek} 周（本周）` : `第 ${activeWeek} 周`,
+      );
+    }
+
+    function clientXToSvgX(clientX) {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return TRACK_START;
+      return ((clientX - rect.left) / rect.width) * VB_W;
+    }
+
+    let pointerId = null;
+    let pointerDownClientX = 0;
+    let moved = false;
+
+    sliderEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      sliderEl.focus();
+      pointerId = e.pointerId;
+      pointerDownClientX = e.clientX;
+      moved = false;
+      isDragging = true;
+      showBubble = true;
+      if (sliderEl.setPointerCapture) {
+        try { sliderEl.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      const sx = clientXToSvgX(e.clientX);
+      const rawW = WeekTrackMath.xToWeekFloat(sx, TRACK_START, TRACK_END, 1, safeTotal);
+      visualWeek = WeekTrackMath.applyMagneticDetent(rawW, 1, safeTotal, 0.28);
+      edgeOvershoot = WeekTrackMath.rubberBandOffset(sx, TRACK_START, TRACK_END, MAX_OVERSHOOT);
+      const nextWeek = Math.min(Math.max(Math.round(rawW), 1), safeTotal);
+      if (nextWeek !== activeWeek) {
+        activeWeek = nextWeek;
+        onSelect(activeWeek, { commit: false });
+      }
+      syncVisuals();
+    });
+
+    sliderEl.addEventListener('pointermove', (e) => {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      if (Math.abs(e.clientX - pointerDownClientX) > 3) moved = true;
+      const sx = clientXToSvgX(e.clientX);
+      const rawW = WeekTrackMath.xToWeekFloat(sx, TRACK_START, TRACK_END, 1, safeTotal);
+      visualWeek = WeekTrackMath.applyMagneticDetent(rawW, 1, safeTotal, 0.28);
+      edgeOvershoot = WeekTrackMath.rubberBandOffset(sx, TRACK_START, TRACK_END, MAX_OVERSHOOT);
+      const nextWeek = Math.min(Math.max(Math.round(rawW), 1), safeTotal);
+      if (nextWeek !== activeWeek) {
+        activeWeek = nextWeek;
+        onSelect(activeWeek, { commit: false });
+      }
+      syncVisuals();
+    });
+
+    function finishPointer(e) {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      if (sliderEl.releasePointerCapture) {
+        try { sliderEl.releasePointerCapture(e.pointerId); } catch (_) {}
+      }
+      pointerId = null;
+      isDragging = false;
+      showBubble = false;
+      visualWeek = activeWeek;
+      edgeOvershoot = 0;
+      syncVisuals();
+      onSelect(activeWeek, { commit: true, wasDrag: moved });
+    }
+
+    sliderEl.addEventListener('pointerup', finishPointer);
+    sliderEl.addEventListener('pointercancel', finishPointer);
+    sliderEl.addEventListener('click', (e) => e.stopPropagation());
+
+    sliderEl.addEventListener('keydown', (e) => {
+      let next = activeWeek;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(1, activeWeek - 1);
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(safeTotal, activeWeek + 1);
+      else if (e.key === 'PageDown') next = Math.max(1, activeWeek - 4);
+      else if (e.key === 'PageUp') next = Math.min(safeTotal, activeWeek + 4);
+      else if (e.key === 'Home') next = 1;
+      else if (e.key === 'End') next = safeTotal;
+      else if (e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (onClose) onClose();
+        return;
+      } else {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (next !== activeWeek) {
+        activeWeek = next;
+        visualWeek = next;
+        edgeOvershoot = 0;
+        syncVisuals();
+        onSelect(activeWeek, { commit: false });
+      }
+    });
+
+    const boundsEl = el(
+      'div',
+      { className: 'week-track-bounds tabular' },
+      el('span', { text: '1' }),
+      el('span', { text: String(safeTotal) }),
+    );
+
+    syncVisuals();
+
+    return {
+      el: el('div', { className: 'week-scrubber' }, headerEl, sliderEl, boundsEl),
+      focusEl: sliderEl,
+    };
+  }
+
+  /**
+   * CSP-compliant SVG multi-segment WeekRangeTrack (zero inline styles).
+   * Supports tap-to-toggle, drag-to-paint/erase, endpoint resizing, and keyboard navigation.
+   */
+  function renderWeekRangeTrack({
+    weekSet,
+    totalWeeks,
+    currentWeek,
+    isInvalid,
+    errorId,
+    onChange,
+  }) {
+    const safeTotal = Math.max(1, Number(totalWeeks) || 1);
+    const clampedCurrent = currentWeek ? Math.min(Math.max(Number(currentWeek), 1), safeTotal) : null;
+
+    const VB_W = 312;
+    const VB_H = 64;
+    const TRACK_START = 14;
+    const TRACK_END = VB_W - 14;
+    const CY = 44;
+    const HIT_RADIUS = 18;
+
+    let isDragging = false;
+    let dragBaseWeeks = new Set(weekSet);
+    let dragStartWeek = 1;
+    let dragAdding = true;
+    let dragEndpoint = null;
+    let activeHoveredWeek = clampedCurrent || 1;
+    let activeDragWeekFloat = activeHoveredWeek;
+    let cursorWeek = clampedCurrent || 1;
+    let isFocused = false;
+
+    const svg = svgEl('svg', {
+      class: 'week-range-svg',
+      viewBox: `0 0 ${VB_W} ${VB_H}`,
+      'aria-hidden': 'true',
+    });
+
+    const baseLine = svgEl('line', {
+      class: 'wt-base-track',
+      x1: TRACK_START,
+      y1: CY,
+      x2: TRACK_END,
+      y2: CY,
+    });
+    const ticksGroup = svgEl('g', { class: 'wt-ticks' });
+    for (let w = 1; w <= safeTotal; w += 1) {
+      const tx = WeekTrackMath.weekToX(w, TRACK_START, TRACK_END, 1, safeTotal);
+      ticksGroup.appendChild(svgEl('circle', { class: 'wt-tick', cx: tx.toFixed(2), cy: CY, r: '2' }));
+    }
+    const currentRing = svgEl('circle', {
+      class: 'wt-current-ring is-hidden',
+      cx: TRACK_START,
+      cy: CY,
+      r: '5',
+    });
+    const segmentsGroup = svgEl('g', { class: 'wt-segments' });
+    const cursorRing = svgEl('circle', {
+      class: 'wt-kbd-cursor is-hidden',
+      cx: TRACK_START,
+      cy: CY,
+      r: '10',
+    });
+    const dragHalo = svgEl('circle', {
+      class: 'wt-drag-halo is-hidden',
+      cx: TRACK_START,
+      cy: CY,
+      r: '13',
+    });
+    const bubbleRect = svgEl('rect', { class: 'wt-bubble-bg', x: '-26', y: '-11', width: '52', height: '20', rx: '10' });
+    const bubbleText = svgEl('text', { class: 'wt-bubble-text', x: '0', y: '3', 'text-anchor': 'middle', text: '' });
+    const bubbleGroup = svgEl('g', { class: 'wt-bubble is-hidden', transform: `translate(${TRACK_START}, 14)` }, bubbleRect, bubbleText);
+
+    svg.appendChild(baseLine);
+    svg.appendChild(ticksGroup);
+    svg.appendChild(currentRing);
+    svg.appendChild(segmentsGroup);
+    svg.appendChild(cursorRing);
+    svg.appendChild(dragHalo);
+    svg.appendChild(bubbleGroup);
+
+    const trackBox = el(
+      'div',
+      {
+        className: `week-range-track${isInvalid ? ' is-invalid' : ''}`,
+        role: 'group',
+        tabindex: '0',
+        'aria-label': '上课周次时间轴（左右方向键移动，空格切换，Shift 加方向键连选）',
+        'aria-invalid': isInvalid ? 'true' : null,
+        'aria-describedby': isInvalid && errorId ? errorId : null,
+      },
+      svg,
+    );
+
+    const boundsEl = el(
+      'div',
+      { className: 'week-track-bounds tabular' },
+      el('span', { text: '1' }),
+      el('span', { text: String(safeTotal) }),
+    );
+    const summaryEl = el('div', { className: 'week-range-summary tabular' });
+
+    function renderSegments() {
+      const segs = WeekTrackMath.weeksToSegments(weekSet);
+      segmentsGroup.textContent = '';
+
+      if (clampedCurrent !== null && !weekSet.has(clampedCurrent)) {
+        const cx = WeekTrackMath.weekToX(clampedCurrent, TRACK_START, TRACK_END, 1, safeTotal);
+        currentRing.setAttribute('cx', cx.toFixed(2));
+        currentRing.classList.remove('is-hidden');
+      } else {
+        currentRing.classList.add('is-hidden');
+      }
+
+      for (const [lo, hi] of segs) {
+        const x1 = WeekTrackMath.weekToX(Math.min(Math.max(lo, 1), safeTotal), TRACK_START, TRACK_END, 1, safeTotal);
+        const x2 = WeekTrackMath.weekToX(Math.min(Math.max(hi, 1), safeTotal), TRACK_START, TRACK_END, 1, safeTotal);
+        if (lo === hi) {
+          segmentsGroup.appendChild(svgEl('circle', { class: 'wt-seg-point', cx: x1.toFixed(2), cy: CY, r: '5.5' }));
+          segmentsGroup.appendChild(svgEl('circle', { class: 'wt-thumb-inner', cx: x1.toFixed(2), cy: CY, r: '2.2' }));
+        } else {
+          segmentsGroup.appendChild(
+            svgEl('line', { class: 'wt-seg-line', x1: x1.toFixed(2), y1: CY, x2: x2.toFixed(2), y2: CY }),
+          );
+          const handles = [
+            { hx: x1, isStart: true, week: lo },
+            { hx: x2, isStart: false, week: hi },
+          ];
+          for (const h of handles) {
+            const grabbed =
+              isDragging &&
+              dragEndpoint !== null &&
+              dragEndpoint.isStart === h.isStart &&
+              h.week === activeHoveredWeek;
+            if (grabbed) {
+              segmentsGroup.appendChild(
+                svgEl('circle', { class: 'wt-thumb-halo is-dragging', cx: h.hx.toFixed(2), cy: CY, r: '13' }),
+              );
+            }
+            segmentsGroup.appendChild(
+              svgEl('circle', {
+                class: 'wt-seg-handle',
+                cx: h.hx.toFixed(2),
+                cy: CY,
+                r: grabbed ? '8' : '6.5',
+              }),
+            );
+            segmentsGroup.appendChild(svgEl('circle', { class: 'wt-thumb-inner', cx: h.hx.toFixed(2), cy: CY, r: '2.4' }));
+          }
+        }
+      }
+
+      if (isFocused && !isDragging) {
+        const kx = WeekTrackMath.weekToX(cursorWeek, TRACK_START, TRACK_END, 1, safeTotal);
+        cursorRing.setAttribute('cx', kx.toFixed(2));
+        cursorRing.classList.remove('is-hidden');
+      } else {
+        cursorRing.classList.add('is-hidden');
+      }
+
+      if (isDragging) {
+        const dx = WeekTrackMath.weekToXFloat(activeDragWeekFloat, TRACK_START, TRACK_END, 1, safeTotal);
+        const bx = Math.min(Math.max(dx, 28), VB_W - 28);
+        bubbleGroup.setAttribute('transform', `translate(${bx.toFixed(2)}, 13)`);
+        bubbleText.textContent = `第 ${activeHoveredWeek} 周`;
+        bubbleGroup.classList.remove('is-hidden');
+        bubbleGroup.classList.toggle('is-erasing', !dragAdding && dragEndpoint === null);
+
+        if (dragEndpoint === null) {
+          dragHalo.setAttribute('cx', dx.toFixed(2));
+          dragHalo.classList.remove('is-hidden');
+          dragHalo.classList.toggle('is-erasing', !dragAdding);
+        } else {
+          dragHalo.classList.add('is-hidden');
+        }
+      } else {
+        bubbleGroup.classList.add('is-hidden');
+        dragHalo.classList.add('is-hidden');
+      }
+
+      if (weekSet.size === 0) {
+        summaryEl.textContent = '未选择周次';
+        summaryEl.classList.add('is-empty');
+        trackBox.setAttribute('aria-valuetext', '未选择周次');
+      } else {
+        const formatted = WeekTrackMath.formatWeekSet(weekSet);
+        const text = `第 ${formatted} 周 · 共 ${weekSet.size} 周`;
+        summaryEl.textContent = text;
+        summaryEl.classList.remove('is-empty');
+        trackBox.setAttribute('aria-valuetext', text);
+      }
+    }
+
+    function clientXToSvgX(clientX) {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return TRACK_START;
+      return ((clientX - rect.left) / rect.width) * VB_W;
+    }
+
+    function commitWeekSet(nextSet) {
+      weekSet.clear();
+      for (const w of nextSet) weekSet.add(w);
+      onChange();
+      renderSegments();
+    }
+
+    let pointerId = null;
+    let downClientX = 0;
+    let downSvgX = 0;
+    let moved = false;
+
+    trackBox.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      trackBox.focus();
+      pointerId = e.pointerId;
+      downClientX = e.clientX;
+      downSvgX = clientXToSvgX(e.clientX);
+      moved = false;
+      if (trackBox.setPointerCapture) {
+        try { trackBox.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+    });
+
+    trackBox.addEventListener('pointermove', (e) => {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      const sx = clientXToSvgX(e.clientX);
+      if (!moved && Math.abs(e.clientX - downClientX) >= 5) {
+        moved = true;
+        isDragging = true;
+        dragBaseWeeks = new Set(weekSet);
+        const segs = WeekTrackMath.weeksToSegments(dragBaseWeeks);
+        dragStartWeek = WeekTrackMath.xToWeek(downSvgX, TRACK_START, TRACK_END, 1, safeTotal);
+        dragEndpoint = WeekTrackMath.hitTestEndpoint(
+          downSvgX,
+          segs,
+          TRACK_START,
+          TRACK_END,
+          1,
+          safeTotal,
+          HIT_RADIUS,
+        );
+        if (dragEndpoint !== null) {
+          dragAdding = true;
+        } else {
+          const containing = segs.find(([s, en]) => dragStartWeek >= s && dragStartWeek <= en);
+          dragAdding = !containing || containing[0] === containing[1];
+        }
+        activeHoveredWeek = dragStartWeek;
+      }
+      if (!isDragging) return;
+      const rawW = WeekTrackMath.xToWeekFloat(sx, TRACK_START, TRACK_END, 1, safeTotal);
+      activeDragWeekFloat = WeekTrackMath.applyMagneticDetent(rawW, 1, safeTotal, 0.35);
+      const curW = Math.min(Math.max(Math.round(rawW), 1), safeTotal);
+      activeHoveredWeek = curW;
+      cursorWeek = curW;
+      const next =
+        dragEndpoint !== null
+          ? WeekTrackMath.adjustSegmentEndpoint(dragBaseWeeks, dragEndpoint.segment, dragEndpoint.isStart, curW)
+          : WeekTrackMath.applyDragRange(dragBaseWeeks, dragStartWeek, curW, dragAdding);
+      commitWeekSet(next);
+    });
+
+    function finishPointer(e) {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      if (trackBox.releasePointerCapture) {
+        try { trackBox.releasePointerCapture(e.pointerId); } catch (_) {}
+      }
+      const wasDrag = moved;
+      pointerId = null;
+      isDragging = false;
+      dragEndpoint = null;
+      moved = false;
+      if (!wasDrag) {
+        const sx = clientXToSvgX(e.clientX);
+        const w = WeekTrackMath.xToWeek(sx, TRACK_START, TRACK_END, 1, safeTotal);
+        cursorWeek = w;
+        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, w));
+      } else {
+        renderSegments();
+      }
+    }
+
+    trackBox.addEventListener('pointerup', finishPointer);
+    trackBox.addEventListener('pointercancel', finishPointer);
+    trackBox.addEventListener('focus', () => {
+      isFocused = true;
+      renderSegments();
+    });
+    trackBox.addEventListener('blur', () => {
+      isFocused = false;
+      renderSegments();
+    });
+
+    trackBox.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        const prev = cursorWeek;
+        if (e.key === 'ArrowLeft') cursorWeek = Math.max(1, cursorWeek - 1);
+        else if (e.key === 'ArrowRight') cursorWeek = Math.min(safeTotal, cursorWeek + 1);
+        else if (e.key === 'Home') cursorWeek = 1;
+        else if (e.key === 'End') cursorWeek = safeTotal;
+        if (e.shiftKey) {
+          const adding = weekSet.has(prev) || !weekSet.has(cursorWeek);
+          commitWeekSet(WeekTrackMath.applyDragRange(weekSet, prev, cursorWeek, adding));
+        } else {
+          renderSegments();
+        }
+      } else if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        commitWeekSet(WeekTrackMath.toggleWeekPoint(weekSet, cursorWeek));
+      }
+    });
+
+    renderSegments();
+
+    return {
+      el: el('div', { className: 'week-range-wrap' }, trackBox, boundsEl, summaryEl),
+      focusEl: trackBox,
+      sync: renderSegments,
+    };
   }
 
   function toast(message, isErrorOrOpts = false) {
@@ -1369,7 +2200,8 @@
     gate.classList.remove('hidden');
     gate.hidden = false;
     state.weekPopoverOpen = false;
-    closeShortcutHelp();
+    weekPopoverFocus.clearTrigger();
+    closeShortcutHelp({ restoreFocus: false });
     closeInspector(false);
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
@@ -1568,29 +2400,37 @@
     return false;
   }
 
-  function closeWeekPopover(rerender = true) {
+  function closeWeekPopover(rerender = true, { restoreFocus = false } = {}) {
     if (!state.weekPopoverOpen) return;
     state.weekPopoverOpen = false;
     if (rerender) renderTopbar();
+    weekPopoverFocus.syncState();
+    if (restoreFocus) weekPopoverFocus.restoreFocus();
+    else weekPopoverFocus.clearTrigger();
   }
 
   function openShortcutHelp() {
-    state.weekPopoverOpen = false;
+    closeWeekPopover(false, { restoreFocus: false });
+    shortcutHelpFocus.captureTrigger();
     state.shortcutHelpOpen = true;
     renderShortcutHelp();
   }
 
-  function closeShortcutHelp() {
+  function closeShortcutHelp({ restoreFocus = true } = {}) {
+    const wasOpen = state.shortcutHelpOpen;
     state.shortcutHelpOpen = false;
     const modal = document.getElementById('shortcut-help-modal');
     if (modal) {
       modal.classList.add('hidden');
       modal.replaceChildren();
     }
+    shortcutHelpFocus.syncState();
+    if (wasOpen && restoreFocus) shortcutHelpFocus.restoreFocus();
+    else shortcutHelpFocus.clearTrigger();
   }
 
   function toggleShortcutHelp() {
-    if (state.shortcutHelpOpen) closeShortcutHelp();
+    if (state.shortcutHelpOpen) closeShortcutHelp({ restoreFocus: true });
     else openShortcutHelp();
   }
 
@@ -1600,6 +2440,7 @@
     if (!state.shortcutHelpOpen) {
       modal.classList.add('hidden');
       modal.replaceChildren();
+      shortcutHelpFocus.syncState();
       return;
     }
     modal.replaceChildren(
@@ -1621,7 +2462,8 @@
               type: 'button',
               className: 'icon-btn',
               'aria-label': '关闭快捷键帮助',
-              onClick: closeShortcutHelp,
+              dataset: { overlayInitial: 'true' },
+              onClick: () => closeShortcutHelp({ restoreFocus: true }),
             },
             icon('close', 'ic-18'),
           ),
@@ -1641,6 +2483,7 @@
       ),
     );
     modal.classList.remove('hidden');
+    shortcutHelpFocus.syncState();
   }
 
   function renderSemesterControl(sem) {
@@ -1663,7 +2506,7 @@
       );
     }
     if (sem) {
-      return el('span', { className: 'meta-pill semester-pill truncate', text: sem.name, title: sem.name });
+      return el('span', { className: 'badge badge--semester truncate', text: sem.name, title: sem.name });
     }
     return null;
   }
@@ -1678,6 +2521,7 @@
     }
     state.view = view;
     state.weekPopoverOpen = false;
+    weekPopoverFocus.clearTrigger();
     document.querySelectorAll('#nav-list .nav-item').forEach((btn) => {
       const active = btn.dataset.view === view;
       btn.classList.toggle('is-active', active);
@@ -1692,23 +2536,6 @@
       fetchMcpStatus(false);
     }
     renderAll();
-  }
-
-  function renderSegmentedFilterBar({ ariaLabel, options, activeValue, onSelect }) {
-    return el(
-      'div',
-      { className: 'segmented', role: 'group', 'aria-label': ariaLabel },
-      options.map(([value, label]) => {
-        const isActive = activeValue === value;
-        return el('button', {
-          className: `seg-btn${isActive ? ' is-active' : ''}`,
-          type: 'button',
-          'aria-pressed': isActive ? 'true' : 'false',
-          text: label,
-          onClick: () => onSelect(value),
-        });
-      }),
-    );
   }
 
   function renderTopbar() {
@@ -1730,6 +2557,24 @@
 
       const maxW = (sem && sem.totalWeeks) || 20;
       const realCurrentWeek = computeCurrentWeek(sem);
+      const weekLabelBtn = el('button', {
+        className: `week-label week-label-btn tabular${state.weekPopoverOpen ? ' is-open' : ''}`,
+        type: 'button',
+        'aria-haspopup': 'dialog',
+        'aria-expanded': String(state.weekPopoverOpen),
+        title: '点击快速跳转周次',
+        text: `第 ${state.currentWeek} 周`,
+        onClick: () => {
+          if (state.weekPopoverOpen) {
+            closeWeekPopover(true, { restoreFocus: true });
+          } else {
+            weekPopoverFocus.captureTrigger();
+            state.weekPopoverOpen = true;
+            renderTopbar();
+            weekPopoverFocus.syncState();
+          }
+        },
+      });
       const weekSwitcher = el(
         'div',
         { className: 'week-switcher' },
@@ -1749,18 +2594,7 @@
           },
           icon('left', 'ic-18'),
         ),
-        el('button', {
-          className: `week-label week-label-btn tabular${state.weekPopoverOpen ? ' is-open' : ''}`,
-          type: 'button',
-          'aria-haspopup': 'dialog',
-          'aria-expanded': String(state.weekPopoverOpen),
-          title: '点击快速跳转周次',
-          text: `第 ${state.currentWeek} 周`,
-          onClick: () => {
-            state.weekPopoverOpen = !state.weekPopoverOpen;
-            renderTopbar();
-          },
-        }),
+        weekLabelBtn,
         el(
           'button',
           {
@@ -1780,28 +2614,33 @@
       );
 
       if (state.weekPopoverOpen) {
-        const weekButtons = [];
-        for (let w = 1; w <= maxW; w += 1) {
-          const isSelected = w === state.currentWeek;
-          const isCurrent = w === realCurrentWeek;
-          weekButtons.push(
-            el(
-              'button',
-              {
-                type: 'button',
-                className: `week-jump-btn tabular${isSelected ? ' is-active' : ''}${isCurrent ? ' is-current' : ''}`,
-                'aria-current': isSelected ? 'true' : null,
-                onClick: () => {
-                  state.currentWeek = w;
-                  state.weekPopoverOpen = false;
-                  renderAll();
-                },
-              },
-              el('span', { className: 'week-jump-num', text: String(w) }),
-              isCurrent ? el('span', { className: 'week-jump-badge', text: '本周' }) : null,
-            ),
-          );
-        }
+        const scrubber = renderWeekScrubber({
+          selectedWeek: state.currentWeek,
+          currentWeek: realCurrentWeek,
+          totalWeeks: maxW,
+          onSelect: (w, meta) => {
+            const changed = state.currentWeek !== w;
+            state.currentWeek = w;
+            weekLabelBtn.textContent = `第 ${w} 周`;
+            if (changed) renderMainStage();
+            if (meta && meta.commit && !meta.wasDrag) {
+              state.weekPopoverOpen = false;
+              renderTopbar();
+              weekPopoverFocus.syncState();
+              weekPopoverFocus.restoreFocus();
+            }
+          },
+          onJumpToCurrent: () => {
+            state.currentWeek = realCurrentWeek;
+            state.weekPopoverOpen = false;
+            renderAll();
+            weekPopoverFocus.syncState();
+            weekPopoverFocus.restoreFocus();
+          },
+          onClose: () => {
+            closeWeekPopover(true);
+          },
+        });
         weekSwitcher.appendChild(
           el(
             'div',
@@ -1809,9 +2648,9 @@
             el(
               'div',
               { className: 'week-jump-head' },
-              el('span', { className: 'label-md text-muted', text: `跳转周次（共 ${maxW} 周）` }),
+              el('span', { className: 'label-md text-muted tabular', text: `${sem ? sem.name : '当前学期'} · 共 ${maxW} 周` }),
             ),
-            el('div', { className: 'week-jump-grid' }, weekButtons),
+            scrubber.el,
           ),
         );
       }
@@ -1838,7 +2677,7 @@
         ['SHIFT', '勤工'],
       ];
       center.appendChild(
-        renderSegmentedFilterBar({
+        renderSegmentedControl({
           ariaLabel: '课表筛选',
           options: filters,
           activeValue: state.timetableFilter,
@@ -1858,7 +2697,7 @@
       const title = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${DAY_NAMES[isoDayOfWeek(now)]}`;
       left.appendChild(el('h1', { className: 'title-md', text: title }));
       if (wk) {
-        left.appendChild(el('span', { className: 'meta-pill tabular', text: `第 ${wk} 周` }));
+        left.appendChild(el('span', { className: 'badge tabular', text: `第 ${wk} 周` }));
       }
       const semCtrl = renderSemesterControl(sem);
       if (semCtrl) left.appendChild(semCtrl);
@@ -1895,7 +2734,7 @@
         ['done', '已完成'],
       ];
       center.appendChild(
-        renderSegmentedFilterBar({
+        renderSegmentedControl({
           ariaLabel: '任务筛选',
           options: filters,
           activeValue: state.taskFilter,
@@ -2033,7 +2872,7 @@
             el(
               'button',
               {
-                className: `tt-flex-pill${item.exam ? ' is-exam' : item.parcel ? ' is-parcel' : ''}`,
+                className: `badge badge--interactive badge--flex-item${item.exam ? ' badge--danger' : item.parcel ? ' badge--primary' : ''}`,
                 type: 'button',
                 dataset: { taskId: item.task.id },
                 onClick: () => openTaskInspector(item.task),
@@ -2128,9 +2967,9 @@
         el('span', { className: 'course-block-name', text: c.name || '未命名课程' }),
       );
       if (isExam) {
-        topRow.appendChild(el('span', { className: 'kind-badge kind-badge-exam', text: '考试' }));
+        topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
       } else if (isShift) {
-        topRow.appendChild(el('span', { className: 'kind-badge kind-badge-shift', text: '勤工' }));
+        topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
       } else if (c.remindPersistent) {
         topRow.appendChild(icon('bell', 'ic-14'));
       }
@@ -2277,8 +3116,8 @@
           { className: 'course-block-top' },
           el('span', { className: 'label-lg truncate', text: item.title }),
         );
-        if (item.isExam) head.appendChild(el('span', { className: 'kind-badge kind-badge-exam', text: '考试' }));
-        else if (item.isShift) head.appendChild(el('span', { className: 'kind-badge kind-badge-shift', text: '勤工' }));
+        if (item.isExam) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
+        else if (item.isShift) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
         else if (item.persistent) head.appendChild(icon('bell', 'ic-14'));
 
         list.appendChild(
@@ -2444,7 +3283,7 @@
         icon('parcel', 'ic-18'),
         renderHighlightedPlace(meta.place, task.id),
         meta.company ? el('span', { className: 'label-md text-muted', text: `· ${meta.company}` }) : null,
-        winText ? el('span', { className: 'meta-pill tabular', text: winText }) : null,
+        winText ? el('span', { className: 'badge tabular', text: winText }) : null,
       );
 
       const actions = el('div', { className: 'parcel-actions' });
@@ -2586,7 +3425,7 @@
         }),
       );
     } else if (isExamTask(task)) {
-      left.appendChild(el('span', { className: 'kind-badge kind-badge-exam', text: '考试' }));
+      left.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
     }
 
     if (task.remindPersistent && !isDone && !isDropped) {
@@ -2596,11 +3435,11 @@
     const right = el('span', { className: 'todo-right tabular' });
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       right.appendChild(
-        el('span', { className: 'meta-pill', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
+        el('span', { className: 'badge', title: '附件保存在手机本机' }, icon('attach', 'ic-14'), ` ${task.attachments.length}`),
       );
     }
     if (subtasks.length > 0) {
-      right.appendChild(el('span', { className: 'meta-pill', text: `${subDone}/${subtasks.length}` }));
+      right.appendChild(el('span', { className: 'badge', text: `${subDone}/${subtasks.length}` }));
     }
     const dueStr = formatRelativeDue(task);
     if (dueStr) {
@@ -2914,7 +3753,7 @@
               el(
                 'div',
                 { className: 'todo-left' },
-                el('span', { className: 'kind-badge kind-badge-shift', text: s.worked ? '已上' : '待上' }),
+                el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: s.worked ? '已上' : '待上' }),
                 el('span', { className: 'label-lg truncate', text: s.course.name || '排班' }),
                 s.room ? el('span', { className: 'label-md text-muted truncate', text: `· ${s.room}` }) : null,
               ),
@@ -2922,7 +3761,7 @@
                 'div',
                 { className: 'todo-right tabular' },
                 el('span', { className: 'label-md text-muted', text: `${s.start}–${s.end}` }),
-                el('span', { className: 'meta-pill', text: `${s.hours.toFixed(1)} h` }),
+                el('span', { className: 'badge', text: `${s.hours.toFixed(1)} h` }),
               ),
             ),
           );
@@ -2982,48 +3821,28 @@
       ),
       el('p', { className: 'label-md text-muted', text: '电脑端所有修改均作为独立变更集写入手机，可在手机端一键撤销。' }),
       el('h3', { className: 'label-lg', text: '外观与快捷键' }),
-      el(
-        'div',
-        { className: 'theme-segmented', role: 'group', 'aria-label': '外观主题' },
-        [
+      renderSegmentedControl({
+        ariaLabel: '外观主题',
+        options: [
           ['light', '浅色'],
           ['dark', '深色'],
           ['system', '跟随系统'],
-        ].map(([val, lbl]) =>
-          renderToggleButton(
-            {
-              className: 'theme-seg-btn',
-              dataset: { themeChoice: val },
-              text: lbl,
-              onClick: () => applyTheme(val),
-            },
-            state.theme === val,
-          ),
-        ),
-      ),
-      el(
-        'div',
-        { className: 'switch-row' },
-        el(
-          'div',
-          { className: 'brand-text' },
-          el('span', { className: 'label-lg', text: '单键快捷键' }),
-          el('span', { className: 'label-md text-muted', text: '关闭后停用 1–5、N、/、[、]、?，Esc 保持可用' }),
-        ),
-        el(
-          'button',
-          {
-            id: 'shortcuts-toggle-btn',
-            type: 'button',
-            role: 'switch',
-            'aria-label': '单键快捷键',
-            'aria-checked': String(state.shortcutsEnabled),
-            className: 'switch-btn',
-            dataset: { shortcutsToggle: 'true' },
-            onClick: () => setShortcutsEnabled(!state.shortcutsEnabled),
-          },
-          el('span', { className: 'switch-knob' }),
-        ),
+        ],
+        activeValue: state.theme,
+        onSelect: (val) => applyTheme(val),
+        layout: 'pill',
+        optionDataset: (val) => ({ themeChoice: val }),
+      }),
+      renderSwitchRow(
+        '单键快捷键',
+        '关闭后停用 1–5、N、/、[、]、?，Esc 保持可用',
+        state.shortcutsEnabled,
+        () => setShortcutsEnabled(!state.shortcutsEnabled),
+        'mcp-shortcuts',
+        {
+          buttonId: 'shortcuts-toggle-btn',
+          buttonDataset: { shortcutsToggle: 'true' },
+        },
       ),
       el(
         'div',
@@ -3052,7 +3871,7 @@
       el('div', null, el('h2', { className: 'title-md', text: '本地 MCP 连接中心' }), el('span', { className: 'label-md text-muted', text: 'Local MCP Agent Hub' })),
       el(
         'div',
-        { className: 'status-pill' },
+        { className: 'badge badge--lg badge--surface' },
         el('span', { className: `status-dot ${running ? 'status-dot-ok' : 'status-dot-off'}` }),
         el('span', {
           className: 'label-md tabular',
@@ -3427,7 +4246,7 @@
   }
 
   const MOBILE_INSPECTOR_MQ = window.matchMedia('(max-width: 1023px)');
-  const INSPECTOR_FOCUSABLE_SELECTOR = [
+  const OVERLAY_FOCUSABLE_SELECTOR = [
     'a[href]',
     'button:not([disabled])',
     'input:not([disabled]):not([type="hidden"])',
@@ -3443,50 +4262,42 @@
 
   function isElementFocusable(node) {
     if (!node || !(node instanceof Element)) return false;
-    if (node.closest('.hidden') || node.hasAttribute('disabled') || node.hasAttribute('inert')) return false;
+    if (node.closest('.hidden') || node.hasAttribute('disabled') || node.hasAttribute('inert') || node.closest('[inert]')) return false;
     if (typeof node.matches !== 'function') return false;
-    return node.matches(INSPECTOR_FOCUSABLE_SELECTOR) && (node.getClientRects().length > 0 || node === document.activeElement);
+    return node.matches(OVERLAY_FOCUSABLE_SELECTOR) && (node.getClientRects().length > 0 || node === document.activeElement);
   }
 
-  function createInspectorFocusController() {
+  function createOverlayFocusController({
+    mode = 'modal',
+    getPanel,
+    getInitialFocus,
+    getBackgroundContainers = () => [],
+    isOpen,
+    isModalActive,
+    resolveTrigger,
+    onSyncState,
+  }) {
     let triggerDescriptor = null;
+    let triggerElement = null;
     let trapBound = false;
 
-    const getPanel = () => document.getElementById('inspector');
-    const getScrim = () => document.getElementById('drawer-scrim');
-    const getBackgroundContainers = () => [
-      document.getElementById('skip-to-main'),
-      document.querySelector('.nav-rail'),
-      document.querySelector('.topbar'),
-      document.getElementById('main-stage'),
-    ].filter(Boolean);
-
-    const isOpen = () => Boolean(state.inspector);
-    const isModalViewport = () => MOBILE_INSPECTOR_MQ.matches;
-    const isModalOpen = () => isOpen() && isModalViewport();
+    const isModalMode = () => mode === 'modal' && isOpen() && (typeof isModalActive === 'function' ? isModalActive() : true);
 
     function getFocusableInside(panel) {
       if (!panel) return [];
-      return Array.from(panel.querySelectorAll(INSPECTOR_FOCUSABLE_SELECTOR)).filter(isElementFocusable);
+      return Array.from(panel.querySelectorAll(OVERLAY_FOCUSABLE_SELECTOR)).filter(isElementFocusable);
     }
 
     function focusInitial() {
       const panel = getPanel();
       if (!panel || panel.classList.contains('hidden')) return;
-      const bodyEl = document.getElementById('inspector-body');
-      const closeBtn = document.getElementById('inspector-close-btn');
-      const primaryInput = bodyEl
-        ? Array.from(bodyEl.querySelectorAll('[data-inspector-primary="true"]')).find(isElementFocusable)
-        : null;
-      const firstInput = bodyEl
-        ? Array.from(bodyEl.querySelectorAll(INSPECTOR_INITIAL_INPUT_SELECTOR)).find(isElementFocusable)
-        : null;
-      const target = primaryInput || firstInput || (isElementFocusable(closeBtn) ? closeBtn : null) || getFocusableInside(panel)[0];
+      const custom = typeof getInitialFocus === 'function' ? getInitialFocus(panel) : null;
+      const target = (isElementFocusable(custom) ? custom : null) || getFocusableInside(panel)[0];
       if (target) target.focus();
     }
 
     function handleTrapKeydown(e) {
-      if (e.key !== 'Tab' || !isModalOpen()) return;
+      if (e.key !== 'Tab' || !isModalMode()) return;
       const panel = getPanel();
       if (!panel) return;
       const focusables = getFocusableInside(panel);
@@ -3518,38 +4329,25 @@
       }
     }
 
-    function syncModalState() {
+    function syncState() {
       const panel = getPanel();
-      const scrim = getScrim();
-      const modal = isModalOpen();
+      const modal = isModalMode();
 
-      if (panel) {
-        if (modal) {
-          panel.setAttribute('role', 'dialog');
-          panel.setAttribute('aria-modal', 'true');
-          panel.setAttribute('aria-labelledby', 'inspector-title');
-          panel.removeAttribute('aria-label');
-        } else {
-          panel.removeAttribute('role');
-          panel.removeAttribute('aria-modal');
-          panel.removeAttribute('aria-labelledby');
-          panel.setAttribute('aria-label', '详情检查器');
+      if (typeof onSyncState === 'function') {
+        onSyncState({ panel, modal, open: isOpen() });
+      }
+
+      if (mode === 'modal') {
+        for (const container of getBackgroundContainers()) {
+          container.inert = modal;
+          if (modal) container.setAttribute('inert', '');
+          else container.removeAttribute('inert');
         }
-      }
-
-      if (scrim) {
-        scrim.classList.toggle('hidden', !modal);
-      }
-
-      for (const container of getBackgroundContainers()) {
-        container.inert = modal;
-        if (modal) container.setAttribute('inert', '');
-        else container.removeAttribute('inert');
-      }
-
-      setTrapActive(modal);
-
-      if (modal && panel && !panel.contains(document.activeElement)) {
+        setTrapActive(modal);
+        if (modal && panel && !panel.contains(document.activeElement)) {
+          focusInitial();
+        }
+      } else if (isOpen() && panel && !panel.contains(document.activeElement)) {
         focusInitial();
       }
     }
@@ -3557,26 +4355,39 @@
     function captureTrigger(meta = {}) {
       const panel = getPanel();
       const active = document.activeElement instanceof Element ? document.activeElement : null;
-      const activeOutsideInspector = active && (!panel || !panel.contains(active)) && active !== document.body && active !== document.documentElement
-        ? active
-        : null;
+      const activeOutside =
+        active && (!panel || !panel.contains(active)) && active !== document.body && active !== document.documentElement
+          ? active
+          : null;
 
+      triggerElement = activeOutside;
       triggerDescriptor = {
-        controlId: activeOutsideInspector && activeOutsideInspector.id ? activeOutsideInspector.id : null,
+        controlId: activeOutside && activeOutside.id ? activeOutside.id : null,
         itemKind: meta.itemKind || null,
         itemId: meta.itemId || null,
-        day: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.day || null : null,
-        start: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.start || null : null,
-        shiftDate: activeOutsideInspector && activeOutsideInspector.dataset ? activeOutsideInspector.dataset.shiftDate || null : null,
-        navView: activeOutsideInspector && activeOutsideInspector.closest('#nav-list') && activeOutsideInspector.dataset
-          ? activeOutsideInspector.dataset.view || null
-          : null,
+        day: activeOutside && activeOutside.dataset ? activeOutside.dataset.day || null : null,
+        start: activeOutside && activeOutside.dataset ? activeOutside.dataset.start || null : null,
+        shiftDate: activeOutside && activeOutside.dataset ? activeOutside.dataset.shiftDate || null : null,
+        navView:
+          activeOutside && activeOutside.closest('#nav-list') && activeOutside.dataset
+            ? activeOutside.dataset.view || null
+            : null,
       };
     }
 
     function resolveTriggerElement() {
       const desc = triggerDescriptor;
       const stage = document.getElementById('main-stage');
+
+      if (mode === 'popover' && typeof resolveTrigger === 'function') {
+        const popoverTrigger = resolveTrigger(desc);
+        if (isElementFocusable(popoverTrigger)) return popoverTrigger;
+      }
+
+      if (triggerElement && triggerElement.isConnected && isElementFocusable(triggerElement)) {
+        return triggerElement;
+      }
+
       if (!desc) return stage;
 
       if (desc.controlId) {
@@ -3584,32 +4395,9 @@
         if (isElementFocusable(byId)) return byId;
       }
 
-      if (stage && desc.itemKind === 'course' && desc.itemId) {
-        const candidates = Array.from(stage.querySelectorAll('[data-course-id]')).filter(
-          (node) => node.dataset.courseId === desc.itemId,
-        );
-        const exact = candidates.find((node) => {
-          if (desc.shiftDate && node.dataset.shiftDate === desc.shiftDate) return true;
-          if (desc.day && desc.start && node.dataset.day === desc.day && node.dataset.start === desc.start) return true;
-          return false;
-        });
-        const match = exact || candidates[0];
-        if (match) {
-          if (isElementFocusable(match)) return match;
-          const nestedBtn = match.querySelector('button:not([disabled])');
-          if (isElementFocusable(nestedBtn)) return nestedBtn;
-        }
-      }
-
-      if (stage && desc.itemKind === 'task' && desc.itemId) {
-        const match = Array.from(stage.querySelectorAll('[data-task-id]')).find(
-          (node) => node.dataset.taskId === desc.itemId,
-        );
-        if (match) {
-          if (isElementFocusable(match)) return match;
-          const nestedBtn = match.querySelector('button:not([disabled])');
-          if (isElementFocusable(nestedBtn)) return nestedBtn;
-        }
+      if (typeof resolveTrigger === 'function') {
+        const custom = resolveTrigger(desc);
+        if (isElementFocusable(custom)) return custom;
       }
 
       if (desc.navView) {
@@ -3625,6 +4413,7 @@
     function restoreFocus() {
       const target = resolveTriggerElement();
       triggerDescriptor = null;
+      triggerElement = null;
       if (target && typeof target.focus === 'function') {
         target.focus();
       }
@@ -3632,10 +4421,98 @@
 
     function clearTrigger() {
       triggerDescriptor = null;
+      triggerElement = null;
     }
 
+    return {
+      captureTrigger,
+      clearTrigger,
+      focusInitial,
+      isModalOpen: isModalMode,
+      restoreFocus,
+      syncModalState: syncState,
+      syncState,
+    };
+  }
+
+  function createInspectorFocusController() {
+    const controller = createOverlayFocusController({
+      mode: 'modal',
+      getPanel: () => document.getElementById('inspector'),
+      getBackgroundContainers: () =>
+        [
+          document.getElementById('skip-to-main'),
+          document.querySelector('.nav-rail'),
+          document.querySelector('.topbar'),
+          document.getElementById('main-stage'),
+        ].filter(Boolean),
+      isOpen: () => Boolean(state.inspector),
+      isModalActive: () => MOBILE_INSPECTOR_MQ.matches,
+      getInitialFocus: () => {
+        const bodyEl = document.getElementById('inspector-body');
+        const closeBtn = document.getElementById('inspector-close-btn');
+        const primaryInput = bodyEl
+          ? Array.from(bodyEl.querySelectorAll('[data-inspector-primary="true"]')).find(isElementFocusable)
+          : null;
+        const firstInput = bodyEl
+          ? Array.from(bodyEl.querySelectorAll(INSPECTOR_INITIAL_INPUT_SELECTOR)).find(isElementFocusable)
+          : null;
+        return primaryInput || firstInput || (isElementFocusable(closeBtn) ? closeBtn : null);
+      },
+      onSyncState: ({ panel, modal }) => {
+        const scrim = document.getElementById('drawer-scrim');
+        if (panel) {
+          if (modal) {
+            panel.setAttribute('role', 'dialog');
+            panel.setAttribute('aria-modal', 'true');
+            panel.setAttribute('aria-labelledby', 'inspector-title');
+            panel.removeAttribute('aria-label');
+          } else {
+            panel.removeAttribute('role');
+            panel.removeAttribute('aria-modal');
+            panel.removeAttribute('aria-labelledby');
+            panel.setAttribute('aria-label', '详情检查器');
+          }
+        }
+        if (scrim) {
+          scrim.classList.toggle('hidden', !modal);
+        }
+      },
+      resolveTrigger: (desc) => {
+        const stage = document.getElementById('main-stage');
+        if (!stage || !desc) return null;
+        if (desc.itemKind === 'course' && desc.itemId) {
+          const candidates = Array.from(stage.querySelectorAll('[data-course-id]')).filter(
+            (node) => node.dataset.courseId === desc.itemId,
+          );
+          const exact = candidates.find((node) => {
+            if (desc.shiftDate && node.dataset.shiftDate === desc.shiftDate) return true;
+            if (desc.day && desc.start && node.dataset.day === desc.day && node.dataset.start === desc.start) return true;
+            return false;
+          });
+          const match = exact || candidates[0];
+          if (match) {
+            if (isElementFocusable(match)) return match;
+            const nestedBtn = match.querySelector('button:not([disabled])');
+            if (isElementFocusable(nestedBtn)) return nestedBtn;
+          }
+        }
+        if (desc.itemKind === 'task' && desc.itemId) {
+          const match = Array.from(stage.querySelectorAll('[data-task-id]')).find(
+            (node) => node.dataset.taskId === desc.itemId,
+          );
+          if (match) {
+            if (isElementFocusable(match)) return match;
+            const nestedBtn = match.querySelector('button:not([disabled])');
+            if (isElementFocusable(nestedBtn)) return nestedBtn;
+          }
+        }
+        return null;
+      },
+    });
+
     function bindViewportListener() {
-      const onViewportChange = () => syncModalState();
+      const onViewportChange = () => controller.syncState();
       if (typeof MOBILE_INSPECTOR_MQ.addEventListener === 'function') {
         MOBILE_INSPECTOR_MQ.addEventListener('change', onViewportChange);
       } else if (typeof MOBILE_INSPECTOR_MQ.addListener === 'function') {
@@ -3643,16 +4520,26 @@
       }
     }
 
-    return {
-      captureTrigger,
-      clearTrigger,
-      focusInitial,
-      isModalOpen,
-      restoreFocus,
-      syncModalState,
-      bindViewportListener,
-    };
+    return Object.assign({}, controller, { bindViewportListener });
   }
+
+  const shortcutHelpFocus = createOverlayFocusController({
+    mode: 'modal',
+    getPanel: () => document.getElementById('shortcut-help-modal'),
+    getBackgroundContainers: () =>
+      [document.getElementById('app-shell'), document.getElementById('gate-view')].filter(Boolean),
+    isOpen: () => Boolean(state.shortcutHelpOpen),
+    getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
+  });
+
+  const weekPopoverFocus = createOverlayFocusController({
+    mode: 'popover',
+    getPanel: () => document.querySelector('#topbar-left .week-jump-popover'),
+    isOpen: () => Boolean(state.weekPopoverOpen),
+    getInitialFocus: (panel) =>
+      panel.querySelector('.week-jump-btn.is-active') || panel.querySelector('.week-scrubber-track'),
+    resolveTrigger: () => document.querySelector('#topbar-left .week-label-btn'),
+  });
 
   const inspectorFocus = createInspectorFocusController();
 
@@ -4027,33 +4914,26 @@
         'div',
         { className: 'field' },
         el('span', { className: 'label-md text-muted', text: '日程类型' }),
-        el(
-          'div',
-          { className: 'seg-grid-3' },
-          [
+        renderSegmentedControl({
+          ariaLabel: '日程类型',
+          layout: 'grid-3',
+          options: [
             ['NORMAL', '课程'],
             ['EXAM', '考试'],
             ['SHIFT', '勤工'],
-          ].map(([val, lbl]) =>
-            renderToggleButton(
-              {
-                className: 'seg-grid-btn',
-                text: lbl,
-                onClick: () => {
-                  d.kind = val;
-                  if (isNew && !state.inspector.weeksTouched) {
-                    d.weeks = defaultWeeksForKind(val, state.inspector.contextWeek || state.currentWeek, totalWeeks);
-                  }
-                  if (val === 'EXAM' || val === 'SHIFT') {
-                    state.inspector.customTimeEnabled = true;
-                  }
-                  renderInspector();
-                },
-              },
-              d.kind === val,
-            ),
-          ),
-        ),
+          ],
+          activeValue: d.kind,
+          onSelect: (val) => {
+            d.kind = val;
+            if (isNew && !state.inspector.weeksTouched) {
+              d.weeks = defaultWeeksForKind(val, state.inspector.contextWeek || state.currentWeek, totalWeeks);
+            }
+            if (val === 'EXAM' || val === 'SHIFT') {
+              state.inspector.customTimeEnabled = true;
+            }
+            renderInspector();
+          },
+        }),
       ),
     );
 
@@ -4177,7 +5057,7 @@
 
     bodyEl.appendChild(timeTray);
 
-    // Weeks Grid (in-place DOM patching, Shift-click range selection, fast presets)
+    // Continuous Week Range Track + Borderless Preset Strip
     const weekSet = new Set(d.weeks || []);
     const weekErrorEl = el('p', {
       id: 'inspector-course-weeks-error',
@@ -4185,36 +5065,61 @@
       role: 'alert',
       text: errors.weeks || '',
     });
-    const weekButtons = new Map();
     const ctxWeek = Math.min(Math.max(Number(state.inspector.contextWeek || state.currentWeek) || 1, 1), totalWeeks);
     const halfWeek = Math.ceil(totalWeeks / 2);
-    let lastClickedWeek = null;
-    let lastClickedState = null;
 
     const weekCountLabel = el('span', { className: 'label-md text-muted tabular', text: `已选 ${weekSet.size} 周` });
+    const allWeeks = Array.from({ length: totalWeeks }, (_, i) => i + 1);
+    const weekPresets = [
+      { label: '全周', weeks: allWeeks },
+      { label: '单周', weeks: allWeeks.filter((w) => w % 2 === 1) },
+      { label: '双周', weeks: allWeeks.filter((w) => w % 2 === 0) },
+      { label: '前半学期', weeks: Array.from({ length: halfWeek }, (_, i) => i + 1) },
+      {
+        label: '后半学期',
+        weeks: Array.from({ length: Math.max(0, totalWeeks - halfWeek) }, (_, i) => halfWeek + i + 1),
+      },
+      { label: '仅本周', weeks: [ctxWeek] },
+      { label: '清空', weeks: [], destructive: true },
+    ];
 
-    function syncWeekGridDom() {
+    let presetStrip;
+    let wTrack;
+
+    function syncWeeksModel() {
       d.weeks = Array.from(weekSet).sort((a, b) => a - b);
       state.inspector.weeksTouched = true;
       weekCountLabel.textContent = `已选 ${weekSet.size} 周`;
-      for (const [w, btn] of weekButtons.entries()) {
-        const active = weekSet.has(w);
-        btn.classList.toggle('is-active', active);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (presetStrip) presetStrip.sync();
+      if (weekSet.size > 0) {
+        if (state.inspector && state.inspector.errors) delete state.inspector.errors.weeks;
+        if (wTrack) clearFieldError(wTrack.focusEl, weekErrorEl);
       }
     }
 
-    function applyWeekPreset(nextWeeks) {
-      weekSet.clear();
-      for (const w of nextWeeks) weekSet.add(w);
-      lastClickedWeek = null;
-      lastClickedState = null;
-      syncWeekGridDom();
-      if (weekSet.size > 0) {
-        if (state.inspector && state.inspector.errors) delete state.inspector.errors.weeks;
-        clearFieldError(wGrid, weekErrorEl);
-      }
-    }
+    presetStrip = renderInlinePresetStrip({
+      ariaLabel: '周次预设',
+      options: weekPresets,
+      activePredicate: (opt) => !opt.destructive && setsEqual(weekSet, opt.weeks),
+      onSelect: (opt) => {
+        weekSet.clear();
+        for (const w of opt.weeks) weekSet.add(w);
+        syncWeeksModel();
+        if (wTrack) wTrack.sync();
+      },
+    });
+
+    wTrack = renderWeekRangeTrack({
+      weekSet,
+      totalWeeks,
+      currentWeek: ctxWeek,
+      isInvalid: Boolean(errors.weeks),
+      errorId: 'inspector-course-weeks-error',
+      onChange: () => {
+        syncWeeksModel();
+      },
+    });
+
     const weekSection = el('div', { className: 'field' });
     weekSection.appendChild(
       el(
@@ -4226,93 +5131,10 @@
           el('span', { className: 'label-md text-muted', text: '上课周次' }),
           weekCountLabel,
         ),
-        el(
-          'div',
-          { className: 'chip-row' },
-          el('button', {
-            type: 'button',
-            className: 'chip',
-            text: '全周',
-            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1)),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'chip',
-            text: '单周',
-            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 1)),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'chip',
-            text: '双周',
-            onClick: () => applyWeekPreset(Array.from({ length: totalWeeks }, (_, i) => i + 1).filter((w) => w % 2 === 0)),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'chip',
-            text: '前半学期',
-            onClick: () => applyWeekPreset(Array.from({ length: halfWeek }, (_, i) => i + 1)),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'chip',
-            text: '后半学期',
-            onClick: () => applyWeekPreset(Array.from({ length: Math.max(0, totalWeeks - halfWeek) }, (_, i) => halfWeek + i + 1)),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'chip',
-            text: '仅本周',
-            onClick: () => applyWeekPreset([ctxWeek]),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'chip',
-            text: '清空',
-            onClick: () => applyWeekPreset([]),
-          }),
-        ),
+        presetStrip.el,
       ),
     );
-    const wGrid = el('div', {
-      className: `week-grid tabular${errors.weeks ? ' is-invalid' : ''}`,
-      'aria-invalid': errors.weeks ? 'true' : null,
-      'aria-describedby': errors.weeks ? 'inspector-course-weeks-error' : null,
-    });
-    for (let w = 1; w <= totalWeeks; w += 1) {
-      const btn = el('button', {
-        type: 'button',
-        className: `week-cell${weekSet.has(w) ? ' is-active' : ''}`,
-        'aria-pressed': weekSet.has(w) ? 'true' : 'false',
-        text: String(w),
-        onClick: (e) => {
-          if (e.shiftKey && lastClickedWeek != null) {
-            const lo = Math.min(lastClickedWeek, w);
-            const hi = Math.max(lastClickedWeek, w);
-            const targetState = lastClickedState !== null ? lastClickedState : true;
-            for (let k = lo; k <= hi; k += 1) {
-              if (targetState) weekSet.add(k);
-              else weekSet.delete(k);
-            }
-            lastClickedWeek = w;
-          } else {
-            const nextActive = !weekSet.has(w);
-            if (nextActive) weekSet.add(w);
-            else weekSet.delete(w);
-            lastClickedWeek = w;
-            lastClickedState = nextActive;
-          }
-          syncWeekGridDom();
-          if (weekSet.size > 0) {
-            if (state.inspector && state.inspector.errors) delete state.inspector.errors.weeks;
-            clearFieldError(wGrid, weekErrorEl);
-          }
-        },
-      });
-      weekButtons.set(w, btn);
-      wGrid.appendChild(btn);
-    }
-    weekSection.appendChild(wGrid);
+    weekSection.appendChild(wTrack.el);
     weekSection.appendChild(weekErrorEl);
     bodyEl.appendChild(weekSection);
 
@@ -4344,33 +5166,25 @@
       ),
     );
 
-    // Reminders & Persistent Toggle
+    // Reminders & Persistent Toggle (Borderless FlatOptionRow)
     const remSet = new Set(d.remindMinutesList || []);
     bodyEl.appendChild(
       el(
         'div',
         { className: 'field' },
         el('span', { className: 'label-md text-muted', text: '课前提醒' }),
-        el(
-          'div',
-          { className: 'chip-row tabular' },
-          REMIND_PRESETS.map((min) =>
-            renderToggleButton(
-              {
-                className: 'chip',
-                text: `${min} 分钟`,
-                onClick: () => {
-                  if (remSet.has(min)) remSet.delete(min);
-                  else remSet.add(min);
-                  d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
-                  d.remindMinutes = d.remindMinutesList[0] ?? null;
-                  renderInspector();
-                },
-              },
-              remSet.has(min),
-            ),
-          ),
-        ),
+        renderFlatOptionGroup({
+          ariaLabel: '课前提醒',
+          options: REMIND_PRESETS.map((min) => ({ value: min, label: `课前 ${min} 分钟` })),
+          isSelected: (min) => remSet.has(min),
+          onToggle: (min) => {
+            if (remSet.has(min)) remSet.delete(min);
+            else remSet.add(min);
+            d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
+            d.remindMinutes = d.remindMinutesList[0] ?? null;
+            renderInspector();
+          },
+        }),
       ),
     );
 
@@ -4436,7 +5250,7 @@
               el(
                 'div',
                 { className: 'exception-info' },
-                el('span', { className: `meta-pill${isReschedule ? ' is-reschedule' : ' is-cancel'}`, text: `第 ${ex.week} 周` }),
+                el('span', { className: `badge${isReschedule ? ' badge--primary' : ' badge--danger'}`, text: `第 ${ex.week} 周` }),
                 el('span', { className: 'body-md exception-desc', text: detailText }),
               ),
               el('button', {
@@ -4716,20 +5530,19 @@
         state.inspector.errors = nextErrors;
         if (nextErrors.name) applyFieldError(nameInput, nameErrorEl, nextErrors.name);
         else clearFieldError(nameInput, nameErrorEl);
-        if (nextErrors.weeks) applyFieldError(wGrid, weekErrorEl, nextErrors.weeks);
-        else clearFieldError(wGrid, weekErrorEl);
+        if (nextErrors.weeks) applyFieldError(wTrack.focusEl, weekErrorEl, nextErrors.weeks);
+        else clearFieldError(wTrack.focusEl, weekErrorEl);
 
         if (nextErrors.name) {
           nameInput.focus();
         } else if (nextErrors.weeks) {
-          const firstWeekBtn = wGrid.querySelector('button');
-          if (firstWeekBtn) firstWeekBtn.focus();
+          wTrack.focusEl.focus();
         }
         return;
       }
       state.inspector.errors = {};
       clearFieldError(nameInput, nameErrorEl);
-      clearFieldError(wGrid, weekErrorEl);
+      clearFieldError(wTrack.focusEl, weekErrorEl);
       if (d.endPeriod < d.startPeriod) {
         toast('结束节不能早于起始节', true);
         return;
@@ -4963,28 +5776,21 @@
         'div',
         { className: 'field' },
         el('span', { className: 'label-md text-muted', text: '优先级' }),
-        el(
-          'div',
-          { className: 'seg-grid-4' },
-          [
+        renderSegmentedControl({
+          ariaLabel: '优先级',
+          layout: 'grid-4',
+          options: [
             [0, '无'],
             [1, '低'],
             [2, '中'],
             [3, '高'],
-          ].map(([p, lbl]) =>
-            renderToggleButton(
-              {
-                className: 'seg-grid-btn',
-                text: lbl,
-                onClick: () => {
-                  d.priority = p;
-                  renderInspector();
-                },
-              },
-              (d.priority || 0) === p,
-            ),
-          ),
-        ),
+          ],
+          activeValue: d.priority || 0,
+          onSelect: (p) => {
+            d.priority = p;
+            renderInspector();
+          },
+        }),
       ),
     );
 
@@ -5169,33 +5975,25 @@
       );
     }
 
-    // Reminders & Persistent
+    // Reminders & Persistent (Borderless FlatOptionRow)
     const remSet = new Set(d.remindMinutesList || []);
     bodyEl.appendChild(
       el(
         'div',
         { className: 'field' },
         el('span', { className: 'label-md text-muted', text: '提前提醒' }),
-        el(
-          'div',
-          { className: 'chip-row tabular' },
-          REMIND_PRESETS.map((min) =>
-            renderToggleButton(
-              {
-                className: 'chip',
-                text: `${min} 分钟`,
-                onClick: () => {
-                  if (remSet.has(min)) remSet.delete(min);
-                  else remSet.add(min);
-                  d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
-                  d.remindMinutes = d.remindMinutesList[0] ?? null;
-                  renderInspector();
-                },
-              },
-              remSet.has(min),
-            ),
-          ),
-        ),
+        renderFlatOptionGroup({
+          ariaLabel: '提前提醒',
+          options: REMIND_PRESETS.map((min) => ({ value: min, label: `提前 ${min} 分钟` })),
+          isSelected: (min) => remSet.has(min),
+          onToggle: (min) => {
+            if (remSet.has(min)) remSet.delete(min);
+            else remSet.add(min);
+            d.remindMinutesList = Array.from(remSet).sort((a, b) => a - b);
+            d.remindMinutes = d.remindMinutesList[0] ?? null;
+            renderInspector();
+          },
+        }),
       ),
     );
 
@@ -5453,16 +6251,18 @@
     subWrap.appendChild(subAddRow);
     bodyEl.appendChild(subWrap);
 
-    // Read-only attachments badge
+    // Read-only attachments metadata list (plain stacked items, no pill stacks)
     if (Array.isArray(d.attachments) && d.attachments.length > 0) {
       const attBox = el(
         'div',
         { className: 'tonal-tray' },
         el('span', { className: 'label-md text-muted', text: '附件（文件本体保存在手机本机，桌面端仅查看）' }),
         el(
-          'div',
-          { className: 'chip-row' },
-          d.attachments.map((att) => el('span', { className: 'meta-pill', text: att.name || att.file })),
+          'ul',
+          { className: 'attachment-meta-list' },
+          d.attachments.map((att) =>
+            el('li', { className: 'attachment-meta-item body-md', text: att.name || att.file }),
+          ),
         ),
       );
       bodyEl.appendChild(attBox);
@@ -5663,10 +6463,21 @@
     return zone;
   }
 
-  function renderSwitchRow(title, subtitle, checked, onChange, id) {
+  function renderSwitchRow(title, subtitle, checked, onChange, id, options = {}) {
     const baseId = id || `switch-${Array.from(title).map((ch) => ch.codePointAt(0).toString(36)).join('')}`;
     const titleId = `${baseId}-title`;
     const descId = subtitle ? `${baseId}-desc` : null;
+    const buttonAttrs = {
+      type: 'button',
+      role: 'switch',
+      'aria-checked': String(Boolean(checked)),
+      'aria-labelledby': titleId,
+      'aria-describedby': descId,
+      className: 'switch-btn',
+      onClick: () => onChange(!checked),
+    };
+    if (options && options.buttonId) buttonAttrs.id = options.buttonId;
+    if (options && options.buttonDataset) buttonAttrs.dataset = options.buttonDataset;
     return el(
       'div',
       { className: 'switch-row' },
@@ -5678,15 +6489,7 @@
       ),
       el(
         'button',
-        {
-          type: 'button',
-          role: 'switch',
-          'aria-checked': String(Boolean(checked)),
-          'aria-labelledby': titleId,
-          'aria-describedby': descId,
-          className: 'switch-btn',
-          onClick: () => onChange(!checked),
-        },
+        buttonAttrs,
         el('span', { className: 'switch-knob', 'aria-hidden': 'true' }),
       ),
     );
@@ -5931,13 +6734,13 @@
     const shortcutModal = document.getElementById('shortcut-help-modal');
     if (shortcutModal) {
       shortcutModal.addEventListener('click', (e) => {
-        if (e.target === shortcutModal) closeShortcutHelp();
+        if (e.target === shortcutModal) closeShortcutHelp({ restoreFocus: true });
       });
     }
 
     document.addEventListener('click', (e) => {
       if (state.weekPopoverOpen && !(e.target && e.target.closest && e.target.closest('.week-switcher'))) {
-        closeWeekPopover(true);
+        closeWeekPopover(true, { restoreFocus: false });
       }
     });
 
@@ -5975,11 +6778,11 @@
         Boolean(target && target.isContentEditable);
       if (e.key === 'Escape') {
         if (state.shortcutHelpOpen) {
-          closeShortcutHelp();
+          closeShortcutHelp({ restoreFocus: true });
           return;
         }
         if (state.weekPopoverOpen) {
-          closeWeekPopover(true);
+          closeWeekPopover(true, { restoreFocus: true });
           return;
         }
         if (state.inspector) closeInspector();
@@ -6010,20 +6813,20 @@
 
       if (VIEW_SHORTCUT_MAP[e.key]) {
         e.preventDefault();
-        closeShortcutHelp();
+        closeShortcutHelp({ restoreFocus: false });
         switchView(VIEW_SHORTCUT_MAP[e.key]);
       } else if (e.key === '?') {
         e.preventDefault();
         toggleShortcutHelp();
       } else if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
-        closeShortcutHelp();
+        closeShortcutHelp({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
         else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
       } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        closeShortcutHelp();
+        closeShortcutHelp({ restoreFocus: false });
         if (state.view !== 'tasks') switchView('tasks');
         const search = document.getElementById('task-search-input');
         if (search) search.focus();

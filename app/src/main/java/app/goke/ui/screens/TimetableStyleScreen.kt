@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -68,10 +66,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.goke.R
@@ -88,8 +86,9 @@ import app.goke.data.TimetableCardStyle
 import app.goke.data.WallpaperScaleMode
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ExpressiveGroup
-import app.goke.ui.components.LocalMintModalScope
-import app.goke.ui.components.ProvideMintModalScope
+import app.goke.ui.components.InlineTabStrip
+import app.goke.ui.components.MintScreen
+import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TimetableWallpaperLayer
 import app.goke.ui.components.clearTimetableWallpaper
@@ -97,11 +96,8 @@ import app.goke.ui.components.importTimetableWallpaper
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberTimetableWallpaper
 import app.goke.ui.icons.DeleteOutline
-import app.goke.ui.icons.GridView
 import app.goke.ui.icons.RestartAlt
-import app.goke.ui.icons.SwapVert
 import app.goke.ui.icons.Tune
-import app.goke.ui.icons.Visibility
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
@@ -123,40 +119,22 @@ private data class StudioPreviewData(
     val isSample: Boolean,
 )
 
-private data class StudioTabItem(
-    val labelRes: Int,
-    val icon: ImageVector,
-)
-
-private val StudioTabs =
+private val StudioTabLabels =
     listOf(
-        StudioTabItem(R.string.timetable_style_tab_background, Icons.Rounded.ImageIcon),
-        StudioTabItem(R.string.timetable_style_tab_card, Icons.Rounded.GridView),
-        StudioTabItem(R.string.timetable_style_tab_layout, Icons.Rounded.SwapVert),
-        StudioTabItem(R.string.timetable_style_tab_display, Icons.Rounded.Visibility),
+        0 to R.string.timetable_style_tab_background,
+        1 to R.string.timetable_style_tab_card,
+        2 to R.string.timetable_style_tab_layout,
+        3 to R.string.timetable_style_tab_display,
     )
 
 /**
  * 课表样式工作室（`Route.TimetableStyle`）。
  *
- * 为何不使用 [app.goke.ui.components.MintScreen]（见 `AGENTS.md` #3 与 `docs/architecture.md`）：
- * `MintScreen` 会将内容限制在 `680.dp` 居中列并在刚性 `64.dp` 顶栏下铺满不透明 `background`，
- * 无法承接全屏 edge-to-edge 课表背景图预览、实时真课表网格与底部可收起抽屉式调节面板的 Studio 布局。
+ * 复用透明全宽 [MintScreen] 骨架承接 `64.dp` 半透顶栏，底层铺设全屏 edge-to-edge 课表背景图预览、
+ * 实时真课表网格与底部可收起抽屉式调节面板。
  */
 @Composable
 fun TimetableStyleScreen(onBack: () -> Unit) {
-    val existingScope = LocalMintModalScope.current
-    if (existingScope != null) {
-        TimetableStyleStudioContent(onBack = onBack)
-    } else {
-        ProvideMintModalScope {
-            TimetableStyleStudioContent(onBack = onBack)
-        }
-    }
-}
-
-@Composable
-private fun TimetableStyleStudioContent(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val st = settingsState()
@@ -261,32 +239,35 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
     ) {
         TimetableWallpaperLayer(activeStyle)
 
-        Column(Modifier.fillMaxSize()) {
-            // 顶部精简透明/半透标题栏
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(topBarBg)
-                    .statusBarsPadding()
-                    .height(56.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        MintScreen(
+            title =
+                stringResource(
+                    if (adjustingWallpaper) {
+                        R.string.timetable_wallpaper_adjust_title
+                    } else {
+                        R.string.timetable_card_style
+                    },
+                ),
+            onBack =
                 if (adjustingWallpaper) {
-                    IconButton(onClick = { adjustingWallpaper = false }) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.cancel),
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.timetable_wallpaper_adjust_title),
-                        style = typography.titleLarge,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    { adjustingWallpaper = false }
+                } else {
+                    onBack
+                },
+            containerColor = Color.Transparent,
+            topBarColor = topBarBg,
+            maxContentWidth = Dp.Unspecified,
+            navigationIcon = if (adjustingWallpaper) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+            navigationContentDescription =
+                stringResource(
+                    if (adjustingWallpaper) {
+                        R.string.cancel
+                    } else {
+                        R.string.back
+                    },
+                ),
+            actions = {
+                if (adjustingWallpaper) {
                     if (adjustDraft.hasWallpaperTransform) {
                         IconButton(onClick = { adjustDraft = adjustDraft.resetWallpaperTransform() }) {
                             Icon(
@@ -301,7 +282,7 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                             adjustingWallpaper = false
                         },
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier.padding(end = 8.dp),
+                        modifier = Modifier.padding(end = 4.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.save),
@@ -310,23 +291,9 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                         )
                     }
                 } else {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.timetable_card_style),
-                        style = typography.titleLarge,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
                     Box(
                         Modifier
-                            .padding(end = if (showReset) 2.dp else 10.dp)
+                            .padding(end = if (showReset) 2.dp else 8.dp)
                             .clip(CircleShape)
                             .background(scheme.surfaceContainerHigh.copy(alpha = 0.88f))
                             .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -361,229 +328,199 @@ private fun TimetableStyleStudioContent(onBack: () -> Unit) {
                         }
                     }
                 }
-            }
-
-            // 实时真课表网格（只读预览，支持纵向滚动；调整背景图时由手势层接管拖动与双指缩放）
-            BoxWithConstraints(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                WeekGrid(
-                    sem = previewData.semester,
-                    cal = previewData.calendar,
-                    week = previewData.week,
-                    currentWeek = previewData.currentWeek,
-                    today = previewData.today,
-                    nowState = null,
-                    cells = previewData.cells,
-                    blocks = emptyList(),
-                    defaultBlockMinutes = st.defaultBlockMinutes,
-                    showTeacher = st.showTeacher,
-                    showWeekend = st.showWeekend,
-                    gridWidth = maxWidth,
-                    scroll = gridScroll,
-                    periods = previewData.periods,
-                    cardStyle = activeStyle,
-                    showRoom = activeStyle.showRoom,
-                    interactive = false,
-                    bottomInset = 16.dp,
-                    otherWeekCourses = previewData.otherWeekCourses,
-                )
-
-                if (adjustingWallpaper) {
-                    val latestDraft by rememberUpdatedState(adjustDraft)
-                    val latestRootSize by rememberUpdatedState(rootSize)
-                    var overlaySize by remember { mutableStateOf(IntSize.Zero) }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .onSizeChanged { overlaySize = it }
-                            .pointerInput(Unit) {
-                                detectTransformGestures { centroid, pan, zoom, _ ->
-                                    val rw = latestRootSize.width.toFloat().coerceAtLeast(1f)
-                                    val rh = latestRootSize.height.toFloat().coerceAtLeast(1f)
-                                    val cur = latestDraft
-                                    val oldScale = cur.wallpaperScale
-                                    val newScale =
-                                        (oldScale * zoom).coerceIn(
-                                            TimetableCardStyle.MIN_WALLPAPER_SCALE,
-                                            TimetableCardStyle.MAX_WALLPAPER_SCALE,
-                                        )
-                                    val zoomFactor = if (oldScale > 0f) newScale / oldScale else 1f
-                                    val oldTx = cur.wallpaperOffsetX * rw
-                                    val oldTy = cur.wallpaperOffsetY * rh
-                                    val cx = centroid.x - overlaySize.width / 2f
-                                    val cy = centroid.y - overlaySize.height / 2f
-                                    val newTx = (oldTx - cx) * zoomFactor + cx + pan.x
-                                    val newTy = (oldTy - cy) * zoomFactor + cy + pan.y
-                                    adjustDraft =
-                                        cur.copy(
-                                            wallpaperScale = newScale,
-                                            wallpaperOffsetX =
-                                                (newTx / rw).coerceIn(
-                                                    TimetableCardStyle.MIN_WALLPAPER_OFFSET,
-                                                    TimetableCardStyle.MAX_WALLPAPER_OFFSET,
-                                                ),
-                                            wallpaperOffsetY =
-                                                (newTy / rh).coerceIn(
-                                                    TimetableCardStyle.MIN_WALLPAPER_OFFSET,
-                                                    TimetableCardStyle.MAX_WALLPAPER_OFFSET,
-                                                ),
-                                        )
-                                }
-                            },
-                    )
-                }
-            }
-
-            if (adjustingWallpaper) {
-                WallpaperAdjustPanel(
-                    adjustDraft = adjustDraft,
-                    onChange = { adjustDraft = it },
-                )
-            } else {
-                // 底部可收起 Docked 面板（4 Tab：背景 / 卡片 / 排版 / 显示）
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    color = scheme.surfaceContainerLow,
-                    tonalElevation = 3.dp,
+            },
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // 实时真课表网格（只读预览，支持纵向滚动；调整背景图时由手势层接管拖动与双指缩放）
+                BoxWithConstraints(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                 ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding(),
-                    ) {
-                        // 面板收起/展开把手
-                        val togglePanelDesc =
-                            stringResource(
-                                if (panelExpanded) {
-                                    R.string.timetable_style_collapse_panel
-                                } else {
-                                    R.string.timetable_style_expand_panel
-                                },
-                            )
+                    WeekGrid(
+                        sem = previewData.semester,
+                        cal = previewData.calendar,
+                        week = previewData.week,
+                        currentWeek = previewData.currentWeek,
+                        today = previewData.today,
+                        nowState = null,
+                        cells = previewData.cells,
+                        blocks = emptyList(),
+                        defaultBlockMinutes = st.defaultBlockMinutes,
+                        showTeacher = st.showTeacher,
+                        showWeekend = st.showWeekend,
+                        gridWidth = maxWidth,
+                        scroll = gridScroll,
+                        periods = previewData.periods,
+                        cardStyle = activeStyle,
+                        showRoom = activeStyle.showRoom,
+                        interactive = false,
+                        bottomInset = 16.dp,
+                        otherWeekCourses = previewData.otherWeekCourses,
+                    )
+
+                    if (adjustingWallpaper) {
+                        val latestDraft by rememberUpdatedState(adjustDraft)
+                        val latestRootSize by rememberUpdatedState(rootSize)
+                        var overlaySize by remember { mutableStateOf(IntSize.Zero) }
                         Box(
                             Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 32.dp)
-                                .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                    panelExpanded = !panelExpanded
-                                }.semantics { contentDescription = togglePanelDesc }
-                                .padding(top = 10.dp, bottom = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier
-                                    .width(36.dp)
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(scheme.onSurfaceVariant.copy(alpha = 0.4f)),
-                            )
-                        }
+                                .fillMaxSize()
+                                .onSizeChanged { overlaySize = it }
+                                .pointerInput(Unit) {
+                                    detectTransformGestures { centroid, pan, zoom, _ ->
+                                        val rw = latestRootSize.width.toFloat().coerceAtLeast(1f)
+                                        val rh = latestRootSize.height.toFloat().coerceAtLeast(1f)
+                                        val cur = latestDraft
+                                        val oldScale = cur.wallpaperScale
+                                        val newScale =
+                                            (oldScale * zoom).coerceIn(
+                                                TimetableCardStyle.MIN_WALLPAPER_SCALE,
+                                                TimetableCardStyle.MAX_WALLPAPER_SCALE,
+                                            )
+                                        val zoomFactor = if (oldScale > 0f) newScale / oldScale else 1f
+                                        val oldTx = cur.wallpaperOffsetX * rw
+                                        val oldTy = cur.wallpaperOffsetY * rh
+                                        val cx = centroid.x - overlaySize.width / 2f
+                                        val cy = centroid.y - overlaySize.height / 2f
+                                        val newTx = (oldTx - cx) * zoomFactor + cx + pan.x
+                                        val newTy = (oldTy - cy) * zoomFactor + cy + pan.y
+                                        adjustDraft =
+                                            cur.copy(
+                                                wallpaperScale = newScale,
+                                                wallpaperOffsetX =
+                                                    (newTx / rw).coerceIn(
+                                                        TimetableCardStyle.MIN_WALLPAPER_OFFSET,
+                                                        TimetableCardStyle.MAX_WALLPAPER_OFFSET,
+                                                    ),
+                                                wallpaperOffsetY =
+                                                    (newTy / rh).coerceIn(
+                                                        TimetableCardStyle.MIN_WALLPAPER_OFFSET,
+                                                        TimetableCardStyle.MAX_WALLPAPER_OFFSET,
+                                                    ),
+                                            )
+                                    }
+                                },
+                        )
+                    }
+                }
 
-                        // 4 个紧凑胶囊标签栏
-                        Row(
+                if (adjustingWallpaper) {
+                    WallpaperAdjustPanel(
+                        adjustDraft = adjustDraft,
+                        onChange = { adjustDraft = it },
+                    )
+                } else {
+                    // 底部可收起 Docked 面板（4 Tab：背景 / 卡片 / 排版 / 显示）
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        color = scheme.surfaceContainerLow,
+                        tonalElevation = 3.dp,
+                    ) {
+                        Column(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .navigationBarsPadding(),
                         ) {
-                            StudioTabs.forEachIndexed { index, tab ->
-                                val isSelected = selectedTab == index
-                                val label = stringResource(tab.labelRes)
-                                Row(
-                                    Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 40.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) scheme.primaryContainer else Color.Transparent)
-                                        .mintClickable(pressedScale = 0.96f, role = Role.Tab) {
-                                            selectedTab = index
-                                            if (!panelExpanded) panelExpanded = true
-                                        }.semantics { selected = isSelected }
-                                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = null,
-                                        tint = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = label,
-                                        style = typography.labelMedium,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = panelExpanded,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                        ) {
-                            Column(
+                            // 面板收起/展开把手
+                            val togglePanelDesc =
+                                stringResource(
+                                    if (panelExpanded) {
+                                        R.string.timetable_style_collapse_panel
+                                    } else {
+                                        R.string.timetable_style_expand_panel
+                                    },
+                                )
+                            Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    .heightIn(min = 32.dp)
+                                    .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                        panelExpanded = !panelExpanded
+                                    }.semantics { contentDescription = togglePanelDesc }
+                                    .padding(top = 10.dp, bottom = 4.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                when (selectedTab) {
-                                    0 -> {
-                                        BackgroundTabContent(
-                                            draftStyle = draftStyle,
-                                            onDraftChange = { draftStyle = it },
-                                            onCommit = ::persistStyle,
-                                            onPickWallpaper = {
-                                                wallpaperPicker.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                                )
-                                            },
-                                            onAdjustWallpaper = {
-                                                adjustDraft = draftStyle
-                                                adjustingWallpaper = true
-                                            },
-                                            onRemoveWallpaper = {
-                                                persistStyle(draftStyle.resetWallpaperTransform().copy(wallpaperUpdatedAt = 0L))
-                                                scope.launch { clearTimetableWallpaper(ctx) }
-                                            },
-                                        )
-                                    }
+                                Box(
+                                    Modifier
+                                        .width(36.dp)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(scheme.onSurfaceVariant.copy(alpha = 0.4f)),
+                                )
+                            }
 
-                                    1 -> {
-                                        CardTabContent(
-                                            draftStyle = draftStyle,
-                                            onDraftChange = { draftStyle = it },
-                                            onCommit = ::persistStyle,
-                                        )
-                                    }
+                            // 4 个无框横排标签栏
+                            InlineTabStrip(
+                                options = StudioTabLabels.map { (idx, labelRes) -> idx to stringResource(labelRes) },
+                                selected = selectedTab,
+                                onSelect = { index ->
+                                    selectedTab = index
+                                    if (!panelExpanded) panelExpanded = true
+                                },
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
 
-                                    2 -> {
-                                        LayoutTabContent(
-                                            draftStyle = draftStyle,
-                                            onDraftChange = { draftStyle = it },
-                                            onCommit = ::persistStyle,
-                                        )
-                                    }
+                            AnimatedVisibility(
+                                visible = panelExpanded,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            ) {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    when (selectedTab) {
+                                        0 -> {
+                                            BackgroundTabContent(
+                                                draftStyle = draftStyle,
+                                                onDraftChange = { draftStyle = it },
+                                                onCommit = ::persistStyle,
+                                                onPickWallpaper = {
+                                                    wallpaperPicker.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                    )
+                                                },
+                                                onAdjustWallpaper = {
+                                                    adjustDraft = draftStyle
+                                                    adjustingWallpaper = true
+                                                },
+                                                onRemoveWallpaper = {
+                                                    persistStyle(draftStyle.resetWallpaperTransform().copy(wallpaperUpdatedAt = 0L))
+                                                    scope.launch { clearTimetableWallpaper(ctx) }
+                                                },
+                                            )
+                                        }
 
-                                    else -> {
-                                        DisplayTabContent(
-                                            draftStyle = draftStyle,
-                                            showTeacher = st.showTeacher,
-                                            onCommitStyle = ::persistStyle,
-                                            onToggleTeacher = { enabled ->
-                                                app.settings.update { it.copy(showTeacher = enabled) }
-                                            },
-                                        )
+                                        1 -> {
+                                            CardTabContent(
+                                                draftStyle = draftStyle,
+                                                onDraftChange = { draftStyle = it },
+                                                onCommit = ::persistStyle,
+                                            )
+                                        }
+
+                                        2 -> {
+                                            LayoutTabContent(
+                                                draftStyle = draftStyle,
+                                                onDraftChange = { draftStyle = it },
+                                                onCommit = ::persistStyle,
+                                            )
+                                        }
+
+                                        else -> {
+                                            DisplayTabContent(
+                                                draftStyle = draftStyle,
+                                                showTeacher = st.showTeacher,
+                                                onCommitStyle = ::persistStyle,
+                                                onToggleTeacher = { enabled ->
+                                                    app.settings.update { it.copy(showTeacher = enabled) }
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -650,42 +587,20 @@ private fun WallpaperAdjustPanel(
                 }
             }
 
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                modes.forEach { (mode, labelRes) ->
-                    val isSelected = adjustDraft.wallpaperScaleMode == mode
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 40.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainer)
-                            .mintClickable(pressedScale = 0.96f, role = Role.RadioButton) {
-                                onChange(
-                                    adjustDraft.copy(
-                                        wallpaperScaleMode = mode,
-                                        wallpaperScale = TimetableCardStyle.DEFAULT_WALLPAPER_SCALE,
-                                        wallpaperOffsetX = 0f,
-                                        wallpaperOffsetY = 0f,
-                                    ),
-                                )
-                            }.semantics { selected = isSelected }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(labelRes),
-                            style = typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
+            SegmentedPill(
+                options = modes.map { (mode, labelRes) -> mode to stringResource(labelRes) },
+                selected = adjustDraft.wallpaperScaleMode,
+                onSelect = { mode ->
+                    onChange(
+                        adjustDraft.copy(
+                            wallpaperScaleMode = mode,
+                            wallpaperScale = TimetableCardStyle.DEFAULT_WALLPAPER_SCALE,
+                            wallpaperOffsetX = 0f,
+                            wallpaperOffsetY = 0f,
+                        ),
+                    )
+                },
+            )
         }
     }
 }
