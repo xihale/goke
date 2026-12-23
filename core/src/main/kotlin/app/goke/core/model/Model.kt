@@ -268,6 +268,7 @@ data class Task(
     override val deletedAt: Long? = null,
     override val userId: String? = null,
     val remindMinutesList: List<Int> = emptyList(),
+    val important: Boolean = false,
 ) : Record {
     companion object {
         const val EXTRA_COURSE_WEEK = "courseWeek"
@@ -287,7 +288,7 @@ data class Task(
         get() = extra["kind"] == "SHOW"
 
     val isImportant: Boolean
-        get() = isExam || extra["important"] == "true"
+        get() = isExam || important || extra["important"] == "true"
 
     fun withCourseLink(
         courseId: String?,

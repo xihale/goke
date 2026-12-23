@@ -222,17 +222,24 @@ class Repository(
             }
         }
 
-    /** 用备份整体替换数据（会清空历史）。 */
-    suspend fun replaceAll(snapshot: Snapshot) =
-        withContext(Dispatchers.IO) {
-            lock.withLock {
-                db.clearAll()
-                db.write(snapshot.allRecords(), emptyList())
-                _snapshot.value = snapshot
-                _history.value = emptyList()
-                synchronized(changeSetCache) { changeSetCache.clear() }
-            }
+    /**
+     * 用备份整体替换数据（会清空历史）。
+     * 若提供 [beforeReplace]，将在加锁后、清空数据库前执行（例如写入恢复前安全快照）；
+     * 该回调抛出异常时会中止替换，避免在未备份的情况下清空现有数据。
+     */
+    suspend fun replaceAll(
+        snapshot: Snapshot,
+        beforeReplace: (suspend (Snapshot) -> Unit)? = null,
+    ) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            beforeReplace?.invoke(_snapshot.value)
+            db.clearAll()
+            db.write(snapshot.allRecords(), emptyList())
+            _snapshot.value = snapshot
+            _history.value = emptyList()
+            synchronized(changeSetCache) { changeSetCache.clear() }
         }
+    }
 
     companion object {
         const val TRASH_DAYS = 30

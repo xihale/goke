@@ -3,4 +3,5 @@
     <cache-path name="share" path="share/" />
     <cache-path name="updates" path="updates/" />
     <files-path name="attachments" path="attachments/" />
+    <external-files-path name="backup" path="backup/" />
 </paths>

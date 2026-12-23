@@ -4,6 +4,7 @@ import android.content.Context
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.Snapshot
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -15,6 +16,25 @@ import java.util.Locale
  */
 object AutoBackup {
     private const val INTERVAL_MS = 20 * 3600_000L
+    const val PRE_RESTORE_KEEP = 10
+    private const val AUTO_PREFIX = "goke-"
+    private const val PRE_RESTORE_PREFIX = "pre-restore-"
+    private const val JSON_SUFFIX = ".json"
+
+    enum class BackupKind {
+        AUTO,
+        PRE_RESTORE,
+    }
+
+    data class LocalBackupEntry(
+        val file: File,
+        val name: String,
+        val sizeBytes: Long,
+        val lastModifiedMs: Long,
+        val kind: BackupKind,
+    )
+
+    internal fun backupDir(ctx: Context): File? = ctx.getExternalFilesDir(null)?.resolve("backup")
 
     fun maybeRun(
         ctx: Context,
@@ -25,17 +45,92 @@ object AutoBackup {
         val sp = ctx.getSharedPreferences("backup", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (now - sp.getLong("last", 0) < INTERVAL_MS) return
-        val dir = ctx.getExternalFilesDir(null)?.resolve("backup") ?: return
+        val dir = backupDir(ctx) ?: return
         runCatching {
             dir.mkdirs()
             val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(now))
-            File(dir, "goke-$stamp.json").writeText(ExportBundle(exportedAt = now, snapshot = snap).toJson(), Charsets.UTF_8)
+            File(dir, "$AUTO_PREFIX$stamp$JSON_SUFFIX").writeText(
+                ExportBundle(exportedAt = now, snapshot = snap).toJson(),
+                Charsets.UTF_8,
+            )
             sp.edit().putLong("last", now).apply()
-            dir
-                .listFiles { f -> f.name.startsWith("goke-") && f.name.endsWith(".json") }
-                ?.sortedByDescending { it.name }
-                ?.drop(st.backupKeep.coerceAtLeast(1))
-                ?.forEach { it.delete() }
+            pruneByPrefix(dir, AUTO_PREFIX, st.backupKeep.coerceAtLeast(1))
         }
+    }
+
+    fun listBackups(ctx: Context): List<LocalBackupEntry> {
+        val dir = backupDir(ctx) ?: return emptyList()
+        return listBackupsInDir(dir)
+    }
+
+    internal fun listBackupsInDir(dir: File): List<LocalBackupEntry> {
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        val files =
+            dir.listFiles { f ->
+                f.isFile &&
+                    f.name.endsWith(JSON_SUFFIX) &&
+                    (f.name.startsWith(AUTO_PREFIX) || f.name.startsWith(PRE_RESTORE_PREFIX))
+            } ?: return emptyList()
+        return files
+            .map { file ->
+                LocalBackupEntry(
+                    file = file,
+                    name = file.name,
+                    sizeBytes = file.length(),
+                    lastModifiedMs = file.lastModified(),
+                    kind = if (file.name.startsWith(PRE_RESTORE_PREFIX)) BackupKind.PRE_RESTORE else BackupKind.AUTO,
+                )
+            }.sortedWith(
+                compareByDescending<LocalBackupEntry> { it.lastModifiedMs }
+                    .thenByDescending { it.name },
+            )
+    }
+
+    fun deleteBackup(file: File): Boolean = runCatching { file.delete() }.getOrDefault(false)
+
+    fun savePreRestoreSnapshot(
+        ctx: Context,
+        snap: Snapshot,
+        keep: Int = PRE_RESTORE_KEEP,
+        now: Long = System.currentTimeMillis(),
+    ): Result<File> {
+        val dir = backupDir(ctx) ?: return Result.failure(IOException("Backup directory unavailable"))
+        return savePreRestoreSnapshotToDir(dir, snap, keep = keep, now = now)
+    }
+
+    internal fun savePreRestoreSnapshotToDir(
+        dir: File,
+        snap: Snapshot,
+        keep: Int = PRE_RESTORE_KEEP,
+        now: Long = System.currentTimeMillis(),
+    ): Result<File> =
+        runCatching {
+            if (!dir.exists() && !dir.mkdirs()) {
+                throw IOException("Failed to create backup directory")
+            }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
+            var target = File(dir, "$PRE_RESTORE_PREFIX$stamp$JSON_SUFFIX")
+            var suffix = 1
+            while (target.exists()) {
+                target = File(dir, "$PRE_RESTORE_PREFIX$stamp-$suffix$JSON_SUFFIX")
+                suffix++
+            }
+            target.writeText(ExportBundle(exportedAt = now, snapshot = snap).toJson(), Charsets.UTF_8)
+            pruneByPrefix(dir, PRE_RESTORE_PREFIX, keep.coerceAtLeast(1))
+            target
+        }
+
+    private fun pruneByPrefix(
+        dir: File,
+        prefix: String,
+        keep: Int,
+    ) {
+        dir
+            .listFiles { f -> f.isFile && f.name.startsWith(prefix) && f.name.endsWith(JSON_SUFFIX) }
+            ?.sortedWith(
+                compareByDescending<File> { it.lastModified() }
+                    .thenByDescending { it.name },
+            )?.drop(keep)
+            ?.forEach { it.delete() }
     }
 }

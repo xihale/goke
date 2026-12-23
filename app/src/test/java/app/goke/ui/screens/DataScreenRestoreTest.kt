@@ -1,0 +1,200 @@
+package app.goke.ui.screens
+
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
+import app.goke.R
+import app.goke.SmokeTestApp
+import app.goke.core.export.ExportBundle
+import app.goke.core.model.Course
+import app.goke.core.model.Semester
+import app.goke.core.model.Snapshot
+import app.goke.core.model.Task
+import app.goke.data.AutoBackup
+import app.goke.data.Settings
+import app.goke.ui.Actions
+import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Nav
+import app.goke.ui.theme.GokeTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h1200dp-xxhdpi", application = SmokeTestApp::class)
+class DataScreenRestoreTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+    private val app get() = ApplicationProvider.getApplicationContext<GokeApp>()
+
+    @After
+    fun cleanUpBackupDir() {
+        AutoBackup.backupDir(ctx)?.deleteRecursively()
+    }
+
+    @Test
+    fun `DataScreen lists local backups shows live-count restore preview and merges undoably`() {
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(Snapshot(tasks = listOf(Task("local-1", "Existing local task"))))
+        }
+
+        val dir = AutoBackup.backupDir(ctx)!!.apply { mkdirs() }
+        val sem = Semester("sem-1", "Fall", LocalDate.of(2026, 8, 31), updatedAt = 1L)
+        val liveCourse = Course("c-1", sem.id, "Algorithms", dayOfWeek = 1, startPeriod = 1, endPeriod = 2, weeks = setOf(1))
+        val deletedCourse = Course("c-del", sem.id, "Dropped", dayOfWeek = 2, startPeriod = 1, endPeriod = 2, weeks = setOf(1), deletedAt = 100L)
+        val liveTask = Task("ios-t-1", "Starred from iOS", important = true)
+        val deletedTask = Task("t-del", "Deleted task", deletedAt = 200L)
+        val bundle =
+            ExportBundle(
+                app = "goke-ios",
+                version = 1,
+                exportedAt = 1_766_486_400_000L,
+                snapshot =
+                    Snapshot(
+                        semesters = listOf(sem),
+                        courses = listOf(liveCourse, deletedCourse),
+                        tasks = listOf(liveTask, deletedTask),
+                    ),
+            )
+        val backupFile = File(dir, "goke-20261223-0800.json")
+        backupFile.writeText(bundle.toJson(), Charsets.UTF_8)
+
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val nav = Nav()
+            val actions = Actions(app, scope, nav)
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(settings = Settings()) {
+                    DataScreen(onBack = {})
+                }
+            }
+        }
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("goke-20261223-0800.json").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("goke-20261223-0800.json").performClick()
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(ctx.getString(R.string.restore_preview_title)).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("goke-ios · v1").assertIsDisplayed()
+        // Click Merge
+        rule.onNodeWithText(ctx.getString(R.string.restore_merge_action)).performClick()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .find("ios-t-1") != null
+        }
+        // Existing local task preserved, starred iOS task merged with important=true, tombstones excluded
+        assertNotNull(
+            app.repo.snapshot.value
+                .find("local-1"),
+        )
+        val mergedTask =
+            app.repo.snapshot.value
+                .find("ios-t-1") as Task
+        assertTrue(mergedTask.isImportant)
+        assertEquals(
+            null,
+            app.repo.snapshot.value
+                .find("c-del"),
+        )
+        assertEquals(
+            null,
+            app.repo.snapshot.value
+                .find("t-del"),
+        )
+    }
+
+    @Test
+    fun `DataScreen replace saves pre-restore snapshot before clearing and refreshes local backup list`() {
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(Snapshot(tasks = listOf(Task("before-replace", "Before replace"))))
+        }
+
+        val dir = AutoBackup.backupDir(ctx)!!.apply { mkdirs() }
+        val backupFile = File(dir, "goke-20261222-0800.json")
+        backupFile.writeText(
+            ExportBundle(
+                app = "goke",
+                version = 1,
+                exportedAt = 1_766_400_000_000L,
+                snapshot = Snapshot(tasks = listOf(Task("after-replace", "After replace"))),
+            ).toJson(),
+            Charsets.UTF_8,
+        )
+
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val nav = Nav()
+            val actions = Actions(app, scope, nav)
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(settings = Settings()) {
+                    DataScreen(onBack = {})
+                }
+            }
+        }
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("goke-20261222-0800.json").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("goke-20261222-0800.json").performClick()
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(ctx.getString(R.string.restore_action)).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText(ctx.getString(R.string.restore_action)).performClick()
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(ctx.getString(R.string.restore_confirm_title)).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Confirm replace in ConfirmDialog
+        rule.onAllNodesWithText(ctx.getString(R.string.restore_action))[1].performClick()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .find("after-replace") != null &&
+                AutoBackup.listBackups(ctx).any { it.kind == AutoBackup.BackupKind.PRE_RESTORE }
+        }
+        assertEquals(
+            null,
+            app.repo.snapshot.value
+                .find("before-replace"),
+        )
+        val preRestoreEntry = AutoBackup.listBackups(ctx).first { it.kind == AutoBackup.BackupKind.PRE_RESTORE }
+        val savedBefore = ExportBundle.fromJson(preRestoreEntry.file.readText(Charsets.UTF_8))
+        assertNotNull(savedBefore.snapshot.find("before-replace"))
+    }
+}
