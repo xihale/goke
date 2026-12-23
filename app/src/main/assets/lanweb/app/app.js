@@ -2549,10 +2549,12 @@
     if (state.view === 'timetable') {
       const sem = getActiveSemester();
       const semCtrl = renderSemesterControl(sem);
+      const headingWeek = el('span', { className: 'sr-only', text: ` · 第 ${state.currentWeek} 周` });
+      left.appendChild(
+        el('h1', { id: 'timetable-heading', className: 'title-md' }, '周课表', headingWeek),
+      );
       if (semCtrl) {
         left.appendChild(semCtrl);
-      } else {
-        left.appendChild(el('span', { className: 'title-md', text: '周课表' }));
       }
 
       const maxW = (sem && sem.totalWeeks) || 20;
@@ -2622,6 +2624,7 @@
             const changed = state.currentWeek !== w;
             state.currentWeek = w;
             weekLabelBtn.textContent = `第 ${w} 周`;
+            headingWeek.textContent = ` · 第 ${w} 周`;
             if (changed) renderMainStage();
             if (meta && meta.commit && !meta.wasDrag) {
               state.weekPopoverOpen = false;
@@ -2905,12 +2908,22 @@
       grid.appendChild(el('div', { className: 'tt-today-col', dataset: { day: todayColDay } }));
     }
 
-    const occs = expandWeekCourses(sem, state.currentWeek).filter((occ) => {
-      if (state.timetableFilter === 'all') return true;
-      if (state.timetableFilter === 'SHIFT') return isShiftCourse(occ.course);
-      if (state.timetableFilter === 'EXAM') return occ.course.kind === 'EXAM';
-      return occ.course.kind === 'NORMAL' && !isShiftCourse(occ.course);
-    });
+    const occs = expandWeekCourses(sem, state.currentWeek)
+      .filter((occ) => {
+        if (state.timetableFilter === 'all') return true;
+        if (state.timetableFilter === 'SHIFT') return isShiftCourse(occ.course);
+        if (state.timetableFilter === 'EXAM') return occ.course.kind === 'EXAM';
+        return occ.course.kind === 'NORMAL' && !isShiftCourse(occ.course);
+      })
+      .sort((a, b) => {
+        const dayDiff = (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
+        if (dayDiff !== 0) return dayDiff;
+        const startDiff = (a.startPeriod || 1) - (b.startPeriod || 1);
+        if (startDiff !== 0) return startDiff;
+        const endDiff = (a.endPeriod || a.startPeriod || 1) - (b.endPeriod || b.startPeriod || 1);
+        if (endDiff !== 0) return endDiff;
+        return String((a.course && a.course.name) || '').localeCompare(String((b.course && b.course.name) || ''));
+      });
 
     const occupiedSlots = new Set();
     for (const occ of occs) {
@@ -2918,31 +2931,6 @@
       const endP = Math.min(Math.max(occ.endPeriod || startP, startP), 12);
       for (let p = startP; p <= endP; p += 1) {
         occupiedSlots.add(`${occ.dayOfWeek}-${p}`);
-      }
-    }
-
-    for (let d = 1; d <= 7; d += 1) {
-      for (let p = 1; p <= 12; p += 1) {
-        if (occupiedSlots.has(`${d}-${p}`)) continue;
-        grid.appendChild(
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'tt-empty-slot',
-              dataset: { day: d, start: p, span: 1 },
-              'aria-label': `在${DAY_NAMES[d]}第 ${p} 节新建日程`,
-              title: `${DAY_NAMES[d]} 第 ${p} 节 · 点击新建`,
-              onClick: () =>
-                openCourseInspector(null, state.currentWeek, null, {
-                  dayOfWeek: d,
-                  startPeriod: p,
-                  endPeriod: p,
-                }),
-            },
-            el('span', { className: 'tt-empty-slot-plus', 'aria-hidden': 'true', text: '+' }),
-          ),
-        );
       }
     }
 
@@ -2960,11 +2948,12 @@
       const colorIdx = ((c.colorIndex || 0) % 8 + 8) % 8;
       const isExam = c.kind === 'EXAM';
       const isShift = isShiftCourse(c);
+      const courseName = c.name || '未命名课程';
 
       const topRow = el(
         'div',
         { className: 'course-block-top' },
-        el('span', { className: 'course-block-name', text: c.name || '未命名课程' }),
+        el('span', { className: 'course-block-name', text: courseName }),
       );
       if (isExam) {
         topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
@@ -2980,11 +2969,27 @@
       const timeLabel = range.custom ? `${range.start}-${range.end}` : `${startP}-${endP}节`;
       metaLines.appendChild(el('span', { className: 'tabular', text: c.teacher ? `${timeLabel} · ${c.teacher}` : timeLabel }));
 
+      const dayLabel = DAY_NAMES[occ.dayOfWeek] || '';
+      const periodLabel = startP === endP ? `第 ${startP} 节` : `第 ${startP}-${endP} 节`;
+      const kindLabel = isExam ? '考试' : isShift ? '勤工' : '';
+      const courseAriaLabel = [
+        dayLabel,
+        periodLabel,
+        range.custom ? `${range.start}-${range.end}` : '',
+        courseName,
+        kindLabel,
+        roomText,
+        c.teacher || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
       const block = el(
         'button',
         {
           type: 'button',
           className: `course-block${isPast ? ' is-past' : ''}${isSelected ? ' is-selected' : ''}${isExam ? ' is-exam' : ''}`,
+          'aria-label': courseAriaLabel,
           dataset: {
             courseId: c.id,
             day: occ.dayOfWeek,
@@ -3000,6 +3005,91 @@
       grid.appendChild(block);
     }
 
+    const emptySlots = [];
+    let activeEmptySlot = null;
+    const setActiveEmptySlot = (slotItem) => {
+      if (!slotItem || activeEmptySlot === slotItem) return;
+      if (activeEmptySlot) {
+        activeEmptySlot.btn.setAttribute('tabindex', '-1');
+      }
+      activeEmptySlot = slotItem;
+      activeEmptySlot.btn.setAttribute('tabindex', '0');
+    };
+    const findEmptySlotInDay = (targetDay, targetPeriod) => {
+      let best = null;
+      let bestDist = Infinity;
+      for (const item of emptySlots) {
+        if (item.day !== targetDay) continue;
+        const dist = Math.abs(item.period - targetPeriod);
+        if (dist < bestDist) {
+          best = item;
+          bestDist = dist;
+        }
+      }
+      return best;
+    };
+
+    for (let d = 1; d <= 7; d += 1) {
+      for (let p = 1; p <= 12; p += 1) {
+        if (occupiedSlots.has(`${d}-${p}`)) continue;
+        const isFirst = emptySlots.length === 0;
+        const slotItem = { btn: null, day: d, period: p };
+        const btn = el(
+          'button',
+          {
+            type: 'button',
+            className: 'tt-empty-slot',
+            tabindex: isFirst ? '0' : '-1',
+            dataset: { day: d, start: p, span: 1 },
+            'aria-label': `在${DAY_NAMES[d]}第 ${p} 节新建日程`,
+            title: `${DAY_NAMES[d]} 第 ${p} 节 · 点击新建`,
+            onFocus: () => setActiveEmptySlot(slotItem),
+            onKeydown: (e) => {
+              let next = null;
+              const idx = emptySlots.indexOf(slotItem);
+              if (e.key === 'ArrowDown') {
+                if (idx >= 0 && idx < emptySlots.length - 1) next = emptySlots[idx + 1];
+              } else if (e.key === 'ArrowUp') {
+                if (idx > 0) next = emptySlots[idx - 1];
+              } else if (e.key === 'ArrowRight') {
+                for (let td = d + 1; td <= 7; td += 1) {
+                  next = findEmptySlotInDay(td, p);
+                  if (next) break;
+                }
+              } else if (e.key === 'ArrowLeft') {
+                for (let td = d - 1; td >= 1; td -= 1) {
+                  next = findEmptySlotInDay(td, p);
+                  if (next) break;
+                }
+              } else if (e.key === 'Home') {
+                next = emptySlots[0] || null;
+              } else if (e.key === 'End') {
+                next = emptySlots[emptySlots.length - 1] || null;
+              } else {
+                return;
+              }
+              e.preventDefault();
+              if (next && next !== slotItem) {
+                setActiveEmptySlot(next);
+                next.btn.focus();
+              }
+            },
+            onClick: () =>
+              openCourseInspector(null, state.currentWeek, null, {
+                dayOfWeek: d,
+                startPeriod: p,
+                endPeriod: p,
+              }),
+          },
+          el('span', { className: 'tt-empty-slot-plus', 'aria-hidden': 'true', text: '+' }),
+        );
+        slotItem.btn = btn;
+        emptySlots.push(slotItem);
+        if (isFirst) activeEmptySlot = slotItem;
+        grid.appendChild(btn);
+      }
+    }
+
     card.appendChild(grid);
     const scrollWrap = el(
       'div',
@@ -3007,7 +3097,7 @@
         className: 'timetable-scroll-wrap',
         role: 'region',
         tabindex: '0',
-        'aria-label': `第 ${state.currentWeek} 周课表`,
+        'aria-labelledby': 'timetable-heading',
       },
       card,
     );
