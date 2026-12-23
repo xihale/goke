@@ -50,7 +50,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
@@ -78,6 +81,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -94,11 +99,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -118,7 +125,7 @@ import kotlin.math.abs
 
 /**
  * 圆角微色阶输入容器（12dp surfaceContainerHighest）：取代底边横线输入，
- * 聚焦时平滑过渡主色细描边，支持密码显隐切换与校验提示。
+ * 聚焦时平滑过渡主色细描边，支持密码显隐切换、校验提示、自定义 IME 动作与尾置插槽。
  */
 @Composable
 fun TonalField(
@@ -133,6 +140,13 @@ fun TonalField(
     placeholder: String? = null,
     isError: Boolean = false,
     supporting: String? = null,
+    imeAction: ImeAction = if (singleLine) ImeAction.Next else ImeAction.Default,
+    onImeAction: (() -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    shape: Shape = RoundedCornerShape(12.dp),
+    textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
+    showFocusBorder: Boolean = containerColor != Color.Transparent,
 ) {
     val focus = LocalFocusManager.current
     val scheme = MaterialTheme.colorScheme
@@ -147,6 +161,7 @@ fun TonalField(
         }
     val borderColor by animateColorAsState(
         when {
+            !showFocusBorder -> Color.Transparent
             isError -> scheme.error
             focused -> scheme.primary.copy(alpha = 0.65f)
             else -> Color.Transparent
@@ -154,8 +169,20 @@ fun TonalField(
         MintTheme.press(),
         label = "field-border",
     )
-    val shape = RoundedCornerShape(12.dp)
-    Column(modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    val outerVerticalPad = if (label.isNotBlank() || supporting != null || containerColor != Color.Transparent) 4.dp else 0.dp
+    val keyboardActions =
+        if (onImeAction != null) {
+            KeyboardActions(
+                onDone = { onImeAction() },
+                onGo = { onImeAction() },
+                onNext = { onImeAction() },
+                onSearch = { onImeAction() },
+                onSend = { onImeAction() },
+            )
+        } else {
+            KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) })
+        }
+    Column(modifier.fillMaxWidth().padding(vertical = outerVerticalPad)) {
         if (label.isNotBlank()) {
             Text(
                 label,
@@ -172,7 +199,7 @@ fun TonalField(
                 Modifier
                     .fillMaxWidth()
                     .semantics { if (label.isNotBlank()) contentDescription = label },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+            textStyle = textStyle.copy(color = scheme.onSurface),
             cursorBrush = SolidColor(scheme.primary),
             singleLine = singleLine,
             minLines = if (singleLine) 1 else minLines,
@@ -185,26 +212,41 @@ fun TonalField(
                             number -> KeyboardType.Decimal
                             else -> KeyboardType.Text
                         },
-                    imeAction = if (singleLine) ImeAction.Next else ImeAction.Default,
+                    imeAction = imeAction,
                 ),
-            keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
+            keyboardActions = keyboardActions,
             decorationBox = { inner ->
-                Row(
+                val containerMod =
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(shape)
-                        .background(scheme.surfaceContainerHighest)
-                        .border(1.5.dp, borderColor, shape)
-                        .padding(start = 14.dp, end = if (secret) 6.dp else 14.dp, top = 10.dp, bottom = 10.dp),
+                        .background(containerColor)
+                        .let { if (showFocusBorder) it.border(1.5.dp, borderColor, shape) else it }
+                        .padding(
+                            start = if (containerColor == Color.Transparent) 0.dp else 14.dp,
+                            end =
+                                when {
+                                    trailingContent != null -> 0.dp
+                                    secret -> 6.dp
+                                    containerColor == Color.Transparent -> 0.dp
+                                    else -> 14.dp
+                                },
+                            top = if (trailingContent != null && singleLine) 0.dp else 10.dp,
+                            bottom = if (trailingContent != null && singleLine) 0.dp else 10.dp,
+                        )
+                Row(
+                    containerMod,
                     verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
                 ) {
                     Box(Modifier.weight(1f)) {
                         if (value.isEmpty() && placeholder != null) {
                             Text(
                                 placeholder,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = textStyle,
                                 color = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         inner()
@@ -225,6 +267,9 @@ fun TonalField(
                             )
                         }
                     }
+                    if (trailingContent != null) {
+                        trailingContent()
+                    }
                 }
             },
         )
@@ -235,6 +280,107 @@ fun TonalField(
                 color = if (isError) scheme.error else scheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp, top = 4.dp),
             )
+        }
+    }
+}
+
+/**
+ * 统一无描边色调搜索条：最小高度 48dp，清空与可选提交按钮均保证 48dp 触控热区，
+ * 遵循无描边、无点击振动的简约规范。
+ */
+@Composable
+fun MintSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+    clearContentDescription: String? = null,
+    onClear: (() -> Unit)? = { onValueChange("") },
+    onSearch: (() -> Unit)? = null,
+    submitContentDescription: String? = null,
+    focusRequester: FocusRequester? = null,
+    inputTestTag: String? = null,
+    clearTestTag: String? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shape: Shape = RoundedCornerShape(14.dp),
+) {
+    val scheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val onSurfaceVariant = scheme.onSurfaceVariant
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(containerColor)
+            .padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Rounded.Search,
+            contentDescription = null,
+            tint = onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = typography.bodyLarge.copy(color = scheme.onSurface),
+            cursorBrush = SolidColor(scheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp)
+                    .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
+                    .let { if (contentDescription != null) it.semantics { this.contentDescription = contentDescription } else it }
+                    .let { if (inputTestTag != null) it.testTag(inputTestTag) else it },
+            decorationBox = { inner ->
+                Box {
+                    if (value.isEmpty()) {
+                        Text(
+                            placeholder,
+                            style = typography.bodyLarge,
+                            color = onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
+                }
+            },
+        )
+        if (value.isNotEmpty() && onClear != null) {
+            IconButton(
+                onClick = onClear,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .let { if (clearTestTag != null) it.testTag(clearTestTag) else it },
+            ) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = clearContentDescription,
+                    tint = onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (submitContentDescription != null && onSearch != null) {
+            IconButton(
+                onClick = onSearch,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = submitContentDescription,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }

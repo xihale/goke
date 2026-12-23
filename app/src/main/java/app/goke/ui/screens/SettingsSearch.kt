@@ -17,30 +17,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -48,11 +39,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.ui.Route
+import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.CalendarViewWeek
@@ -80,7 +71,6 @@ import app.goke.ui.icons.Widgets
 import app.goke.ui.icons.Work
 import app.goke.ui.theme.MintTheme
 
-private val SettingsSearchBarShape = RoundedCornerShape(14.dp)
 private val WHITESPACE_REGEX = Regex("\\s+")
 
 internal data class SettingsSearchSpec(
@@ -742,8 +732,6 @@ internal fun SettingsSearchBar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val typography = MaterialTheme.typography
-    val onSurfaceVariant = scheme.onSurfaceVariant
     val panelEnter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec())
     val panelExit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec())
 
@@ -753,54 +741,17 @@ internal fun SettingsSearchBar(
         exit = panelExit,
         modifier = modifier,
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(SettingsSearchBarShape)
-                .background(scheme.surfaceContainerLow)
-                .heightIn(min = 48.dp)
-                .padding(start = 14.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = onSurfaceVariant)
-            BasicTextField(
-                value = queryText,
-                onValueChange = onQueryChange,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp)
-                        .focusRequester(searchFocus)
-                        .testTag("settings_search_input"),
-                textStyle = typography.bodyLarge.copy(color = scheme.onSurface),
-                cursorBrush = SolidColor(scheme.primary),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
-                decorationBox = { inner ->
-                    Box {
-                        if (queryText.isEmpty()) {
-                            Text(
-                                stringResource(R.string.settings_search_hint),
-                                style = typography.bodyLarge,
-                                color = onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        inner()
-                    }
-                },
-            )
-            if (queryText.isNotEmpty()) {
-                IconButton(
-                    onClick = onClearQuery,
-                    modifier = Modifier.testTag("settings_search_clear"),
-                ) {
-                    Icon(Icons.Rounded.Close, stringResource(R.string.settings_search_clear_cd))
-                }
-            }
-        }
+        MintSearchBar(
+            value = queryText,
+            onValueChange = onQueryChange,
+            placeholder = stringResource(R.string.settings_search_hint),
+            clearContentDescription = stringResource(R.string.settings_search_clear_cd),
+            onClear = onClearQuery,
+            onSearch = onSearchSubmit,
+            focusRequester = searchFocus,
+            inputTestTag = "settings_search_input",
+            clearTestTag = "settings_search_clear",
+        )
     }
 }
 

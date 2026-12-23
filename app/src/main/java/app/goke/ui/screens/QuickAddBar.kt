@@ -746,6 +746,7 @@ internal fun QuickAddComposer(
                 val currentOnDismissToken by rememberUpdatedState(onDismissToken)
                 val hasDismissable =
                     onDismissToken != null && parsed?.tokens.orEmpty().any { it.kind in DISMISSABLE_TOKEN_KINDS }
+                // ui-lint-ok: 快添自然语言令牌高亮编辑器
                 BasicTextField(
                     value = field,
                     onValueChange = onFieldChange,

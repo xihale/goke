@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,9 +29,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -69,7 +64,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringArrayResource
@@ -78,7 +72,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -116,6 +109,7 @@ import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
@@ -853,81 +847,18 @@ private fun XkSearchAndFilterPanel(
     onToggleNoConflict: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val borderColor = if (focused) scheme.primary.copy(alpha = 0.65f) else Color.Transparent
-    val fieldShape = RoundedCornerShape(12.dp)
     val searchLabel = stringResource(R.string.xk_search_label)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BasicTextField(
+        MintSearchBar(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
-            interactionSource = interaction,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-            cursorBrush = SolidColor(scheme.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = searchLabel },
-            decorationBox = { inner ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(fieldShape)
-                        .background(scheme.surfaceContainerHighest)
-                        .border(1.5.dp, borderColor, fieldShape)
-                        .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                stringResource(R.string.xk_search_placeholder),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        inner()
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = onClearSearch,
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.xk_search_clear_cd),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onSubmitSearch,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = stringResource(R.string.xk_search_cd),
-                            tint = scheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            },
+            placeholder = stringResource(R.string.xk_search_placeholder),
+            contentDescription = searchLabel,
+            clearContentDescription = stringResource(R.string.xk_search_clear_cd),
+            onClear = onClearSearch,
+            onSearch = onSubmitSearch,
+            submitContentDescription = stringResource(R.string.xk_search_cd),
         )
 
         LazyRow(

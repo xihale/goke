@@ -32,9 +32,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
@@ -58,8 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -71,7 +66,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,6 +90,7 @@ import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintFab
+import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
@@ -830,45 +825,15 @@ private fun TodoFilterBar(
             enter = panelEnter,
             exit = panelExit,
         ) {
-            // 无框搜索：柔和全圆胶囊 + 搜索图标
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHigh)
-                    .heightIn(min = 48.dp)
-                    .padding(start = 16.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = onSurfaceVariant)
-                BasicTextField(
-                    value = queryText,
-                    onValueChange = onQueryChange,
-                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp).focusRequester(searchFocus),
-                    textStyle = typography.bodyLarge.copy(color = scheme.onSurface),
-                    cursorBrush = SolidColor(scheme.primary),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
-                    decorationBox = { inner ->
-                        Box {
-                            if (queryText.isEmpty()) {
-                                Text(
-                                    stringResource(R.string.todo_search_hint),
-                                    style = typography.bodyLarge,
-                                    color = onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                )
-                if (queryText.isNotEmpty()) {
-                    IconButton(onClick = onClearQuery) { Icon(Icons.Rounded.Close, stringResource(R.string.todo_clear)) }
-                }
-            }
+            MintSearchBar(
+                value = queryText,
+                onValueChange = onQueryChange,
+                placeholder = stringResource(R.string.todo_search_hint),
+                clearContentDescription = stringResource(R.string.todo_clear),
+                onClear = onClearQuery,
+                onSearch = onSearchSubmit,
+                focusRequester = searchFocus,
+            )
         }
         if (hasLists) {
             Row(

@@ -349,6 +349,7 @@ internal fun TimetableSwitcherSheet(
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }
+                                    // ui-lint-ok: 课表行溢出菜单
                                     DropdownMenu(
                                         expanded = rowMenuOpen,
                                         onDismissRequest = { rowMenuOpen = false },

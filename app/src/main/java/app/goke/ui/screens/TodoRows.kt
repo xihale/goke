@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -26,7 +24,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -71,6 +68,7 @@ import app.goke.ui.components.MintCheck
 import app.goke.ui.components.ParcelCodeCopyButton
 import app.goke.ui.components.ParcelCodeHeadline
 import app.goke.ui.components.Tag
+import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.parcelCode
 import app.goke.ui.components.parcelLabel
@@ -86,7 +84,6 @@ import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
 private val RowSwipeShape = RoundedCornerShape(16.dp)
-private val SubAddFieldShape = RoundedCornerShape(12.dp)
 
 /** 行级查询索引：每页待办只建一次，行内不再对全量任务/清单/课程做线性扫描（200 条待办 × 10 可见行 ≈ 2000 次全扫 → 0）。 */
 @androidx.compose.runtime.Immutable
@@ -757,19 +754,26 @@ internal fun InlineSubAdd(
     }
     val inGroup = LocalInExpressiveGroup.current
     // 和子任务行同一列：卡片缩进 40 + 内边距 8 + 勾选框 48 = 96dp 的文字列
-    // （TextField 带 leadingIcon 时文字自身还有约 2dp 内缩，所以这里给 46）
-    TextField(
-        text,
-        { text = it },
-        modifier.fillMaxWidth().padding(start = if (inGroup) 38.dp else 46.dp, end = if (inGroup) 6.dp else 0.dp),
-        leadingIcon = { Spacer(Modifier.width(48.dp)) },
-        placeholder = { Text(stringResource(R.string.add_subtask), style = MaterialTheme.typography.bodyMedium) },
+    TonalField(
+        label = "",
+        value = text,
+        onChange = { text = it },
+        modifier = modifier.fillMaxWidth().padding(start = if (inGroup) 88.dp else 96.dp, end = if (inGroup) 6.dp else 0.dp),
+        placeholder = stringResource(R.string.add_subtask),
         singleLine = true,
-        shape = SubAddFieldShape,
-        colors = transparentFieldColors(),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { add() }),
-        trailingIcon = { IconButton(onClick = { add() }, enabled = text.isNotBlank()) { Icon(Icons.Rounded.Add, stringResource(R.string.add)) } },
+        imeAction = ImeAction.Done,
+        onImeAction = { add() },
+        containerColor = Color.Transparent,
+        textStyle = MaterialTheme.typography.bodyMedium,
+        trailingContent = {
+            IconButton(
+                onClick = { add() },
+                enabled = text.isNotBlank(),
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(Icons.Rounded.Add, stringResource(R.string.add))
+            }
+        },
     )
 }
 
@@ -843,15 +847,3 @@ internal fun SectionHeader(
         }
     }
 }
-
-/** 无框输入框配色：只留文字与光标。 */
-@androidx.compose.runtime.Composable
-private fun transparentFieldColors() =
-    androidx.compose.material3.TextFieldDefaults.colors(
-        focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-        unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-        disabledContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-        disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-    )

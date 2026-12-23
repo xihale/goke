@@ -62,7 +62,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
@@ -135,7 +134,7 @@ import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorLogListDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
-import app.goke.ui.components.InlineTabItem
+import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -1626,18 +1625,12 @@ fun AppearanceScreen(onBack: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(stringResource(R.string.theme_palette_style), style = typography.bodyMedium, color = onSurfaceVariantColor)
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            paletteStyles.forEach { (style, label) ->
-                                InlineTabItem(
-                                    label = label,
-                                    selected = st.paletteStyle == style,
-                                    onClick = { app.settings.update { it.copy(paletteStyle = style) } },
-                                )
-                            }
-                        }
+                        InlineTabStrip(
+                            options = paletteStyles,
+                            selected = st.paletteStyle,
+                            onSelect = { style -> app.settings.update { it.copy(paletteStyle = style) } },
+                            contentPadding = PaddingValues(0.dp),
+                        )
                     }
                 }
                 item {
@@ -2048,28 +2041,19 @@ fun AboutScreen(onBack: () -> Unit) {
     }
 
     if (showIntervalDialog) {
+        val intervalOptions = UpdateInterval.entries.map { it to stringResource(it.labelRes()) }
         MintAlertDialog(
             onDismissRequest = { showIntervalDialog = false },
             title = { Text(stringResource(R.string.update_auto_check_dialog_title)) },
             text = {
-                Column {
-                    UpdateInterval.entries.forEach { option ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
-                                    app.settings.update { it.copy(updateInterval = option) }
-                                    showIntervalDialog = false
-                                }.padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            RadioButton(selected = option == st.updateInterval, onClick = null)
-                            Text(stringResource(option.labelRes()))
-                        }
-                    }
-                }
+                FlatOptionGroup(
+                    options = intervalOptions,
+                    selected = st.updateInterval,
+                    onSelect = { option ->
+                        app.settings.update { it.copy(updateInterval = option) }
+                        showIntervalDialog = false
+                    },
+                )
             },
             confirmButton = {},
         )
