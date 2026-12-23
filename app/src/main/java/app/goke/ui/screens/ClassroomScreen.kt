@@ -215,44 +215,74 @@ internal object ClassroomGridHelper {
         BUSY,
     }
 
+    private const val ALL_PERIODS_MASK = (1 shl 12) - 1
+
+    private fun occupiedPeriodMask(roomOccupancies: List<ClassroomOccupancy>): Int {
+        var mask = 0
+        for (occ in roomOccupancies) {
+            for (p in occ.periods) {
+                if (p in 1..12) {
+                    mask = mask or (1 shl (p - 1))
+                }
+            }
+        }
+        return mask
+    }
+
+    fun isRoomFree(
+        roomOccupancies: List<ClassroomOccupancy>,
+        targetPeriods: Set<Int>,
+    ): Boolean {
+        val occupiedMask = occupiedPeriodMask(roomOccupancies)
+        if (targetPeriods.isEmpty()) {
+            return occupiedMask != ALL_PERIODS_MASK
+        }
+        var targetMask = 0
+        for (p in targetPeriods) {
+            if (p in 1..12) {
+                targetMask = targetMask or (1 shl (p - 1))
+            }
+        }
+        return (occupiedMask and targetMask) == 0
+    }
+
     fun isRoomFree(
         occupancies: List<ClassroomOccupancy>,
         roomCode: String,
         targetPeriods: Set<Int>,
-    ): Boolean {
-        val roomOccs = occupancies.filter { it.roomCode == roomCode }
-        if (targetPeriods.isEmpty()) {
-            val occupiedSet = roomOccs.flatMapTo(HashSet()) { it.periods }
-            return (1..12).any { it !in occupiedSet }
+    ): Boolean = isRoomFree(occupancies.filter { it.roomCode == roomCode }, targetPeriods)
+
+    fun roomStatus(roomOccupancies: List<ClassroomOccupancy>): RoomStatus =
+        when (occupiedPeriodMask(roomOccupancies)) {
+            0 -> RoomStatus.ALL_FREE
+            ALL_PERIODS_MASK -> RoomStatus.BUSY
+            else -> RoomStatus.PARTIAL_FREE
         }
-        return roomOccs.none { occ -> occ.periods.any { it in targetPeriods } }
-    }
 
     fun roomStatus(
         occupancies: List<ClassroomOccupancy>,
         roomCode: String,
-    ): RoomStatus {
-        val roomOccs = occupancies.filter { it.roomCode == roomCode }
-        val occupiedSet = roomOccs.flatMapTo(HashSet()) { it.periods }
-        val occupiedCount = (1..12).count { it in occupiedSet }
-        return when (occupiedCount) {
-            0 -> RoomStatus.ALL_FREE
-            12 -> RoomStatus.BUSY
-            else -> RoomStatus.PARTIAL_FREE
+    ): RoomStatus = roomStatus(occupancies.filter { it.roomCode == roomCode })
+
+    fun roomDayAvailability(roomOccupancies: List<ClassroomOccupancy>): Map<Int, OccupancyType?> {
+        val result = LinkedHashMap<Int, OccupancyType?>(16)
+        for (p in 1..12) {
+            result[p] = null
         }
+        for (occ in roomOccupancies) {
+            for (p in occ.periods) {
+                if (p in 1..12) {
+                    result.putIfAbsent(p, occ.type)
+                }
+            }
+        }
+        return result
     }
 
     fun roomDayAvailability(
         occupancies: List<ClassroomOccupancy>,
         roomCode: String,
-    ): Map<Int, OccupancyType?> {
-        val roomOccs = occupancies.filter { it.roomCode == roomCode }
-        val result = LinkedHashMap<Int, OccupancyType?>(12)
-        for (p in 1..12) {
-            result[p] = roomOccs.firstOrNull { p in it.periods }?.type
-        }
-        return result
-    }
+    ): Map<Int, OccupancyType?> = roomDayAvailability(occupancies.filter { it.roomCode == roomCode })
 
     fun resolveClassroomBoxSelection(
         periods: List<PeriodTime>,
@@ -738,14 +768,15 @@ fun ClassroomScreen(
                     val hasOccupancyData =
                         activeBuilding != null && occupancyByKey.containsKey(activeBuilding.code to weekStart)
                     val dayOccupancies = currentWeekOccupancy[targetDate].orEmpty()
+                    val occupanciesByRoom = remember(dayOccupancies) { dayOccupancies.groupBy { it.roomCode } }
                     val targetPeriods = selectedPeriods
                     val freeRoomsCount =
-                        remember(currentRooms, dayOccupancies, targetPeriods, hasOccupancyData) {
+                        remember(currentRooms, occupanciesByRoom, targetPeriods, hasOccupancyData) {
                             if (!hasOccupancyData) {
                                 0
                             } else {
                                 currentRooms.count { r ->
-                                    ClassroomGridHelper.isRoomFree(dayOccupancies, r.code, targetPeriods)
+                                    ClassroomGridHelper.isRoomFree(occupanciesByRoom[r.code].orEmpty(), targetPeriods)
                                 }
                             }
                         }
@@ -775,7 +806,7 @@ fun ClassroomScreen(
                         rooms = currentRooms,
                         totalRoomsCount = currentRooms.size,
                         freeRoomsCount = freeRoomsCount,
-                        dayOccupancies = dayOccupancies,
+                        occupanciesByRoom = occupanciesByRoom,
                         hasOccupancyData = hasOccupancyData,
                         targetPeriods = targetPeriods,
                         loading = isLoading,
@@ -837,7 +868,7 @@ private fun ClassroomFinderView(
     rooms: List<ClassroomRoom>,
     totalRoomsCount: Int,
     freeRoomsCount: Int,
-    dayOccupancies: List<ClassroomOccupancy>,
+    occupanciesByRoom: Map<String, List<ClassroomOccupancy>>,
     hasOccupancyData: Boolean,
     targetPeriods: Set<Int>,
     loading: Boolean,
@@ -1126,7 +1157,7 @@ private fun ClassroomFinderView(
                 val roomFadeOut = MintTheme.press<Float>()
                 ClassroomRoomRow(
                     room = room,
-                    dayOccupancies = dayOccupancies,
+                    roomOccupancies = occupanciesByRoom[room.code].orEmpty(),
                     hasOccupancyData = hasOccupancyData,
                     loading = loading,
                     targetPeriods = targetPeriods,
@@ -1887,7 +1918,7 @@ private fun ClassroomBuildingPickerSheet(
 @Composable
 private fun ClassroomRoomRow(
     room: ClassroomRoom,
-    dayOccupancies: List<ClassroomOccupancy>,
+    roomOccupancies: List<ClassroomOccupancy>,
     hasOccupancyData: Boolean,
     loading: Boolean,
     targetPeriods: Set<Int>,
@@ -1897,19 +1928,19 @@ private fun ClassroomRoomRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val status =
-        remember(dayOccupancies, room.code, hasOccupancyData) {
+        remember(roomOccupancies, hasOccupancyData) {
             if (!hasOccupancyData) {
                 null
             } else {
-                ClassroomGridHelper.roomStatus(dayOccupancies, room.code)
+                ClassroomGridHelper.roomStatus(roomOccupancies)
             }
         }
     val availability =
-        remember(dayOccupancies, room.code, hasOccupancyData) {
+        remember(roomOccupancies, hasOccupancyData) {
             if (!hasOccupancyData) {
                 emptyMap()
             } else {
-                ClassroomGridHelper.roomDayAvailability(dayOccupancies, room.code)
+                ClassroomGridHelper.roomDayAvailability(roomOccupancies)
             }
         }
     val freeCount =
