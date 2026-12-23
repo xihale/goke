@@ -28,7 +28,7 @@
           </div>
         </div>
 
-        <div class="status-pill gate-host-pill" id="gate-host-pill" data-status="connecting">
+        <div class="badge badge--lg badge--surface badge--block" id="gate-host-pill" data-status="connecting">
           <span id="gate-host-dot" class="status-dot status-dot-busy" aria-hidden="true"></span>
           <span class="label-md gate-host-label">
             <span id="gate-host-status">正在连接手机…</span>
@@ -77,10 +77,10 @@
     </main>
 
     <footer class="gate-footer">
-      <div class="theme-segmented" role="group" aria-label="外观主题">
-        <button class="theme-seg-btn" type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
-        <button class="theme-seg-btn" type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
-        <button class="theme-seg-btn" type="button" data-theme-choice="system" aria-pressed="true">跟随系统</button>
+      <div class="seg-group seg-group--pill seg-group--surface" role="group" aria-label="外观主题">
+        <button class="seg-option" type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
+        <button class="seg-option" type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+        <button class="seg-option" type="button" data-theme-choice="system" aria-pressed="true">跟随系统</button>
       </div>
     </footer>
   </div>
@@ -156,7 +156,7 @@
           <button id="topbar-logout-btn" class="icon-btn topbar-mobile-only" type="button" title="退出登录" aria-label="退出登录">
             <span class="nav-icon" data-icon-slot="logout" data-icon-size="ic-18" aria-hidden="true"></span>
           </button>
-          <button id="sync-status-btn" class="sync-pill" type="button" title="点击立即从手机拉取同步">
+          <button id="sync-status-btn" class="badge badge--surface badge--interactive badge--sync" type="button" title="点击立即从手机拉取同步">
             <span id="sync-dot" class="status-dot status-dot-ok" aria-hidden="true"></span>
             <span id="sync-text" class="label-md">已同步</span>
           </button>
