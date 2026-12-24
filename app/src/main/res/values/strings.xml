@@ -1204,6 +1204,9 @@
     <string name="exams_action_mark_deferred">标记缓考</string>
     <string name="exams_action_unmark_deferred">取消缓考</string>
     <string name="exams_action_edit">编辑</string>
+    <string name="exams_action_reminders">考试提醒设置</string>
+    <string name="exams_add_event_title">添加考试</string>
+    <string name="exams_add_saved_toast">已添加考试</string>
     <string name="exams_edit_event_title">编辑考试</string>
     <string name="exams_edit_field_title">考试名称</string>
     <string name="exams_edit_field_date">日期</string>
