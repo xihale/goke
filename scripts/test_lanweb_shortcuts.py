@@ -258,14 +258,29 @@ class LanWebShortcutsTest(unittest.TestCase):
                 "timetable",
             )
 
-            # Open inspector and focus an input inside it; n should not interfere, Escape should close
+            # Escape closes a clean inspector even when focus is inside an input
+            page.click("#primary-create-btn")
+            self.assertTrue(self._is_inspector_open(page))
+            first_input = page.locator("#inspector input").first
+            first_input.focus()
+            page.keyboard.press("Escape")
+            self.assertFalse(self._is_inspector_open(page))
+
+            # Typing "n" inside a focused input edits the field without triggering the shortcut;
+            # because the inspector is now dirty, Escape prompts before discarding and closing.
             page.click("#primary-create-btn")
             self.assertTrue(self._is_inspector_open(page))
             first_input = page.locator("#inspector input").first
             first_input.focus()
             page.keyboard.press("n")
             self.assertTrue(self._is_inspector_open(page))
+            self.assertEqual(first_input.input_value(), "n")
+            self.assertEqual(page.locator("#inspector-discard-draft-btn").count(), 0)
             page.keyboard.press("Escape")
+            self.assertTrue(self._is_inspector_open(page))
+            discard_btn = page.locator("#inspector-discard-draft-btn")
+            discard_btn.wait_for(state="visible")
+            discard_btn.click()
             self.assertFalse(self._is_inspector_open(page))
             self.assertEqual(errors, [])
         finally:
