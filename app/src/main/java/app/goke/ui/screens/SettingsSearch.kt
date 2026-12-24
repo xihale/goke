@@ -306,10 +306,11 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "lan_web",
             titleRes = R.string.lan_web_title,
-            sectionRes = R.string.dev_tools_title,
+            sectionRes = R.string.me_section_data_connect,
             keywordsRes = R.string.settings_search_kw_lan_web,
             icon = Icons.Rounded.LaptopMac,
             route = Route.LanWeb,
+            isTopLevel = true,
         ),
         SettingsSearchSpec(
             id = "mcp",
@@ -357,10 +358,11 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "timetable_card_style",
             titleRes = R.string.timetable_card_style,
-            sectionRes = R.string.appearance,
+            sectionRes = R.string.me_section_settings,
             keywordsRes = R.string.settings_search_kw_timetable_card_style,
             icon = Icons.Rounded.CalendarViewWeek,
             route = Route.TimetableStyle,
+            isTopLevel = true,
         ),
         SettingsSearchSpec(
             id = "show_teacher",

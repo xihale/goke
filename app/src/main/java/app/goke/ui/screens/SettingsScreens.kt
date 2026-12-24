@@ -463,6 +463,14 @@ fun SettingsScreen() {
                                 NavRow(stringResource(R.string.appearance), null, Icons.Rounded.Palette, trailing = sourceLabel) { nav.push(Route.Appearance) }
                             }
                             item {
+                                NavRow(
+                                    stringResource(R.string.timetable_card_style),
+                                    null,
+                                    Icons.Rounded.CalendarViewWeek,
+                                    trailing = formatTimetableCardStyleSummary(ctx, st.timetableCardStyle),
+                                ) { nav.push(Route.TimetableStyle) }
+                            }
+                            item {
                                 NavRow(stringResource(R.string.prefs_title), null, Icons.Rounded.Tune) { nav.push(Route.Preferences) }
                             }
                             item {
@@ -502,6 +510,7 @@ fun SettingsScreen() {
                             item { NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) } }
                             item { TrashNavRow { nav.push(Route.Trash) } }
                             item { NavRow(stringResource(R.string.history_title), null, Icons.Rounded.History) { nav.push(Route.History) } }
+                            item { LanWebNavRow { nav.push(Route.LanWeb) } }
                             item { DeveloperToolsNavRow { nav.push(Route.DeveloperTools) } }
                         }
                     }
