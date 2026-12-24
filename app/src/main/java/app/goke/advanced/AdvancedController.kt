@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.util.concurrent.CopyOnWriteArrayList
 
 data class PreviewPersonSwitcher(
     val people: List<String>,
@@ -41,12 +40,6 @@ class AdvancedController(
 ) {
     private val _state = MutableStateFlow(AdvancedState())
     val state: StateFlow<AdvancedState> = _state.asStateFlow()
-    private val onConsumedListeners = CopyOnWriteArrayList<(String) -> Unit>()
-
-    fun addOnConsumedListener(listener: (String) -> Unit): () -> Unit {
-        onConsumedListeners += listener
-        return { onConsumedListeners -= listener }
-    }
 
     fun stagePreview(
         changeSet: ChangeSet,
@@ -79,15 +72,7 @@ class AdvancedController(
     }
 
     fun discard() {
-        val cs = _state.value.changeSet
         _state.value = AdvancedState()
-        if (cs != null) notifyConsumed(cs.id)
-    }
-
-    fun clearIfMatching(previewId: String) {
-        if (_state.value.changeSet?.id == previewId) {
-            _state.value = AdvancedState()
-        }
     }
 
     /** 应用当前暂存的预览变更集，并记入操作历史以便一键撤销。 */
@@ -98,14 +83,9 @@ class AdvancedController(
             return
         }
         _state.value = AdvancedState()
-        notifyConsumed(cs.id)
         app.scope.launch {
             val committed = app.repo.commit(cs.copy(id = Ids.next()))
             onDone(committed)
         }
-    }
-
-    private fun notifyConsumed(previewId: String) {
-        onConsumedListeners.forEach { it(previewId) }
     }
 }

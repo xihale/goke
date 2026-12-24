@@ -258,51 +258,6 @@ fun CourseEditScreen(
 
     val origin = existing
 
-    fun materialize(s: SlotDraft): Course? {
-        if (s.weeks.isEmpty()) return null
-        val n = name.trim()
-        val t = s.teacher?.trim() ?: teacher.trim()
-        val r = s.room.trim()
-        val nt = note.trim()
-        val b = s.base
-        return if (b != null) {
-            b.copy(
-                name = n,
-                teacher = t,
-                room = r,
-                dayOfWeek = s.dayOfWeek,
-                startPeriod = s.startPeriod,
-                endPeriod = s.endPeriod,
-                weeks = s.weeks,
-                colorIndex = color,
-                remindMinutes = s.effectiveRemindMinutes.firstOrNull(),
-                remindMinutesList = s.effectiveRemindMinutes,
-                note = nt,
-                startTime = s.startTime,
-                endTime = s.endTime,
-            )
-        } else {
-            Course(
-                id = s.id,
-                semesterId = sem.id,
-                name = n,
-                teacher = t,
-                room = r,
-                dayOfWeek = s.dayOfWeek,
-                startPeriod = s.startPeriod,
-                endPeriod = s.endPeriod,
-                weeks = s.weeks,
-                colorIndex = color,
-                remindMinutes = s.effectiveRemindMinutes.firstOrNull(),
-                remindMinutesList = s.effectiveRemindMinutes,
-                note = nt,
-                source = Source.MANUAL,
-                startTime = s.startTime,
-                endTime = s.endTime,
-            )
-        }
-    }
-
     fun addSlot() {
         val last = slots.lastOrNull()
         val sp = (last?.startPeriod ?: 1).coerceIn(1, periodCount)

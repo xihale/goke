@@ -87,6 +87,7 @@ import app.goke.ui.weekdayFull
 import app.goke.ui.weekdayShort
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
 
@@ -103,6 +104,41 @@ internal data class WhenPick(
     val block: Boolean get() = start != null && minutes != null
 
     val end: LocalTime? get() = start?.let { s -> minutes?.let { m -> s.plusMinutes(m.toLong()) } }
+}
+
+/** 从 [WhenPick] 映射出的任务排期字段（日程时间块 / 带时刻截止 / 仅日期截止 / 无时间）。 */
+internal data class TaskSchedule(
+    val blockStart: LocalDateTime? = null,
+    val blockMinutes: Int? = null,
+    val due: LocalDateTime? = null,
+    val dueHasTime: Boolean = false,
+)
+
+/** 日程：blockStart + blockMinutes；待办带时刻：只写 due（带时分）；仅日期：当天 23:59、不带时间。 */
+internal fun WhenPick?.toTaskSchedule(): TaskSchedule {
+    val w = this ?: return TaskSchedule()
+    val dur = w.minutes
+    return if (w.start != null) {
+        val at = LocalDateTime.of(w.date, w.start)
+        if (dur != null) {
+            TaskSchedule(
+                blockStart = at,
+                blockMinutes = dur,
+                due = at.plusMinutes(dur.toLong()),
+                dueHasTime = true,
+            )
+        } else {
+            TaskSchedule(
+                due = at,
+                dueHasTime = true,
+            )
+        }
+    } else {
+        TaskSchedule(
+            due = w.date.atTime(23, 59),
+            dueHasTime = false,
+        )
+    }
 }
 
 /** 面板结果：日期/时间段 + 提醒（可多选）+ 重复一次带出；[whenPick] 为 null 表示清掉时间。 */

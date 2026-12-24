@@ -256,22 +256,11 @@ internal fun QuickAddSheet(
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var dismissedTokens by rememberSaveable(stateSaver = DismissedTokensSaver) { mutableStateOf(emptySet()) }
     val text = field.text
-    // 工具栏的优先级 / 清单同样就地展开，不弹浮层（浮层在键盘上方会留一条空、还遮住输入）
-    var toolPanel by remember { mutableStateOf<QuickPanel?>(null) }
+    val draft = rememberQuickAddDraftState()
+    // 清单就地展开：清单创建 / 覆盖默认清单
     var creatingList by remember { mutableStateOf(false) }
     var selectedListIdOverride by remember { mutableStateOf<String?>(null) }
     var clearedDefaultList by remember { mutableStateOf(false) }
-    // 日期面板：日期/时间段 + 提醒 + 重复一次选好；设了就压过文本里识别出的日期
-    var whenPanel by remember { mutableStateOf(false) }
-    var panelWhen by remember { mutableStateOf<WhenPick?>(null) }
-    var panelRemindList by remember { mutableStateOf<List<Int>>(emptyList()) }
-    var panelPersistent by remember { mutableStateOf(false) }
-    var panelFreq by remember { mutableStateOf<Freq?>(null) }
-    var panelInterval by remember { mutableIntStateOf(1) }
-    var panelUntil by remember { mutableStateOf<LocalDate?>(null) }
-    var panelByDays by remember { mutableStateOf(emptySet<Int>()) }
-    var panelByMonths by remember { mutableStateOf(emptySet<Int>()) }
-    var confirmDiscard by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     val parsed =
         remember(text, now, settings.quickAddConfig, dismissedTokens) {
@@ -282,7 +271,7 @@ internal fun QuickAddSheet(
 
     LaunchedEffect(isTabVisible) {
         if (!isTabVisible) {
-            confirmDiscard = false
+            draft.confirmDiscard = false
             currentOnDismiss()
         }
     }
@@ -290,7 +279,7 @@ internal fun QuickAddSheet(
     LaunchedEffect(visible, initialWhen) {
         if (visible) {
             submitted = false
-            panelWhen = initialWhen
+            draft.panelWhen = initialWhen
         }
     }
 
@@ -301,19 +290,7 @@ internal fun QuickAddSheet(
         onDispose { nav.composerOpen = false }
     }
     val focus = remember { FocusRequester() }
-    val scheme = MaterialTheme.colorScheme
-    val colors = MintTheme.colors
-    val tokens = parsed?.tokens.orEmpty()
-    val remindHighlightColor = if (parsed?.remindPersistent == true) scheme.error else scheme.primary
-    val highlight =
-        remember(tokens, scheme.primary, scheme.error, scheme.tertiary, scheme.secondary, remindHighlightColor, colors) {
-            if (tokens.isEmpty()) {
-                VisualTransformation.None
-            } else {
-                val prioColor = colors.priorityColor(parsed?.priority ?: 3) ?: scheme.error
-                TokenHighlight(tokens, scheme.primary, prioColor, scheme.tertiary, scheme.secondary, remindHighlightColor)
-            }
-        }
+    val highlight = rememberQuickAddTokenHighlight(parsed)
 
     LaunchedEffect(focusSignal) { if (visible && focusSignal > 0) focus.requestFocus() }
     // 打开即弹键盘。日期不写进输入框，避免「今天」占掉标题。
@@ -335,7 +312,7 @@ internal fun QuickAddSheet(
         val placed = placeOnAnchor(items, anchorDate, defaultBucket)
         val first = placed.first().result
         val desc = if (placed.size == 1) ctx.getString(R.string.add_task_desc, first.title) else ctx.getString(R.string.todo_batch_desc, placed.size)
-        val wp = panelWhen
+        val wp = draft.panelWhen
         val firstDue = first.due
         val where =
             when {
@@ -365,26 +342,7 @@ internal fun QuickAddSheet(
                 }
             }
         val msg = if (placed.size == 1) ctx.getString(R.string.task_added_toast, first.title) + where else ctx.getString(R.string.todo_batch_toast, placed.size)
-        val ov =
-            if (panelWhen != null || panelRemindList.isNotEmpty() || panelFreq != null) {
-                QuickOverride(
-                    whenPick = panelWhen,
-                    remindList = panelRemindList,
-                    persistent = panelPersistent,
-                    repeat =
-                        panelFreq?.let { f ->
-                            Recurrence(
-                                freq = f,
-                                interval = panelInterval.coerceAtLeast(1),
-                                byDays = if (f == Freq.DAILY) emptySet() else panelByDays,
-                                until = panelUntil,
-                                byMonths = if (f == Freq.YEARLY) panelByMonths else emptySet(),
-                            )
-                        },
-                )
-            } else {
-                null
-            }
+        val ov = draft.toQuickOverride()
         val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
         actions.feedback(FeedbackEvent.SUCCESS)
         actions.commit(buildQuickTasks(snap, placed, effectiveDefaultListId, defaultBucket, now, desc, ov), msg, undoable = placed.size > 1)
@@ -393,34 +351,23 @@ internal fun QuickAddSheet(
     fun clearDraft() {
         field = TextFieldValue("")
         dismissedTokens = emptySet()
+        draft.clearPanelState()
         selectedListIdOverride = null
         clearedDefaultList = false
-        panelWhen = null
-        panelRemindList = emptyList()
-        panelPersistent = false
-        panelFreq = null
-        panelInterval = 1
-        panelUntil = null
-        panelByDays = emptySet()
-        panelByMonths = emptySet()
     }
 
     /** 收起即丢弃：没点「确定」的草稿不落库。 */
     fun discard() {
         clearDraft()
-        confirmDiscard = false
+        draft.confirmDiscard = false
         onDismiss()
     }
 
-    val hasDraft =
-        text.isNotBlank() ||
-            (panelWhen != null && panelWhen != initialWhen) ||
-            panelRemindList.isNotEmpty() ||
-            panelFreq != null
+    val hasDraft = text.isNotBlank() || draft.hasPanelOverrides
     val hasBodyText = parsed != null && !(parsed.tokens.isNotEmpty() && parsed.title == text.trim())
 
     fun requestDiscard() {
-        if (hasDraft) confirmDiscard = true else discard()
+        if (hasDraft) draft.confirmDiscard = true else discard()
     }
 
     val currentRequestDiscard by rememberUpdatedState(::requestDiscard)
@@ -435,8 +382,8 @@ internal fun QuickAddSheet(
     }
 
     fun openDetail() {
-        val draft = text.ifBlank { null }
-        val wp = panelWhen
+        val draftText = text.ifBlank { null }
+        val wp = draft.panelWhen
         val fallbackDate =
             anchorDate ?: defaultBucket?.let { b ->
                 when (val d = TaskLogic.dropDate(b, now.toLocalDate())) {
@@ -450,26 +397,26 @@ internal fun QuickAddSheet(
         val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
         val resolvedListId = parsed?.listName?.let { n -> snap.lists.firstOrNull { it.name == n }?.id } ?: effectiveDefaultListId
         val resolvedCourseId = parsed?.courseName?.let { n -> snap.courses.firstOrNull { it.deletedAt == null && it.name.contains(n, ignoreCase = true) }?.id }
-        val effectiveRemindList = panelRemindList.ifEmpty { parsed?.remindMinutesList.orEmpty() }
+        val effectiveRemindList = draft.panelRemindList.ifEmpty { parsed?.remindMinutesList.orEmpty() }
         val effectivePersistent =
-            (if (panelRemindList.isNotEmpty()) panelPersistent else (parsed?.remindPersistent == true)) &&
+            (if (draft.panelRemindList.isNotEmpty()) draft.panelPersistent else (parsed?.remindPersistent == true)) &&
                 effectiveRemindList.isNotEmpty()
         val remindArg = effectiveRemindList.firstOrNull()
         val remindListArg = effectiveRemindList.takeIf { it.isNotEmpty() }?.joinToString(",")
         val persistentArg = effectivePersistent
         val effectiveRepeat = parsed?.repeat
-        val effectiveFreq = panelFreq ?: effectiveRepeat?.freq
+        val effectiveFreq = draft.panelFreq ?: effectiveRepeat?.freq
         val freqArg = effectiveFreq?.name
-        val intervalArg = (if (panelFreq != null) panelInterval else (effectiveRepeat?.interval ?: 1)).coerceAtLeast(1)
-        val effectiveUntil = if (panelFreq != null) panelUntil else effectiveRepeat?.until
+        val intervalArg = (if (draft.panelFreq != null) draft.panelInterval else (effectiveRepeat?.interval ?: 1)).coerceAtLeast(1)
+        val effectiveUntil = if (draft.panelFreq != null) draft.panelUntil else effectiveRepeat?.until
         val untilArg = if (effectiveFreq == null) null else effectiveUntil?.toString()
-        val effectiveByDays = if (panelFreq != null) panelByDays else effectiveRepeat?.byDays.orEmpty()
+        val effectiveByDays = if (draft.panelFreq != null) draft.panelByDays else effectiveRepeat?.byDays.orEmpty()
         val byDaysArg =
             effectiveByDays
                 .takeIf { it.isNotEmpty() && (effectiveFreq == Freq.WEEKLY || effectiveFreq == Freq.MONTHLY || effectiveFreq == Freq.YEARLY) }
                 ?.sorted()
                 ?.joinToString(",")
-        val effectiveByMonths = if (panelFreq != null) panelByMonths else effectiveRepeat?.byMonths.orEmpty()
+        val effectiveByMonths = if (draft.panelFreq != null) draft.panelByMonths else effectiveRepeat?.byMonths.orEmpty()
         val byMonthsArg =
             effectiveByMonths
                 .takeIf { it.isNotEmpty() && effectiveFreq == Freq.YEARLY }
@@ -481,7 +428,7 @@ internal fun QuickAddSheet(
         onDismiss()
         nav.push(
             Route.TodoEdit(
-                text = draft,
+                text = draftText,
                 date = dateArg,
                 start = startArg,
                 end = endArg,
@@ -513,8 +460,8 @@ internal fun QuickAddSheet(
         onDismissRequest = { discard() },
         modifier = modifier,
         scrimAlpha = 0.22f,
-        canDragDismiss = visible && !whenPanel && !confirmDiscard && !creatingList,
-        predictiveBackEnabled = visible && isTabVisible && !whenPanel && !confirmDiscard && !creatingList,
+        canDragDismiss = visible && !draft.whenPanel && !draft.confirmDiscard && !creatingList,
+        predictiveBackEnabled = visible && isTabVisible && !draft.whenPanel && !draft.confirmDiscard && !creatingList,
         needsConfirmOnDismiss = hasDraft,
         onDismissConfirmRequest = { currentRequestDiscard() },
         onExited = { sheetAlive = false },
@@ -537,24 +484,22 @@ internal fun QuickAddSheet(
                 now = now,
                 field = field,
                 onFieldChange = { next ->
-                    if (next.text != field.text) {
-                        dismissedTokens = pruneDismissedTokens(dismissedTokens, next.text)
-                    }
+                    dismissedTokens = pruneDismissedTokensOnFieldChange(field, next, dismissedTokens)
                     field = next
                 },
                 parsed = parsed,
                 highlight = highlight,
                 focusRequester = focus,
                 onDismissToken = { tok -> dismissedTokens = dismissedTokens + tok },
-                toolPanel = toolPanel,
-                onToolPanelChange = { toolPanel = it },
-                panelWhen = panelWhen,
-                panelRemindList = panelRemindList,
-                panelFreq = panelFreq,
-                panelInterval = panelInterval,
-                panelByDays = panelByDays,
-                panelByMonths = panelByMonths,
-                panelPersistent = panelPersistent,
+                toolPanel = draft.toolPanel,
+                onToolPanelChange = { draft.toolPanel = it },
+                panelWhen = draft.panelWhen,
+                panelRemindList = draft.panelRemindList,
+                panelFreq = draft.panelFreq,
+                panelInterval = draft.panelInterval,
+                panelByDays = draft.panelByDays,
+                panelByMonths = draft.panelByMonths,
+                panelPersistent = draft.panelPersistent,
                 quickAddConfig = settings.quickAddConfig,
                 defaultDateLabel = defaultDateLabel,
                 defaultListLabel = defaultListLabel,
@@ -563,15 +508,9 @@ internal fun QuickAddSheet(
                 submitLabel = stringResource(R.string.confirm),
                 canSubmit = hasBodyText && !submitted,
                 onSubmit = { finish() },
-                onOpenWhenPanel = { whenPanel = true },
-                onSetPanelRemind = { mins, persistent ->
-                    panelRemindList = mins
-                    panelPersistent = persistent
-                },
-                onClearPanelRemind = {
-                    panelRemindList = emptyList()
-                    panelPersistent = false
-                },
+                onOpenWhenPanel = { draft.whenPanel = true },
+                onSetPanelRemind = draft::setPanelRemind,
+                onClearPanelRemind = draft::clearPanelRemind,
                 onRewriteToken = { kinds, add ->
                     if (QuickTokenKind.LIST in kinds) {
                         selectedListIdOverride = null
@@ -584,66 +523,19 @@ internal fun QuickAddSheet(
         }
     }
 
-    if (whenPanel) {
-        val initialRemind = panelRemindList.ifEmpty { parsed?.remindMinutesList.orEmpty() }
-        val initialPers = if (panelRemindList.isNotEmpty()) panelPersistent else (parsed?.remindPersistent == true)
-        val initialRepeat = parsed?.repeat
-        WhenPanel(
-            initial =
-                panelWhen ?: parsed?.due?.let { d ->
-                    WhenPick(d.toLocalDate(), if (parsed.dueHasTime) d.toLocalTime() else null)
-                },
-            defaultDate = now.toLocalDate(),
-            defaultMinutes = settings.defaultBlockMinutes,
-            initialRemindList = initialRemind,
-            initialPersistent = initialPers,
-            initialFreq = panelFreq ?: initialRepeat?.freq,
-            initialInterval = if (panelFreq != null) panelInterval else (initialRepeat?.interval ?: 1),
-            initialUntil = if (panelFreq != null) panelUntil else initialRepeat?.until,
-            initialByDays = if (panelFreq != null) panelByDays else initialRepeat?.byDays.orEmpty(),
-            initialByMonths = if (panelFreq != null) panelByMonths else initialRepeat?.byMonths.orEmpty(),
-            semesterEnd = snap.currentSemester?.let { SemesterCalendar(it).weekEnd(it.totalWeeks) },
-            onDismiss = { whenPanel = false },
-            onPick = { r ->
-                panelWhen = r.whenPick
-                panelRemindList = r.remindMinutesList
-                panelPersistent = r.remindPersistent
-                panelFreq = r.freq
-                panelInterval = r.interval
-                panelUntil = r.until
-                panelByDays = r.byDays
-                panelByMonths = r.byMonths
-                val toStrip =
-                    buildSet {
-                        if (r.whenPick == null && r.remindMinutesList.isEmpty() && r.freq == null) {
-                            add(QuickTokenKind.DATE)
-                            add(QuickTokenKind.TIME)
-                            add(QuickTokenKind.REPEAT)
-                        }
-                        if (r.remindMinutesList.isEmpty() && parsed?.remindMinutesList?.isNotEmpty() == true) {
-                            add(QuickTokenKind.REMIND)
-                        }
-                        if (r.freq == null && parsed?.repeat != null) {
-                            add(QuickTokenKind.REPEAT)
-                        }
-                    }
-                if (toStrip.isNotEmpty()) {
-                    rewrite(toStrip, null)
-                }
-                whenPanel = false
-            },
-        )
-    }
-    if (confirmDiscard) {
-        ConfirmDialog(
-            title = stringResource(R.string.detail_editor_discard_title),
-            text = stringResource(R.string.detail_editor_discard_desc),
-            confirm = stringResource(R.string.detail_editor_discard),
-            onConfirm = { discard() },
-            onDismiss = { confirmDiscard = false },
-            danger = true,
-        )
-    }
+    QuickAddWhenPanel(
+        draft = draft,
+        parsed = parsed,
+        now = now,
+        defaultMinutes = settings.defaultBlockMinutes,
+        snap = snap,
+        onStripTokens = { rewrite(it, null) },
+    )
+    QuickAddDiscardDialog(
+        visible = draft.confirmDiscard,
+        onConfirm = { discard() },
+        onDismiss = { draft.confirmDiscard = false },
+    )
     if (creatingList) {
         TaskListNameDialog(
             title = stringResource(R.string.list_new_title),
@@ -908,213 +800,192 @@ internal fun QuickAddComposer(
             QuickPanel.COURSE -> if (linkedCourse == null && activeCourses.isNotEmpty()) QuickPanel.COURSE else null
             null -> null
         }
-    var lastVisiblePanel by remember { mutableStateOf<QuickPanel?>(null) }
-    if (visiblePanel != null) lastVisiblePanel = visiblePanel
     val reduce = reduceMotion()
-
-    AnimatedVisibility(
-        visible = visiblePanel != null,
-        enter = expandVertically(MintTheme.spec(), expandFrom = Alignment.Bottom) + fadeIn(MintTheme.effects()),
-        exit = shrinkVertically(MintTheme.tuckExit(), shrinkTowards = Alignment.Bottom) + fadeOut(MintTheme.fastEffects()),
-    ) {
-        val activePanel = visiblePanel ?: lastVisiblePanel ?: return@AnimatedVisibility
-        val panelFadeIn = fadeIn(MintTheme.effects())
-        val panelFadeOut = fadeOut(MintTheme.fastEffects())
-        val panelSizeSpec = MintTheme.spec<IntSize>()
-        AnimatedContent(
-            targetState = activePanel,
-            transitionSpec = {
-                if (reduce) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    (panelFadeIn togetherWith panelFadeOut).using(
-                        SizeTransform(clip = true) { _, _ -> panelSizeSpec },
+    AnimatedBottomToolPanel(
+        visiblePanel = visiblePanel,
+        label = "quick-add-panel",
+        reduce = reduce,
+    ) { panel ->
+        when (panel) {
+            QuickPanel.LIST -> {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 6.dp),
+                ) {
+                    FlatOptionRow(
+                        label = stringResource(R.string.bucket_inbox),
+                        selected = parsed?.listName == null && defaultListLabel == null,
+                        onClick = {
+                            onRewriteToken(setOf(QuickTokenKind.LIST), null)
+                            onToolPanelChange(null)
+                        },
+                    )
+                    snap.lists.sortedBy { it.sort }.forEach { l ->
+                        FlatOptionRow(
+                            label = "#${l.name}",
+                            selected = parsed?.listName == l.name,
+                            onClick = {
+                                onRewriteToken(setOf(QuickTokenKind.LIST), "#${l.name}")
+                                onToolPanelChange(null)
+                            },
+                        )
+                    }
+                    FlatOptionRow(
+                        label = stringResource(R.string.quick_add_new_list),
+                        selected = false,
+                        onClick = {
+                            if (onCreateList != null) {
+                                onToolPanelChange(null)
+                                onCreateList()
+                            } else {
+                                onRewriteToken(setOf(QuickTokenKind.LIST), "#")
+                                onToolPanelChange(null)
+                            }
+                        },
                     )
                 }
-            },
-            label = "quick-add-panel",
-        ) { panel ->
-            when (panel) {
-                QuickPanel.LIST -> {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 180.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 6.dp),
-                    ) {
+            }
+
+            QuickPanel.TAG -> {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 6.dp),
+                ) {
+                    existingTags.forEach { tag ->
+                        val selected = tag in parsed?.tags.orEmpty()
                         FlatOptionRow(
-                            label = stringResource(R.string.bucket_inbox),
-                            selected = parsed?.listName == null && defaultListLabel == null,
+                            label = "@$tag",
+                            selected = selected,
                             onClick = {
-                                onRewriteToken(setOf(QuickTokenKind.LIST), null)
-                                onToolPanelChange(null)
-                            },
-                        )
-                        snap.lists.sortedBy { it.sort }.forEach { l ->
-                            FlatOptionRow(
-                                label = "#${l.name}",
-                                selected = parsed?.listName == l.name,
-                                onClick = {
-                                    onRewriteToken(setOf(QuickTokenKind.LIST), "#${l.name}")
-                                    onToolPanelChange(null)
-                                },
-                            )
-                        }
-                        FlatOptionRow(
-                            label = stringResource(R.string.quick_add_new_list),
-                            selected = false,
-                            onClick = {
-                                if (onCreateList != null) {
-                                    onToolPanelChange(null)
-                                    onCreateList()
+                                if (selected) {
+                                    val cleaned = text.replace(Regex("@${Regex.escape(tag)}\\s*"), "").replace(Regex("\\s+"), " ").trimStart()
+                                    onFieldChange(TextFieldValue(cleaned, TextRange(cleaned.length)))
                                 } else {
-                                    onRewriteToken(setOf(QuickTokenKind.LIST), "#")
-                                    onToolPanelChange(null)
+                                    onRewriteToken(emptySet(), "@$tag")
                                 }
-                            },
-                        )
-                    }
-                }
-
-                QuickPanel.TAG -> {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 180.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 6.dp),
-                    ) {
-                        existingTags.forEach { tag ->
-                            val selected = tag in parsed?.tags.orEmpty()
-                            FlatOptionRow(
-                                label = "@$tag",
-                                selected = selected,
-                                onClick = {
-                                    if (selected) {
-                                        val cleaned = text.replace(Regex("@${Regex.escape(tag)}\\s*"), "").replace(Regex("\\s+"), " ").trimStart()
-                                        onFieldChange(TextFieldValue(cleaned, TextRange(cleaned.length)))
-                                    } else {
-                                        onRewriteToken(emptySet(), "@$tag")
-                                    }
-                                    onToolPanelChange(null)
-                                },
-                            )
-                        }
-                        FlatOptionRow(
-                            label = stringResource(R.string.quick_add_new_tag),
-                            selected = false,
-                            onClick = {
-                                onRewriteToken(emptySet(), "@")
                                 onToolPanelChange(null)
                             },
                         )
                     }
+                    FlatOptionRow(
+                        label = stringResource(R.string.quick_add_new_tag),
+                        selected = false,
+                        onClick = {
+                            onRewriteToken(emptySet(), "@")
+                            onToolPanelChange(null)
+                        },
+                    )
                 }
+            }
 
-                QuickPanel.COURSE -> {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.quick_add_course_hint),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (parsed?.courseName != null) {
-                                Box(
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                            onRewriteToken(setOf(QuickTokenKind.COURSE), null)
-                                            onToolPanelChange(null)
-                                        }.padding(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.quick_add_unlink_course),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = scheme.primary,
-                                    )
-                                }
+            QuickPanel.COURSE -> {
+                Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.quick_add_course_hint),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (parsed?.courseName != null) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .mintClickable(pressedScale = 0.96f, role = Role.Button) {
+                                        onRewriteToken(setOf(QuickTokenKind.COURSE), null)
+                                        onToolPanelChange(null)
+                                    }.padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.quick_add_unlink_course),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.primary,
+                                )
                             }
                         }
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 176.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            activeCourses.forEach { c ->
-                                val shortName = c.name.replace(" ", "")
-                                val selected = parsed?.courseName?.equals(shortName, ignoreCase = true) == true
-                                val rowBg by animateColorAsState(
-                                    if (selected) scheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
-                                    MintTheme.fastEffects(),
-                                    label = "quick-course-bg",
-                                )
-                                val rowFg by animateColorAsState(
-                                    if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-                                    MintTheme.fastEffects(),
-                                    label = "quick-course-fg",
-                                )
-                                val checkProgress by animateFloatAsState(
-                                    if (selected) 1f else 0f,
-                                    if (selected) MintTheme.expressivePop() else MintTheme.tuckExit(),
-                                    label = "quick-course-check",
-                                )
-                                Row(
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 176.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        activeCourses.forEach { c ->
+                            val shortName = c.name.replace(" ", "")
+                            val selected = parsed?.courseName?.equals(shortName, ignoreCase = true) == true
+                            val rowBg by animateColorAsState(
+                                if (selected) scheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+                                MintTheme.fastEffects(),
+                                label = "quick-course-bg",
+                            )
+                            val rowFg by animateColorAsState(
+                                if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                MintTheme.fastEffects(),
+                                label = "quick-course-fg",
+                            )
+                            val checkProgress by animateFloatAsState(
+                                if (selected) 1f else 0f,
+                                if (selected) MintTheme.expressivePop() else MintTheme.tuckExit(),
+                                label = "quick-course-check",
+                            )
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(rowBg)
+                                    .semantics { this.selected = selected }
+                                    .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
+                                        onRewriteToken(setOf(QuickTokenKind.COURSE), if (selected) null else "/$shortName")
+                                        onToolPanelChange(null)
+                                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
                                     Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(rowBg)
-                                        .semantics { this.selected = selected }
-                                        .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
-                                            onRewriteToken(setOf(QuickTokenKind.COURSE), if (selected) null else "/$shortName")
-                                            onToolPanelChange(null)
-                                        }.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .width(4.dp)
-                                            .height(16.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.fg(c.colorIndex)),
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        c.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = rowFg,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                                        if (selected || checkProgress > 0.01f) {
-                                            Icon(
-                                                Icons.Rounded.Check,
-                                                null,
-                                                tint = scheme.primary,
-                                                modifier =
-                                                    Modifier
-                                                        .size(18.dp)
-                                                        .graphicsLayer {
-                                                            val p = checkProgress
-                                                            scaleX = 0.55f + 0.45f * p
-                                                            scaleY = 0.55f + 0.45f * p
-                                                            alpha = p.coerceIn(0f, 1f)
-                                                        },
-                                            )
-                                        }
+                                        .width(4.dp)
+                                        .height(16.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.fg(c.colorIndex)),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    c.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = rowFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                                    if (selected || checkProgress > 0.01f) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            null,
+                                            tint = scheme.primary,
+                                            modifier =
+                                                Modifier
+                                                    .size(18.dp)
+                                                    .graphicsLayer {
+                                                        val p = checkProgress
+                                                        scaleX = 0.55f + 0.45f * p
+                                                        scaleY = 0.55f + 0.45f * p
+                                                        alpha = p.coerceIn(0f, 1f)
+                                                    },
+                                        )
                                     }
                                 }
                             }
@@ -1880,20 +1751,11 @@ internal fun buildQuickTasks(
         var blockStart: LocalDateTime? = null
         var blockMinutes: Int? = null
         if (wp != null) {
-            val dur = wp.minutes
-            if (wp.start != null) {
-                if (dur != null) {
-                    blockStart = LocalDateTime.of(wp.date, wp.start)
-                    blockMinutes = dur
-                    due = blockStart.plusMinutes(dur.toLong())
-                } else {
-                    due = LocalDateTime.of(wp.date, wp.start)
-                }
-                dueHasTime = true
-            } else {
-                due = wp.date.atTime(23, 59)
-                dueHasTime = false
-            }
+            val schedule = wp.toTaskSchedule()
+            blockStart = schedule.blockStart
+            blockMinutes = schedule.blockMinutes
+            due = schedule.due
+            dueHasTime = schedule.dueHasTime
         }
         val remindList = ov?.remindList?.takeIf { it.isNotEmpty() } ?: p.remindMinutesList
         val remindPersistent =

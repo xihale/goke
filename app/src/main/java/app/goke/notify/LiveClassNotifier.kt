@@ -458,21 +458,6 @@ object LiveClassNotifier {
         }
     }
 
-    internal fun scheduleNextRefresh(
-        ctx: Context,
-        snap: Snapshot,
-        now: LocalDateTime = clockNow(),
-        zoneId: ZoneId = clockZone(),
-    ) {
-        val evaluation = evaluate(snap, now)
-        scheduleRefreshAt(ctx, evaluation.nextPhaseBoundaryAt, zoneId)
-        if (evaluation.state != null) {
-            scheduleProgressRefreshAt(ctx, evaluation.nextProgressStepAt, zoneId)
-        } else {
-            cancelProgressRefresh(ctx)
-        }
-    }
-
     internal fun isInteractive(ctx: Context): Boolean {
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return pm.isInteractive
