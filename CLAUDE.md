@@ -42,6 +42,7 @@
    - 逆向校园协议实现仅放私仓 `adapters/`，公仓只保留 `CampusContracts` 契约与 `UnavailableCampusAdapters` 降级回退。
    - `landing/` 与 Android `lanweb/` 坚持零构建、零 CDN、零外链字体/图片；LAN Web 严格遵守 CSP（`script-src 'self'; style-src 'self'`，禁止内联样式与字符串拼 HTML）。
 5. **发版与 CI 门禁**：
+   - **PR 与 `main` CI 门禁**：`.github/workflows/ci.yml` 在针对 `main` 的 `pull_request` 和 `main` 分支 `push` 时自动运行，由 `changes` 按改动范围分发 `android` / `landing-check` 并由 `ci-status` 汇总结果。
    - **Android `v*` 发版**：打 tag 前须先在 [CHANGELOG.md](CHANGELOG.md) 顶部补充 `## v<semver> (YYYY-MM-DD)` 面向用户的简洁中文更新日志（纯文本友好，供 GitHub Release 与应用内更新弹窗共用），CI 会用 `scripts/extract_changelog.py` 强校验并提取。
    - **iOS `ios-v*` 发版**：须通过 `scripts/sync_ios_version.py` 同步 `Info.plist` 与 `project.yml` 版本，并由 `scripts/generate_altstore_source.py` 更新 `landing/altstore.json`。
 
@@ -50,7 +51,7 @@
 ```bash
 # Android 构建、测试与规范检查
 ./gradlew :core:test                                       # :core JUnit 5 JVM 单测
-./gradlew :app:testDebugUnitTest                           # :app Robolectric 冒烟 + 截图 app/build/shots/（direct flavor）
+./gradlew :app:testDirectDebugUnitTest                     # :app Robolectric 冒烟 + 截图 app/build/shots/（direct flavor，与 CI 一致）
 ./gradlew :app:assembleDebug                               # 构建 Debug APK（单变体：assembleDirectDebug）
 ./gradlew :app:lintDirectDebug                             # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
 ./gradlew :benchmark:compileBenchmarkKotlin                # 编译 Macrobenchmark 模块源码
