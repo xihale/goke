@@ -578,7 +578,7 @@ private fun JxfwSyncCard(sem: Semester) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
-            Button(onClick = { nav.push(Route.Jxfw) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Button(onClick = { nav.push(Route.Jxfw()) }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.jxfw_card_bind_action))
             }
         } else {
@@ -619,7 +619,7 @@ private fun JxfwSyncCard(sem: Semester) {
                 ) {
                     Text(stringResource(R.string.jxfw_card_sync_now))
                 }
-                TextButton(onClick = { nav.push(Route.Jxfw) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = { nav.push(Route.Jxfw()) }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.jxfw_title))
                 }
             }

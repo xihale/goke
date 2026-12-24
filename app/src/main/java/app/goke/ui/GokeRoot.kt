@@ -86,7 +86,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
-import app.goke.BuildConfig
 import app.goke.DeepLink
 import app.goke.GokeApp
 import app.goke.R
@@ -177,8 +176,7 @@ fun GokeRoot(
     val ready by app.repo.ready.collectAsStateWithLifecycle()
     val settings by app.settings.flow.collectAsStateWithLifecycle()
     val pendingUpdate =
-        if (!BuildConfig.STORE_BUILD &&
-            ready &&
+        if (ready &&
             settings.pendingUpdateVersion.isNotBlank() &&
             settings.dismissedUpdateVersion != settings.pendingUpdateVersion &&
             app.updateChecker.isNewerThanCurrent(settings.pendingUpdateVersion)
@@ -283,9 +281,7 @@ fun GokeRoot(
             }
 
             is DeepLink.ShareImport -> {
-                if (!BuildConfig.STORE_BUILD) {
-                    nav.push(Route.ShareImport(l.input))
-                }
+                nav.push(Route.ShareImport(l.input))
             }
 
             is DeepLink.Add -> {
@@ -337,8 +333,7 @@ fun GokeRoot(
                     }
                 }
 
-                val needsPrivacyConsent = BuildConfig.STORE_BUILD && ready && !settings.privacyAccepted
-                val needsTelemetryNotice = ready && !needsPrivacyConsent && !settings.telemetryNoticeSeen
+                val needsTelemetryNotice = ready && !settings.telemetryNoticeSeen
                 val pendingError by app.errors.pendingModal.collectAsStateWithLifecycle()
                 val activeError = pendingError
 
@@ -373,28 +368,7 @@ fun GokeRoot(
                     )
                 }
 
-                if (needsPrivacyConsent) {
-                    val context = LocalContext.current
-                    PrivacyConsentDialog(
-                        initialTelemetryEnabled = settings.telemetryEnabled,
-                        onReadFull = { openExternalUrl(context, UpdateChecker.PRIVACY_URL) },
-                        onAgree = { telemetryChecked ->
-                            app.settings.update {
-                                it.copy(
-                                    privacyAccepted = true,
-                                    telemetryEnabled = telemetryChecked,
-                                    telemetryNoticeSeen = true,
-                                )
-                            }
-                            if (telemetryChecked) {
-                                app.scope.launch(Dispatchers.IO) {
-                                    app.telemetry.maybePingDaily()
-                                }
-                            }
-                        },
-                        onDecline = { (context as? android.app.Activity)?.finish() },
-                    )
-                } else if (activeError != null) {
+                if (activeError != null) {
                     ErrorReportDialog(
                         report = activeError,
                         onDismiss = { app.errors.dismissPending() },
@@ -419,62 +393,6 @@ fun GokeRoot(
             }
         }
     }
-}
-
-@Composable
-internal fun PrivacyConsentDialog(
-    initialTelemetryEnabled: Boolean,
-    onReadFull: () -> Unit,
-    onAgree: (telemetryEnabled: Boolean) -> Unit,
-    onDecline: () -> Unit,
-) {
-    var telemetryChecked by remember(initialTelemetryEnabled) {
-        mutableStateOf(initialTelemetryEnabled)
-    }
-    MintAlertDialog(
-        onDismissRequest = {},
-        dismissOnBackPress = false,
-        dismissOnClickOutside = false,
-        title = { Text(stringResource(R.string.privacy_dialog_title)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    stringResource(R.string.privacy_dialog_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    tonalElevation = 0.dp,
-                ) {
-                    Box(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
-                        SwitchRow(
-                            title = stringResource(R.string.telemetry_switch_title),
-                            subtitle = stringResource(R.string.telemetry_switch_desc),
-                            checked = telemetryChecked,
-                            onChange = { telemetryChecked = it },
-                        )
-                    }
-                }
-                TextButton(onClick = onReadFull) {
-                    Text(stringResource(R.string.privacy_dialog_read_full))
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onAgree(telemetryChecked) }) {
-                Text(stringResource(R.string.privacy_dialog_agree))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDecline) {
-                Text(stringResource(R.string.privacy_dialog_decline))
-            }
-        },
-    )
 }
 
 @Composable
@@ -948,6 +866,7 @@ private fun RouteHost(
     CompositionLocalProvider(
         LocalNavigationEventDispatcherOwner provides scopedOwner,
         LocalRouteBackHolder provides backHolder,
+        LocalRouteIsTop provides isTop,
     ) {
         PredictiveBackHandler(enabled = isTop) { progress ->
             var startY: Float? = null
@@ -1068,20 +987,15 @@ private fun RouteContent(
         }
 
         Route.TimetableShare -> {
-            // 商店渠道防御性拦截：分享页入口已全部隐藏，误入时直接返回
-            if (BuildConfig.STORE_BUILD) {
-                onBack()
-            } else {
-                TimetableShareScreen(onBack)
-            }
+            TimetableShareScreen(onBack)
         }
 
         Route.CalendarSync -> {
             CalendarSyncScreen(onBack)
         }
 
-        Route.Jxfw -> {
-            JxfwScreen(onBack)
+        is Route.Jxfw -> {
+            JxfwScreen(onBack = onBack, returnToCaller = route.returnToCaller)
         }
 
         Route.JxfwNotices -> {
@@ -1121,11 +1035,7 @@ private fun RouteContent(
         }
 
         is Route.ShareImport -> {
-            if (BuildConfig.STORE_BUILD) {
-                onBack()
-            } else {
-                ImportShareScreen(route.initialInput, onBack)
-            }
+            ImportShareScreen(route.initialInput, onBack)
         }
 
         is Route.CourseEdit -> {

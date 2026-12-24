@@ -5,12 +5,14 @@ import android.os.Looper
 import android.view.View
 import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import app.goke.GokeApp
@@ -85,7 +87,10 @@ sealed interface Route {
 
     @Serializable data object CalendarSync : Route
 
-    @Serializable data object Jxfw : Route
+    /** [returnToCaller] 为 true 时仅登录教务并返回调用页，不执行课表同步或切回课表 Tab。 */
+    @Serializable data class Jxfw(
+        val returnToCaller: Boolean = false,
+    ) : Route
 
     @Serializable data object JxfwNotices : Route
 
@@ -211,6 +216,9 @@ class Nav(
     /** 再次点按当前 Tab 时自增，供各 Tab 内滚动回顶部。 */
     var reselect by mutableIntStateOf(0)
 
+    /** 仅登录模式教务认证成功返回后自增，供原校园工具页自动刷新数据。 */
+    var jxfwAuthTick by mutableIntStateOf(0)
+
     fun select(t: Tab) {
         if (tab == t) reselect++ else tab = t
     }
@@ -323,3 +331,22 @@ class Actions(
 val LocalActions = compositionLocalOf<Actions> { error("no actions") }
 val LocalNav = compositionLocalOf<Nav> { error("no nav") }
 val LocalApp = compositionLocalOf<GokeApp> { error("no app") }
+val LocalRouteIsTop = compositionLocalOf { true }
+
+/** 监听教务仅登录模式成功返回当前页，在页面重新获得焦点时触发一次性刷新。 */
+@Composable
+internal fun OnJxfwAuthReturn(
+    nav: Nav = LocalNav.current,
+    onReturn: () -> Unit,
+) {
+    val currentOnReturn by rememberUpdatedState(onReturn)
+    val isTop = LocalRouteIsTop.current
+    var lastSeenTick by remember { mutableIntStateOf(nav.jxfwAuthTick) }
+    val currentTick = nav.jxfwAuthTick
+    LaunchedEffect(currentTick, isTop) {
+        if (isTop && currentTick != lastSeenTick) {
+            lastSeenTick = currentTick
+            currentOnReturn()
+        }
+    }
+}

@@ -193,6 +193,14 @@ interface JxfwAdapter {
         termCode: String? = null,
     ): JxfwPlan
 
+    /** 仅验证教务身份并保存凭据/会话，不触发课表或考试同步。 */
+    suspend fun loginOnly(
+        username: String,
+        password: String,
+    ) {
+        login(username, password)
+    }
+
     suspend fun logout()
 
     fun setAutoSync(on: Boolean)

@@ -98,6 +98,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ConflictCard
@@ -173,11 +174,17 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
             onRetry = onRefresh,
         )
 
+    OnJxfwAuthReturn(nav = nav) {
+        if (!xkState.loading) {
+            onRefresh()
+        }
+    }
+
     CourseSelectionContent(
         loggedIn = jxfwState.loggedIn,
         xkState = xkState,
         onBack = onBack,
-        onOpenJxfw = { nav.push(Route.Jxfw) },
+        onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
         onRefresh = onRefresh,
         onStartCaptcha = captchaRecovery::start,
         onSearch = { key, value ->
