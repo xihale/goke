@@ -84,7 +84,7 @@ class TimetableImportRoutingTest {
                 courseCount = 1,
             )
         val nav = Nav(initialTab = Tab.TODAY)
-        nav.push(Route.Jxfw)
+        nav.push(Route.Jxfw())
         val toasts = mutableListOf<String>()
 
         handleJxfwLoginSuccess(
@@ -108,7 +108,7 @@ class TimetableImportRoutingTest {
                 skippedReason = "empty",
             )
         val nav = Nav(initialTab = Tab.TODAY)
-        nav.push(Route.Jxfw)
+        nav.push(Route.Jxfw())
         val toasts = mutableListOf<String>()
 
         handleJxfwLoginSuccess(
@@ -121,8 +121,31 @@ class TimetableImportRoutingTest {
 
         assertEquals(Tab.TODAY, nav.tab)
         assertTrue(nav.onRoute)
-        assertEquals(Route.Jxfw, nav.topEntry?.route)
+        assertEquals(Route.Jxfw(), nav.topEntry?.route)
         assertTrue(toasts.isEmpty())
+    }
+
+    @Test
+    fun `仅登录模式成功后只弹栈返回调用页，保留原Tab与栈底页面并递增认证计数`() {
+        val nav = Nav(initialTab = Tab.ME)
+        nav.push(Route.Grades)
+        nav.push(Route.Jxfw(returnToCaller = true))
+        val toasts = mutableListOf<String>()
+
+        handleJxfwLoginSuccess(
+            beforeSnap = Snapshot(),
+            plan = null,
+            ctx = ctx,
+            nav = nav,
+            showToast = { toasts += it },
+            returnToCaller = true,
+        )
+
+        assertEquals(Tab.ME, nav.tab)
+        assertTrue(nav.onRoute)
+        assertEquals(Route.Grades, nav.topEntry?.route)
+        assertEquals(1, nav.jxfwAuthTick)
+        assertEquals(listOf(ctx.getString(R.string.jxfw_login_done_toast)), toasts)
     }
 
     @Test
@@ -147,7 +170,7 @@ class TimetableImportRoutingTest {
         val importLabel = ctx.getString(R.string.today_import_jxfw)
         rule.onNodeWithText(importLabel).performClick()
         rule.waitForIdle()
-        assertEquals(Route.Jxfw, nav.topEntry?.route)
+        assertEquals(Route.Jxfw(), nav.topEntry?.route)
 
         // 导入一个学期和一门课（排在远期周次，今日依然为空），应隐藏「导入教务课表」入口
         val sem =

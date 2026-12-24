@@ -714,6 +714,7 @@
     <string name="jxfw_err_sms">教务系统要求短信验证：请先在浏览器登录一次并完成验证，再回来重试</string>
     <string name="jxfw_err_blocked">当前网络或 IP 触发了学校安全防护/风控拦截，请尝试切换校园网、关闭代理或稍后重试</string>
     <string name="jxfw_done_toast">教务同步完成</string>
+    <string name="jxfw_login_done_toast">教务登录成功</string>
     <!-- 账号与同步 -->
     <string name="sync_last">上次同步</string>
     <string name="sync_now">立即同步</string>
@@ -1875,11 +1876,6 @@
     <string name="jxfw_notices_internal_tag">内网消息</string>
     <string name="jxfw_notices_public_tag">公网公告</string>
     <string name="about_privacy_policy">隐私政策</string>
-    <string name="privacy_dialog_title">隐私政策与使用说明</string>
-    <string name="privacy_dialog_body">欢迎使用工课！我们重视您的个人信息与隐私安全。\n\n• 本地优先存储：您的课表、待办与本地日程默认仅保存在本机。\n• 权限按需申请：系统日历、通知提醒、勿扰模式、蓝牙与电池优化等权限仅在您主动开启对应功能时申请，拒绝非必要权限不会影响基础课表与待办使用。\n• 联网说明：在您点击「同意并继续」前，应用不会发起任何联网请求或读取设备标识；您可在下方直接决定是否开启无设备 ID 的每日匿名活跃统计，后续也可随时在「我的 → 关于」中调整。</string>
-    <string name="privacy_dialog_read_full">查看完整《隐私政策》</string>
-    <string name="privacy_dialog_agree">同意并继续</string>
-    <string name="privacy_dialog_decline">不同意并退出</string>
 
     <string name="work_study_title">勤工俭学</string>
     <string name="work_study_no_project_notice">未找到勤工俭学项目，可在设置中手动填写岗位 ID</string>
