@@ -844,6 +844,17 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.topbar-left > .title-md,
+.topbar-right .btn-pill,
+.topbar-right .badge--sync {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topbar-right {
+  flex-shrink: 0;
+}
+
 .connection-banner {
   display: flex;
   align-items: center;
@@ -1148,6 +1159,40 @@ textarea:focus-visible {
 }
 .semester-select:hover { background: var(--surface-high); }
 
+.task-list-select {
+  height: 36px;
+  max-width: 120px;
+  padding: 0 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-pill);
+  background: var(--surface-high);
+  color: var(--on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.task-list-select:hover { background: var(--surface-highest); }
+
+.task-list-badge {
+  max-width: 112px;
+  flex-shrink: 0;
+  color: var(--on-surface-variant);
+}
+
+.search-scope-cue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--r-md);
+  border: 0.5px solid var(--outline-variant);
+  background: var(--surface-high);
+  color: var(--on-surface);
+}
+
 .topbar-mobile-only {
   display: none;
 }
@@ -1157,7 +1202,9 @@ textarea:focus-visible {
   align-items: center;
   gap: 8px;
   height: 36px;
-  width: 260px;
+  width: 200px;
+  min-width: 140px;
+  flex: 0 1 200px;
   max-width: 100%;
   padding: 0 12px;
   border: 1px solid var(--control-border);
@@ -2808,6 +2855,14 @@ textarea:focus-visible {
   .semester-select {
     max-width: 140px;
     font-size: 14px;
+  }
+
+  .task-list-select {
+    max-width: 100%;
+  }
+
+  .search-scope-cue {
+    flex-wrap: wrap;
   }
 
   .badge--semester {
