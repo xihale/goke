@@ -210,9 +210,6 @@ class Nav(
     /** 要求课表打开某门课程的只读详情抽屉（DeepLink.Course 用），课表消费后清空。 */
     var pendingCourseId by mutableStateOf<String?>(null)
 
-    /** 从「今日」逾期摘要跳转待办并立即拉起整理面板（一次性消费）。 */
-    var openTodoTidy by mutableStateOf(false)
-
     /** 再次点按当前 Tab 时自增，供各 Tab 内滚动回顶部。 */
     var reselect by mutableIntStateOf(0)
 

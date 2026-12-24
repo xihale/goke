@@ -1115,7 +1115,7 @@
     <string name="widget_overlay_back_to_list">返回列表</string>
     <string name="widget_overlay_current_badge">当前</string>
     <!-- Today overdue tidy handoff -->
-    <string name="today_overdue_tidy_hint">积压待办可去待办页批量整理</string>
+    <string name="today_overdue_tidy_hint">积压待办可一键批量改期或放弃</string>
     <string name="today_overdue_tidy_action">去整理</string>
     <!-- Grades & GPA -->
     <string name="grades_title">成绩与绩点</string>

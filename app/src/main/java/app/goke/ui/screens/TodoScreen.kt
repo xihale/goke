@@ -232,6 +232,7 @@ fun TodoScreen() {
     val expanded = remember(expandedCsv) { csvToSet(expandedCsv) }
     val collapsed = remember(collapsedCsv) { csvToSet(collapsedCsv) }
     val selected = remember(selectedCsv) { csvToSet(selectedCsv) }
+    val searchActive = !q.isEmpty
 
     fun toggleIn(
         csv: String,
@@ -285,9 +286,14 @@ fun TodoScreen() {
             { id -> expandedCsv = toggleIn(currentExpandedCsv, id) }
         }
     val currentCollapsedCsv by rememberUpdatedState(collapsedCsv)
+    val currentSearchActive by rememberUpdatedState(searchActive)
     val onToggleSection: (Bucket) -> Unit =
         remember {
-            { b -> collapsedCsv = toggleIn(currentCollapsedCsv, b.name) }
+            { b ->
+                if (!currentSearchActive) {
+                    collapsedCsv = toggleIn(currentCollapsedCsv, b.name)
+                }
+            }
         }
     val onAddSection: (Bucket) -> Unit =
         remember {
@@ -429,30 +435,6 @@ fun TodoScreen() {
         }
     }
     LaunchedEffect(searching) { if (searching) searchFocus.requestFocus() }
-    var pendingTidyOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(nav.openTodoTidy, nav.tab) {
-        if (nav.openTodoTidy && nav.tab == Tab.TODO) {
-            nav.openTodoTidy = false
-            exitSelect()
-            searching = false
-            queryText = ""
-            listFilter = null
-            priorityFilter = 0
-            listMenu = false
-            quickAddOpen = false
-            focusManager.clearFocus()
-            collapsedCsv = (csvToSet(collapsedCsv) - Bucket.OVERDUE.name).toCsv()
-            pendingTidyOpen = true
-        }
-    }
-    LaunchedEffect(pendingTidyOpen, listFilter, priorityFilter, queryText, searching, selecting, overdueTasks) {
-        if (pendingTidyOpen && listFilter == null && priorityFilter == 0 && queryText.isEmpty() && !searching && !selecting) {
-            pendingTidyOpen = false
-            if (overdueTasks.isNotEmpty()) {
-                tidy = true
-            }
-        }
-    }
 
     val selectedTasks = if (selecting) selected.mapNotNull { taskById[it] } else emptyList()
 
@@ -515,7 +497,7 @@ fun TodoScreen() {
             }
             sections.forEachIndexed { secIdx, sec ->
                 val b = sec.bucket
-                val isCollapsed = b.name in collapsed
+                val isCollapsed = !searchActive && b.name in collapsed
                 item(key = "h-${b.name}", contentType = "section_header") {
                     SectionHeader(
                         bucket = b,

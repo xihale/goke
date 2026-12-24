@@ -241,6 +241,8 @@ fun TodayScreen() {
     var quickAddOpen by rememberSaveable { mutableStateOf(false) }
     var selectedEventId by remember { mutableStateOf<String?>(null) }
     var selectedCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
+    var rescheduleTaskId by remember { mutableStateOf<String?>(null) }
+    var tidyOpen by remember { mutableStateOf(false) }
     var scrollToTopSignal by remember { mutableIntStateOf(0) }
     val courseSheetOpen = selectedCourse != null
     DisposableEffect(courseSheetOpen) {
@@ -390,11 +392,13 @@ fun TodayScreen() {
                     onOpenQuickAdd = { quickAddOpen = true },
                     onSelectCourse = { selectedCourse = it },
                     onSelectEvent = { selectedEventId = it },
+                    onRescheduleTask = { rescheduleTaskId = it.id },
+                    onOpenTidy = { tidyOpen = true },
                 )
             }
         }
         MintFab(
-            visible = !quickAddOpen && !currentDayEmpty && selectedCourse == null,
+            visible = !quickAddOpen && !currentDayEmpty && selectedCourse == null && !tidyOpen && rescheduleTaskId == null,
             onClick = { quickAddOpen = true },
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = NavClearance),
         )
@@ -431,6 +435,25 @@ fun TodayScreen() {
                 onDismiss = { selectedCourse = null },
             )
         }
+        rescheduleTaskId?.let { id ->
+            val task = snap.tasks.firstOrNull { it.id == id }
+            if (task == null) {
+                rescheduleTaskId = null
+            } else {
+                RescheduleSheet(
+                    tasks = listOf(task),
+                    snap = snap,
+                    onDismiss = { rescheduleTaskId = null },
+                )
+            }
+        }
+        if (tidyOpen) {
+            MorningSheet(
+                tasks = overdue,
+                nowState = nowState,
+                onDismiss = { tidyOpen = false },
+            )
+        }
     }
 }
 
@@ -453,6 +476,8 @@ private fun TodayDayPage(
     onOpenQuickAdd: () -> Unit,
     onSelectCourse: (CourseOccurrence) -> Unit,
     onSelectEvent: (String) -> Unit,
+    onRescheduleTask: (Task) -> Unit,
+    onOpenTidy: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val nav = LocalNav.current
@@ -768,6 +793,7 @@ private fun TodayDayPage(
                         { nav.openTask(it) },
                         subtitle = t.due?.let { ctx.getString(R.string.overdue_since, it.toLocalDate().toString().substring(5)) },
                         subtitleColor = MintTheme.colors.removed,
+                        onReschedule = onRescheduleTask,
                     )
                 }
             }
@@ -795,10 +821,7 @@ private fun TodayDayPage(
                             )
                         }
                         TextButton(
-                            onClick = {
-                                nav.openTodoTidy = true
-                                nav.select(Tab.TODO)
-                            },
+                            onClick = onOpenTidy,
                             colors = ButtonDefaults.textButtonColors(contentColor = MintTheme.colors.removed),
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
@@ -828,6 +851,7 @@ private fun TodayDayPage(
                 onToggleTask = { task, done -> toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title)) },
                 listColors = listColors,
                 shape = expressiveItemShape(idx, pendingItems.size),
+                onRescheduleTask = onRescheduleTask,
                 modifier = Modifier.animateItem(fadeInSpec = MintTheme.spec(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.spec()),
             )
         }
