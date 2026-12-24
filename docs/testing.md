@@ -15,6 +15,8 @@ python3 scripts/check_strings.py --unused  # 检查缺失与未使用的 strings
 ```bash
 bash scripts/sync-e2e.sh                   # Go 同步服务端到端测试（含双模拟设备对齐）
 bash scripts/web-e2e.sh                    # 启动临时服务端并运行 Web / MCP 端到端测试（需 Go 与 Node ≥ 20）
+# LAN Web Playwright 端到端测试（需先安装 Python playwright 与 Chromium：python3 -m pip install playwright && python3 -m playwright install chromium）
+python3 -m unittest discover -s scripts -p "test_lanweb_*.py" -v
 ```
 
 ## Macrobenchmark（`:benchmark`，需真机）
