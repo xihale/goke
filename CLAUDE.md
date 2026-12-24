@@ -39,16 +39,20 @@
    - 新增第三方库或矢量资产许可证须登记到 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)。
 4. **安全、私仓隔离与 Web 零外链**：
    - 敏感凭据（Token/密码/Cookie）仅存系统安全存储（Android `SecretStore` Keystore AES-256-GCM / iOS `KeychainStore`），非敏感配置存 `SettingsStore` / `AppSettingsStore`。
-   - 逆向校园协议实现仅放私仓 `adapters/`，公仓只保留 `CampusContracts` 契约与 `UnavailableCampusAdapters` 降级回退。
+   - 逆向校园协议实现仅放私仓 `adapters/`，公仓只保留 `CampusContracts` 契约与 `UnavailableCampusAdapters` 降级回退；发版工作流通过根目录 `.adapters-ref`（40 位小写十六进制 SHA）锁定 `xihale/goke-adapters` 提交。
    - `landing/` 与 Android `lanweb/` 坚持零构建、零 CDN、零外链字体/图片；LAN Web 严格遵守 CSP（`script-src 'self'; style-src 'self'`，禁止内联样式与字符串拼 HTML）。
 5. **发版与 CI 门禁**：
    - **PR 与 `main` CI 门禁**：`.github/workflows/ci.yml` 在针对 `main` 的 `pull_request` 和 `main` 分支 `push` 时自动运行，由 `changes` 按改动范围分发 `android` / `landing-check` 并由 `ci-status` 汇总结果。
-   - **Android `v*` 发版**：打 tag 前须先在 [CHANGELOG.md](CHANGELOG.md) 顶部补充 `## v<semver> (YYYY-MM-DD)` 面向用户的简洁中文更新日志（纯文本友好，供 GitHub Release 与应用内更新弹窗共用），CI 会用 `scripts/extract_changelog.py` 强校验并提取。
+   - **Android `v*` 发版**：打 tag 前须先在 [CHANGELOG.md](CHANGELOG.md) 顶部补充 `## v<semver> (YYYY-MM-DD)` 面向用户的简洁中文更新日志（纯文本友好，供 GitHub Release 与应用内更新弹窗共用），CI 会用 `scripts/extract_changelog.py` 强校验并提取；同时确认根目录 `.adapters-ref` 指向目标 `xihale/goke-adapters` 提交 SHA（重建无 `.adapters-ref` 的历史 tag 时可在 `workflow_dispatch` 传入 `adapters_ref`）。
    - **iOS `ios-v*` 发版**：须通过 `scripts/sync_ios_version.py` 同步 `Info.plist` 与 `project.yml` 版本，并由 `scripts/generate_altstore_source.py` 更新 `landing/altstore.json`。
 
 ## 4. 高频命令
 
 ```bash
+# 私有适配器 .adapters-ref 同步与更新（需已克隆或软链 xihale/goke-adapters 至 adapters/）
+git -C adapters fetch origin && git -C adapters checkout "$(tr -d '[:space:]' < .adapters-ref)"  # 按 .adapters-ref 检出锁定提交
+git -C adapters rev-parse HEAD > .adapters-ref                                                   # 将 .adapters-ref 更新为当前 adapters/ HEAD
+
 # Android 构建、测试与规范检查
 ./gradlew :core:test                                       # :core JUnit 5 JVM 单测
 ./gradlew :app:testDirectDebugUnitTest                     # :app Robolectric 冒烟 + 截图 app/build/shots/（direct flavor，与 CI 一致）
