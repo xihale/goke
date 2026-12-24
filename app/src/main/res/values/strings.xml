@@ -2251,6 +2251,9 @@
     <string name="todo_edit_shift_week_month_end">到月底</string>
     <string name="todo_edit_shift_week_custom">自定义</string>
     <string name="todo_edit_shift_week_range">第 %1$d–%2$d 周</string>
+    <string name="todo_edit_add_tag_hint">添加标签</string>
+    <string name="todo_edit_remove_tag_desc">移除标签 %1$s</string>
+    <string name="todo_edit_pending_list_new">新建</string>
     <string name="week_track_expand_past">显示更早周次</string>
     <string name="week_track_collapse_past">仅看本周起</string>
     <string name="week_track_summary_prefix">"已选第 "</string>

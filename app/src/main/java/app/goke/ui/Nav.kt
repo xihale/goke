@@ -167,6 +167,9 @@ sealed interface Route {
         val repeatByDays: String? = null,
         val repeatByMonths: String? = null,
         val ignoredTokens: List<String> = emptyList(),
+        val priority: Int = 0,
+        val tags: List<String> = emptyList(),
+        val pendingListName: String? = null,
     ) : Route
 }
 

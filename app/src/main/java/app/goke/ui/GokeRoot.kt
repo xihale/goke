@@ -1085,6 +1085,9 @@ private fun RouteContent(
                 repeatByDaysArg = route.repeatByDays,
                 repeatByMonthsArg = route.repeatByMonths,
                 ignoredTokensArg = route.ignoredTokens,
+                priorityArg = route.priority,
+                tagsArg = route.tags,
+                pendingListNameArg = route.pendingListName,
                 onBack = onBack,
             )
         }
