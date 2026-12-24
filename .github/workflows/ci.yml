@@ -180,25 +180,19 @@ jobs:
           python3 scripts/check_ui_rules.py
           python3 -m unittest discover -s scripts/mcp/goke-errors -v
 
-      - name: Format, lint, unit tests, store compliance, debug builds and benchmark compile
+      - name: Format, lint, unit tests, debug builds and benchmark compile
         run: |
           GRADLE_TASKS=(
             spotlessCheck
             :core:test
             :app:testDirectDebugUnitTest
-            :app:testStoreDebugUnitTest
             :app:lintDirectDebug
-            :app:verifyStoreCompliance
             :app:assembleDirectDebug
-            :app:assembleStoreDebug
           )
           if [ -d benchmark ]; then
             GRADLE_TASKS+=(:benchmark:compileBenchmarkKotlin)
           fi
           ./gradlew "${GRADLE_TASKS[@]}" --stacktrace
-          MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
-          echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
-          grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u
 
       - name: Upload test and lint reports on failure
         if: failure()

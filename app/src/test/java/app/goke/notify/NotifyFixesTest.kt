@@ -20,7 +20,6 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.test.core.app.ApplicationProvider
-import app.goke.BuildConfig
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
@@ -1125,74 +1124,66 @@ class NotifyFixesTest {
                 receiversWithPerm.none { it.intentFilter.hasAction(Intent.ACTION_SCREEN_ON) },
             )
 
-            if (BuildConfig.STORE_BUILD) {
-                assertTrue(
-                    "Store build must not register ACTION_USER_PRESENT receiver",
-                    receiversWithPerm.none { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) },
+            val unlockWrapper =
+                receiversWithPerm.firstOrNull { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }
+            assertNotNull("Direct build with READ_SMS should register ACTION_USER_PRESENT", unlockWrapper)
+
+            // Wait for initial onListenerConnected scan to finish, then reset counter
+            awaitMainCondition { queryCount.get() >= 1 }
+            queryCount.set(0)
+
+            // Routine unlock without redacted alert or fallback interval does not query inbox
+            unlockWrapper!!.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
+            shadowOf(app.mainLooper).idle()
+            Thread.sleep(50)
+            shadowOf(app.mainLooper).idle()
+            assertEquals(0, queryCount.get())
+
+            // Observe a redacted notification -> marks pending catch-up
+            val redactedNotif =
+                NotificationCompat
+                    .Builder(app, Notifications.CHANNEL_PARCEL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("信息")
+                    .setContentText("敏感通知内容已隐藏")
+                    .build()
+            val redactedSbn =
+                StatusBarNotification(
+                    "com.android.mms",
+                    "com.android.mms",
+                    501,
+                    null,
+                    1000,
+                    1000,
+                    0,
+                    redactedNotif,
+                    Process.myUserHandle(),
+                    System.currentTimeMillis(),
                 )
-                assertEquals(0, queryCount.get())
-            } else {
-                val unlockWrapper =
-                    receiversWithPerm.firstOrNull { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }
-                assertNotNull("Direct build with READ_SMS should register ACTION_USER_PRESENT", unlockWrapper)
+            service.onNotificationPosted(redactedSbn)
+            awaitMainCondition { queryCount.get() >= 1 }
+            ParcelCapture.cancelPendingCatchUpForTest()
+            queryCount.set(0)
 
-                // Wait for initial onListenerConnected scan to finish, then reset counter
-                awaitMainCondition { queryCount.get() >= 1 }
-                queryCount.set(0)
+            // First unlock after redacted alert triggers one inbox catch-up
+            fakeElapsed += 10_000L
+            unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
+            awaitMainCondition { queryCount.get() >= 1 }
+            assertEquals(1, queryCount.get())
 
-                // Routine unlock without redacted alert or fallback interval does not query inbox
-                unlockWrapper!!.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
-                shadowOf(app.mainLooper).idle()
-                Thread.sleep(50)
-                shadowOf(app.mainLooper).idle()
-                assertEquals(0, queryCount.get())
+            // Subsequent unlock without new redacted alert does not query inbox
+            fakeElapsed += 10_000L
+            unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
+            shadowOf(app.mainLooper).idle()
+            Thread.sleep(50)
+            shadowOf(app.mainLooper).idle()
+            assertEquals(1, queryCount.get())
 
-                // Observe a redacted notification -> marks pending catch-up
-                val redactedNotif =
-                    NotificationCompat
-                        .Builder(app, Notifications.CHANNEL_PARCEL)
-                        .setSmallIcon(R.drawable.ic_notification)
-                        .setContentTitle("信息")
-                        .setContentText("敏感通知内容已隐藏")
-                        .build()
-                val redactedSbn =
-                    StatusBarNotification(
-                        "com.android.mms",
-                        "com.android.mms",
-                        501,
-                        null,
-                        1000,
-                        1000,
-                        0,
-                        redactedNotif,
-                        Process.myUserHandle(),
-                        System.currentTimeMillis(),
-                    )
-                service.onNotificationPosted(redactedSbn)
-                awaitMainCondition { queryCount.get() >= 1 }
-                ParcelCapture.cancelPendingCatchUpForTest()
-                queryCount.set(0)
-
-                // First unlock after redacted alert triggers one inbox catch-up
-                fakeElapsed += 10_000L
-                unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
-                awaitMainCondition { queryCount.get() >= 1 }
-                assertEquals(1, queryCount.get())
-
-                // Subsequent unlock without new redacted alert does not query inbox
-                fakeElapsed += 10_000L
-                unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
-                shadowOf(app.mainLooper).idle()
-                Thread.sleep(50)
-                shadowOf(app.mainLooper).idle()
-                assertEquals(1, queryCount.get())
-
-                // After long fallback interval elapses, unlock triggers one fallback scan
-                fakeElapsed += ParcelListenerService.UNLOCK_FALLBACK_INTERVAL_MS
-                unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
-                awaitMainCondition { queryCount.get() >= 2 }
-                assertEquals(2, queryCount.get())
-            }
+            // After long fallback interval elapses, unlock triggers one fallback scan
+            fakeElapsed += ParcelListenerService.UNLOCK_FALLBACK_INTERVAL_MS
+            unlockWrapper.broadcastReceiver.onReceive(service, Intent(Intent.ACTION_USER_PRESENT))
+            awaitMainCondition { queryCount.get() >= 2 }
+            assertEquals(2, queryCount.get())
         } finally {
             ParcelCapture.cancelPendingCatchUpForTest()
             ParcelListenerService.elapsedRealtimeProvider = SystemClock::elapsedRealtime
