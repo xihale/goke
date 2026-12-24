@@ -48,6 +48,25 @@ fun Context.dueLabel(
     return if (hasTime) "$day ${dt.hm()}" else day
 }
 
+/** 列表/小组件里的任务时间标签：时间块任务显示开始时间与时长区间，普通任务显示截止时间。 */
+fun Context.taskTimeLabel(
+    blockStart: LocalDateTime?,
+    blockMinutes: Int?,
+    due: LocalDateTime?,
+    dueHasTime: Boolean,
+    today: LocalDate,
+): String? {
+    if (blockStart != null) {
+        val startLabel = dueLabel(blockStart, true, today)
+        return if (blockMinutes != null && blockMinutes > 0) {
+            "$startLabel–${blockStart.plusMinutes(blockMinutes.toLong()).hm()}"
+        } else {
+            startLabel
+        }
+    }
+    return due?.let { dueLabel(it, dueHasTime, today) }
+}
+
 private val ROOM_SPLIT_RE = Regex("""[,，/、;；]+""")
 
 /** 多教室智能折叠：超过 maxInline 间时折叠为「首间 等 N 处」，避免实验室长串截断噪音。 */

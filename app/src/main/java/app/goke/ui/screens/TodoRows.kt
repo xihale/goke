@@ -78,6 +78,7 @@ import app.goke.ui.icons.Event
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.RadioButtonUnchecked
+import app.goke.ui.taskTimeLabel
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
 import kotlinx.coroutines.launch
@@ -209,12 +210,14 @@ fun buildTodoRowModel(
                 .forEach { add("#$it") }
         }.joinToString(" · ")
     val dueText =
-        due?.let {
-            if (task.dueBeforeNextClass && course != null) {
+        when {
+            task.dueBeforeNextClass && course != null && due != null -> {
                 val base = context.getString(R.string.before_next_class_short, course.name)
-                if (task.courseWeek != null) "$base · ${context.dueLabel(it, true, now.toLocalDate())}" else base
-            } else {
-                context.dueLabel(it, task.dueHasTime, now.toLocalDate())
+                if (task.courseWeek != null) "$base · ${context.dueLabel(due, true, now.toLocalDate())}" else base
+            }
+
+            else -> {
+                context.taskTimeLabel(task.blockStart, task.blockMinutes, due, task.dueHasTime, now.toLocalDate())
             }
         }
     val subtitleText =

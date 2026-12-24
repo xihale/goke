@@ -19,7 +19,7 @@ import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoWidgetRange
 import app.goke.gokeApp
 import app.goke.ui.EmptyPoetry
-import app.goke.ui.dueLabel
+import app.goke.ui.taskTimeLabel
 import java.time.LocalDateTime
 
 /** 「待办清单」小组件：逾期 + 今天的未完成待办；点圆角方框直接完成，点行进编辑页，点＋新建。 */
@@ -179,7 +179,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
                         id = t.id,
                         title = cleanTitle,
                         code = code,
-                        due = due?.let { ctx.dueLabel(it, t.dueHasTime, date) },
+                        due = ctx.taskTimeLabel(t.blockStart, t.blockMinutes, due, t.dueHasTime, date),
                         priority = t.priority,
                         overdue = TaskLogic.isOverdue(t, now),
                         note =
