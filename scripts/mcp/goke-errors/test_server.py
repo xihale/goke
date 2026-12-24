@@ -15,7 +15,7 @@ from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import server as mcp  # noqa: E402
+import server as mcp
 
 
 class FakeBackend:
@@ -27,7 +27,13 @@ class FakeBackend:
         return {
             "total": 1,
             "returned": 1,
-            "counts_by_status": {"open": 1, "investigating": 0, "fixed": 2, "ignored": 0, "duplicate": 0},
+            "counts_by_status": {
+                "open": 1,
+                "investigating": 0,
+                "fixed": 2,
+                "ignored": 0,
+                "duplicate": 0,
+            },
             "errors": [
                 {
                     "code": "GK-4FN2-9QSX",
@@ -60,7 +66,13 @@ class FakeBackend:
         self.calls.append(("get_error_summary", days))
         return {
             "total": 5,
-            "counts_by_status": {"open": 5, "investigating": 0, "fixed": 0, "ignored": 0, "duplicate": 0},
+            "counts_by_status": {
+                "open": 5,
+                "investigating": 0,
+                "fixed": 0,
+                "ignored": 0,
+                "duplicate": 0,
+            },
             "counts_by_source": {"Jxfw.jwcwx": 3},
             "counts_by_version": {"0.0.1-beta.44": 2},
             "counts_by_platform": {"android": 5},
@@ -75,7 +87,12 @@ class McpProtocolTests(unittest.TestCase):
 
     def test_initialize_and_notifications(self) -> None:
         resp = self.srv.handle_message(
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-03-26"},
+            }
         )
         assert resp is not None
         self.assertEqual(resp["result"]["protocolVersion"], "2025-03-26")
@@ -83,13 +100,20 @@ class McpProtocolTests(unittest.TestCase):
 
         # Unknown protocol version falls back to default.
         resp2 = self.srv.handle_message(
-            {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "initialize",
+                "params": {"protocolVersion": "1999-01-01"},
+            }
         )
         assert resp2 is not None
         self.assertEqual(resp2["result"]["protocolVersion"], mcp.DEFAULT_PROTOCOL_VERSION)
 
         # Notification produces no response.
-        self.assertIsNone(self.srv.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        self.assertIsNone(
+            self.srv.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        )
 
     def test_tools_list_contains_all_five_tools(self) -> None:
         resp = self.srv.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
@@ -117,7 +141,11 @@ class McpProtocolTests(unittest.TestCase):
         stdout = io.BytesIO()
         self.srv.serve_stdio(stdin=stdin, stdout=stdout)
 
-        lines = [json.loads(line) for line in stdout.getvalue().decode("utf-8").splitlines() if line.strip()]
+        lines = [
+            json.loads(line)
+            for line in stdout.getvalue().decode("utf-8").splitlines()
+            if line.strip()
+        ]
         self.assertEqual(len(lines), 3)
         self.assertEqual(lines[0], {"jsonrpc": "2.0", "id": 1, "result": {}})
         self.assertEqual(lines[1]["error"]["code"], -32700)
@@ -126,7 +154,12 @@ class McpProtocolTests(unittest.TestCase):
     def test_tool_calls_and_validation(self) -> None:
         # list_error_reports defaults to status="open".
         resp = self.srv.handle_message(
-            {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "list_error_reports", "arguments": {}}}
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {"name": "list_error_reports", "arguments": {}},
+            }
         )
         assert resp is not None
         self.assertFalse(resp["result"]["isError"])
@@ -165,7 +198,11 @@ class McpProtocolTests(unittest.TestCase):
                 "method": "tools/call",
                 "params": {
                     "name": "update_error_status",
-                    "arguments": {"code": "GK-4FN2-9QSX", "status": "duplicate", "duplicate_of": "GK-4FN2-9QSX"},
+                    "arguments": {
+                        "code": "GK-4FN2-9QSX",
+                        "status": "duplicate",
+                        "duplicate_of": "GK-4FN2-9QSX",
+                    },
                 },
             }
         )
@@ -191,11 +228,18 @@ class McpProtocolTests(unittest.TestCase):
         )
         assert resp_batch is not None
         self.assertFalse(resp_batch["result"]["isError"])
-        self.assertEqual(resp_batch["result"]["structuredContent"]["updated"], ["GK-4FN2-9QSX", "GK-5TAR-DZ5E"])
+        self.assertEqual(
+            resp_batch["result"]["structuredContent"]["updated"], ["GK-4FN2-9QSX", "GK-5TAR-DZ5E"]
+        )
 
         # get_error_summary succeeds.
         resp_sum = self.srv.handle_message(
-            {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "get_error_summary", "arguments": {"days": 7}}}
+            {
+                "jsonrpc": "2.0",
+                "id": 15,
+                "method": "tools/call",
+                "params": {"name": "get_error_summary", "arguments": {"days": 7}},
+            }
         )
         assert resp_sum is not None
         self.assertFalse(resp_sum["result"]["isError"])
@@ -225,13 +269,15 @@ class HttpBackendTests(unittest.TestCase):
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(json.dumps({"ok": True, "path": self.path, "body": body}).encode("utf-8"))
+                self.wfile.write(
+                    json.dumps({"ok": True, "path": self.path, "body": body}).encode("utf-8")
+                )
 
             do_GET = _handle
             do_PATCH = _handle
             do_POST = _handle
 
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: Any) -> None:
                 pass
 
         self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
@@ -250,12 +296,16 @@ class HttpBackendTests(unittest.TestCase):
         self.assertIn("status=open", self.received[-1][1])
         self.assertIn("source=Jxfw", self.received[-1][1])
 
-        res_patch = backend.update_error_status("GK-4FN2-9QSX", {"status": "fixed", "commit_sha": "deadbeef"})
+        res_patch = backend.update_error_status(
+            "GK-4FN2-9QSX", {"status": "fixed", "commit_sha": "deadbeef"}
+        )
         self.assertTrue(res_patch["ok"])
         self.assertEqual(self.received[-1][0], "PATCH")
         self.assertEqual(self.received[-1][3], {"status": "fixed", "commit_sha": "deadbeef"})
 
-        res_batch = backend.batch_update_error_status({"codes": ["GK-4FN2-9QSX"], "status": "ignored"})
+        res_batch = backend.batch_update_error_status(
+            {"codes": ["GK-4FN2-9QSX"], "status": "ignored"}
+        )
         self.assertTrue(res_batch["ok"])
         self.assertEqual(self.received[-1][0], "POST")
         self.assertEqual(self.received[-1][1], "/api/v1/admin/errors/batch-status")
@@ -272,7 +322,9 @@ class HttpBackendTests(unittest.TestCase):
 
 class SshAndEnvSelectionTests(unittest.TestCase):
     def test_ssh_backend_builds_safe_commands(self) -> None:
-        backend = mcp.SshBackend("gx", remote_bin="/usr/local/bin/goke-telemetry", remote_data="/var/lib/goke-telemetry")
+        backend = mcp.SshBackend(
+            "gx", remote_bin="/usr/local/bin/goke-telemetry", remote_data="/var/lib/goke-telemetry"
+        )
 
         fake_proc = subprocess.CompletedProcess(
             args=["ssh"],

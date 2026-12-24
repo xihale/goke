@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import datetime
-import functools
 import http.server
 import json
 import pathlib
@@ -22,7 +21,7 @@ LANWEB_APP_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "lanweb" / "app
 def _build_mock_sync_payload() -> dict:
     # Start semester 14 days ago so currentWeek initializes to week 3 (allows testing both [ and ]).
     start_date = (datetime.date.today() - datetime.timedelta(days=14)).isoformat()
-    now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+    now_ms = int(datetime.datetime.now(datetime.UTC).timestamp() * 1000)
     return {
         "cursor": 1,
         "more": False,
@@ -65,7 +64,7 @@ def _build_mock_sync_payload() -> dict:
 
 
 class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
-    def log_message(self, format: str, *args) -> None:  # noqa: A002
+    def log_message(self, format: str, *args) -> None:
         return
 
     def _send_json(self, payload: dict, status: int = 200) -> None:
@@ -92,7 +91,7 @@ class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path in ("/", "/app", "/app/", "/app/index.html"):
             self._send_static("index.html", "text/html; charset=utf-8")
@@ -120,7 +119,7 @@ class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         path = urlparse(self.path).path
         length = int(self.headers.get("Content-Length", "0"))
         if length:
@@ -229,7 +228,9 @@ class LanWebShortcutsTest(unittest.TestCase):
                 page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
                 "tasks",
             )
-            self.assertTrue(page.locator("#task-search-input").evaluate("el => el === document.activeElement"))
+            self.assertTrue(
+                page.locator("#task-search-input").evaluate("el => el === document.activeElement")
+            )
         finally:
             context.close()
 
@@ -286,7 +287,9 @@ class LanWebShortcutsTest(unittest.TestCase):
             self.assertEqual(toggle.get_attribute("aria-checked"), "false")
             self.assertEqual(page.locator('[data-shortcut-kind="char"].is-disabled').count(), 3)
             self.assertEqual(page.locator('[data-shortcut-kind="escape"].is-disabled').count(), 0)
-            self.assertEqual(page.evaluate("() => localStorage.getItem('goke_lan_shortcuts')"), "false")
+            self.assertEqual(
+                page.evaluate("() => localStorage.getItem('goke_lan_shortcuts')"), "false"
+            )
 
             # Reload and verify persistence
             page.reload(wait_until="networkidle")
@@ -320,7 +323,9 @@ class LanWebShortcutsTest(unittest.TestCase):
             toggle.click()
             self.assertEqual(toggle.get_attribute("aria-checked"), "true")
             self.assertEqual(page.locator('[data-shortcut-kind="char"].is-disabled').count(), 0)
-            self.assertEqual(page.evaluate("() => localStorage.getItem('goke_lan_shortcuts')"), "true")
+            self.assertEqual(
+                page.evaluate("() => localStorage.getItem('goke_lan_shortcuts')"), "true"
+            )
 
             # Re-enabled shortcuts work immediately
             page.click('#nav-list .nav-item[data-view="timetable"]')
@@ -503,7 +508,9 @@ class LanWebShortcutsTest(unittest.TestCase):
                 page.locator("#inspector-body input").first.evaluate("el => el.__sentinel"),
                 "workstudy-kept",
             )
-            self.assertEqual(page.locator("#inspector-body input").first.input_value(), "图书馆值班")
+            self.assertEqual(
+                page.locator("#inspector-body input").first.input_value(), "图书馆值班"
+            )
 
             page.keyboard.press("]")
             self.assertEqual(self._current_week_text(page), initial_month)
@@ -551,10 +558,14 @@ class LanWebShortcutsTest(unittest.TestCase):
                 self.assertEqual(control.count(), 1, f"Missing control #{control_id}")
                 self.assertEqual(control.evaluate("el => el.tagName"), expected_tag)
                 self.assertEqual(
-                    control.evaluate("el => Array.from(el.labels || []).map(l => l.getAttribute('for'))"),
+                    control.evaluate(
+                        "el => Array.from(el.labels || []).map(l => l.getAttribute('for'))"
+                    ),
                     [control_id],
                 )
-                self.assertEqual(page.get_by_label(label_text, exact=True).get_attribute("id"), control_id)
+                self.assertEqual(
+                    page.get_by_label(label_text, exact=True).get_attribute("id"), control_id
+                )
 
             toggle.click()
             self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
@@ -577,7 +588,7 @@ class _StatefulLanWebState:
     def reset(self) -> None:
         today = datetime.date.today()
         week1_monday = (today - datetime.timedelta(days=today.weekday() + 14)).isoformat()
-        now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+        now_ms = int(datetime.datetime.now(datetime.UTC).timestamp() * 1000)
         with self.lock:
             self.cursor = 1
             self.pushed_batches = []
@@ -706,7 +717,10 @@ class _StatefulLanWebState:
                 rec_id = rec.get("id")
                 if not rec_id:
                     continue
-                deleted = rec.get("deletedAt") is not None or (rec.get("data") or {}).get("deletedAt") is not None
+                deleted = (
+                    rec.get("deletedAt") is not None
+                    or (rec.get("data") or {}).get("deletedAt") is not None
+                )
                 if deleted:
                     self.records.pop(rec_id, None)
                 else:
@@ -716,14 +730,14 @@ class _StatefulLanWebState:
 
 def _make_stateful_handler(mock_state: _StatefulLanWebState):
     class _StatefulLanWebMockHandler(_LanWebMockHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             path = urlparse(self.path).path
             if path == "/api/v1/sync/pull":
                 self._send_json(mock_state.pull_payload())
             else:
                 super().do_GET()
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             path = urlparse(self.path).path
             length = int(self.headers.get("Content-Length", "0"))
             raw_body = self.rfile.read(length) if length else b""
@@ -791,7 +805,9 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
             if len(self.mock_state.pushed_batches) >= expected:
                 return
             page.wait_for_timeout(50)
-        self.fail(f"Expected at least {expected} push batches, got {len(self.mock_state.pushed_batches)}")
+        self.fail(
+            f"Expected at least {expected} push batches, got {len(self.mock_state.pushed_batches)}"
+        )
 
     def test_exception_restore_undo_restores_exception_with_single_toast(self) -> None:
         context, page, errors = self._open_page()
@@ -1037,7 +1053,9 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
             page.wait_for_selector("#toast-root .toast.is-error")
             self.assertEqual(len(self.mock_state.pushed_batches), 0)
             self.assertEqual(page.locator("#toast-root .toast.has-action").count(), 0)
-            self.assertFalse(page.locator("#inspector").evaluate("el => el.classList.contains('hidden')"))
+            self.assertFalse(
+                page.locator("#inspector").evaluate("el => el.classList.contains('hidden')")
+            )
 
             # Retry save succeeds without duplicating the pending subtask
             page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")

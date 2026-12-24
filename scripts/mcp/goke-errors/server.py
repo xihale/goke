@@ -15,6 +15,7 @@ Talks to `goke-telemetry` via:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -32,7 +33,9 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
 VALID_STATUSES = ("open", "investigating", "fixed", "ignored", "duplicate")
-CODE_RE = re.compile(r"^GK-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$")
+CODE_RE = re.compile(
+    r"^GK-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$"
+)
 
 
 class BackendError(Exception):
@@ -95,7 +98,9 @@ def validate_status_filter(raw: Any) -> str:
         if p == "all":
             return "all"
         if p not in VALID_STATUSES:
-            raise ValueError(f"invalid status filter {p!r}; expected 'all' or {', '.join(VALID_STATUSES)}")
+            raise ValueError(
+                f"invalid status filter {p!r}; expected 'all' or {', '.join(VALID_STATUSES)}"
+            )
     return ",".join(dict.fromkeys(parts))
 
 
@@ -138,11 +143,11 @@ class HttpBackend:
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
             err_body = ""
-            try:
+            with contextlib.suppress(Exception):
                 err_body = exc.read().decode("utf-8", errors="replace").strip()
-            except Exception:
-                pass
-            raise BackendError(f"HTTP {exc.code} {method} {path}: {err_body or exc.reason}") from exc
+            raise BackendError(
+                f"HTTP {exc.code} {method} {path}: {err_body or exc.reason}"
+            ) from exc
         except urllib.error.URLError as exc:
             raise BackendError(f"Network error contacting {self.base_url}: {exc.reason}") from exc
         except json.JSONDecodeError as exc:
@@ -224,17 +229,23 @@ class SshBackend:
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            raise BackendError(f"SSH command timed out after {self.timeout}s on host {self.host}") from exc
+            raise BackendError(
+                f"SSH command timed out after {self.timeout}s on host {self.host}"
+            ) from exc
         except OSError as exc:
             raise BackendError(f"Failed to execute ssh: {exc}") from exc
 
         if proc.returncode != 0:
             stderr = (proc.stderr or proc.stdout or "").strip()
-            raise BackendError(f"SSH {self.host} `{subcmd}` failed (exit {proc.returncode}): {stderr}")
+            raise BackendError(
+                f"SSH {self.host} `{subcmd}` failed (exit {proc.returncode}): {stderr}"
+            )
         try:
             return json.loads(proc.stdout)
         except json.JSONDecodeError as exc:
-            raise BackendError(f"Invalid JSON output from remote goke-telemetry `{subcmd}`: {exc}") from exc
+            raise BackendError(
+                f"Invalid JSON output from remote goke-telemetry `{subcmd}`: {exc}"
+            ) from exc
 
     def list_errors(
         self,
@@ -345,7 +356,9 @@ def backend_from_env(env: dict[str, str] | None = None) -> TelemetryBackend:
 
     if transport == "ssh":
         if ssh_host:
-            return SshBackend(ssh_host, remote_bin=ssh_bin, remote_data=remote_data, timeout=timeout)
+            return SshBackend(
+                ssh_host, remote_bin=ssh_bin, remote_data=remote_data, timeout=timeout
+            )
         return UnconfiguredBackend()
     if transport == "http":
         if token:

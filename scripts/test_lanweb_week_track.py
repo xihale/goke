@@ -20,7 +20,7 @@ LANWEB_APP_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "lanweb" / "app
 
 def _build_mock_sync_payload() -> dict:
     start_date = (datetime.date.today() - datetime.timedelta(days=14)).isoformat()
-    now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+    now_ms = int(datetime.datetime.now(datetime.UTC).timestamp() * 1000)
     return {
         "cursor": 2,
         "more": False,
@@ -72,7 +72,7 @@ def _build_mock_sync_payload() -> dict:
 
 
 class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
-    def log_message(self, format: str, *args) -> None:  # noqa: A002
+    def log_message(self, format: str, *args) -> None:
         return
 
     def _send_json(self, payload: dict, status: int = 200) -> None:
@@ -99,7 +99,7 @@ class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path == "/favicon.ico":
             self.send_response(204)
@@ -130,7 +130,7 @@ class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         path = urlparse(self.path).path
         length = int(self.headers.get("Content-Length", "0"))
         if length:
@@ -229,7 +229,9 @@ class LanWebWeekTrackAriaTest(unittest.TestCase):
             page.locator("#inspector input").first.fill("线性代数")
             page.locator('#inspector button[type="submit"]').click()
             self.assertEqual(track.get_attribute("aria-invalid"), "true")
-            self.assertEqual(track.get_attribute("aria-describedby"), "inspector-course-weeks-error")
+            self.assertEqual(
+                track.get_attribute("aria-describedby"), "inspector-course-weeks-error"
+            )
 
             # Arrow, Home, End update aria-activedescendant & visual cursor while keeping focus on track
             track.focus()
@@ -262,7 +264,9 @@ class LanWebWeekTrackAriaTest(unittest.TestCase):
             self.assertTrue(track.get_attribute("aria-activedescendant").endswith("-opt-20"))
             page.keyboard.press("Enter")
             self.assertEqual(
-                page.locator(f"#{track.get_attribute('aria-activedescendant')}").get_attribute("aria-selected"),
+                page.locator(f"#{track.get_attribute('aria-activedescendant')}").get_attribute(
+                    "aria-selected"
+                ),
                 "true",
             )
             self.assertIn("共 4 周", status.inner_text())

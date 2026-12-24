@@ -1,0 +1,46 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        files: ^scripts/.*\.py$
+      - id: ruff-format
+        args: [--check]
+        files: ^scripts/.*\.py$
+
+  - repo: local
+    hooks:
+      - id: check-strings
+        name: check Android string resources
+        entry: python3 scripts/check_strings.py
+        language: system
+        files: ^app/src/main/.*\.(kt|xml)$
+        pass_filenames: false
+
+      - id: check-ui-rules
+        name: check Android UI rules
+        entry: python3 scripts/check_ui_rules.py
+        language: system
+        files: ^app/src/main/(java/app/goke/ui/.*\.kt|res/(layout|values)/.*\.xml)$
+        pass_filenames: false
+
+      - id: validate-altstore
+        name: validate landing/altstore.json
+        entry: python3 scripts/validate_altstore.py landing/altstore.json
+        language: system
+        files: ^landing/altstore\.json$
+        pass_filenames: false
+
+      - id: check-landing-images
+        name: check landing/index.html images
+        entry: python3 scripts/check_landing_images.py
+        language: system
+        files: ^landing/index\.html$
+        pass_filenames: false
+
+      - id: landing-js-syntax
+        name: check landing/app.js syntax
+        entry: node --check landing/app.js
+        language: system
+        files: ^landing/app\.js$
+        pass_filenames: false
