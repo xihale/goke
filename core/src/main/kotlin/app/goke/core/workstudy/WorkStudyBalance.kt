@@ -1309,12 +1309,6 @@ object WorkStudyBalancePlanner {
             String.format(java.util.Locale.US, "%.1f", rounded)
         }
     }
-
-    /** 近似比较两段工时是否相等（用于 UI 展示）。 */
-    fun isSameMinutes(
-        a: Int,
-        b: Int,
-    ): Boolean = abs(a - b) == 0
 }
 
 /** 课表预览显示文案（Android 侧从 `strings.xml` 注入，保持 `:core` 零平台依赖）。 */
