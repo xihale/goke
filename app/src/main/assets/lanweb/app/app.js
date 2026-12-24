@@ -175,6 +175,7 @@
     inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object, baseline: string, remoteBaseline: string|null, pendingAction: object|null, remoteNotice: string|null, subtaskDraftText: string, confirmDelete?: boolean }
     weekPopoverOpen: false,
     shortcutHelpOpen: false,
+    cancelledModal: null, // null | { mode: 'week' } | { mode: 'ghost', courseId: string, week: number }
 
     // IME & deferred background render state
     isComposing: false,
@@ -1502,6 +1503,76 @@
     return results;
   }
 
+  function expandCancelledWeekCourses(sem, week) {
+    if (!sem) return [];
+    const cancelByCourse = new Map();
+    for (const ex of state.courseExceptions.values()) {
+      if (ex.week === week && ex.type === 'CANCEL') {
+        cancelByCourse.set(ex.courseId, ex);
+      }
+    }
+    if (cancelByCourse.size === 0) return [];
+    const results = [];
+    for (const c of state.courses.values()) {
+      if (c.semesterId && c.semesterId !== sem.id) continue;
+      const weeks = Array.isArray(c.weeks) ? c.weeks : [];
+      if (!weeks.includes(week)) continue;
+      const ex = cancelByCourse.get(c.id);
+      if (!ex) continue;
+      results.push({
+        course: c,
+        exception: ex,
+        dayOfWeek: c.dayOfWeek,
+        startPeriod: c.startPeriod,
+        endPeriod: c.endPeriod,
+        room: c.room || '',
+        week,
+      });
+    }
+    return results.sort((a, b) => {
+      const dayDiff = (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
+      if (dayDiff !== 0) return dayDiff;
+      const startDiff = (a.startPeriod || 1) - (b.startPeriod || 1);
+      if (startDiff !== 0) return startDiff;
+      const endDiff = (a.endPeriod || a.startPeriod || 1) - (b.endPeriod || b.startPeriod || 1);
+      if (endDiff !== 0) return endDiff;
+      return String((a.course && a.course.name) || '').localeCompare(String((b.course && b.course.name) || ''));
+    });
+  }
+
+  function matchesTimetableFilter(course) {
+    if (state.timetableFilter === 'all') return true;
+    if (state.timetableFilter === 'SHIFT') return isShiftCourse(course);
+    if (state.timetableFilter === 'EXAM') return course.kind === 'EXAM';
+    return course.kind === 'NORMAL' && !isShiftCourse(course);
+  }
+
+  async function restoreCourseException(ex, options = {}) {
+    if (!ex) return false;
+    const snap = cloneRecord(ex);
+    const wire = buildWireRecord('courseException', 'CourseException', snap, Date.now());
+    const ok = await pushWireRecords(
+      [wire],
+      null,
+      { preserveInspector: Boolean(options.preserveInspector) },
+    );
+    if (ok) {
+      pushUndoableEntry({
+        message: `已恢复第 ${snap.week} 周原排课`,
+        undoMessage: `已撤销第 ${snap.week} 周恢复`,
+        items: [
+          {
+            typeTag: 'courseException',
+            kindName: 'CourseException',
+            record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
+            tombstone: false,
+          },
+        ],
+      });
+    }
+    return ok;
+  }
+
   function courseTimeRange(occ, periods) {
     const c = occ.course;
     if (c.startTime && c.endTime) {
@@ -2652,6 +2723,207 @@
     shortcutHelpFocus.syncState();
   }
 
+  function openCancelledWeekModal() {
+    state.cancelledModal = { mode: 'week' };
+    renderCancelledModal();
+  }
+
+  function openCancelledGhostModal(item) {
+    if (!item || !item.course) return;
+    state.cancelledModal = { mode: 'ghost', courseId: item.course.id, week: item.week };
+    renderCancelledModal();
+  }
+
+  function closeCancelledModal() {
+    state.cancelledModal = null;
+    const modal = document.getElementById('cancelled-recovery-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+  }
+
+  function formatCancelledSlotText(item) {
+    const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
+    const endP = Math.min(Math.max(item.endPeriod || startP, startP), 12);
+    const dayLabel = DAY_NAMES[item.dayOfWeek] || '';
+    const periodLabel = startP === endP ? `第 ${startP} 节` : `第 ${startP}-${endP} 节`;
+    const roomText = formatRoomCompact(item.room);
+    return roomText ? `${dayLabel} ${periodLabel} · ${roomText}` : `${dayLabel} ${periodLabel}`;
+  }
+
+  function renderCancelledModal() {
+    const modal = document.getElementById('cancelled-recovery-modal');
+    if (!modal) return;
+    const cfg = state.cancelledModal;
+    if (!cfg || state.view !== 'timetable') {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      return;
+    }
+    const sem = getActiveSemester();
+    const cancelledAll = expandCancelledWeekCourses(sem, state.currentWeek);
+    if (cfg.mode === 'week') {
+      if (cancelledAll.length === 0) {
+        closeCancelledModal();
+        return;
+      }
+      const list = el('div', { className: 'cancelled-modal-list' });
+      for (const item of cancelledAll) {
+        const c = item.course;
+        const isExam = c.kind === 'EXAM';
+        const isShift = isShiftCourse(c);
+        const titleRow = el(
+          'div',
+          { className: 'course-block-top' },
+          el('span', { className: 'title-sm', text: c.name || '未命名课程' }),
+        );
+        if (isExam) {
+          titleRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
+        } else if (isShift) {
+          titleRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
+        }
+        list.appendChild(
+          el(
+            'div',
+            { className: 'cancelled-modal-item', dataset: { courseId: c.id } },
+            el(
+              'div',
+              { className: 'cancelled-modal-meta' },
+              titleRow,
+              el('span', { className: 'label-md text-muted tabular', text: formatCancelledSlotText(item) }),
+            ),
+            el(
+              'div',
+              { className: 'cancelled-modal-actions' },
+              el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                text: '恢复上课',
+                onClick: async () => {
+                  const ok = await restoreCourseException(item.exception);
+                  if (ok && cancelledAll.length <= 1) closeCancelledModal();
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-sm',
+                text: '课程详情',
+                onClick: () => {
+                  closeCancelledModal();
+                  openCourseInspector(c, item.week);
+                },
+              }),
+            ),
+          ),
+        );
+      }
+      modal.replaceChildren(
+        el(
+          'section',
+          { className: 'cancelled-modal surface-card' },
+          el(
+            'div',
+            { className: 'section-head' },
+            el(
+              'div',
+              null,
+              el('h2', { id: 'cancelled-recovery-title', className: 'title-md', text: `第 ${state.currentWeek} 周已停课` }),
+              el('span', { className: 'label-md text-muted', text: '点击即可一键恢复原排课，恢复后仍可撤销' }),
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'icon-btn',
+                'aria-label': '关闭停课列表',
+                onClick: () => closeCancelledModal(),
+              },
+              icon('close', 'ic-18'),
+            ),
+          ),
+          list,
+        ),
+      );
+      modal.classList.remove('hidden');
+      return;
+    }
+
+    const target = cancelledAll.find((it) => it.course.id === cfg.courseId && it.week === cfg.week);
+    if (!target) {
+      closeCancelledModal();
+      return;
+    }
+    const c = target.course;
+    const startP = Math.min(Math.max(target.startPeriod || 1, 1), 12);
+    const endP = Math.min(Math.max(target.endPeriod || startP, startP), 12);
+    modal.replaceChildren(
+      el(
+        'section',
+        { className: 'cancelled-modal surface-card' },
+        el(
+          'div',
+          { className: 'section-head' },
+          el(
+            'div',
+            null,
+            el('h2', { id: 'cancelled-recovery-title', className: 'title-md', text: c.name || '未命名课程' }),
+            el('span', {
+              className: 'label-md text-muted tabular',
+              text: `第 ${target.week} 周已停课 · ${formatCancelledSlotText(target)}`,
+            }),
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              'aria-label': '关闭恢复弹窗',
+              onClick: () => closeCancelledModal(),
+            },
+            icon('close', 'ic-18'),
+          ),
+        ),
+        el(
+          'div',
+          { className: 'cancelled-modal-actions' },
+          el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            text: '恢复上课',
+            onClick: async () => {
+              const ok = await restoreCourseException(target.exception);
+              if (ok) closeCancelledModal();
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-sm',
+            text: '课程详情',
+            onClick: () => {
+              closeCancelledModal();
+              openCourseInspector(c, target.week);
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-sm',
+            text: '在此节次新建',
+            onClick: () => {
+              closeCancelledModal();
+              openCourseInspector(null, target.week, null, {
+                dayOfWeek: target.dayOfWeek,
+                startPeriod: startP,
+                endPeriod: endP,
+              });
+            },
+          }),
+        ),
+      ),
+    );
+    modal.classList.remove('hidden');
+  }
+
   function renderSemesterControl(sem) {
     const sems = Array.from(state.semesters.values());
     if (sems.length > 1) {
@@ -3085,6 +3357,35 @@
       card.appendChild(allDayRow);
     }
 
+    const cancelledAll = expandCancelledWeekCourses(sem, state.currentWeek);
+    if (cancelledAll.length > 0) {
+      card.appendChild(
+        el(
+          'div',
+          {
+            className: 'tt-cancelled-strip',
+            dataset: { cancelledCount: String(cancelledAll.length) },
+            onClick: () => openCancelledWeekModal(),
+          },
+          el(
+            'div',
+            { className: 'tt-cancelled-strip-info' },
+            el('span', { className: 'badge badge--sm badge--cancelled', text: '已停课' }),
+            el('span', { className: 'tabular', text: `本周已停课 ${cancelledAll.length} 节` }),
+          ),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-sm',
+            text: '查看恢复',
+            onClick: (e) => {
+              e.stopPropagation();
+              openCancelledWeekModal();
+            },
+          }),
+        ),
+      );
+    }
+
     // 1-12 Period Grid
     const grid = el('div', { className: 'tt-grid' });
     for (let i = 1; i <= 12; i += 1) {
@@ -3104,12 +3405,7 @@
     }
 
     const occs = expandWeekCourses(sem, state.currentWeek)
-      .filter((occ) => {
-        if (state.timetableFilter === 'all') return true;
-        if (state.timetableFilter === 'SHIFT') return isShiftCourse(occ.course);
-        if (state.timetableFilter === 'EXAM') return occ.course.kind === 'EXAM';
-        return occ.course.kind === 'NORMAL' && !isShiftCourse(occ.course);
-      })
+      .filter((occ) => matchesTimetableFilter(occ.course))
       .sort((a, b) => {
         const dayDiff = (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
         if (dayDiff !== 0) return dayDiff;
@@ -3198,6 +3494,59 @@
         metaLines,
       );
       grid.appendChild(block);
+    }
+
+    const cancelledGhosts = cancelledAll.filter((item) => {
+      if (!matchesTimetableFilter(item.course)) return false;
+      const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
+      const endP = Math.min(Math.max(item.endPeriod || startP, startP), 12);
+      for (let p = startP; p <= endP; p += 1) {
+        if (occupiedSlots.has(`${item.dayOfWeek}-${p}`)) return false;
+      }
+      return true;
+    });
+
+    for (const item of cancelledGhosts) {
+      const c = item.course;
+      const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
+      const endP = Math.min(Math.max(item.endPeriod || startP, startP), 12);
+      const span = Math.max(1, endP - startP + 1);
+      for (let p = startP; p <= endP; p += 1) {
+        occupiedSlots.add(`${item.dayOfWeek}-${p}`);
+      }
+      const courseName = c.name || '未命名课程';
+      const roomText = formatRoomCompact(item.room);
+      const dayLabel = DAY_NAMES[item.dayOfWeek] || '';
+      const periodLabel = startP === endP ? `第 ${startP} 节` : `第 ${startP}-${endP} 节`;
+      const topRow = el(
+        'div',
+        { className: 'course-block-top' },
+        el('span', { className: 'course-block-name', text: courseName }),
+        el('span', { className: 'badge badge--sm badge--tag badge--cancelled', text: '已停课' }),
+      );
+      const metaLines = el('div', { className: 'course-block-meta' });
+      if (roomText) metaLines.appendChild(el('span', { className: 'truncate', text: roomText }));
+      metaLines.appendChild(el('span', { className: 'tabular', text: `${startP}-${endP}节` }));
+
+      grid.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'course-block is-cancelled',
+            'aria-label': `已停课 · ${dayLabel} · ${periodLabel} · ${courseName}`,
+            dataset: {
+              cancelledCourseId: c.id,
+              day: item.dayOfWeek,
+              start: startP,
+              span,
+            },
+            onClick: () => openCancelledGhostModal(item),
+          },
+          topRow,
+          metaLines,
+        ),
+      );
     }
 
     const emptySlots = [];
@@ -5710,28 +6059,8 @@
                 className: 'btn btn-soft btn-sm',
                 text: '恢复',
                 onClick: async () => {
-                  const snap = cloneRecord(ex);
-                  const wire = buildWireRecord('courseException', 'CourseException', snap, Date.now());
-                  const ok = await pushWireRecords(
-                    [wire],
-                    null,
-                    { preserveInspector: true },
-                  );
-                  if (ok) {
-                    pushUndoableEntry({
-                      message: `已恢复第 ${snap.week} 周原排课`,
-                      undoMessage: `已撤销第 ${snap.week} 周恢复`,
-                      items: [
-                        {
-                          typeTag: 'courseException',
-                          kindName: 'CourseException',
-                          record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
-                          tombstone: false,
-                        },
-                      ],
-                    });
-                    renderInspector();
-                  }
+                  const ok = await restoreCourseException(ex, { preserveInspector: true });
+                  if (ok) renderInspector();
                 },
               }),
             ),
@@ -7246,6 +7575,7 @@
   function renderAll(options = {}) {
     renderTopbar();
     renderMainStage();
+    renderCancelledModal();
     if (state.inspector && !options.skipInspectorRender) renderInspector();
   }
 
@@ -7360,6 +7690,13 @@
       });
     }
 
+    const cancelledModal = document.getElementById('cancelled-recovery-modal');
+    if (cancelledModal) {
+      cancelledModal.addEventListener('click', (e) => {
+        if (e.target === cancelledModal) closeCancelledModal();
+      });
+    }
+
     document.addEventListener('click', (e) => {
       if (state.weekPopoverOpen && !(e.target && e.target.closest && e.target.closest('.week-switcher'))) {
         closeWeekPopover(true, { restoreFocus: false });
@@ -7402,6 +7739,10 @@
         tag === 'SELECT' ||
         Boolean(target && target.isContentEditable);
       if (e.key === 'Escape') {
+        if (state.cancelledModal) {
+          closeCancelledModal();
+          return;
+        }
         if (state.shortcutHelpOpen) {
           closeShortcutHelp({ restoreFocus: true });
           return;

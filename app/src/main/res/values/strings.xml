@@ -99,6 +99,16 @@
     <string name="restore_class">恢复上课</string>
     <string name="restore_class_desc">恢复上课：%1$s</string>
     <string name="restore_class_toast">已恢复上课</string>
+    <string name="cancelled_badge">已停课</string>
+    <string name="cancelled_week_strip_summary">本周已停课 %1$d 节</string>
+    <string name="cancelled_week_strip_action">查看恢复</string>
+    <string name="cancelled_week_sheet_title">第 %1$d 周已停课</string>
+    <string name="cancelled_week_sheet_subtitle">点击即可一键恢复原排课，恢复后仍可撤销</string>
+    <string name="cancelled_slot_meta">%1$s 第%2$d-%3$d节</string>
+    <string name="cancelled_slot_meta_single">%1$s 第%2$d节</string>
+    <string name="cancelled_course_detail">课程详情</string>
+    <string name="cancelled_add_new_at_slot">在此节次新建</string>
+    <string name="cancelled_ghost_sheet_subtitle">第 %1$d 周已停课 · %2$s</string>
     <string name="preview_mode">预览模式</string>
     <string name="preview_conflicts_header">%1$d 处时间冲突</string>
     <string name="preview_conflict_item">第%1$d周 %2$s %3$s节 与《%4$s》冲突</string>
