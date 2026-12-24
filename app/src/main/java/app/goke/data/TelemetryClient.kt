@@ -61,10 +61,9 @@ internal data class ErrorUploadResponse(
  */
 class TelemetryClient(
     private val settings: SettingsStore,
-    private val networkAllowed: () -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
     private val versionProvider: () -> String = { BuildConfig.VERSION_NAME },
-    private val channelProvider: () -> String = { if (BuildConfig.STORE_BUILD) "store" else "direct" },
+    private val channelProvider: () -> String = { "direct" },
     private val osProvider: () -> String = { "Android ${Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT}" },
     private val deviceModelProvider: () -> String = {
         listOfNotNull(Build.MANUFACTURER?.trim(), Build.MODEL?.trim())
@@ -84,7 +83,6 @@ class TelemetryClient(
     /** 前台按自然日（东八区）最多发送一次无设备 ID 的匿名活跃计数，失败静默忽略。 */
     suspend fun maybePingDaily(): Boolean =
         withContext(Dispatchers.IO) {
-            if (!networkAllowed()) return@withContext false
             val st = settings.value
             if (!st.telemetryEnabled || !st.telemetryNoticeSeen) return@withContext false
             val today = formatCstDay(clock())
