@@ -1693,57 +1693,136 @@ class NotifyFixesTest {
     }
 
     @Test
-    fun shouldDismissOnVolumeChangeMatchesVolumeUpRules() {
+    fun shouldDismissOnVolumeChangeMatchesVolumeDownRules() {
         assertTrue(
-            ReminderAlertService.shouldDismissOnVolumeChange(
-                streamType = AudioManager.STREAM_ALARM,
-                newVolume = 5,
-                prevVolume = 4,
-                maxVolume = 7,
-                audioPlaying = true,
-            ),
-        )
-        assertTrue(
-            ReminderAlertService.shouldDismissOnVolumeChange(
-                streamType = AudioManager.STREAM_ALARM,
-                newVolume = 7,
-                prevVolume = 7,
-                maxVolume = 7,
-                audioPlaying = true,
-            ),
-        )
-        assertFalse(
             ReminderAlertService.shouldDismissOnVolumeChange(
                 streamType = AudioManager.STREAM_ALARM,
                 newVolume = 3,
                 prevVolume = 4,
-                maxVolume = 7,
+                minVolume = 1,
+                audioPlaying = true,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_ALARM,
+                newVolume = 1,
+                prevVolume = 1,
+                minVolume = 1,
                 audioPlaying = true,
             ),
         )
         assertFalse(
             ReminderAlertService.shouldDismissOnVolumeChange(
-                streamType = AudioManager.STREAM_MUSIC,
+                streamType = AudioManager.STREAM_ALARM,
                 newVolume = 5,
                 prevVolume = 4,
-                maxVolume = 15,
+                minVolume = 1,
+                audioPlaying = true,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_MUSIC,
+                newVolume = 4,
+                prevVolume = 5,
+                minVolume = 0,
                 audioPlaying = true,
             ),
         )
         assertTrue(
             ReminderAlertService.shouldDismissOnVolumeChange(
                 streamType = AudioManager.STREAM_RING,
-                newVolume = 3,
-                prevVolume = 2,
-                maxVolume = 7,
+                newVolume = 2,
+                prevVolume = 3,
+                minVolume = 0,
                 audioPlaying = false,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_RING,
+                newVolume = 3,
+                prevVolume = 4,
+                minVolume = 0,
+                audioPlaying = true,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_NOTIFICATION,
+                newVolume = 3,
+                prevVolume = 4,
+                minVolume = 0,
+                audioPlaying = true,
             ),
         )
     }
 
     @Test
-    fun volumeUpBroadcastDismissesActiveReminderAlertAndIgnoresVolumeDown() {
+    fun volumeDismissWatcherDetectsContentObserverDecreaseAndRestoresVolume() {
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
+        var triggerCount = 0
+        val watcher =
+            VolumeDismissWatcher(
+                context = app,
+                isAudioPlaying = { true },
+                onVolumeDown = {
+                    triggerCount++
+                    true
+                },
+            )
+        watcher.start()
+
+        // 模拟部分 ROM 拦截 VOLUME_CHANGED_ACTION，仅通过 ContentObserver 检测到音量下降并自动还原
+        am.setStreamVolume(AudioManager.STREAM_ALARM, 4, 0)
+        watcher.checkObservedVolumes()
+        assertEquals(1, triggerCount)
+        assertEquals(5, am.getStreamVolume(AudioManager.STREAM_ALARM))
+
+        // 音量未变化（例如亮度等其他设置触发 onChange）不应误触发
+        watcher.checkObservedVolumes()
+        assertEquals(1, triggerCount)
+
+        // 广播缺少 EXTRA_PREV_VOLUME_STREAM_VALUE 时回退到缓存快照并还原音量
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 3),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertEquals(2, triggerCount)
+        assertEquals(5, am.getStreamVolume(AudioManager.STREAM_ALARM))
+
+        // 音量上升不触发
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 6),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertEquals(2, triggerCount)
+
+        watcher.stop()
+    }
+
+    @Test
+    fun isDismissKeyCodeAcceptsVolumeDownAndMediaPauseKeys() {
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_VOLUME_DOWN))
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_STOP))
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_HEADSETHOOK))
+        assertFalse(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_VOLUME_UP))
+        assertFalse(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_BACK))
+    }
+
+    @Test
+    fun volumeDownBroadcastDismissesActiveReminderAlertAndIgnoresVolumeUp() {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         Notifications.ensureChannels(app)
         val serviceIntent =
@@ -1755,7 +1834,17 @@ class NotifyFixesTest {
         val controller = Robolectric.buildService(ReminderAlertService::class.java, serviceIntent).create().startCommand(0, 0)
         assertEquals(888, ReminderAlertService.activeNotifId)
 
-        // 音量减不关闭提醒
+        // 音量加不关闭提醒
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
+                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 5)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 6),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertEquals(888, ReminderAlertService.activeNotifId)
+
+        // 音量减快速关闭提醒、清除通知并还原音量
         app.sendBroadcast(
             Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
                 .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
@@ -1763,18 +1852,9 @@ class NotifyFixesTest {
                 .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 4),
         )
         shadowOf(app.mainLooper).idle()
-        assertEquals(888, ReminderAlertService.activeNotifId)
-
-        // 音量加快速关闭提醒并清除通知
-        app.sendBroadcast(
-            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
-                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
-                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 4)
-                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 5),
-        )
-        shadowOf(app.mainLooper).idle()
         assertEquals(0, ReminderAlertService.activeNotifId)
         assertNull(shadowOf(nm).getNotification(888))
+        assertEquals(5, am.getStreamVolume(AudioManager.STREAM_ALARM))
         controller.destroy()
     }
 
@@ -2010,7 +2090,7 @@ class NotifyFixesTest {
     }
 
     @Test
-    fun volumeUpBroadcastDismissesCourseExamAndDigestRemindersAndKeepsOtherChannels() {
+    fun volumeDownBroadcastDismissesCourseExamAndDigestRemindersAndKeepsOtherChannels() {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         Notifications.ensureChannels(app)
@@ -2053,20 +2133,7 @@ class NotifyFixesTest {
         assertNotNull(shadowOf(nm).getNotification(9102))
         assertNotNull(shadowOf(nm).getNotification(9103))
 
-        // 音量减不关闭提醒
-        app.sendBroadcast(
-            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
-                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
-                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 5)
-                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 4),
-        )
-        shadowOf(app.mainLooper).idle()
-        assertNotNull(shadowOf(nm).getNotification(9100))
-        assertNotNull(shadowOf(nm).getNotification(9101))
-        assertNotNull(shadowOf(nm).getNotification(9102))
-        assertNotNull(shadowOf(nm).getNotification(9103))
-
-        // 音量加关闭所有活跃提醒，但保留其他渠道通知
+        // 音量加不关闭提醒
         app.sendBroadcast(
             Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
                 .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
@@ -2074,12 +2141,25 @@ class NotifyFixesTest {
                 .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 5),
         )
         shadowOf(app.mainLooper).idle()
+        assertNotNull(shadowOf(nm).getNotification(9100))
+        assertNotNull(shadowOf(nm).getNotification(9101))
+        assertNotNull(shadowOf(nm).getNotification(9102))
+        assertNotNull(shadowOf(nm).getNotification(9103))
+
+        // 音量减关闭所有活跃提醒，但保留其他渠道通知
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
+                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 5)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 4),
+        )
+        shadowOf(app.mainLooper).idle()
         assertNull(shadowOf(nm).getNotification(9101))
         assertNull(shadowOf(nm).getNotification(9102))
         assertNull(shadowOf(nm).getNotification(9103))
         assertNotNull(shadowOf(nm).getNotification(9100))
 
-        // 无活跃提醒时返回 false，避免吞掉正常音量加按键
+        // 无活跃提醒时返回 false，避免吞掉正常音量减按键
         assertFalse(Notifications.dismissActiveReminders(app))
         Notifications.resetVolumeDismissForTest(app)
     }
