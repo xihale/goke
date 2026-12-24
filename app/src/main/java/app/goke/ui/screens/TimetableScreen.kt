@@ -3881,17 +3881,6 @@ private fun CourseBlock(
                     )
                 }
             }
-            if (allowDrag && colWidthPx > 0f && stepRowPx > 0f && !isRemoved && !dragActive) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 2.dp)
-                        .width(14.dp)
-                        .height(2.dp)
-                        .clip(CircleShape)
-                        .background(textFg.copy(alpha = 0.28f)),
-                )
-            }
         }
         if (todoCount > 0) {
             CourseStickyNoteTab(
