@@ -2,16 +2,11 @@ package app.goke.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,9 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DateRange
@@ -45,16 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.goke.R
@@ -76,18 +62,15 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
-import app.goke.ui.components.ConflictCard
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
-import app.goke.ui.components.WeekRangeTrack
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
-import app.goke.ui.weekdayShort
 import kotlinx.coroutines.delay
 
 /**
@@ -173,7 +156,6 @@ fun SingleCourseEditScreen(
     var dayOfWeek by remember(courseId, focusWeek) { mutableIntStateOf(initDow) }
     var startPeriod by remember(courseId, focusWeek) { mutableIntStateOf(initStart) }
     var endPeriod by remember(courseId, focusWeek) { mutableIntStateOf(initEnd) }
-    var rangeAnchor by remember(courseId, focusWeek) { mutableStateOf<Int?>(null) }
     var startTime by remember(courseId, focusWeek) { mutableStateOf(target.startTime) }
     var endTime by remember(courseId, focusWeek) { mutableStateOf(target.endTime) }
     var selectedWeeks by remember(courseId, focusWeek) { mutableStateOf(initialAllWeeks) }
@@ -311,34 +293,8 @@ fun SingleCourseEditScreen(
 
     BackHandler(enabled = !committed && dirty) { requestBack() }
 
-    val defaultRemindSummary =
-        stringResource(
-            R.string.remind_follow_default,
-            when (kind) {
-                EventKind.EXAM -> {
-                    if (settings.remindExam) remindSummaryLabel(settings.effectiveExamRemindMinutes) else stringResource(R.string.none)
-                }
-
-                EventKind.SHIFT -> {
-                    if (settings.remindExam || settings.remindCourse) {
-                        remindSummaryLabel(settings.effectiveCourseRemindMinutes)
-                    } else {
-                        stringResource(R.string.none)
-                    }
-                }
-
-                else -> {
-                    if (settings.remindCourse) remindSummaryLabel(settings.effectiveCourseRemindMinutes) else stringResource(R.string.none)
-                }
-            },
-        )
-    val remindBase = if (remindList.isEmpty()) defaultRemindSummary else remindSummaryLabel(remindList)
-    val remindValue =
-        if (remindPersistent) {
-            "$remindBase · ${stringResource(R.string.remind_persistent)}"
-        } else {
-            remindBase
-        }
+    val defaultRemindSummary = defaultRemindSummary(kind, settings)
+    val remindValue = formatRemindValue(remindList, remindPersistent, defaultRemindSummary)
 
     val affectedWeeks =
         if (canEditWeeks) {
@@ -427,110 +383,47 @@ fun SingleCourseEditScreen(
             }
 
             // ── 第一段：课程身份、植物色与课程类型 ──
-            ExpressiveGroup {
-                item {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+            CourseIdentitySection(
+                name = name,
+                onNameChange = { name = it },
+                color = color,
+                onColorChange = { color = it },
+                kind = kind,
+                onKindChange = { next ->
+                    kind = next
+                    if (next == EventKind.EXAM) {
+                        remindPersistent = true
+                    }
+                },
+                extraContent = {
+                    val nameOrColorChanged = name.trim() != target.name || color != target.colorIndex
+                    AnimatedVisibility(
+                        visible = otherSlotsCount > 0 && nameOrColorChanged,
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
                     ) {
-                        val nameHint = stringResource(R.string.course_name_placeholder)
-                        // ui-lint-ok: 单次课程标题无框编辑器
-                        BasicTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .semantics { contentDescription = nameHint },
-                            textStyle =
-                                MaterialTheme.typography.headlineMedium.copy(
-                                    color = scheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                            cursorBrush = SolidColor(scheme.primary),
-                            decorationBox = { innerTextField ->
-                                Box {
-                                    if (name.isEmpty()) {
-                                        Text(
-                                            nameHint,
-                                            modifier = Modifier.clearAndSetSemantics {},
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            color = scheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                        )
-                                    }
-                                    innerTextField()
-                                }
-                            },
-                        )
-                        ColorPicker(color) { color = it }
-                        SegmentedPill(
-                            options =
-                                listOf(
-                                    EventKind.NORMAL to stringResource(R.string.course_kind_normal),
-                                    EventKind.SHIFT to stringResource(R.string.course_kind_shift),
-                                    EventKind.EXAM to stringResource(R.string.course_kind_exam),
-                                ),
-                            selected = kind,
-                            onSelect = { next ->
-                                kind = next
-                                if (next == EventKind.EXAM) {
-                                    remindPersistent = true
-                                }
-                            },
-                        )
-                        AnimatedVisibility(
-                            visible = kind == EventKind.EXAM,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .mintClickable(pressedScale = 0.99f) { syncOtherSlots = !syncOtherSlots }
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                stringResource(R.string.course_exam_remind_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.tertiary,
-                                modifier = Modifier.padding(start = 2.dp),
+                                stringResource(R.string.course_edit_sync_other_slots, otherSlotsCount),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurface,
+                                modifier = Modifier.weight(1f),
                             )
-                        }
-                        val nameOrColorChanged = name.trim() != target.name || color != target.colorIndex
-                        AnimatedVisibility(
-                            visible = otherSlotsCount > 0 && nameOrColorChanged,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-                        ) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .mintClickable(pressedScale = 0.99f) { syncOtherSlots = !syncOtherSlots }
-                                    .padding(top = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Text(
-                                    stringResource(R.string.course_edit_sync_other_slots, otherSlotsCount),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = scheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Switch(checked = syncOtherSlots, onCheckedChange = { syncOtherSlots = it })
-                            }
+                            Switch(checked = syncOtherSlots, onCheckedChange = { syncOtherSlots = it })
                         }
                     }
-                }
-            }
+                },
+            )
 
             // ── 第二段：时间、地点与提醒（直接平铺编辑） ──
-            val clock = clockRange(periods, startPeriod, endPeriod, startTime, endTime)
-            val periodSpanText =
-                if (startPeriod == endPeriod) {
-                    stringResource(R.string.period_n, startPeriod)
-                } else {
-                    stringResource(R.string.periods_range, startPeriod, endPeriod)
-                }
-            val periodSummary = listOfNotNull(periodSpanText, clock.takeIf { it.isNotEmpty() }).joinToString(" · ")
-
             ExpressiveGroup(title = stringResource(R.string.course_edit_time_location_section)) {
                 item {
                     Column(
@@ -539,100 +432,25 @@ fun SingleCourseEditScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        // 星期
-                        Text(
-                            stringResource(R.string.weekday_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 2.dp),
+                        WeekdaySelector(
+                            selectedDay = dayOfWeek,
+                            onSelect = { dayOfWeek = it },
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (d in 1..7) {
-                                val on = dayOfWeek == d
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 44.dp)
-                                        .clip(CircleShape)
-                                        .background(if (on) scheme.primary else scheme.surfaceContainerHighest)
-                                        .mintClickable(pressedScale = 0.96f, role = Role.RadioButton, selected = on) {
-                                            dayOfWeek = d
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        ctx.weekdayShort(d),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (on) scheme.onPrimary else scheme.onSurfaceVariant,
-                                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                }
-                            }
-                        }
 
-                        // 节次区间：单网格连选
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                stringResource(R.string.field_periods),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f).padding(start = 2.dp),
-                            )
-                            Text(
-                                if (rangeAnchor != null) stringResource(R.string.course_period_range_hint) else periodSummary,
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = scheme.primary,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(end = 2.dp),
-                            )
-                        }
-                        val pCols = 6
-                        val pRows = (periodCount + pCols - 1) / pCols
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (r in 0 until pRows) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    for (c in 0 until pCols) {
-                                        val p = r * pCols + c + 1
-                                        if (p <= periodCount) {
-                                            val inRange = p in startPeriod..endPeriod
-                                            Box(
-                                                Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 44.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(if (inRange) scheme.primary else scheme.surfaceContainerHighest)
-                                                    .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = inRange) {
-                                                        val anchor = rangeAnchor
-                                                        if (anchor == null) {
-                                                            rangeAnchor = p
-                                                            startPeriod = p
-                                                            endPeriod = p
-                                                            startTime = null
-                                                            endTime = null
-                                                        } else {
-                                                            rangeAnchor = null
-                                                            startPeriod = minOf(anchor, p)
-                                                            endPeriod = maxOf(anchor, p)
-                                                            startTime = null
-                                                            endTime = null
-                                                        }
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    "$p",
-                                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                                    color = if (inRange) scheme.onPrimary else scheme.onSurfaceVariant,
-                                                    fontWeight = if (inRange) FontWeight.SemiBold else FontWeight.Normal,
-                                                )
-                                            }
-                                        } else {
-                                            Spacer(Modifier.weight(1f))
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        PeriodRangeGrid(
+                            periods = periods,
+                            startPeriod = startPeriod,
+                            endPeriod = endPeriod,
+                            resetKey = courseId to focusWeek,
+                            onRangeChange = { sp, ep ->
+                                startPeriod = sp
+                                endPeriod = ep
+                                startTime = null
+                                endTime = null
+                            },
+                            startTime = startTime,
+                            endTime = endTime,
+                        )
 
                         // 教室与教师
                         TonalField(
@@ -668,100 +486,24 @@ fun SingleCourseEditScreen(
                         weekPickerOffsetY = coords.positionInParent().y.toInt()
                     },
             ) {
-                val safeTotal = totalWeeks.coerceAtLeast(1)
-                val safeAnchor = focusWeek.coerceIn(1, safeTotal)
-                val presetAll = remember(safeTotal) { WeekSets.all(safeTotal) }
-                val presetOdd = remember(safeTotal) { WeekSets.odd(safeTotal) }
-                val presetEven = remember(safeTotal) { WeekSets.even(safeTotal) }
                 ExpressiveGroup(title = stringResource(R.string.week_label)) {
                     item {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Spacer(Modifier.weight(1f))
-                                val presets =
-                                    listOf(
-                                        presetAll to stringResource(R.string.quick_slot_week_all),
-                                        presetOdd to stringResource(R.string.quick_slot_week_odd),
-                                        presetEven to stringResource(R.string.quick_slot_week_even),
-                                    )
-                                presets.forEach { (wkSet, label) ->
-                                    val active = selectedWeeks == wkSet
-                                    val presetColor by animateColorAsState(
-                                        if (active) scheme.primary else scheme.onSurfaceVariant,
-                                        MintTheme.fastEffects(),
-                                        label = "single-course-week-preset",
-                                    )
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = presetColor,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        modifier =
-                                            Modifier
-                                                .clip(CircleShape)
-                                                .mintClickable(pressedScale = 0.96f, role = Role.Button, selected = active) {
-                                                    selectedWeeks = wkSet
-                                                }.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    )
-                                }
-                                AnimatedVisibility(
-                                    visible = selectedWeeks.isNotEmpty(),
-                                    enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
-                                    exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.tuckExit()),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.course_weeks_clear),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = scheme.onSurfaceVariant,
-                                        modifier =
-                                            Modifier
-                                                .clip(CircleShape)
-                                                .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                                    selectedWeeks = emptySet()
-                                                }.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-                            WeekRangeTrack(
-                                selectedWeeks = selectedWeeks,
-                                totalWeeks = safeTotal,
-                                anchorWeek = safeAnchor,
-                                onChange = { selectedWeeks = it },
-                                expandPastLabel = stringResource(R.string.weeks_all),
-                                collapsePastLabel = stringResource(R.string.slot_picker_weeks_collapse),
-                                summaryPrefix = "${stringResource(R.string.week_label)} ",
-                                emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
-                                startBoundLabel = stringResource(R.string.week_n, safeAnchor),
-                                endBoundLabel = stringResource(R.string.week_n, safeTotal),
-                            )
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = !preview.isNullOrEmpty(),
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
-            ) {
-                ConflictCard(title = stringResource(R.string.conflict_title)) {
-                    preview.orEmpty().take(4).forEach {
-                        Text(
-                            stringResource(R.string.conflict_line, it.aTitle, it.bTitle, it.start.toLocalDate().toString()),
-                            style = MaterialTheme.typography.bodyMedium,
+                        CourseWeekPicker(
+                            selectedWeeks = selectedWeeks,
+                            totalWeeks = totalWeeks,
+                            anchorWeek = focusWeek,
+                            onChange = { selectedWeeks = it },
+                            showInlineLabel = false,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                 }
             }
+
+            CourseConflictPreview(preview)
 
             // ── 第三段：课堂内容与备注 ──
             ExpressiveGroup(title = stringResource(R.string.course_info_section)) {
@@ -792,78 +534,11 @@ fun SingleCourseEditScreen(
             }
 
             // ── 第四段：单周调停课（内联一键恢复） ──
-            val courseIds =
-                remember(snap.courses, sem.id, target) {
-                    snap.courses
-                        .filter { it.deletedAt == null && it.semesterId == sem.id && it.name == target.name }
-                        .map { it.id }
-                        .toSet() + target.id
-                }
-            val courseExceptions =
-                remember(snap.exceptions, courseIds) {
-                    snap.exceptions
-                        .filter { it.deletedAt == null && it.courseId in courseIds }
-                        .sortedWith(compareBy({ it.week }, { it.id }))
-                }
-            if (courseExceptions.isNotEmpty()) {
-                val coursesById = remember(snap.courses) { snap.courses.associateBy { it.id } }
-                ExpressiveGroup(
-                    title = stringResource(R.string.course_exceptions_section),
-                    trailing = courseExceptions.size.toString(),
-                ) {
-                    courseExceptions.forEach { ex ->
-                        item {
-                            val baseCourse = coursesById[ex.courseId] ?: target
-                            val summary =
-                                if (ex.type == ExceptionType.CANCEL) {
-                                    stringResource(R.string.course_exception_cancel, ex.week)
-                                } else {
-                                    val targetWeek = ex.newWeek ?: ex.week
-                                    val targetDow = ex.newDayOfWeek ?: baseCourse.dayOfWeek
-                                    val sp = ex.newStartPeriod ?: baseCourse.startPeriod
-                                    val ep = ex.newEndPeriod ?: baseCourse.endPeriod
-                                    val dowLabel = ctx.getString(R.string.weekday_prefix, ctx.weekdayShort(targetDow))
-                                    val baseText =
-                                        if (sp == ep) {
-                                            stringResource(R.string.course_exception_move_single, ex.week, targetWeek, dowLabel, sp)
-                                        } else {
-                                            stringResource(R.string.course_exception_move, ex.week, targetWeek, dowLabel, sp, ep)
-                                        }
-                                    val roomNote = ex.newRoom?.takeIf { it.isNotBlank() && it != baseCourse.room }
-                                    if (roomNote != null) "$baseText · $roomNote" else baseText
-                                }
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    summary,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = scheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = {
-                                    actions.commit(
-                                        ChangeSet(
-                                            Ids.next(),
-                                            ctx.getString(R.string.restore_class_desc, target.name),
-                                            Source.MANUAL,
-                                            System.currentTimeMillis(),
-                                            listOf(Change.Remove(ex)),
-                                        ),
-                                        ctx.getString(R.string.restore_class_toast),
-                                    )
-                                }) {
-                                    Text(stringResource(R.string.course_exception_restore))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            CourseExceptionsSection(
+                snap = snap,
+                semesterId = sem.id,
+                course = target,
+            )
 
             // ── 底部操作：多时段管理（多时段课程可见）与删除课程 ──
             ExpressiveGroup {

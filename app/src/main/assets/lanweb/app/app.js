@@ -162,8 +162,10 @@
     view: 'timetable', // today | timetable | tasks | workstudy | mcp
     selectedSemesterId: null,
     currentWeek: 1,
+    reauthPreserveWeek: false,
     timetableFilter: 'all', // all | NORMAL | EXAM | SHIFT
     taskFilter: 'all', // all | today | parcel | exam | dropped | done
+    taskListFilter: '', // '' | taskList.id
     taskSearch: '',
     workStudyMonth: currentYearMonth(),
     hourlyWage: savedHourlyWage !== null ? savedHourlyWage : 25,
@@ -1837,6 +1839,7 @@
     state.token = '';
     state.user = null;
     state.undoStack = [];
+    state.reauthPreserveWeek = true;
     state.connectionState = 'expired';
     state.connectionError = '';
     state.consecutivePollFailures = 0;
@@ -1844,7 +1847,7 @@
     stopPolling();
     renderConnectionBanner();
     setGateHostStatus('connected');
-    showGate('会话已过期或已断开，请重新输入 6 位连接码');
+    showGate('会话已过期或已断开，请重新输入 6 位连接码', { preserveWorkbench: true });
   }
 
   function setSyncIndicator(status, label) {
@@ -1969,10 +1972,10 @@
     const mainStageEl = document.getElementById('main-stage');
     const activeEl = document.activeElement;
 
-    // 1. Topbar: only rebuild when semesters changed on timetable/today and no editable control is active
+    // 1. Topbar: only rebuild when semesters or task lists changed on affected views and no editable control is active
     const needsTopbar =
-      changedKinds.has('semester') &&
-      (state.view === 'timetable' || state.view === 'today');
+      (changedKinds.has('semester') && (state.view === 'timetable' || state.view === 'today')) ||
+      (changedKinds.has('tasklist') && state.view === 'tasks');
     if (needsTopbar) {
       const topbarFocused = topbarEl && topbarEl.contains(activeEl) && isEditableElement(activeEl);
       if (topbarFocused || state.isComposing) {
@@ -2017,6 +2020,9 @@
     const wasDisconnected = state.connectionState !== 'online';
     setSyncIndicator('syncing', wasDisconnected ? '重连中…' : '同步中…');
     renderConnectionBanner();
+    const prevSemesterId = state.selectedSemesterId;
+    const preserveWeekOnReset = Boolean(fullReset && state.reauthPreserveWeek);
+    if (fullReset) state.reauthPreserveWeek = false;
     try {
       if (fullReset) {
         state.cursor = 0;
@@ -2083,7 +2089,12 @@
       state.lastSyncAt = new Date();
       const sem = getActiveSemester();
       if (fullReset && sem) {
-        state.currentWeek = computeCurrentWeek(sem);
+        const maxW = sem.totalWeeks || 20;
+        if (preserveWeekOnReset && prevSemesterId && sem.id === prevSemesterId) {
+          state.currentWeek = Math.min(Math.max(Number(state.currentWeek) || 1, 1), maxW);
+        } else {
+          state.currentWeek = computeCurrentWeek(sem);
+        }
       }
       setConnectionState('online');
       setSyncIndicator('idle', '已同步');
@@ -2397,7 +2408,8 @@
       else input.removeAttribute('aria-invalid');
     });
   }
-  function showGate(errorMsg = '') {
+  function showGate(errorMsg = '', options = {}) {
+    const preserveWorkbench = Boolean(options && options.preserveWorkbench);
     const shell = document.getElementById('app-shell');
     const gate = document.getElementById('gate-view');
     shell.classList.add('hidden');
@@ -2408,7 +2420,15 @@
     state.weekPopoverOpen = false;
     weekPopoverFocus.clearTrigger();
     closeShortcutHelp({ restoreFocus: false });
-    closeInspector(false);
+    if (preserveWorkbench) {
+      if (state.inspector && state.inspector.pendingAction) {
+        state.inspector.pendingAction = null;
+        renderInspectorBanners();
+      }
+      inspectorFocus.syncModalState();
+    } else {
+      closeInspector(false, true);
+    }
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
       errEl.textContent = errorMsg;
@@ -2481,12 +2501,21 @@
         setPinInvalid(false);
         if (input.value && idx < inputs.length - 1) {
           inputs[idx + 1].focus();
+        } else if (input.value && idx === inputs.length - 1) {
+          const allFilled = inputs.every((i) => i.value.trim().length === 1);
+          if (allFilled && Date.now() >= state.lockoutUntil && !btn.disabled) {
+            form.requestSubmit();
+          }
         }
       });
 
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Backspace' && !input.value && idx > 0) {
+          e.preventDefault();
+          inputs[idx - 1].value = '';
           inputs[idx - 1].focus();
+          errEl.classList.add('hidden');
+          setPinInvalid(false);
         } else if (e.key === 'ArrowLeft' && idx > 0) {
           inputs[idx - 1].focus();
         } else if (e.key === 'ArrowRight' && idx < inputs.length - 1) {
@@ -2584,6 +2613,8 @@
     state.token = '';
     state.user = null;
     state.undoStack = [];
+    state.reauthPreserveWeek = false;
+    state.selectedSemesterId = null;
     state.connectionState = 'online';
     state.connectionError = '';
     state.consecutivePollFailures = 0;
@@ -3156,8 +3187,36 @@
         }),
       );
 
+      if (state.taskListFilter && !state.taskLists.has(state.taskListFilter)) {
+        state.taskListFilter = '';
+      }
+      const syncedLists = Array.from(state.taskLists.values()).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+      if (syncedLists.length > 0) {
+        center.appendChild(
+          el(
+            'select',
+            {
+              id: 'task-list-filter',
+              className: 'task-list-select',
+              'aria-label': '按清单筛选',
+              onChange: (e) => {
+                state.taskListFilter = e.target.value || '';
+                renderAll();
+              },
+            },
+            el('option', { value: '', selected: !state.taskListFilter, text: '全部清单' }),
+            syncedLists.map((l) => el('option', { value: l.id, selected: state.taskListFilter === l.id, text: l.name })),
+          ),
+        );
+      }
+
       createBtn.classList.remove('hidden');
-      createLabel.textContent = '+ 新建待办';
+      createLabel.textContent =
+        state.taskFilter === 'parcel'
+          ? '+ 新建快递'
+          : state.taskFilter === 'exam'
+            ? '+ 新建考试'
+            : '+ 新建待办';
     } else if (state.view === 'workstudy') {
       const sem = getActiveSemester();
       const [y, m] = state.workStudyMonth.split('-').map(Number);
@@ -3962,6 +4021,7 @@
     const isDone = Boolean(task.done && !isDropped);
     const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
     const course = task.courseId ? state.courses.get(task.courseId) : null;
+    const taskList = task.listId ? state.taskLists.get(task.listId) : null;
     const courseWeek = task.extra && task.extra.courseWeek ? task.extra.courseWeek : '';
     const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === task.id);
     const subDone = subtasks.filter((t) => t.done).length;
@@ -4003,6 +4063,16 @@
       left.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
     }
 
+    if (taskList && taskList.name) {
+      left.appendChild(
+        el('span', {
+          className: 'badge badge--sm badge--surface task-list-badge truncate',
+          text: taskList.name,
+          title: taskList.name,
+        }),
+      );
+    }
+
     if (task.remindPersistent && !isDone && !isDropped) {
       left.appendChild(icon('bell', 'ic-16', '持续提醒'));
     }
@@ -4038,26 +4108,32 @@
     });
   }
 
-  function fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot) {
+  function fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot) {
     const q = state.taskSearch.trim().toLowerCase();
     const todayStr = formatDate(new Date());
+    if (state.taskListFilter && !state.taskLists.has(state.taskListFilter)) {
+      state.taskListFilter = '';
+    }
+    const activeListFilter = state.taskListFilter;
 
     const topLevel = Array.from(state.tasks.values()).filter((t) => !t.parentId);
     const matchesSearch = (t) => {
       if (!q) return true;
       const meta = getParcelMeta(t);
       const course = t.courseId ? state.courses.get(t.courseId) : null;
-      const hay = [t.title, t.note, meta.code, meta.place, meta.company, course ? course.name : ''].join(' ').toLowerCase();
+      const taskList = t.listId ? state.taskLists.get(t.listId) : null;
+      const hay = [t.title, t.note, meta.code, meta.place, meta.company, course ? course.name : '', taskList ? taskList.name : ''].join(' ').toLowerCase();
       return hay.includes(q);
     };
 
-    const filtered = topLevel.filter(matchesSearch);
+    const searchMatched = topLevel.filter(matchesSearch);
+    const filtered = activeListFilter ? searchMatched.filter((t) => t.listId === activeListFilter) : searchMatched;
     const parcels = filtered.filter((t) => isParcelTask(t));
     const regular = filtered.filter((t) => !isParcelTask(t));
 
     // Compact Work-Study preview strip on "all" filter if shifts exist
     wsSlot.replaceChildren();
-    if (state.taskFilter === 'all' && !q) {
+    if (state.taskFilter === 'all' && !activeListFilter && !q) {
       const ws = summarizeWorkStudyMonth(state.workStudyMonth);
       if (ws.shifts.length > 0) {
         const [, m] = state.workStudyMonth.split('-').map(Number);
@@ -4091,6 +4167,7 @@
       .filter((p) => {
         if (state.taskFilter === 'parcel') return true;
         if (state.taskFilter === 'today') return !p.done && !p.dropped;
+        if (q) return true;
         return !p.dropped;
       })
       .sort((a, b) => Number(a.done) - Number(b.done) || (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -4110,7 +4187,7 @@
               type: 'button',
               className: 'btn btn-tonal btn-pill',
               text: '+ 添加快递取件',
-              onClick: () => openTaskInspector(null, true),
+              onClick: () => openTaskInspector(null, true, { defaults: activeListFilter ? { listId: activeListFilter } : {} }),
             }),
           ),
         );
@@ -4118,6 +4195,7 @@
     }
 
     // Todos section
+    let visibleTodoCount = 0;
     if (todoCountEl && todoListSlot && state.taskFilter !== 'parcel') {
       const visibleTodos = regular
         .filter((t) => {
@@ -4129,7 +4207,8 @@
             const dt = parseLocalDateTime(t.due);
             return !dt || formatDate(dt) <= todayStr;
           }
-          // 'all': active first, then dropped/done collapsed below
+          // 'all': when searching, include completed and dropped tasks; otherwise active + dropped
+          if (q) return true;
           return !t.done || t.dropped;
         })
         .sort((a, b) => {
@@ -4140,8 +4219,9 @@
           return (b.updatedAt || 0) - (a.updatedAt || 0);
         });
 
+      visibleTodoCount = visibleTodos.length;
       const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length;
-      todoCountEl.textContent = `${state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项`;
+      todoCountEl.textContent = `${q || state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项`;
       todoListSlot.replaceChildren();
 
       if (visibleTodos.length === 0) {
@@ -4159,13 +4239,49 @@
         todoListSlot.appendChild(list);
       }
     }
+
+    // Hidden-matches recovery cue when active tab or list filter hides matching search results
+    if (searchCueSlot) {
+      searchCueSlot.replaceChildren();
+      const visibleCount = (showParcels ? visibleParcels.length : 0) + visibleTodoCount;
+      const hiddenCount = Math.max(0, searchMatched.length - visibleCount);
+      if (q && hiddenCount > 0 && (state.taskFilter !== 'all' || activeListFilter)) {
+        searchCueSlot.appendChild(
+          el(
+            'div',
+            { id: 'tasks-search-scope-cue', className: 'search-scope-cue', role: 'status' },
+            el('span', {
+              className: 'body-md',
+              text: visibleCount === 0
+                ? `当前筛选下无结果，其他标签或清单中还有 ${hiddenCount} 项匹配`
+                : `当前筛选隐藏了另外 ${hiddenCount} 项匹配结果`,
+            }),
+            el('button', {
+              id: 'search-show-all-btn',
+              type: 'button',
+              className: 'btn btn-tonal btn-pill btn-sm',
+              text: `查看全部 ${searchMatched.length} 项匹配`,
+              onClick: () => {
+                state.taskFilter = 'all';
+                state.taskListFilter = '';
+                renderAll();
+                const searchInput = document.getElementById('task-search-input');
+                if (searchInput) searchInput.focus();
+              },
+            }),
+          ),
+        );
+      }
+    }
   }
 
   function renderTasksView(stage) {
     const wrap = el('div', { className: 'page-center' });
     const wsSlot = el('div', { id: 'tasks-ws-slot' });
+    const searchCueSlot = el('div', { id: 'tasks-search-cue-slot' });
     const parcelSlot = el('div', { id: 'tasks-parcel-slot' });
     wrap.appendChild(wsSlot);
+    wrap.appendChild(searchCueSlot);
     wrap.appendChild(parcelSlot);
 
     let todoCountEl = null;
@@ -4173,19 +4289,23 @@
     if (state.taskFilter !== 'parcel') {
       todoCountEl = el('span', { id: 'tasks-todo-count', className: 'label-md text-muted tabular' });
       todoListSlot = el('div', { id: 'tasks-todo-list-slot' });
+      const activeListOverrides = () =>
+        state.taskListFilter && state.taskLists.has(state.taskListFilter) ? { listId: state.taskListFilter } : {};
       let quickAddBar = null;
       if (state.taskFilter === 'exam') {
         quickAddBar = renderQuickAddBar({
           placeholder: '输入考试或倒计时标题，回车新建…',
-          overrides: () => ({ extra: { kind: 'EXAM' } }),
+          overrides: () => Object.assign(activeListOverrides(), { extra: { kind: 'EXAM' } }),
         });
       } else if (state.taskFilter === 'today') {
         quickAddBar = renderQuickAddBar({
           placeholder: '输入今日待办标题，回车新建…',
-          overrides: () => ({ due: formatDate(new Date()), dueHasTime: false }),
+          overrides: () => Object.assign(activeListOverrides(), { due: formatDate(new Date()), dueHasTime: false }),
         });
       } else if (state.taskFilter !== 'done' && state.taskFilter !== 'dropped') {
-        quickAddBar = renderQuickAddBar();
+        quickAddBar = renderQuickAddBar({
+          overrides: activeListOverrides,
+        });
       }
       const todoSec = el(
         'section',
@@ -4202,18 +4322,19 @@
       wrap.appendChild(todoSec);
     }
 
-    fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot);
+    fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot);
     stage.appendChild(wrap);
   }
 
   function refreshMainStagePreservingQuickAdd() {
     if (state.view === 'tasks') {
       const wsSlot = document.getElementById('tasks-ws-slot');
+      const searchCueSlot = document.getElementById('tasks-search-cue-slot');
       const parcelSlot = document.getElementById('tasks-parcel-slot');
       const todoCountEl = document.getElementById('tasks-todo-count');
       const todoListSlot = document.getElementById('tasks-todo-list-slot');
       if (wsSlot && parcelSlot) {
-        fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot);
+        fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot);
         return;
       }
     } else if (state.view === 'today') {
@@ -4822,7 +4943,27 @@
     }
     const remoteNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, remote));
     const draftNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, state.inspector.draft));
-    if (remoteNorm !== draftNorm && state.inspector.remoteBaseline && remoteNorm !== state.inspector.remoteBaseline) {
+    if (remoteNorm === draftNorm) {
+      state.inspector.baseline = remoteNorm;
+      state.inspector.remoteBaseline = remoteNorm;
+      if (state.inspector.remoteNotice) {
+        state.inspector.remoteNotice = null;
+        renderInspectorBanners();
+      }
+      return;
+    }
+    if (!isInspectorDirty()) {
+      const freshDraft = JSON.parse(JSON.stringify(remote));
+      freshDraft.remindMinutesList = normalizeRemindList(freshDraft);
+      if (state.inspector.kind === 'task' && !freshDraft.extra) freshDraft.extra = {};
+      state.inspector.draft = freshDraft;
+      state.inspector.baseline = remoteNorm;
+      state.inspector.remoteBaseline = remoteNorm;
+      state.inspector.remoteNotice = null;
+      renderInspector();
+      return;
+    }
+    if (state.inspector.remoteBaseline && remoteNorm !== state.inspector.remoteBaseline) {
       state.inspector.remoteBaseline = remoteNorm;
       state.inspector.remoteNotice = 'updated';
       renderInspectorBanners();
@@ -5059,7 +5200,7 @@
           document.querySelector('.topbar'),
           document.getElementById('main-stage'),
         ].filter(Boolean),
-      isOpen: () => Boolean(state.inspector),
+      isOpen: () => Boolean(state.inspector && state.token),
       isModalActive: () => MOBILE_INSPECTOR_MQ.matches,
       getInitialFocus: () => {
         const bodyEl = document.getElementById('inspector-body');
@@ -5277,6 +5418,28 @@
     );
   }
 
+  function buildTaskContextDefaults() {
+    const defaults = {};
+    if (state.view === 'tasks') {
+      if (state.taskFilter === 'parcel') {
+        defaults.source = 'PARCEL';
+        defaults.extra = { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' };
+      } else if (state.taskFilter === 'exam') {
+        defaults.extra = { kind: 'EXAM' };
+      } else if (state.taskFilter === 'today') {
+        defaults.due = formatDate(new Date());
+        defaults.dueHasTime = false;
+      }
+      if (state.taskListFilter && state.taskLists.has(state.taskListFilter)) {
+        defaults.listId = state.taskListFilter;
+      }
+    } else if (state.view === 'today') {
+      defaults.due = formatDate(new Date());
+      defaults.dueHasTime = false;
+    }
+    return defaults;
+  }
+
   function openTaskInspector(task, asParcel = false, options = {}) {
     if (!options.force && state.inspector && state.inspector.kind === 'task' && task && state.inspector.id === task.id) {
       return;
@@ -5284,18 +5447,30 @@
     if (!options.force && isInspectorDirty()) {
       requestInspectorAction({
         label: '切换任务',
-        run: () => openTaskInspector(task, asParcel, { force: true }),
+        run: () => openTaskInspector(task, asParcel, Object.assign({}, options, { force: true })),
       });
       return;
     }
     inspectorFocus.captureTrigger({ itemKind: 'task', itemId: task ? task.id : null });
+    const extraDefaults = options && options.defaults ? options.defaults : {};
+    const parcelMode = Boolean(asParcel || extraDefaults.source === 'PARCEL');
+    const mergedDefaults = Object.assign(
+      {},
+      parcelMode
+        ? { source: 'PARCEL', extra: { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' } }
+        : {},
+      extraDefaults,
+    );
+    if (parcelMode || extraDefaults.extra) {
+      mergedDefaults.extra = Object.assign(
+        {},
+        parcelMode ? { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' } : {},
+        extraDefaults.extra || {},
+      );
+    }
     const base = task
       ? JSON.parse(JSON.stringify(task))
-      : createBlankTask(
-          asParcel
-            ? { source: 'PARCEL', extra: { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' } }
-            : {},
-        );
+      : createBlankTask(mergedDefaults);
     base.remindMinutesList = normalizeRemindList(base);
     if (!base.extra) base.extra = {};
     const baseline = JSON.stringify(normalizeDraftForCompare('task', base));
@@ -6270,7 +6445,8 @@
     const d = state.inspector.draft;
     const errors = state.inspector.errors || {};
     const isParcel = isParcelTask(d);
-    titleEl.textContent = isNew ? (isParcel ? '新建快递取件' : '新建待办') : '任务详情 / 编辑';
+    const isExam = isExamTask(d);
+    titleEl.textContent = isNew ? (isParcel ? '新建快递取件' : isExam ? '新建考试' : '新建待办') : '任务详情 / 编辑';
 
     const titleErrorEl = el('p', {
       id: 'inspector-task-title-error',
@@ -6330,14 +6506,40 @@
         (next) => {
           d.source = next ? 'PARCEL' : 'MANUAL';
           if (!d.extra) d.extra = {};
-          if (next && !d.extra.code) d.extra.code = '';
-          if (!next) {
+          if (next) {
+            if (!d.extra.code) d.extra.code = '';
+            if (d.extra.kind === 'EXAM' || d.extra.kind === 'COUNTDOWN') {
+              delete d.extra.kind;
+            }
+          } else {
             delete d.extra.code;
             delete d.extra.pickupCode;
           }
           renderInspector();
         },
         'inspector-task-parcel',
+      ),
+    );
+
+    // Exam toggle
+    bodyEl.appendChild(
+      renderSwitchRow(
+        '考试 / 倒计时',
+        '归入考试标签并在任务列表中突出显示',
+        isExam,
+        (next) => {
+          if (!d.extra) d.extra = {};
+          if (next) {
+            d.source = 'MANUAL';
+            delete d.extra.code;
+            delete d.extra.pickupCode;
+            d.extra.kind = 'EXAM';
+          } else {
+            delete d.extra.kind;
+          }
+          renderInspector();
+        },
+        'inspector-task-exam',
       ),
     );
 
@@ -7505,7 +7707,10 @@
       if (state.view === 'timetable') openCourseInspector(null);
       else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
       else if (state.view === 'mcp') fetchMcpStatus(false);
-      else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
+      else {
+        const defaults = buildTaskContextDefaults();
+        openTaskInspector(null, defaults.source === 'PARCEL', { defaults });
+      }
     });
 
     // Track CJK IME composition & flush deferred background refreshes safely
@@ -7585,13 +7790,27 @@
         closeShortcutHelp({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
-        else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
+        else {
+          const defaults = buildTaskContextDefaults();
+          openTaskInspector(null, defaults.source === 'PARCEL', { defaults });
+        }
       } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         closeShortcutHelp({ restoreFocus: false });
-        if (state.view !== 'tasks') switchView('tasks');
+        if (state.view !== 'tasks') {
+          switchView('tasks');
+          if (state.view !== 'tasks') return;
+        }
+        if (state.taskFilter !== 'all' || state.taskListFilter) {
+          state.taskFilter = 'all';
+          state.taskListFilter = '';
+          renderAll();
+        }
         const search = document.getElementById('task-search-input');
-        if (search) search.focus();
+        if (search) {
+          search.focus();
+          search.select();
+        }
       } else if (e.key === '[') {
         if (state.view === 'timetable') {
           if (state.currentWeek > 1) {

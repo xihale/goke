@@ -53,6 +53,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
@@ -97,11 +98,17 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
         )
     val onStartCaptcha: (() -> Unit)? = if (captchaUsername.isNotEmpty()) captchaRecovery::start else null
 
+    OnJxfwAuthReturn(nav = nav) {
+        if (!state.busy) {
+            onRefresh()
+        }
+    }
+
     JxfwNoticesContent(
         state = state,
         onBack = onBack,
         onRefresh = onRefresh,
-        onOpenJxfw = { nav.push(Route.Jxfw) },
+        onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
         onMarkAllRead = { app.jxfw.markAllNoticesRead() },
         onNoticeClick = { notice ->
             app.jxfw.markNoticeRead(notice.id)

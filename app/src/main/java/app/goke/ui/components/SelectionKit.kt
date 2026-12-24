@@ -905,6 +905,7 @@ fun <T> InlineTabStrip(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
     itemSpacing: Dp = 18.dp,
+    onLongSelect: ((T) -> Unit)? = null,
 ) {
     if (options.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
@@ -1009,6 +1010,7 @@ fun <T> InlineTabStrip(
                     label = label,
                     selected = value == selected,
                     onClick = { onSelect(value) },
+                    onLongClick = onLongSelect?.let { cb -> { cb(value) } },
                     showIndicator = false,
                     modifier =
                         Modifier.onPlaced { coords ->
@@ -1042,6 +1044,7 @@ fun InlineTabItem(
     modifier: Modifier = Modifier,
     role: Role = if (selected == null) Role.Button else Role.Tab,
     showIndicator: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val onPrimary = LocalOnPrimaryContainer.current
@@ -1068,7 +1071,7 @@ fun InlineTabItem(
             .semantics {
                 this.role = role
                 if (role != Role.Button) this.selected = isSelected
-            }.mintClickable(pressedScale = 0.96f) { onClick() }
+            }.mintClickable(pressedScale = 0.96f, onLongClick = onLongClick) { onClick() }
             .drawBehind {
                 if (!showIndicator || indicatorFraction <= 0.01f) return@drawBehind
                 val w = 16.dp.toPx() * indicatorFraction

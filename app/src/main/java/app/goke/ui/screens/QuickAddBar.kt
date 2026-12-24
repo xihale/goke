@@ -209,6 +209,7 @@ internal fun QuickAddSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     anchorDate: LocalDate? = null,
+    initialWhen: WhenPick? = null,
     acceptShare: Boolean = true,
 ) {
     val nav = LocalNav.current
@@ -257,6 +258,9 @@ internal fun QuickAddSheet(
     val text = field.text
     // 工具栏的优先级 / 清单同样就地展开，不弹浮层（浮层在键盘上方会留一条空、还遮住输入）
     var toolPanel by remember { mutableStateOf<QuickPanel?>(null) }
+    var creatingList by remember { mutableStateOf(false) }
+    var selectedListIdOverride by remember { mutableStateOf<String?>(null) }
+    var clearedDefaultList by remember { mutableStateOf(false) }
     // 日期面板：日期/时间段 + 提醒 + 重复一次选好；设了就压过文本里识别出的日期
     var whenPanel by remember { mutableStateOf(false) }
     var panelWhen by remember { mutableStateOf<WhenPick?>(null) }
@@ -280,6 +284,13 @@ internal fun QuickAddSheet(
         if (!isTabVisible) {
             confirmDiscard = false
             currentOnDismiss()
+        }
+    }
+
+    LaunchedEffect(visible, initialWhen) {
+        if (visible) {
+            submitted = false
+            panelWhen = initialWhen
         }
     }
 
@@ -324,11 +335,35 @@ internal fun QuickAddSheet(
         val placed = placeOnAnchor(items, anchorDate, defaultBucket)
         val first = placed.first().result
         val desc = if (placed.size == 1) ctx.getString(R.string.add_task_desc, first.title) else ctx.getString(R.string.todo_batch_desc, placed.size)
+        val wp = panelWhen
+        val firstDue = first.due
         val where =
-            first.due
-                ?.takeIf { placed.size == 1 }
-                ?.let { " · " + ctx.dueLabel(it, first.dueHasTime, now.toLocalDate()) }
-                .orEmpty()
+            when {
+                placed.size != 1 -> {
+                    ""
+                }
+
+                wp != null -> {
+                    val base = ctx.dueLabel(wp.date.atStartOfDay(), false, now.toLocalDate())
+                    val startStr = wp.start?.hm()
+                    val endStr = wp.end?.hm()
+                    val formatted =
+                        when {
+                            startStr != null && endStr != null -> "$base $startStr–$endStr"
+                            startStr != null -> "$base $startStr"
+                            else -> base
+                        }
+                    " · $formatted"
+                }
+
+                firstDue != null -> {
+                    " · " + ctx.dueLabel(firstDue, first.dueHasTime, now.toLocalDate())
+                }
+
+                else -> {
+                    ""
+                }
+            }
         val msg = if (placed.size == 1) ctx.getString(R.string.task_added_toast, first.title) + where else ctx.getString(R.string.todo_batch_toast, placed.size)
         val ov =
             if (panelWhen != null || panelRemindList.isNotEmpty() || panelFreq != null) {
@@ -350,13 +385,16 @@ internal fun QuickAddSheet(
             } else {
                 null
             }
+        val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
         actions.feedback(FeedbackEvent.SUCCESS)
-        actions.commit(buildQuickTasks(snap, placed, listFilter, defaultBucket, now, desc, ov), msg, undoable = placed.size > 1)
+        actions.commit(buildQuickTasks(snap, placed, effectiveDefaultListId, defaultBucket, now, desc, ov), msg, undoable = placed.size > 1)
     }
 
     fun clearDraft() {
         field = TextFieldValue("")
         dismissedTokens = emptySet()
+        selectedListIdOverride = null
+        clearedDefaultList = false
         panelWhen = null
         panelRemindList = emptyList()
         panelPersistent = false
@@ -374,7 +412,11 @@ internal fun QuickAddSheet(
         onDismiss()
     }
 
-    val hasDraft = text.isNotBlank() || panelWhen != null || panelRemindList.isNotEmpty() || panelFreq != null
+    val hasDraft =
+        text.isNotBlank() ||
+            (panelWhen != null && panelWhen != initialWhen) ||
+            panelRemindList.isNotEmpty() ||
+            panelFreq != null
     val hasBodyText = parsed != null && !(parsed.tokens.isNotEmpty() && parsed.title == text.trim())
 
     fun requestDiscard() {
@@ -405,7 +447,8 @@ internal fun QuickAddSheet(
         val dateArg = (wp?.date ?: if (parsed?.due == null) fallbackDate else null)?.toString()
         val startArg = wp?.start?.let { LocalDateTime.of(wp.date, it).toString() }
         val endArg = wp?.let { w -> if (w.start != null && w.minutes != null) LocalDateTime.of(w.date, w.start).plusMinutes(w.minutes.toLong()).toString() else null }
-        val resolvedListId = parsed?.listName?.let { n -> snap.lists.firstOrNull { it.name == n }?.id } ?: listFilter
+        val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
+        val resolvedListId = parsed?.listName?.let { n -> snap.lists.firstOrNull { it.name == n }?.id } ?: effectiveDefaultListId
         val resolvedCourseId = parsed?.courseName?.let { n -> snap.courses.firstOrNull { it.deletedAt == null && it.name.contains(n, ignoreCase = true) }?.id }
         val effectiveRemindList = panelRemindList.ifEmpty { parsed?.remindMinutesList.orEmpty() }
         val effectivePersistent =
@@ -462,15 +505,16 @@ internal fun QuickAddSheet(
             defaultBucket == Bucket.TODAY -> stringResource(R.string.today)
             else -> null
         }
-    val defaultListLabel = remember(snap.lists, listFilter) { listFilter?.let { id -> snap.lists.firstOrNull { it.id == id }?.name } }
+    val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
+    val defaultListLabel = remember(snap.lists, effectiveDefaultListId) { effectiveDefaultListId?.let { id -> snap.lists.firstOrNull { it.id == id }?.name } }
 
     app.goke.ui.components.MintSheetOverlay(
         visible = visible,
         onDismissRequest = { discard() },
         modifier = modifier,
         scrimAlpha = 0.22f,
-        canDragDismiss = visible && !whenPanel && !confirmDiscard,
-        predictiveBackEnabled = visible && isTabVisible && !whenPanel && !confirmDiscard,
+        canDragDismiss = visible && !whenPanel && !confirmDiscard && !creatingList,
+        predictiveBackEnabled = visible && isTabVisible && !whenPanel && !confirmDiscard && !creatingList,
         needsConfirmOnDismiss = hasDraft,
         onDismissConfirmRequest = { currentRequestDiscard() },
         onExited = { sheetAlive = false },
@@ -528,7 +572,14 @@ internal fun QuickAddSheet(
                     panelRemindList = emptyList()
                     panelPersistent = false
                 },
-                onRewriteToken = ::rewrite,
+                onRewriteToken = { kinds, add ->
+                    if (QuickTokenKind.LIST in kinds) {
+                        selectedListIdOverride = null
+                        clearedDefaultList = add == null
+                    }
+                    rewrite(kinds, add)
+                },
+                onCreateList = { creatingList = true },
             )
         }
     }
@@ -593,6 +644,40 @@ internal fun QuickAddSheet(
             danger = true,
         )
     }
+    if (creatingList) {
+        TaskListNameDialog(
+            title = stringResource(R.string.list_new_title),
+            confirmLabel = stringResource(R.string.list_create_action),
+            onConfirm = { trimmed ->
+                val existingList = snap.lists.firstOrNull { it.name == trimmed }
+                val targetList =
+                    if (existingList != null) {
+                        existingList
+                    } else {
+                        val nowMs = System.currentTimeMillis()
+                        val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.commit(
+                            app.goke.core.change.Edits
+                                .save(snap, created, ctx.getString(R.string.list_created_desc, created.name), nowMs),
+                            ctx.getString(R.string.list_created_toast, created.name),
+                            undoable = true,
+                        )
+                        created
+                    }
+                if (targetList.name.any { it.isWhitespace() }) {
+                    clearedDefaultList = false
+                    selectedListIdOverride = targetList.id
+                    rewrite(setOf(QuickTokenKind.LIST), null)
+                } else {
+                    clearedDefaultList = false
+                    selectedListIdOverride = targetList.id
+                    rewrite(setOf(QuickTokenKind.LIST), "#${targetList.name}")
+                }
+            },
+            onDismiss = { creatingList = false },
+        )
+    }
 }
 
 /**
@@ -632,6 +717,7 @@ internal fun QuickAddComposer(
     onSetPanelRemind: ((List<Int>, Boolean) -> Unit)? = null,
     onClearPanelRemind: (() -> Unit)? = null,
     onDismissToken: ((QuickToken) -> Unit)? = null,
+    onCreateList: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -685,7 +771,12 @@ internal fun QuickAddComposer(
             panelWhen != null -> {
                 val base = ctx.dueLabel(panelWhen.date.atStartOfDay(), false, today)
                 val time = panelWhen.start?.hm()
-                if (time != null) "$base $time" else base
+                val end = panelWhen.end?.hm()
+                when {
+                    time != null && end != null -> "$base $time–$end"
+                    time != null -> "$base $time"
+                    else -> base
+                }
             }
 
             parsedDue != null -> {
@@ -874,8 +965,13 @@ internal fun QuickAddComposer(
                             label = stringResource(R.string.quick_add_new_list),
                             selected = false,
                             onClick = {
-                                onRewriteToken(setOf(QuickTokenKind.LIST), "#")
-                                onToolPanelChange(null)
+                                if (onCreateList != null) {
+                                    onToolPanelChange(null)
+                                    onCreateList()
+                                } else {
+                                    onRewriteToken(setOf(QuickTokenKind.LIST), "#")
+                                    onToolPanelChange(null)
+                                }
                             },
                         )
                     }
@@ -1068,7 +1164,7 @@ internal fun QuickAddComposer(
                         color = whenTint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 96.dp),
+                        modifier = Modifier.widthIn(max = if (panelWhen?.end != null) 156.dp else 96.dp),
                     )
                 }
                 if (panelFreq != null && panelWhen != null) {
@@ -1309,7 +1405,7 @@ internal fun QuickAddComposer(
                         .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                            if (snap.lists.isEmpty()) {
+                            if (snap.lists.isEmpty() && onCreateList == null) {
                                 onRewriteToken(setOf(QuickTokenKind.LIST), "#")
                                 onToolPanelChange(null)
                             } else {

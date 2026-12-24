@@ -95,6 +95,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.formatRooms
 import app.goke.ui.hm
 import app.goke.ui.icons.ContentCopy
+import app.goke.ui.icons.Event
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.screens.freqLabel
 import app.goke.ui.theme.MintTheme
@@ -117,6 +118,7 @@ fun AgendaRow(
     day: LocalDate? = null,
     listColors: Map<String, Int> = emptyMap(),
     shape: Shape = MaterialTheme.shapes.large,
+    onRescheduleTask: ((Task) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -216,8 +218,15 @@ fun AgendaRow(
 
         is TaskItem -> {
             val inGroup = LocalInExpressiveGroup.current
+            val rescheduleAction = if (!item.task.done) onRescheduleTask else null
             val rowContent: @Composable () -> Unit = {
-                TaskRow(item.task, onToggleTask, onOpenTask, subtitle = if (item.hasTime) item.due.hm() else null)
+                TaskRow(
+                    item.task,
+                    onToggleTask,
+                    onOpenTask,
+                    subtitle = if (item.hasTime) item.due.hm() else null,
+                    onReschedule = rescheduleAction,
+                )
             }
             if (inGroup) {
                 Box(modifier) { rowContent() }
@@ -236,6 +245,7 @@ fun AgendaRow(
 
         is BlockItem -> {
             val t = item.task
+            val rescheduleAction = if (!t.done) onRescheduleTask else null
             if (t.parcelCode() != null) {
                 val inGroup = LocalInExpressiveGroup.current
                 val rowContent: @Composable () -> Unit = {
@@ -244,6 +254,7 @@ fun AgendaRow(
                         onToggleTask,
                         onOpenTask,
                         subtitle = stringResource(R.string.block_subtitle_short, item.start.hm(), item.end.hm()),
+                        onReschedule = rescheduleAction,
                     )
                 }
                 if (inGroup) {
@@ -302,6 +313,16 @@ fun AgendaRow(
                     phase = phase,
                     progress = progress,
                     onClick = { onOpenTask(t.id) },
+                    onLongClick = rescheduleAction?.let { action -> { action(t) } },
+                    trailingAction =
+                        rescheduleAction?.let { action ->
+                            { textFg ->
+                                RowRescheduleButton(
+                                    tint = textFg.copy(alpha = 0.8f),
+                                    onClick = { action(t) },
+                                )
+                            }
+                        },
                     tag = kindTag,
                     emphasizedBorder = isExamBlock,
                     shape = shape,
@@ -322,6 +343,8 @@ private fun RowShell(
     phase: TimePhase,
     progress: Float,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    trailingAction: (@Composable (androidx.compose.ui.graphics.Color) -> Unit)? = null,
     tag: String? = null,
     emphasizedBorder: Boolean = false,
     shape: Shape = MaterialTheme.shapes.large,
@@ -356,8 +379,13 @@ private fun RowShell(
                 } else {
                     Modifier
                 },
-            ).mintClickable(pressedScale = 0.98f, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            ).mintClickable(pressedScale = 0.98f, onLongClick = onLongClick, onClick = onClick)
+            .padding(
+                start = 16.dp,
+                end = if (trailingAction != null) 4.dp else 16.dp,
+                top = if (trailingAction != null) 6.dp else 12.dp,
+                bottom = if (trailingAction != null) 6.dp else 12.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 至少 48dp 时间槽 + 8dp 间隔：常规字号下与 TaskRow 的勾选框槽（12+48+8=68）同起点，大字号时随时间文本自然撑宽不裁切
@@ -384,6 +412,7 @@ private fun RowShell(
             if (subtitle.isNotBlank()) Text(subtitle, color = textFg.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (tag != null) Tag(tag, textFg.copy(alpha = 0.15f), textFg)
+        if (trailingAction != null) trailingAction(textFg)
     }
 }
 
@@ -394,9 +423,11 @@ fun TaskRow(
     onOpen: (String) -> Unit,
     subtitle: String? = null,
     subtitleColor: androidx.compose.ui.graphics.Color? = null,
+    onReschedule: ((Task) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val code = task.parcelCode()
+    val showReschedule = onReschedule != null && !task.done
     val colors = MintTheme.colors
     val inGroup = LocalInExpressiveGroup.current
     val titleColor by animateColorAsState(
@@ -418,7 +449,7 @@ fun TaskRow(
     val startPad = if (inGroup) 6.dp else 12.dp
     val endPad =
         when {
-            code != null -> if (inGroup) 6.dp else 4.dp
+            code != null || showReschedule -> if (inGroup) 6.dp else 4.dp
             inGroup -> 14.dp
             else -> 12.dp
         }
@@ -427,7 +458,10 @@ fun TaskRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp)
-            .mintClickable(pressedScale = 0.98f) { onOpen(task.id) }
+            .mintClickable(
+                pressedScale = 0.98f,
+                onLongClick = if (showReschedule) ({ onReschedule(task) }) else null,
+            ) { onOpen(task.id) }
             .padding(start = startPad, end = endPad, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -513,6 +547,37 @@ fun TaskRow(
         if (code != null) {
             ParcelCodeCopyButton(code, alpha = rowAlpha)
         }
+        if (showReschedule) {
+            RowRescheduleButton(
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = rowAlpha),
+                onClick = { onReschedule(task) },
+            )
+        }
+    }
+}
+
+/** 行尾改期按钮：安静次级图标 + 48dp 触控热区，不与 HorizontalPager 横滑冲突。 */
+@Composable
+private fun RowRescheduleButton(
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val description = stringResource(R.string.todo_reschedule)
+    Box(
+        modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Rounded.Event,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = tint,
+        )
     }
 }
 

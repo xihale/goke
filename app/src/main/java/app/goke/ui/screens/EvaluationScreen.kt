@@ -66,6 +66,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
@@ -174,13 +175,19 @@ fun EvaluationScreen(
         }
     }
 
+    OnJxfwAuthReturn(nav = nav) {
+        if (!evalState.loading) {
+            onRefresh()
+        }
+    }
+
     EvaluationContent(
         loggedIn = jxfwState.loggedIn,
         evalState = evalState,
         preset = selectedPreset,
         onPresetChange = { selectedPreset = it },
         onBack = onBack,
-        onOpenJxfw = { nav.push(Route.Jxfw) },
+        onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
         onRefresh = onRefresh,
         onRequestBatch = { showBatchConfirm = true },
         onOpenItem = onOpenItem,
