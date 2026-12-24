@@ -133,7 +133,7 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
-              landing/*)
+              landing/*|scripts/check_landing_images.py)
                 LANDING=true
                 ;;
             esac
@@ -163,6 +163,9 @@ jobs:
 
       - name: Validate landing/app.js syntax
         run: node --check landing/app.js
+
+      - name: Validate landing/index.html image loading
+        run: python3 scripts/check_landing_images.py
 
   android:
     needs: changes
