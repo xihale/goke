@@ -7,7 +7,7 @@
 | Module / Path | Scope & Key Config | Responsibility |
 |---|---|---|
 | `:core` (`core/`) | Pure Kotlin JVM (Java 17, JUnit 5) | Domain models, `ChangeSet`, recurrence/agenda (`EventExpander`, `CourseExpander`, `Agenda`), `JxfwSync`, `ParcelRuleEngine`, ICS/XLSX import-export, `CalendarBridge`, `CampusContracts` + `UnavailableCampusAdapters` |
-| `:app` (`app/`) | Android (`compileSdk=37`, `minSdk=26`, `targetSdk=36`; flavors `direct` / `store`) | Compose M3 Expressive UI (`ui/`), handwritten SQLite WAL (`MintDb.kt`), `SecretStore`, `SettingsStore`, WorkManager sync, 6 Widgets, System Calendar sync, LAN Web (`lanweb/`), Local MCP (`mcp/`), `store` strips SMS/install perms |
+| `:app` (`app/`) | Android (`compileSdk=37`, `minSdk=26`, `targetSdk=36`; flavor `direct`) | Compose M3 Expressive UI (`ui/`), handwritten SQLite WAL (`MintDb.kt`), `SecretStore`, `SettingsStore`, WorkManager sync, 6 Widgets, System Calendar sync, LAN Web (`lanweb/`), Local MCP (`mcp/`) |
 | `:adapters` (`adapters/`) | Optional private Android lib (auto-wired in `settings.gradle.kts`) | Private `PrivateCampusAdapterFactory` (`RealJxfwAdapter`, `RealTzcsAdapter`, `RealHotWaterAdapter`, `StrVault`) |
 | `:benchmark` (`benchmark/`) | `com.android.test` Macrobenchmark (`app.goke.bench`) | Physical-device Startup / TabSwitch / Navigation / Today / Timetable / Calendar / Todo benchmarks |
 | `ios/GokeCore/` | Swift 6 SPM (`CSQLite`, `GokeCoreModel`, `GokeCore`) | Linux + iOS testable domain models, wire `_t` JSON, SQLite WAL (`SQLiteStore`, `RepositoryActor`), recurrence/agenda, ICS/XLSX, `QuickAddParser`, `CampusContracts` + fallback |
@@ -55,6 +55,6 @@
 
 ## 5. Build, Lint & Test Cheatsheet
 
-- **Android Tests & Build**: `./gradlew :core:test` · `./gradlew :app:testDebugUnitTest` (shots in `app/build/shots/`) · `./gradlew :adapters:testDebugUnitTest` · `./gradlew :app:assembleDebug` (`assembleDirectDebug` / `assembleStoreDebug`) · `./gradlew spotlessCheck` (`spotlessApply`) · `./gradlew :benchmark:connectedBenchmarkAndroidTest`
+- **Android Tests & Build**: `./gradlew :core:test` · `./gradlew :app:testDebugUnitTest` (shots in `app/build/shots/`) · `./gradlew :adapters:testDebugUnitTest` · `./gradlew :app:assembleDebug` (`assembleDirectDebug`) · `./gradlew spotlessCheck` (`spotlessApply`) · `./gradlew :benchmark:connectedBenchmarkAndroidTest`
 - **Lint & Release Scripts**: `python3 scripts/check_ui_rules.py` · `python3 scripts/check_strings.py --unused` · `python3 scripts/extract_changelog.py <tag> --changelog CHANGELOG.md`
 - **iOS Tests, Build & Release**: `cd ios/GokeCore && swift test` · `cd ios/GokeAdapterLoader && swift test` · `cd ios && xcodegen generate` · `cd ios && xtool dev` (`xtool dev build -c release --ipa`) · `python3 scripts/sync_ios_version.py --check` (`--write`) · `python3 scripts/generate_altstore_source.py --from-github-releases`
