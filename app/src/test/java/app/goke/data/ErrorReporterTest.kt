@@ -116,7 +116,7 @@ class ErrorReporterTest {
     @Test
     fun `根组件弹出异常 Modal 支持一键复制堆栈并关闭`() {
         runBlocking { app.repo.load() }
-        app.settings.update { it.copy(privacyAccepted = true, telemetryNoticeSeen = true) }
+        app.settings.update { it.copy(telemetryNoticeSeen = true) }
         rule.setContent {
             val st by app.settings.flow.collectAsState()
             GokeTheme(st) {

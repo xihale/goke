@@ -57,7 +57,6 @@ class TelemetryClientTest {
                     settings = settings,
                     clock = { now },
                     versionProvider = { "0.0.1-beta.42" },
-                    channelProvider = { "direct" },
                     osProvider = { "Android 15" },
                     httpPost = { _, _ ->
                         calls++
@@ -104,7 +103,6 @@ class TelemetryClientTest {
                 TelemetryClient(
                     settings = settings,
                     versionProvider = { "0.0.1-beta.42" },
-                    channelProvider = { "store" },
                     osProvider = { "Android 16" },
                     deviceModelProvider = { "Pixel 9" },
                     httpPost = { _, body ->
