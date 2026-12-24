@@ -1,6 +1,7 @@
 package app.goke.ui.screens
 
 import android.content.Context
+import androidx.core.content.edit
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.ClassroomRoom
 import kotlinx.serialization.Serializable
@@ -226,12 +227,11 @@ internal class ClassroomHotspotStore(
         nowMs: Long = System.currentTimeMillis(),
     ): List<ClassroomHotspot> {
         val updated = ClassroomPickerLogic.recordHotspot(loadHotspots(), building, nowMs)
-        sp
-            .edit()
-            .putString(KEY_HOTSPOTS, json.encodeToString(listSer, updated))
-            .putString(KEY_LAST_CAMPUS, building.campusName)
-            .putString(KEY_LAST_BUILDING, building.code)
-            .apply()
+        sp.edit {
+            putString(KEY_HOTSPOTS, json.encodeToString(listSer, updated))
+            putString(KEY_LAST_CAMPUS, building.campusName)
+            putString(KEY_LAST_BUILDING, building.code)
+        }
         return updated
     }
 

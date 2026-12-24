@@ -2,6 +2,7 @@ package app.goke.mcp
 
 import android.content.Context
 import android.util.Base64
+import androidx.core.content.edit
 import app.goke.data.McpTokenVault
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,13 +48,12 @@ class McpStore(
                     autoCloseMinutes = it.autoCloseMinutes.coerceAtLeast(0),
                 )
             }
-        sp
-            .edit()
-            .putBoolean("enabled", next.enabled)
-            .putBoolean("allowLan", next.allowLan)
-            .putInt("port", next.port)
-            .putInt("autoCloseMinutes", next.autoCloseMinutes)
-            .apply()
+        sp.edit {
+            putBoolean("enabled", next.enabled)
+            putBoolean("allowLan", next.allowLan)
+            putInt("port", next.port)
+            putInt("autoCloseMinutes", next.autoCloseMinutes)
+        }
         _prefs.value = next
     }
 
@@ -88,9 +88,9 @@ class McpStore(
                 false
             }
         if (savedInVault) {
-            sp.edit().remove("fallback_token").apply()
+            sp.edit { remove("fallback_token") }
         } else {
-            sp.edit().putString("fallback_token", token).apply()
+            sp.edit { putString("fallback_token", token) }
         }
     }
 }

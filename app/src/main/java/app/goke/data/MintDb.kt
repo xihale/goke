@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
 import app.goke.core.model.Record
 import app.goke.core.util.MintJson
 
@@ -68,8 +69,7 @@ class MintDb(
         purged: Collection<Record> = emptyList(),
     ) {
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.transaction {
             for (r in upserts) {
                 val v =
                     ContentValues().apply {
@@ -79,9 +79,9 @@ class MintDb(
                         put("updated_at", r.updatedAt)
                         if (r.deletedAt != null) put("deleted_at", r.deletedAt) else putNull("deleted_at")
                     }
-                db.insertWithOnConflict("records", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                insertWithOnConflict("records", null, v, SQLiteDatabase.CONFLICT_REPLACE)
             }
-            for (id in deletes) db.delete("records", "id = ?", arrayOf(id))
+            for (id in deletes) delete("records", "id = ?", arrayOf(id))
             if (op != null) {
                 val v =
                     ContentValues().apply {
@@ -92,7 +92,7 @@ class MintDb(
                         put("json", op.json)
                         if (op.undoneAt != null) put("undone_at", op.undoneAt) else putNull("undone_at")
                     }
-                db.insertWithOnConflict("oplog", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                insertWithOnConflict("oplog", null, v, SQLiteDatabase.CONFLICT_REPLACE)
             }
             for (r in purged) {
                 val v =
@@ -100,14 +100,11 @@ class MintDb(
                         put("id", r.id)
                         put("json", MintJson.encodeToString(Record.serializer(), r))
                     }
-                db.insertWithOnConflict("purged", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                insertWithOnConflict("purged", null, v, SQLiteDatabase.CONFLICT_REPLACE)
             }
             if (markUndone != null) {
-                db.execSQL("UPDATE oplog SET undone_at = ? WHERE id = ?", arrayOf<Any?>(markUndone.second, markUndone.first))
+                execSQL("UPDATE oplog SET undone_at = ? WHERE id = ?", arrayOf<Any?>(markUndone.second, markUndone.first))
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 
@@ -138,14 +135,9 @@ class MintDb(
     }
 
     fun clearAll() {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete("records", null, null)
-            db.delete("oplog", null, null)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+        writableDatabase.transaction {
+            delete("records", null, null)
+            delete("oplog", null, null)
         }
     }
 

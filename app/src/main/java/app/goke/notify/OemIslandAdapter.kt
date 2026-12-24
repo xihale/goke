@@ -3,11 +3,11 @@ package app.goke.notify
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.drawable.Icon
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import app.goke.R
 import org.json.JSONObject
 import java.time.format.DateTimeFormatter
@@ -60,7 +60,7 @@ object OemIslandAdapter {
 
     private val defaultHyperOsFocusProbe =
         HyperOsFocusProbe { context ->
-            val uri = Uri.parse(MIUI_FOCUS_PROVIDER_URI)
+            val uri = MIUI_FOCUS_PROVIDER_URI.toUri()
             val args =
                 Bundle().apply {
                     putString(MIUI_FOCUS_KEY_PACKAGE, context.packageName)

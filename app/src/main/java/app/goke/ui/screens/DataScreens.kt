@@ -57,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.advanced.PreviewPersonSwitcher
@@ -1091,7 +1092,7 @@ fun ImportScreen(
                 }.onFailure { state = ImportState.Failed(it.message.orEmpty()) }
         }
     }
-    LaunchedEffect(uri) { if (uri != null) load(Uri.parse(uri)) }
+    LaunchedEffect(uri) { if (uri != null) load(uri.toUri()) }
     val pickerMimes = arrayOf("application/json", "text/calendar", "text/csv", "text/comma-separated-values", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream", "*/*")
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) load(u) }
     // 从课表「课表文件」进来时直接弹出系统选择器，不再先看一页空状态

@@ -1,7 +1,6 @@
 package app.goke.ui.screens
 
 import android.content.Intent
-import android.net.Uri
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -112,6 +111,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.Agenda
@@ -2817,7 +2817,7 @@ private fun ClassroomErrorBanner(
                     onClick = {
                         runCatching {
                             ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(host))
+                                Intent(Intent.ACTION_VIEW, host.toUri())
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                             )
                         }

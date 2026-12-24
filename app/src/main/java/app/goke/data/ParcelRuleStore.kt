@@ -1,6 +1,7 @@
 package app.goke.data
 
 import android.content.Context
+import androidx.core.content.edit
 import app.goke.core.parcel.ParcelInfo
 import app.goke.core.parcel.ParcelRule
 import app.goke.core.parcel.ParcelRuleEngine
@@ -55,12 +56,11 @@ class ParcelRuleStore(
         )
 
     private fun write(c: ParcelRuleConfig) {
-        sp
-            .edit()
-            .putString(KEY_USER, MintJson.encodeToString(c.user))
-            .putString(KEY_DISABLED, MintJson.encodeToString(c.disabledBuiltins.toList()))
-            .putString(KEY_REJECTS, MintJson.encodeToString(c.rejects))
-            .apply()
+        sp.edit {
+            putString(KEY_USER, MintJson.encodeToString(c.user))
+            putString(KEY_DISABLED, MintJson.encodeToString(c.disabledBuiltins.toList()))
+            putString(KEY_REJECTS, MintJson.encodeToString(c.rejects))
+        }
         _flow.value = c
     }
 

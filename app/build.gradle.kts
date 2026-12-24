@@ -263,6 +263,7 @@ android {
         abortOnError = true
         checkReleaseBuilds = true
         baseline = file("lint-baseline.xml")
+        error += "UseKtx"
     }
     installation {
         installOptions.addAll(listOf("-r", "-d"))

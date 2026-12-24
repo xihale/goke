@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.todo.TaskLogic
@@ -288,7 +290,7 @@ object SnoozePlanner {
             if (taskId !in current) return
             val updated = HashSet(current)
             updated.remove(taskId)
-            sp.edit().putStringSet(KEY_ACTIVE_TASK_IDS, updated).apply()
+            sp.edit { putStringSet(KEY_ACTIVE_TASK_IDS, updated) }
         }
     }
 
@@ -305,10 +307,10 @@ object SnoozePlanner {
             val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val updated = HashSet(sp.getStringSet(KEY_ACTIVE_TASK_IDS, null).orEmpty())
             if (updated.add(taskId)) {
-                sp.edit().putStringSet(KEY_ACTIVE_TASK_IDS, updated).apply()
+                sp.edit { putStringSet(KEY_ACTIVE_TASK_IDS, updated) }
             }
         }
     }
 
-    private fun snoozeUri(taskId: String): Uri = Uri.parse("$SNOOZE_SCHEME://$SNOOZE_HOST/${Uri.encode(taskId)}")
+    private fun snoozeUri(taskId: String): Uri = "$SNOOZE_SCHEME://$SNOOZE_HOST/${Uri.encode(taskId)}".toUri()
 }

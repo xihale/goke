@@ -11,6 +11,8 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withTranslation
 import app.goke.R
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
@@ -44,7 +46,7 @@ object TimetableImage {
         val title = ctx.getString(R.string.image_title, sem.name, week)
         val titleH = 110
         val h = titleH + HEADER + ROW * periods.size + PAD
-        val bmp = Bitmap.createBitmap(W, h, Bitmap.Config.ARGB_8888)
+        val bmp = createBitmap(W, h)
         val c = Canvas(bmp)
         c.drawColor(0xFFF2F7F5.toInt())
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -162,10 +164,9 @@ object TimetableImage {
             }
             tp.textSize = chosenSize
             val sl = titleLayout!!
-            c.save()
-            c.translate(r.left + 9f, contentTop)
-            sl.draw(c)
-            c.restore()
+            c.withTranslation(r.left + 9f, contentTop) {
+                sl.draw(this)
+            }
 
             var metaY = contentTop + sl.height + 4f
             if (extraMeta.isNotEmpty() && metaY + 18f < r.bottom - 6f) {
@@ -181,10 +182,9 @@ object TimetableImage {
                         .setMaxLines(availLines)
                         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                         .build()
-                c.save()
-                c.translate(r.left + 9f, metaY)
-                metaLayout.draw(c)
-                c.restore()
+                c.withTranslation(r.left + 9f, metaY) {
+                    metaLayout.draw(this)
+                }
             }
         }
         return bmp

@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -120,6 +119,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.DeepLinks
 import app.goke.GokeApp
@@ -276,7 +277,7 @@ class WidgetOverlayActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.setFormat(PixelFormat.TRANSLUCENT)
-        window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
+        window.setBackgroundDrawable(AndroidColor.TRANSPARENT.toDrawable())
         stopReminderAlertIfRequested(intent)
         targetState.value = parseTarget(intent)
         returnToListState.value = null
@@ -3050,7 +3051,7 @@ private fun OverlayWidgetListCard(
                                 row.taskId != null -> onOpenTarget(OverlayTarget.TaskDetail(row.taskId))
                                 row.courseId != null -> onOpenTarget(OverlayTarget.CourseDetail(row.courseId, row.courseDate, row.startPeriod, row.endPeriod))
                                 row.eventId != null -> onOpenTarget(OverlayTarget.EventDetail(row.eventId))
-                                else -> onOpenInApp(Uri.parse(row.targetUri))
+                                else -> onOpenInApp(row.targetUri.toUri())
                             }
                         },
                         leading = {
