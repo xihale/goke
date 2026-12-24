@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -167,6 +168,7 @@ internal fun TimetableSwitcherSheet(
     viewedSemester: Semester,
     onSelect: (Semester) -> Unit,
     onCreatedAndSelect: (Semester) -> Unit,
+    onEditSemester: (Semester) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -338,69 +340,74 @@ internal fun TimetableSwitcherSheet(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
-                            val hasRowActions = !isPrimary || sortedSemesters.size > 1
-                            if (hasRowActions) {
-                                Box {
-                                    IconButton(onClick = { rowMenuOpen = true }) {
-                                        Icon(
-                                            Icons.Rounded.MoreVert,
-                                            contentDescription = stringResource(R.string.more_options),
-                                            tint = scheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
+                            Box {
+                                IconButton(onClick = { rowMenuOpen = true }) {
+                                    Icon(
+                                        Icons.Rounded.MoreVert,
+                                        contentDescription = stringResource(R.string.more_options),
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                // ui-lint-ok: 课表行溢出菜单
+                                DropdownMenu(
+                                    expanded = rowMenuOpen,
+                                    onDismissRequest = { rowMenuOpen = false },
+                                    properties = noFocusPopup,
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.edit_timetable)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            onEditSemester(target)
+                                        },
+                                    )
+                                    if (!isPrimary && !target.isReference) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.timetable_set_primary_action)) },
+                                            leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                                            onClick = {
+                                                rowMenuOpen = false
+                                                promoteTarget = target
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.timetable_mark_reference_action)) },
+                                            onClick = {
+                                                rowMenuOpen = false
+                                                val updated = target.copy(isReference = true, isCurrent = false)
+                                                val desc = ctx.getString(R.string.timetable_mark_reference_toast, target.name)
+                                                actions.commit(
+                                                    Edits.save(snap, updated, desc, System.currentTimeMillis()),
+                                                    desc,
+                                                )
+                                            },
                                         )
                                     }
-                                    // ui-lint-ok: 课表行溢出菜单
-                                    DropdownMenu(
-                                        expanded = rowMenuOpen,
-                                        onDismissRequest = { rowMenuOpen = false },
-                                        properties = noFocusPopup,
-                                    ) {
-                                        if (!isPrimary && !target.isReference) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.timetable_set_primary_action)) },
-                                                leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
-                                                onClick = {
-                                                    rowMenuOpen = false
-                                                    promoteTarget = target
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.timetable_mark_reference_action)) },
-                                                onClick = {
-                                                    rowMenuOpen = false
-                                                    val updated = target.copy(isReference = true, isCurrent = false)
-                                                    val desc = ctx.getString(R.string.timetable_mark_reference_toast, target.name)
-                                                    actions.commit(
-                                                        Edits.save(snap, updated, desc, System.currentTimeMillis()),
-                                                        desc,
-                                                    )
-                                                },
-                                            )
-                                        }
-                                        if (target.isReference) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.timetable_convert_personal_action)) },
-                                                onClick = {
-                                                    rowMenuOpen = false
-                                                    val updated = target.copy(isReference = false)
-                                                    val desc = ctx.getString(R.string.timetable_convert_personal_toast, target.name)
-                                                    actions.commit(
-                                                        Edits.save(snap, updated, desc, System.currentTimeMillis()),
-                                                        desc,
-                                                    )
-                                                },
-                                            )
-                                        }
-                                        if (sortedSemesters.size > 1) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.semester_delete)) },
-                                                leadingIcon = { Icon(Icons.Rounded.Delete, null) },
-                                                onClick = {
-                                                    rowMenuOpen = false
-                                                    deleteTarget = target
-                                                },
-                                            )
-                                        }
+                                    if (target.isReference) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.timetable_convert_personal_action)) },
+                                            onClick = {
+                                                rowMenuOpen = false
+                                                val updated = target.copy(isReference = false)
+                                                val desc = ctx.getString(R.string.timetable_convert_personal_toast, target.name)
+                                                actions.commit(
+                                                    Edits.save(snap, updated, desc, System.currentTimeMillis()),
+                                                    desc,
+                                                )
+                                            },
+                                        )
+                                    }
+                                    if (sortedSemesters.size > 1) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.semester_delete)) },
+                                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                                            onClick = {
+                                                rowMenuOpen = false
+                                                deleteTarget = target
+                                            },
+                                        )
                                     }
                                 }
                             }

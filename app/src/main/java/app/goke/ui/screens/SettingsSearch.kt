@@ -111,7 +111,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             subtitleRes = R.string.me_hub_bind_jxfw_sub,
             keywordsRes = R.string.settings_search_kw_jxfw,
             icon = Icons.Rounded.School,
-            route = Route.Jxfw,
+            route = Route.Jxfw(),
             isTopLevel = true,
         ),
         SettingsSearchSpec(
@@ -566,7 +566,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             sectionRes = R.string.me_section_academic,
             keywordsRes = R.string.settings_search_kw_edit_timetable,
             icon = Icons.Rounded.CalendarViewWeek,
-            route = Route.EditTimetable,
+            route = Route.EditTimetable(),
             isTopLevel = true,
         ),
         SettingsSearchSpec(
@@ -575,7 +575,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             sectionRes = R.string.tab_timetable,
             keywordsRes = R.string.settings_search_kw_periods,
             icon = Icons.Rounded.Schedule,
-            route = Route.Periods,
+            route = Route.Periods(),
         ),
     )
 
