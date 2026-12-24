@@ -209,6 +209,7 @@ internal fun QuickAddSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     anchorDate: LocalDate? = null,
+    initialWhen: WhenPick? = null,
     acceptShare: Boolean = true,
 ) {
     val nav = LocalNav.current
@@ -283,6 +284,13 @@ internal fun QuickAddSheet(
         }
     }
 
+    LaunchedEffect(visible, initialWhen) {
+        if (visible) {
+            submitted = false
+            panelWhen = initialWhen
+        }
+    }
+
     LaunchedEffect(visible) {
         nav.composerOpen = visible
     }
@@ -324,11 +332,35 @@ internal fun QuickAddSheet(
         val placed = placeOnAnchor(items, anchorDate, defaultBucket)
         val first = placed.first().result
         val desc = if (placed.size == 1) ctx.getString(R.string.add_task_desc, first.title) else ctx.getString(R.string.todo_batch_desc, placed.size)
+        val wp = panelWhen
+        val firstDue = first.due
         val where =
-            first.due
-                ?.takeIf { placed.size == 1 }
-                ?.let { " · " + ctx.dueLabel(it, first.dueHasTime, now.toLocalDate()) }
-                .orEmpty()
+            when {
+                placed.size != 1 -> {
+                    ""
+                }
+
+                wp != null -> {
+                    val base = ctx.dueLabel(wp.date.atStartOfDay(), false, now.toLocalDate())
+                    val startStr = wp.start?.hm()
+                    val endStr = wp.end?.hm()
+                    val formatted =
+                        when {
+                            startStr != null && endStr != null -> "$base $startStr–$endStr"
+                            startStr != null -> "$base $startStr"
+                            else -> base
+                        }
+                    " · $formatted"
+                }
+
+                firstDue != null -> {
+                    " · " + ctx.dueLabel(firstDue, first.dueHasTime, now.toLocalDate())
+                }
+
+                else -> {
+                    ""
+                }
+            }
         val msg = if (placed.size == 1) ctx.getString(R.string.task_added_toast, first.title) + where else ctx.getString(R.string.todo_batch_toast, placed.size)
         val ov =
             if (panelWhen != null || panelRemindList.isNotEmpty() || panelFreq != null) {
@@ -374,7 +406,11 @@ internal fun QuickAddSheet(
         onDismiss()
     }
 
-    val hasDraft = text.isNotBlank() || panelWhen != null || panelRemindList.isNotEmpty() || panelFreq != null
+    val hasDraft =
+        text.isNotBlank() ||
+            (panelWhen != null && panelWhen != initialWhen) ||
+            panelRemindList.isNotEmpty() ||
+            panelFreq != null
     val hasBodyText = parsed != null && !(parsed.tokens.isNotEmpty() && parsed.title == text.trim())
 
     fun requestDiscard() {
@@ -685,7 +721,12 @@ internal fun QuickAddComposer(
             panelWhen != null -> {
                 val base = ctx.dueLabel(panelWhen.date.atStartOfDay(), false, today)
                 val time = panelWhen.start?.hm()
-                if (time != null) "$base $time" else base
+                val end = panelWhen.end?.hm()
+                when {
+                    time != null && end != null -> "$base $time–$end"
+                    time != null -> "$base $time"
+                    else -> base
+                }
             }
 
             parsedDue != null -> {
@@ -1068,7 +1109,7 @@ internal fun QuickAddComposer(
                         color = whenTint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 96.dp),
+                        modifier = Modifier.widthIn(max = if (panelWhen?.end != null) 156.dp else 96.dp),
                     )
                 }
                 if (panelFreq != null && panelWhen != null) {
