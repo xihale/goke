@@ -380,8 +380,6 @@ class ErrorReporter(
             return null
         }
 
-        internal fun isTransientNetworkError(throwable: Throwable): Boolean = transientNetworkReason(throwable) != null
-
         /**
          * 压缩面包屑：同 `[tag] 消息` 只保留首次出现，并只取最近 [MAX_DETAIL_BREADCRUMBS] 条，
          * 让报告聚焦异常发生前的关键步骤，而不是被重复重试与无关模块刷屏。
