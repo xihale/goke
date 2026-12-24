@@ -111,7 +111,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             subtitleRes = R.string.me_hub_bind_jxfw_sub,
             keywordsRes = R.string.settings_search_kw_jxfw,
             icon = Icons.Rounded.School,
-            route = Route.Jxfw,
+            route = Route.Jxfw(),
             isTopLevel = true,
         ),
         SettingsSearchSpec(

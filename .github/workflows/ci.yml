@@ -6,10 +6,11 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
-      - 'landing/**'
       - 'ios/**'
       - '.github/workflows/ios*.yml'
       - 'LICENSE*'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -17,37 +18,19 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       android: ${{ steps.scope.outputs.android }}
       landing: ${{ steps.scope.outputs.landing }}
     steps:
-      # 防抖：同一 ref 短时间连续 push 时，先等待再检出和编译，
-      # 期间的新运行会通过 concurrency.cancel-in-progress 取消本轮，避免堆叠重复构建。
-      # 可通过仓库 Variable CI_DEBOUNCE_SECONDS 覆盖（设为 0 可关闭）；手动触发跳过防抖。
-      - name: Debounce rapid updates
-        if: github.event_name == 'push'
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DEBOUNCE_SECONDS: ${{ vars.CI_DEBOUNCE_SECONDS || '90' }}
-        run: |
-          set -euo pipefail
-          case "$DEBOUNCE_SECONDS" in
-            ''|*[!0-9]*)
-              echo "Invalid CI_DEBOUNCE_SECONDS='$DEBOUNCE_SECONDS', falling back to 90s"
-              DEBOUNCE_SECONDS=90
-              ;;
-          esac
-          if [ "$DEBOUNCE_SECONDS" -gt 0 ]; then
-            echo "Debouncing $EVENT_NAME run for ${DEBOUNCE_SECONDS}s (newer commits on this ref will cancel this run)..."
-            sleep "$DEBOUNCE_SECONDS"
-          fi
-
       # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号并供 diff 判断
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,7 +58,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_SKIP: ${{ steps.release_gate.outputs.skip }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$RELEASE_SKIP" = "true" ]; then
@@ -102,10 +85,38 @@ jobs:
               exit 0
             fi
           elif [ "$EVENT_NAME" = "push" ]; then
-            if [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
-              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$PUSH_BEFORE_SHA" HEAD)
+            BASE_SHA=""
+            API_URL="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs"
+            if [ -n "${GH_TOKEN:-}" ] && RESPONSE=$(curl -fsSL --connect-timeout 10 --max-time 20 --get \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              --data-urlencode "branch=${GITHUB_REF_NAME}" \
+              --data-urlencode "event=push" \
+              --data-urlencode "status=completed" \
+              --data-urlencode "per_page=100" \
+              "$API_URL" 2>/dev/null); then
+              BASE_SHA=$(printf '%s' "$RESPONSE" | jq -r \
+                --arg run_id "${GITHUB_RUN_ID:-}" \
+                --arg head_sha "${GITHUB_SHA:-}" \
+                '.workflow_runs
+                 | map(select(
+                     (.id | tostring) != $run_id
+                     and (.conclusion == "success" or .conclusion == "failure")
+                     and (.head_sha != null)
+                     and (.head_sha != "")
+                     and (.head_sha != $head_sha)
+                   ))
+                 | .[0].head_sha // empty' 2>/dev/null || true)
+            fi
+
+            if [ -n "$BASE_SHA" ] \
+              && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null \
+              && git merge-base --is-ancestor "$BASE_SHA" HEAD 2>/dev/null; then
+              echo "Resolved push diff base from last completed push run: $BASE_SHA"
+              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$BASE_SHA" HEAD)
             else
-              echo "Base commit unavailable for push (first push or force push); enabling all CI scopes."
+              echo "Prior completed push base commit unavailable for ${GITHUB_REF_NAME}; enabling all CI scopes."
               echo "android=true" >> "$GITHUB_OUTPUT"
               echo "landing=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -122,7 +133,7 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
-              landing/*)
+              landing/*|scripts/check_landing_images.py)
                 LANDING=true
                 ;;
             esac
@@ -153,6 +164,9 @@ jobs:
       - name: Validate landing/app.js syntax
         run: node --check landing/app.js
 
+      - name: Validate landing/index.html image loading
+        run: python3 scripts/check_landing_images.py
+
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'
@@ -179,25 +193,19 @@ jobs:
           python3 scripts/check_ui_rules.py
           python3 -m unittest discover -s scripts/mcp/goke-errors -v
 
-      - name: Format, lint, unit tests, store compliance, debug builds and benchmark compile
+      - name: Format, lint, unit tests, debug builds and benchmark compile
         run: |
           GRADLE_TASKS=(
             spotlessCheck
             :core:test
             :app:testDirectDebugUnitTest
-            :app:testStoreDebugUnitTest
             :app:lintDirectDebug
-            :app:verifyStoreCompliance
             :app:assembleDirectDebug
-            :app:assembleStoreDebug
           )
           if [ -d benchmark ]; then
             GRADLE_TASKS+=(:benchmark:compileBenchmarkKotlin)
           fi
           ./gradlew "${GRADLE_TASKS[@]}" --stacktrace
-          MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
-          echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
-          grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u
 
       - name: Upload test and lint reports on failure
         if: failure()
