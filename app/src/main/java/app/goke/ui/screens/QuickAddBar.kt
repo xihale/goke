@@ -393,7 +393,7 @@ internal fun QuickAddSheet(
     }
 
     fun openDetail() {
-        val draft = text.ifBlank { null }
+        val draft = parsed?.title?.takeIf { it.isNotBlank() } ?: text.trim().ifBlank { null }
         val wp = panelWhen
         val fallbackDate =
             anchorDate ?: defaultBucket?.let { b ->
@@ -402,11 +402,26 @@ internal fun QuickAddSheet(
                     else -> d
                 }
             }
-        val dateArg = (wp?.date ?: if (parsed?.due == null) fallbackDate else null)?.toString()
-        val startArg = wp?.start?.let { LocalDateTime.of(wp.date, it).toString() }
+        val resolvedCourseId = matchCourse(snap, parsed?.courseName)?.id
+        val parsedDue = if (wp == null) parsed?.due else null
+        val dateArg = (wp?.date ?: parsedDue?.toLocalDate() ?: if (resolvedCourseId == null) fallbackDate else null)?.toString()
+        val startArg =
+            (
+                wp?.start?.let { LocalDateTime.of(wp.date, it) }
+                    ?: parsedDue?.takeIf { parsed?.dueHasTime == true }
+            )?.toString()
         val endArg = wp?.let { w -> if (w.start != null && w.minutes != null) LocalDateTime.of(w.date, w.start).plusMinutes(w.minutes.toLong()).toString() else null }
-        val resolvedListId = parsed?.listName?.let { n -> snap.lists.firstOrNull { it.name == n }?.id } ?: listFilter
-        val resolvedCourseId = parsed?.courseName?.let { n -> snap.courses.firstOrNull { it.deletedAt == null && it.name.contains(n, ignoreCase = true) }?.id }
+        val parsedListName = parsed?.listName?.trim()?.takeIf { it.isNotEmpty() }
+        val matchedList = parsedListName?.let { n -> snap.lists.firstOrNull { it.name == n } }
+        val resolvedListId =
+            when {
+                matchedList != null -> matchedList.id
+                parsedListName != null -> null
+                else -> listFilter
+            }
+        val pendingListNameArg = if (matchedList == null) parsedListName else null
+        val priorityArg = parsed?.priority ?: 0
+        val tagsArg = parsed?.tags.orEmpty()
         val effectiveRemindList = panelRemindList.ifEmpty { parsed?.remindMinutesList.orEmpty() }
         val effectivePersistent =
             (if (panelRemindList.isNotEmpty()) panelPersistent else (parsed?.remindPersistent == true)) &&
@@ -453,6 +468,9 @@ internal fun QuickAddSheet(
                 repeatByDays = byDaysArg,
                 repeatByMonths = byMonthsArg,
                 ignoredTokens = ignoredArg,
+                priority = priorityArg,
+                tags = tagsArg,
+                pendingListName = pendingListNameArg,
             ),
         )
     }
