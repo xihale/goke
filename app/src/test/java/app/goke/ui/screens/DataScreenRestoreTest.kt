@@ -1,6 +1,7 @@
 package app.goke.ui.screens
 
 import android.content.Context
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
@@ -196,5 +197,110 @@ class DataScreenRestoreTest {
         val preRestoreEntry = AutoBackup.listBackups(ctx).first { it.kind == AutoBackup.BackupKind.PRE_RESTORE }
         val savedBefore = ExportBundle.fromJson(preRestoreEntry.file.readText(Charsets.UTF_8))
         assertNotNull(savedBefore.snapshot.find("before-replace"))
+    }
+
+    @Test
+    fun `DataScreen Backup Now writes a local manual backup and refreshes the list`() {
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(Snapshot(tasks = listOf(Task("manual-1", "Snapshot task"))))
+        }
+
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val nav = Nav()
+            val actions = Actions(app, scope, nav)
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(settings = Settings()) {
+                    DataScreen(onBack = {})
+                }
+            }
+        }
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(ctx.getString(R.string.backup_now)).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText(ctx.getString(R.string.backup_now)).performClick()
+
+        rule.waitUntil(5_000) {
+            AutoBackup.listBackups(ctx).any { it.kind == AutoBackup.BackupKind.MANUAL }
+        }
+        val entry = AutoBackup.listBackups(ctx).first { it.kind == AutoBackup.BackupKind.MANUAL }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(entry.name).fetchSemanticsNodes().isNotEmpty()
+        }
+        val decoded = ExportBundle.fromJson(entry.file.readText(Charsets.UTF_8))
+        assertNotNull(decoded.snapshot.find("manual-1"))
+    }
+
+    @Test
+    fun `ImportScreen opens RestorePreviewSheet for JSON backup and supports replace with pre-restore snapshot`() {
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(Snapshot(tasks = listOf(Task("existing-1", "Before import replace"))))
+        }
+
+        val tempBackup = File(ctx.cacheDir, "goke-import-test.json")
+        tempBackup.writeText(
+            ExportBundle(
+                app = "goke-ios",
+                version = 1,
+                exportedAt = 1_766_486_400_000L,
+                snapshot = Snapshot(tasks = listOf(Task("imported-json-1", "Restored via ImportScreen"))),
+            ).toJson(),
+            Charsets.UTF_8,
+        )
+
+        var backedOut = false
+        try {
+            rule.setContent {
+                val scope = rememberCoroutineScope()
+                val nav = Nav()
+                val actions = Actions(app, scope, nav)
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalNav provides nav,
+                    LocalActions provides actions,
+                ) {
+                    GokeTheme(settings = Settings()) {
+                        ImportScreen(
+                            uri = Uri.fromFile(tempBackup).toString(),
+                            onBack = { backedOut = true },
+                        )
+                    }
+                }
+            }
+
+            rule.waitUntil(5_000) {
+                rule.onAllNodesWithText(ctx.getString(R.string.restore_preview_title)).fetchSemanticsNodes().size >= 2
+            }
+            rule.onNodeWithText("goke-ios · v1").assertIsDisplayed()
+            rule.onNodeWithText(ctx.getString(R.string.restore_action)).performClick()
+
+            rule.waitUntil(5_000) {
+                rule.onAllNodesWithText(ctx.getString(R.string.restore_confirm_title)).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onAllNodesWithText(ctx.getString(R.string.restore_action))[1].performClick()
+
+            rule.waitUntil(5_000) {
+                app.repo.snapshot.value
+                    .find("imported-json-1") != null &&
+                    AutoBackup.listBackups(ctx).any { it.kind == AutoBackup.BackupKind.PRE_RESTORE } &&
+                    backedOut
+            }
+            assertEquals(
+                null,
+                app.repo.snapshot.value
+                    .find("existing-1"),
+            )
+            val preRestore = AutoBackup.listBackups(ctx).first { it.kind == AutoBackup.BackupKind.PRE_RESTORE }
+            assertNotNull(ExportBundle.fromJson(preRestore.file.readText(Charsets.UTF_8)).snapshot.find("existing-1"))
+        } finally {
+            tempBackup.delete()
+        }
     }
 }
