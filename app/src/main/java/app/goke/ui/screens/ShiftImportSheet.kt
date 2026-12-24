@@ -268,7 +268,7 @@ fun ShiftImportSheet(onDismiss: () -> Unit) {
                     Button(
                         onClick = {
                             onDismiss()
-                            nav.push(Route.EditTimetable)
+                            nav.push(Route.EditTimetable())
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(stringResource(R.string.timetable_create_semester)) }

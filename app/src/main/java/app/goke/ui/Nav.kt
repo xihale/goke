@@ -33,7 +33,10 @@ data class BackEntry(
 
 @Serializable
 sealed interface Route {
-    @Serializable data object EditTimetable : Route
+    /** 目标课表 ID；为空时默认编辑主课表。 */
+    @Serializable data class EditTimetable(
+        val semesterId: String? = null,
+    ) : Route
 
     @Serializable data object Appearance : Route
 
@@ -69,7 +72,10 @@ sealed interface Route {
 
     @Serializable data object DeveloperTools : Route
 
-    @Serializable data object Periods : Route
+    /** 目标课表 ID；为空时默认编辑主课表作息。 */
+    @Serializable data class Periods(
+        val semesterId: String? = null,
+    ) : Route
 
     @Serializable data object About : Route
 
