@@ -144,6 +144,11 @@ fun TodoScreen() {
     var rescheduleFor by remember { mutableStateOf<List<String>?>(null) }
     var tidy by remember { mutableStateOf(false) }
     var listMenu by remember { mutableStateOf(false) }
+    var creatingList by remember { mutableStateOf(false) }
+    var managingList by remember { mutableStateOf<TaskList?>(null) }
+    var renamingList by remember { mutableStateOf<TaskList?>(null) }
+    var deletingList by remember { mutableStateOf<TaskList?>(null) }
+    var focusSubAddFor by remember { mutableStateOf<String?>(null) }
     val searchFocus = remember { FocusRequester() }
     var bulkBarHeight by remember { mutableIntStateOf(0) }
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -284,6 +289,19 @@ fun TodoScreen() {
         remember {
             { id -> expandedCsv = toggleIn(currentExpandedCsv, id) }
         }
+    val onAddSubtaskFor: (Task) -> Unit =
+        remember {
+            { t ->
+                if (!t.done) {
+                    exitSelect()
+                    val current = csvToSet(currentExpandedCsv)
+                    if (t.id !in current) {
+                        expandedCsv = (current + t.id).toCsv()
+                    }
+                    focusSubAddFor = t.id
+                }
+            }
+        }
     val currentCollapsedCsv by rememberUpdatedState(collapsedCsv)
     val onToggleSection: (Bucket) -> Unit =
         remember {
@@ -393,10 +411,16 @@ fun TodoScreen() {
         remember(addTarget) {
             addTarget?.let { runCatching { Bucket.valueOf(it) }.getOrNull() }
         }
-    val selectedListName =
+    val selectedList =
         remember(todoIndex.listById, listFilter) {
-            listFilter?.let { todoIndex.listById[it]?.name }
+            listFilter?.let { todoIndex.listById[it] }
         }
+    val selectedListName = selectedList?.name
+    LaunchedEffect(listFilter, snap.lists) {
+        if (listFilter != null && snap.lists.none { it.id == listFilter }) {
+            listFilter = null
+        }
+    }
 
     val quickAddVisible = quickAddOpen && !selecting && !searching
     BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && (quickAddOpen || selecting || searching || listMenu)) {
@@ -482,8 +506,7 @@ fun TodoScreen() {
                 TodoFilterBar(
                     searching = searching,
                     queryText = queryText,
-                    hasLists = snap.lists.isNotEmpty(),
-                    selectedListName = selectedListName,
+                    selectedList = selectedList,
                     listFilter = listFilter,
                     listMenu = listMenu,
                     lists = if (listMenu) snap.lists else emptyList(),
@@ -493,6 +516,10 @@ fun TodoScreen() {
                     onSearchSubmit = onSearchSubmit,
                     onToggleListMenu = onToggleListMenu,
                     onPickListFilter = onPickListFilter,
+                    onCreateList = { creatingList = true },
+                    onRenameList = { l -> renamingList = l },
+                    onDeleteList = { l -> deletingList = l },
+                    onManageList = { l -> managingList = l },
                 )
             }
             if (sections.isEmpty()) {
@@ -544,7 +571,7 @@ fun TodoScreen() {
                     val groupCount = tasksToShow.size
                     tasksToShow.forEachIndexed { taskIdx, t ->
                         val subs = todoIndex.subtasksByParent[t.id].orEmpty()
-                        val open = t.id in expanded && subs.isNotEmpty()
+                        val open = t.id in expanded && (subs.isNotEmpty() || !t.done)
                         item(key = t.id, contentType = "todo_row") {
                             val isSelected = t.id in selected
                             val isExpanded = open
@@ -580,6 +607,7 @@ fun TodoScreen() {
                                         onLongClick = onTaskLongClick,
                                         onSwipeLeft = onTaskSwipeLeft,
                                         onToggleExpand = onToggleExpand,
+                                        onAddSubtask = onAddSubtaskFor,
                                         shape = itemShape,
                                         containerColor = cardColor,
                                     )
@@ -594,6 +622,10 @@ fun TodoScreen() {
                                         InlineSubAdd(
                                             parent = t,
                                             snap = snap,
+                                            autoFocus = focusSubAddFor == t.id,
+                                            onAutoFocusHandled = {
+                                                if (focusSubAddFor == t.id) focusSubAddFor = null
+                                            },
                                         )
                                     }
                                 }
@@ -633,9 +665,11 @@ fun TodoScreen() {
             description = stringResource(R.string.add),
         )
         if (selecting) {
+            val singleActiveTask = selectedTasks.singleOrNull()?.takeIf { !it.done }
             BulkBar(
                 snap = snap,
                 onReschedule = { if (selected.isNotEmpty()) rescheduleFor = selected.toList() },
+                onAddSubtask = singleActiveTask?.let { t -> { onAddSubtaskFor(t) } },
                 onList = { id ->
                     if (selectedTasks.isNotEmpty()) {
                         actions.feedback(FeedbackEvent.SOFT_TICK)
@@ -708,6 +742,69 @@ fun TodoScreen() {
         }
     }
     if (tidy) MorningSheet(overdueTasks, nowState, onDismiss = { tidy = false })
+    if (creatingList) {
+        TaskListNameDialog(
+            title = stringResource(R.string.list_new_title),
+            confirmLabel = stringResource(R.string.list_create_action),
+            onConfirm = { trimmed ->
+                val nowMs = System.currentTimeMillis()
+                val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.commit(
+                    Edits.save(snap, created, ctx.getString(R.string.list_created_desc, created.name), nowMs),
+                    ctx.getString(R.string.list_created_toast, created.name),
+                    undoable = true,
+                )
+            },
+            onDismiss = { creatingList = false },
+        )
+    }
+    managingList?.let { target ->
+        TaskListManageDialog(
+            list = target,
+            onRename = { renamingList = target },
+            onDelete = { deletingList = target },
+            onDismiss = { managingList = null },
+        )
+    }
+    renamingList?.let { target ->
+        TaskListNameDialog(
+            title = stringResource(R.string.list_rename_title),
+            initialName = target.name,
+            confirmLabel = stringResource(R.string.save),
+            onConfirm = { trimmed ->
+                if (trimmed != target.name) {
+                    val nowMs = System.currentTimeMillis()
+                    val updated = target.copy(name = trimmed, updatedAt = nowMs)
+                    actions.feedback(FeedbackEvent.SOFT_TICK)
+                    actions.commit(
+                        Edits.save(snap, updated, ctx.getString(R.string.list_renamed_desc, trimmed), nowMs),
+                        ctx.getString(R.string.list_renamed_toast, trimmed),
+                        undoable = true,
+                    )
+                }
+            },
+            onDismiss = { renamingList = null },
+        )
+    }
+    deletingList?.let { target ->
+        DeleteTaskListDialog(
+            list = target,
+            onConfirm = {
+                val nowMs = System.currentTimeMillis()
+                actions.feedback(FeedbackEvent.DELETE)
+                actions.commit(
+                    Edits.delete(snap, target, ctx.getString(R.string.list_deleted_desc, target.name), nowMs),
+                    ctx.getString(R.string.list_deleted_toast, target.name),
+                    undoable = true,
+                )
+                if (listFilter == target.id) {
+                    listFilter = null
+                }
+            },
+            onDismiss = { deletingList = null },
+        )
+    }
 }
 
 @Composable
@@ -806,8 +903,7 @@ private fun TodoTopBar(
 private fun TodoFilterBar(
     searching: Boolean,
     queryText: String,
-    hasLists: Boolean,
-    selectedListName: String?,
+    selectedList: TaskList?,
     listFilter: String?,
     listMenu: Boolean,
     lists: List<TaskList>,
@@ -817,13 +913,16 @@ private fun TodoFilterBar(
     onSearchSubmit: () -> Unit,
     onToggleListMenu: () -> Unit,
     onPickListFilter: (String?) -> Unit,
+    onCreateList: () -> Unit,
+    onRenameList: (TaskList) -> Unit,
+    onDeleteList: (TaskList) -> Unit,
+    onManageList: (TaskList) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val typography = MaterialTheme.typography
-    val onSurfaceVariant = scheme.onSurfaceVariant
     val trayColor = scheme.surfaceContainerLow
     val panelEnter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects())
     val panelExit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects())
+    val selectedListName = selectedList?.name
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AnimatedVisibility(
             visible = searching,
@@ -840,28 +939,27 @@ private fun TodoFilterBar(
                 focusRequester = searchFocus,
             )
         }
-        if (hasLists) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FilterPill(
-                    icon = Icons.Rounded.FolderOpen,
-                    label = selectedListName ?: stringResource(R.string.todo_all_lists),
-                    active = selectedListName != null || listMenu,
-                    expanded = listMenu,
-                    onClick = onToggleListMenu,
-                )
-            }
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterPill(
+                icon = Icons.Rounded.FolderOpen,
+                label = selectedListName ?: stringResource(R.string.todo_all_lists),
+                active = selectedListName != null || listMenu,
+                expanded = listMenu,
+                onClick = onToggleListMenu,
+            )
         }
         // 同窗口内轻量展开筛选条，彻底消除弹窗 Window 的 Binder 阻塞
         val allListsLabel = stringResource(R.string.todo_all_lists)
+        val sortedLists = remember(lists) { lists.sortedBy { it.sort } }
         val listOptions =
-            remember(lists, allListsLabel) {
+            remember(sortedLists, allListsLabel) {
                 buildList {
                     add(null to allListsLabel)
-                    lists.sortedBy { it.sort }.forEach { l -> add(l.id to l.name) }
+                    sortedLists.forEach { l -> add(l.id to l.name) }
                 }
             }
         AnimatedVisibility(
@@ -869,17 +967,47 @@ private fun TodoFilterBar(
             enter = panelEnter,
             exit = panelExit,
         ) {
-            InlineTabStrip(
-                options = listOptions,
-                selected = listFilter,
-                onSelect = onPickListFilter,
-                modifier =
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(FilterTrayShape)
+                    .background(trayColor),
+            ) {
+                InlineTabStrip(
+                    options = listOptions,
+                    selected = listFilter,
+                    onSelect = onPickListFilter,
+                    onLongSelect = { id ->
+                        if (id != null) {
+                            sortedLists.firstOrNull { it.id == id }?.let(onManageList)
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                )
+                Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(FilterTrayShape)
-                        .background(trayColor),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-            )
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onCreateList) {
+                        Text(stringResource(R.string.quick_add_new_list))
+                    }
+                    if (selectedList != null) {
+                        TextButton(onClick = { onRenameList(selectedList) }) {
+                            Text(stringResource(R.string.list_rename_action))
+                        }
+                        TextButton(
+                            onClick = { onDeleteList(selectedList) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
+                        ) {
+                            Text(stringResource(R.string.delete))
+                        }
+                    }
+                }
+            }
         }
     }
 }
