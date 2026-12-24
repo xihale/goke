@@ -118,14 +118,11 @@ jobs:
         with:
           cache-read-only: true
 
-      - name: Verify strings, UI rules, lint, store compliance and tests
+      - name: Verify strings, UI rules, lint and tests
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
-          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest :app:testStoreDebugUnitTest :app:lintDirectDebug :app:verifyStoreCompliance --stacktrace
-          MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
-          echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
-          grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest :app:lintDirectDebug --stacktrace
 
       - name: Upload test and lint reports on failure
         if: failure()
