@@ -40,7 +40,21 @@ class LandingImgAuditor(HTMLParser):
                 }
             )
             return
-        if tag not in {"meta", "link", "br", "hr", "input", "source", "area", "base", "col", "embed", "param", "track", "wbr"}:
+        if tag not in {
+            "meta",
+            "link",
+            "br",
+            "hr",
+            "input",
+            "source",
+            "area",
+            "base",
+            "col",
+            "embed",
+            "param",
+            "track",
+            "wbr",
+        }:
             self.stack.append((tag, classes, elem_id))
 
     def handle_endtag(self, tag: str) -> None:
@@ -74,13 +88,15 @@ def audit_landing_html(path: pathlib.Path = INDEX_HTML) -> list[tuple[int, str]]
         # Lightbox placeholder modal image starts with empty src
         if img_id == "lightboxImg":
             if src:
-                violations.append((line, f"#lightboxImg must start with empty src, found src={src!r}"))
+                violations.append(
+                    (line, f"#lightboxImg must start with empty src, found src={src!r}")
+                )
             continue
 
         # Topbar brand logo (eager) and footer logo (lazy)
         if src == BRAND_LOGO_SRC:
             if "footer-brand" in ancestors and loading != "lazy":
-                violations.append((line, "Footer logo should have loading=\"lazy\""))
+                violations.append((line, 'Footer logo should have loading="lazy"'))
             continue
 
         # Hero preview screenshots
@@ -89,32 +105,52 @@ def audit_landing_html(path: pathlib.Path = INDEX_HTML) -> list[tuple[int, str]]
             if is_visible_lcp:
                 lcp_count += 1
                 if src != LCP_HERO_SRC:
-                    violations.append((line, f"LCP hero image must use eager src={LCP_HERO_SRC!r}, found src={src!r}"))
+                    violations.append(
+                        (
+                            line,
+                            f"LCP hero image must use eager src={LCP_HERO_SRC!r}, found src={src!r}",
+                        )
+                    )
                 if data_src is not None:
                     violations.append((line, "LCP hero image must not use data-src"))
                 if fetchpriority != "high":
-                    violations.append((line, "LCP hero image must set fetchpriority=\"high\""))
+                    violations.append((line, 'LCP hero image must set fetchpriority="high"'))
                 if loading == "lazy":
-                    violations.append((line, "LCP hero image must not set loading=\"lazy\""))
+                    violations.append((line, 'LCP hero image must not set loading="lazy"'))
             else:
                 if src is not None:
-                    violations.append((line, f"Hidden hero image must defer with data-src instead of src={src!r}"))
+                    violations.append(
+                        (line, f"Hidden hero image must defer with data-src instead of src={src!r}")
+                    )
                 if not data_src:
                     violations.append((line, "Hidden hero image is missing data-src"))
                 if loading != "lazy":
-                    violations.append((line, f"Hidden hero image ({data_src}) must set loading=\"lazy\""))
+                    violations.append(
+                        (line, f'Hidden hero image ({data_src}) must set loading="lazy"')
+                    )
                 if decoding != "async":
-                    violations.append((line, f"Hidden hero image ({data_src}) must set decoding=\"async\""))
+                    violations.append(
+                        (line, f'Hidden hero image ({data_src}) must set decoding="async"')
+                    )
             continue
 
         # All other images (widgets, classroom playground, gallery) are below the fold
         if loading != "lazy":
-            violations.append((line, f"Below-the-fold image ({src or data_src}) must set loading=\"lazy\""))
+            violations.append(
+                (line, f'Below-the-fold image ({src or data_src}) must set loading="lazy"')
+            )
         if ("widgetMatrix" in ancestor_ids or "pgCanvas" in ancestor_ids) and decoding != "async":
-            violations.append((line, f"Below-the-fold showcase image ({src or data_src}) must set decoding=\"async\""))
+            violations.append(
+                (
+                    line,
+                    f'Below-the-fold showcase image ({src or data_src}) must set decoding="async"',
+                )
+            )
 
     if lcp_count != 1:
-        violations.append((1, f"Expected exactly 1 active light-layer LCP hero image, found {lcp_count}"))
+        violations.append(
+            (1, f"Expected exactly 1 active light-layer LCP hero image, found {lcp_count}")
+        )
 
     return violations
 

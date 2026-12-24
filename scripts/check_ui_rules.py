@@ -35,9 +35,7 @@ def has_opt_out(lines: list[str], line_no: int, marker: str) -> bool:
     idx = line_no - 1
     if 0 <= idx < len(lines) and marker in lines[idx]:
         return True
-    if idx - 1 >= 0 and marker in lines[idx - 1]:
-        return True
-    return False
+    return idx - 1 >= 0 and marker in lines[idx - 1]
 
 
 def find_balanced_parens(text: str, open_paren_idx: int) -> int | None:
@@ -63,7 +61,7 @@ def find_balanced_parens(text: str, open_paren_idx: int) -> int | None:
                     return None
                 i = nl + 1
                 continue
-            elif ch == "(" :
+            elif ch == "(":
                 depth += 1
             elif ch == ")":
                 depth -= 1
@@ -106,17 +104,21 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                     )
                 )
 
-        if name == "Text" and re.search(r"\bmaxLines\s*=\s*1\b", call) and "overflow" not in call:
-            if re.search(r"(\bweight\(|fillMaxWidth|\.width\()", call):
-                if not has_opt_out(lines, call_start_line, KT_OPT_OUT):
-                    violations.append(
-                        (
-                            "no-unellipsized-constrained-single-line-text",
-                            rel,
-                            call_start_line,
-                            "受限宽度的单行 Text(maxLines = 1) 缺少 overflow = TextOverflow.Ellipsis",
-                        )
-                    )
+        if (
+            name == "Text"
+            and re.search(r"\bmaxLines\s*=\s*1\b", call)
+            and "overflow" not in call
+            and re.search(r"(\bweight\(|fillMaxWidth|\.width\()", call)
+            and not has_opt_out(lines, call_start_line, KT_OPT_OUT)
+        ):
+            violations.append(
+                (
+                    "no-unellipsized-constrained-single-line-text",
+                    rel,
+                    call_start_line,
+                    "受限宽度的单行 Text(maxLines = 1) 缺少 overflow = TextOverflow.Ellipsis",
+                )
+            )
 
     # 4. no-bare-clickable
     if path.name != "Kit.kt":
@@ -124,16 +126,17 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             stripped = line.lstrip()
             if stripped.startswith("//") or stripped.startswith("*"):
                 continue
-            if re.search(r"(?<!mint)(?<!combined)\.clickable\s*(\(|\{)", line):
-                if not has_opt_out(lines, i, KT_OPT_OUT):
-                    violations.append(
-                        (
-                            "no-bare-clickable",
-                            rel,
-                            i,
-                            "禁止使用裸 .clickable，请改用 mintClickable / mintPressable",
-                        )
+            if re.search(r"(?<!mint)(?<!combined)\.clickable\s*(\(|\{)", line) and not has_opt_out(
+                lines, i, KT_OPT_OUT
+            ):
+                violations.append(
+                    (
+                        "no-bare-clickable",
+                        rel,
+                        i,
+                        "禁止使用裸 .clickable，请改用 mintClickable / mintPressable",
                     )
+                )
 
     # 5. no-hardcoded-color
     if path.name != "Theme.kt":
@@ -141,16 +144,17 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             stripped = line.lstrip()
             if stripped.startswith("//") or stripped.startswith("*"):
                 continue
-            if re.search(r"\bColor\(0x[0-9A-Fa-f]{8}\)", line):
-                if not has_opt_out(lines, i, KT_OPT_OUT):
-                    violations.append(
-                        (
-                            "no-hardcoded-color",
-                            rel,
-                            i,
-                            "禁止硬编码 Color(0xFF...)，请使用 MaterialTheme.colorScheme / MintTheme.colors",
-                        )
+            if re.search(r"\bColor\(0x[0-9A-Fa-f]{8}\)", line) and not has_opt_out(
+                lines, i, KT_OPT_OUT
+            ):
+                violations.append(
+                    (
+                        "no-hardcoded-color",
+                        rel,
+                        i,
+                        "禁止硬编码 Color(0xFF...)，请使用 MaterialTheme.colorScheme / MintTheme.colors",
                     )
+                )
 
     # 6. no-forbidden-horizontal-divider
     if path.name != "CalendarTimelineView.kt":
@@ -172,13 +176,17 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
     if path.name != "CalendarTimelineView.kt":
         current_top_fun: str | None = None
         for i, line in enumerate(lines, 1):
-            top_fun_match = re.match(r"^(?:(?:private|internal|public)\s+)?fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", line)
+            top_fun_match = re.match(
+                r"^(?:(?:private|internal|public)\s+)?fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", line
+            )
             if top_fun_match:
                 current_top_fun = top_fun_match.group(1)
             stripped = line.lstrip()
             if stripped.startswith("//") or stripped.startswith("*"):
                 continue
-            shadow_match = re.search(r"\bshadowElevation\s*=\s*(\d+(?:\.\d+)?)\.dp\b(?!\.toPx\b)", line)
+            shadow_match = re.search(
+                r"\bshadowElevation\s*=\s*(\d+(?:\.\d+)?)\.dp\b(?!\.toPx\b)", line
+            )
             if shadow_match:
                 dp_val = float(shadow_match.group(1))
                 if dp_val <= 0.0:
@@ -221,7 +229,11 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
         )
         for i, line in enumerate(lines, 1):
             stripped = line.lstrip()
-            if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
                 continue
             for rule_id, pattern, message in primitive_rules:
                 if pattern.search(line) and not has_opt_out(lines, i, KT_OPT_OUT):
@@ -231,7 +243,11 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
     if path.name != "ErrorMessageMapper.kt":
         for i, line in enumerate(lines, 1):
             stripped = line.lstrip()
-            if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
                 continue
             code_part = line.split("//", 1)[0]
             for pattern, message in RAW_EXCEPTION_PATTERNS:
@@ -250,7 +266,9 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
 
 
 class _WidgetXmlHandler(xml.sax.handler.ContentHandler):
-    def __init__(self, rel: str, lines: list[str], violations: list[tuple[str, str, int, str]]) -> None:
+    def __init__(
+        self, rel: str, lines: list[str], violations: list[tuple[str, str, int, str]]
+    ) -> None:
         super().__init__()
         self.rel = rel
         self.lines = lines
@@ -277,17 +295,16 @@ class _WidgetXmlHandler(xml.sax.handler.ContentHandler):
         if tag not in ("TextView", "LinearLayout") or not has_tv:
             return
         m = re.fullmatch(r"(\d+)dp", width_attr.strip())
-        if m and int(m.group(1)) > 0:
-            if not has_opt_out(self.lines, line_no, XML_OPT_OUT):
-                dp_val = int(m.group(1))
-                self.violations.append(
-                    (
-                        "no-fixed-xml-text-width",
-                        self.rel,
-                        line_no,
-                        f"<{tag}> 含文本且使用固定 android:layout_width=\"{dp_val}dp\"，请改用 wrap_content + android:minWidth",
-                    )
+        if m and int(m.group(1)) > 0 and not has_opt_out(self.lines, line_no, XML_OPT_OUT):
+            dp_val = int(m.group(1))
+            self.violations.append(
+                (
+                    "no-fixed-xml-text-width",
+                    self.rel,
+                    line_no,
+                    f'<{tag}> 含文本且使用固定 android:layout_width="{dp_val}dp"，请改用 wrap_content + android:minWidth',
                 )
+            )
 
 
 def check_widget_xml(path: pathlib.Path, violations: list[tuple[str, str, int, str]]) -> None:
@@ -299,23 +316,24 @@ def check_widget_xml(path: pathlib.Path, violations: list[tuple[str, str, int, s
     parser.parse(str(path))
 
 
-def check_no_collect_as_state(path: pathlib.Path, violations: list[tuple[str, str, int, str]]) -> None:
+def check_no_collect_as_state(
+    path: pathlib.Path, violations: list[tuple[str, str, int, str]]
+) -> None:
     rel = path.relative_to(ROOT).as_posix()
     lines = path.read_text(encoding="utf-8").splitlines()
     for i, line in enumerate(lines, 1):
         stripped = line.lstrip()
         if stripped.startswith("//") or stripped.startswith("*"):
             continue
-        if re.search(r"\bcollectAsState\s*\(", line):
-            if not has_opt_out(lines, i, KT_OPT_OUT):
-                violations.append(
-                    (
-                        "no-collect-as-state",
-                        rel,
-                        i,
-                        "禁止直接使用 collectAsState()，请改用 collectAsStateWithLifecycle()（或添加 // ui-lint-ok: 说明原因）",
-                    )
+        if re.search(r"\bcollectAsState\s*\(", line) and not has_opt_out(lines, i, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-collect-as-state",
+                    rel,
+                    i,
+                    "禁止直接使用 collectAsState()，请改用 collectAsStateWithLifecycle()（或添加 // ui-lint-ok: 说明原因）",
                 )
+            )
 
 
 def check_strings_xml(path: pathlib.Path, violations: list[tuple[str, str, int, str]]) -> None:

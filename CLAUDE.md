@@ -67,8 +67,17 @@ python3 -m unittest discover -s scripts/mcp/goke-errors -v # Python MCP 脚本�
 # LAN Web Playwright 端到端测试（需先安装 Python playwright 与 Chromium：python3 -m pip install playwright && python3 -m playwright install chromium）
 python3 -m unittest discover -s scripts -p "test_lanweb_*.py" -v
 
+# 本地 pre-commit 钩子（提交前快速校验：字符串/UI 规范/官网资源/Python Ruff）
+pre-commit install
+pre-commit run --all-files
+
+# Python 脚本 Lint 与格式化检查（严格模式）
+ruff check scripts/
+ruff format --check scripts/
+
 # 官网 landing/ 静态资源检查（与 CI landing-check 保持一致）
 python3 -m json.tool landing/altstore.json >/dev/null
-node --check landing/app.js
+python3 scripts/validate_altstore.py landing/altstore.json
 python3 scripts/check_landing_images.py
+node --check landing/app.js
 ```
