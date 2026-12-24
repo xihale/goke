@@ -60,6 +60,9 @@ python3 scripts/check_strings.py --unused                  # Android 字符串�
 python3 scripts/check_ui_rules.py                          # Compose / 小组件 UI 规范检查
 python3 -m unittest discover -s scripts/mcp/goke-errors -v # Python MCP 脚本单测
 
+# LAN Web Playwright 端到端测试（需先安装 Python playwright 与 Chromium：python3 -m pip install playwright && python3 -m playwright install chromium）
+python3 -m unittest discover -s scripts -p "test_lanweb_*.py" -v
+
 # 官网 landing/ 静态资源检查（与 CI landing-check 保持一致）
 python3 -m json.tool landing/altstore.json >/dev/null
 node --check landing/app.js
