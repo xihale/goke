@@ -902,8 +902,8 @@ private fun RouteContent(
     onBack: () -> Unit,
 ) {
     when (route) {
-        Route.EditTimetable -> {
-            EditTimetableScreen(onBack)
+        is Route.EditTimetable -> {
+            EditTimetableScreen(onBack = onBack, semesterId = route.semesterId)
         }
 
         Route.Appearance -> {
@@ -974,8 +974,8 @@ private fun RouteContent(
             DeveloperToolsScreen(onBack)
         }
 
-        Route.Periods -> {
-            PeriodsScreen(onBack)
+        is Route.Periods -> {
+            PeriodsScreen(onBack = onBack, semesterId = route.semesterId)
         }
 
         Route.About -> {

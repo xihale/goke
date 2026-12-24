@@ -514,7 +514,7 @@ fun TimetableScreen() {
                 actionLabel = stringResource(R.string.timetable_import_jxfw),
                 onAction = { nav.push(Route.Jxfw()) },
                 secondaryLabel = stringResource(R.string.timetable_create_semester),
-                onSecondary = { nav.push(Route.EditTimetable) },
+                onSecondary = { nav.push(Route.EditTimetable()) },
                 tertiaryLabel = stringResource(R.string.import_file),
                 onTertiary = { nav.push(Route.Import(null)) },
             )
@@ -931,7 +931,7 @@ fun TimetableScreen() {
                                 leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                                 onClick = {
                                     showMoreMenu = false
-                                    nav.push(Route.EditTimetable)
+                                    nav.push(Route.EditTimetable(semesterId = sem.id))
                                 },
                             )
                         }
@@ -1307,11 +1307,11 @@ fun TimetableScreen() {
             },
             onOpenPeriods = {
                 showQuickSettingsSheet = false
-                nav.push(Route.Periods)
+                nav.push(Route.Periods(semesterId = sem.id))
             },
             onOpenEditTimetable = {
                 showQuickSettingsSheet = false
-                nav.push(Route.EditTimetable)
+                nav.push(Route.EditTimetable(semesterId = sem.id))
             },
             onDismiss = { showQuickSettingsSheet = false },
         )
@@ -1343,6 +1343,10 @@ fun TimetableScreen() {
             onCreatedAndSelect = { created ->
                 viewedSemesterId = if (primarySem != null && created.id == primarySem.id) null else created.id
                 showSwitcherSheet = false
+            },
+            onEditSemester = { target ->
+                showSwitcherSheet = false
+                nav.push(Route.EditTimetable(semesterId = target.id))
             },
             onDismiss = { showSwitcherSheet = false },
         )
