@@ -280,6 +280,9 @@ class EditTimetableSemesterRoutingTest {
         val nav = Nav(initialTab = Tab.TIMETABLE)
         val actions = testActions(nav)
         val editedTargets = mutableListOf<String>()
+        val switcherSnap =
+            app.repo.snapshot.value
+                .live()
 
         rule.setContent {
             CompositionLocalProvider(
@@ -290,9 +293,7 @@ class EditTimetableSemesterRoutingTest {
                 GokeTheme(Settings()) {
                     TimetableSwitcherSheet(
                         visible = true,
-                        snap =
-                            app.repo.snapshot.value
-                                .live(),
+                        snap = switcherSnap,
                         primarySemester = primary,
                         viewedSemester = primary,
                         onSelect = {},

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
@@ -333,6 +334,11 @@ class ExamsScreenResilienceTest {
 
         assertTrue(capturedNav.stack.none { it.route is Route.CourseEdit })
         rule.onNodeWithText(ctx.getString(R.string.exams_add_event_title)).assertIsDisplayed()
+        // 日期选「明天」：默认日期为当天 09:00–11:00，过了 11 点会被归入折叠的「已考完」而不可见
+        rule.onNodeWithText(ctx.getString(R.string.exams_edit_field_date)).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.tomorrow)).performClick()
+        rule.waitForIdle()
         val inputs = rule.onAllNodes(hasSetTextAction())
         inputs[0].performTextInput("离散数学随堂考")
         inputs[1].performTextInput("教三-108")

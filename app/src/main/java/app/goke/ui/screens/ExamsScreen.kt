@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -124,6 +125,7 @@ internal fun activeExamInitialWeek(
 @Composable
 fun ExamsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -268,13 +270,13 @@ fun ExamsScreen(onBack: () -> Unit) {
                         Triple(
                             ctx.getString(R.string.exams_add_event_title),
                             Change.Add(next),
-                            ctx.getString(R.string.exams_add_saved_toast),
+                            resources.getString(R.string.exams_add_saved_toast),
                         )
                     } else {
                         Triple(
-                            ctx.getString(R.string.exams_edit_event_title),
+                            resources.getString(R.string.exams_edit_event_title),
                             Change.Modify(before = original, after = next),
-                            ctx.getString(R.string.exams_edit_saved_toast),
+                            resources.getString(R.string.exams_edit_saved_toast),
                         )
                     }
                 val cs =
@@ -293,7 +295,7 @@ fun ExamsScreen(onBack: () -> Unit) {
             onDelete =
                 original?.let { target ->
                     {
-                        val desc = ctx.getString(R.string.delete_desc, target.title)
+                        val desc = resources.getString(R.string.delete_desc, target.title)
                         actions.feedback(FeedbackEvent.DELETE)
                         actions.commit(Edits.delete(snap, target, desc, System.currentTimeMillis()), desc)
                         showEventSheet = false

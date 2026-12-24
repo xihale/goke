@@ -1885,8 +1885,8 @@ fun TodoEditScreen(
                     val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
                     actions.feedback(FeedbackEvent.SUCCESS)
                     actions.commit(
-                        Edits.save(snap, created, ctx.getString(R.string.list_created_desc, created.name), nowMs),
-                        ctx.getString(R.string.list_created_toast, created.name),
+                        Edits.save(snap, created, resources.getString(R.string.list_created_desc, created.name), nowMs),
+                        resources.getString(R.string.list_created_toast, created.name),
                         undoable = true,
                     )
                     listId = created.id

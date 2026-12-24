@@ -111,6 +111,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -4549,6 +4550,7 @@ private fun TimetableExportSheet(
 ) {
     if (!visible) return
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -4572,10 +4574,10 @@ private fun TimetableExportSheet(
                     onDismiss()
                     Sharing.share(ctx, f, mime)
                 } else {
-                    actions.toast(ctx.getString(R.string.export_failed))
+                    actions.toast(resources.getString(R.string.export_failed))
                 }
             } catch (_: Throwable) {
-                actions.toast(ctx.getString(R.string.export_failed))
+                actions.toast(resources.getString(R.string.export_failed))
             } finally {
                 busy = false
             }
@@ -4682,6 +4684,7 @@ private fun WeekPickerSheet(
 ) {
     if (!visible) return
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
     val clampedSelectedWeek = selectedWeek.coerceIn(1, totalWeeks)
@@ -4717,7 +4720,7 @@ private fun WeekPickerSheet(
                 currentWeek = currentWeek,
                 totalWeeks = totalWeeks,
                 subtitle = dateRange,
-                weekTitle = { w -> ctx.getString(R.string.week_n, w) },
+                weekTitle = { w -> resources.getString(R.string.week_n, w) },
                 currentWeekBadge = stringResource(R.string.bucket_this_week),
                 jumpToCurrentLabel =
                     if (currentWeek in 1..totalWeeks) {

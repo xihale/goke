@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -1657,6 +1658,7 @@ fun ImportShareScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -1753,7 +1755,7 @@ fun ImportShareScreen(
             } catch (e: ShareException) {
                 errorMsg =
                     if (e.status == 404 || e.status == 410) {
-                        ctx.getString(R.string.share_import_expired_or_not_found)
+                        resources.getString(R.string.share_import_expired_or_not_found)
                     } else {
                         ErrorMessageMapper.mapMessage(ctx, e, R.string.import_failed)
                     }
@@ -1841,8 +1843,8 @@ fun ImportShareScreen(
             val imported = parsedImport
             if (imported != null) {
                 val now = remember(imported) { System.currentTimeMillis() }
-                val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { ctx.getString(R.string.share_import_default_name) } }
-                val autoPrimaryName = imported.semesterName.ifBlank { ctx.getString(R.string.semester_create_default_name) }
+                val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { resources.getString(R.string.share_import_default_name) } }
+                val autoPrimaryName = imported.semesterName.ifBlank { resources.getString(R.string.semester_create_default_name) }
                 val effectiveRefName = referenceName.trim().ifBlank { label }
                 val selectedExistingSem =
                     activeSemesters.firstOrNull { it.id == selectedSemesterId } ?: sem ?: activeSemesters.firstOrNull()
@@ -1852,7 +1854,7 @@ fun ImportShareScreen(
                     } else {
                         targetMode
                     }
-                val desc = ctx.getString(R.string.share_import_op_desc, label)
+                val desc = resources.getString(R.string.share_import_op_desc, label)
                 val cs =
                     remember(snap, effectiveMode, selectedExistingSem, sem, imported, applySemesterMeta, replaceImported, effectiveRefName, autoPrimaryName, newSemId, desc) {
                         SharedTimetable.planImportForDestination(
@@ -1910,9 +1912,9 @@ fun ImportShareScreen(
                     if (hasMeta) {
                         val parts =
                             buildList {
-                                imported.suggestedWeek1Monday?.let { add(ctx.getString(R.string.import_meta_week1, ctx.fullDate(it))) }
-                                imported.suggestedTotalWeeks?.let { add(ctx.getString(R.string.import_meta_weeks, it)) }
-                                if (imported.suggestedPeriods.isNotEmpty()) add(ctx.getString(R.string.import_meta_periods, imported.suggestedPeriods.size))
+                                imported.suggestedWeek1Monday?.let { add(resources.getString(R.string.import_meta_week1, ctx.fullDate(it))) }
+                                imported.suggestedTotalWeeks?.let { add(resources.getString(R.string.import_meta_weeks, it)) }
+                                if (imported.suggestedPeriods.isNotEmpty()) add(resources.getString(R.string.import_meta_periods, imported.suggestedPeriods.size))
                             }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -1956,7 +1958,7 @@ fun ImportShareScreen(
                         Button(
                             onClick = {
                                 actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.commit(cs, ctx.getString(R.string.imported_toast))
+                                actions.commit(cs, resources.getString(R.string.imported_toast))
                                 nav.tab = Tab.TIMETABLE
                                 nav.clearToRoot()
                             },
@@ -1966,7 +1968,7 @@ fun ImportShareScreen(
                         FilledTonalButton(
                             onClick = {
                                 actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.commit(cs, ctx.getString(R.string.imported_toast))
+                                actions.commit(cs, resources.getString(R.string.imported_toast))
                                 nav.tab = Tab.TIMETABLE
                                 nav.clearToRoot()
                             },
@@ -1994,6 +1996,7 @@ private fun ImportDestinationSection(
     autoPrimaryWeek1: LocalDate,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     FormSection(stringResource(R.string.import_destination_title)) {
         if (activeSemesters.isEmpty()) {
             SegmentedPill(
@@ -2051,8 +2054,8 @@ private fun ImportDestinationSection(
                             activeSemesters.map { semester ->
                                 val label =
                                     when {
-                                        semester.isReference -> ctx.getString(R.string.import_destination_semester_ref_tag, semester.name)
-                                        semester.isCurrent -> ctx.getString(R.string.import_destination_semester_current_tag, semester.name)
+                                        semester.isReference -> resources.getString(R.string.import_destination_semester_ref_tag, semester.name)
+                                        semester.isCurrent -> resources.getString(R.string.import_destination_semester_current_tag, semester.name)
                                         else -> semester.name
                                     }
                                 semester.id to label

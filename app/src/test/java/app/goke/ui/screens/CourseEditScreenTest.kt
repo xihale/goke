@@ -165,6 +165,11 @@ class CourseEditScreenTest {
         rule.waitForIdle()
 
         assertTrue(backCalled)
+        // Actions.commit 异步落库，等待快照反映保存结果后再断言，避免时序抖动
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value.courses
+                .any { it.deletedAt == null && it.name == "数据结构" }
+        }
         val saved =
             app.repo.snapshot.value.courses
                 .firstOrNull { it.deletedAt == null && it.name == "数据结构" }

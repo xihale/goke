@@ -82,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -1578,6 +1579,7 @@ private fun BatchPreviewDialog(
     onConfirm: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     var submitted by remember(items) { mutableStateOf(false) }
     MintAlertDialog(
         onDismissRequest = { if (!submitted) onDismiss() },
@@ -1608,10 +1610,10 @@ private fun BatchPreviewDialog(
                             p.courseName?.let { c -> add(matchCourse(snap, c)?.name ?: c) }
                             p.listName?.let { l -> add("#$l") }
                             p.tags.forEach { t -> add("@$t") }
-                            if (p.priority > 0) add("!" + ctx.getString(listOf(R.string.priority_1, R.string.priority_2, R.string.priority_3)[p.priority - 1]))
+                            if (p.priority > 0) add("!" + resources.getString(listOf(R.string.priority_1, R.string.priority_2, R.string.priority_3)[p.priority - 1]))
                             if (p.remindMinutesList.isNotEmpty()) {
                                 val rLabel = remindSummaryLabel(p.remindMinutesList)
-                                add(if (p.remindPersistent) "$rLabel · ${ctx.getString(R.string.remind_persistent)}" else rLabel)
+                                add(if (p.remindPersistent) "$rLabel · ${resources.getString(R.string.remind_persistent)}" else rLabel)
                             }
                         }
                     Column(Modifier.padding(start = if (item.parentIndex != null) 20.dp else 0.dp, top = 4.dp, bottom = 4.dp)) {

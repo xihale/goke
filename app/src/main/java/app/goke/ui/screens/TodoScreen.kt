@@ -61,6 +61,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -121,6 +122,7 @@ private val FilterTrayShape = RoundedCornerShape(18.dp)
 fun TodoScreen() {
     LocalRecompositionCounter.current?.invoke("TodoScreen")
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val density = LocalDensity.current
@@ -733,8 +735,8 @@ fun TodoScreen() {
                 val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
                 actions.feedback(FeedbackEvent.SUCCESS)
                 actions.commit(
-                    Edits.save(snap, created, ctx.getString(R.string.list_created_desc, created.name), nowMs),
-                    ctx.getString(R.string.list_created_toast, created.name),
+                    Edits.save(snap, created, resources.getString(R.string.list_created_desc, created.name), nowMs),
+                    resources.getString(R.string.list_created_toast, created.name),
                     undoable = true,
                 )
             },
@@ -760,8 +762,8 @@ fun TodoScreen() {
                     val updated = target.copy(name = trimmed, updatedAt = nowMs)
                     actions.feedback(FeedbackEvent.SOFT_TICK)
                     actions.commit(
-                        Edits.save(snap, updated, ctx.getString(R.string.list_renamed_desc, trimmed), nowMs),
-                        ctx.getString(R.string.list_renamed_toast, trimmed),
+                        Edits.save(snap, updated, resources.getString(R.string.list_renamed_desc, trimmed), nowMs),
+                        resources.getString(R.string.list_renamed_toast, trimmed),
                         undoable = true,
                     )
                 }
@@ -776,8 +778,8 @@ fun TodoScreen() {
                 val nowMs = System.currentTimeMillis()
                 actions.feedback(FeedbackEvent.DELETE)
                 actions.commit(
-                    Edits.delete(snap, target, ctx.getString(R.string.list_deleted_desc, target.name), nowMs),
-                    ctx.getString(R.string.list_deleted_toast, target.name),
+                    Edits.delete(snap, target, resources.getString(R.string.list_deleted_desc, target.name), nowMs),
+                    resources.getString(R.string.list_deleted_toast, target.name),
                     undoable = true,
                 )
                 if (listFilter == target.id) {

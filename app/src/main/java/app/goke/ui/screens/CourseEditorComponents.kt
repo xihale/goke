@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -441,6 +442,7 @@ internal fun CourseExceptionsSection(
     course: Course,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val scheme = MaterialTheme.colorScheme
 
@@ -474,7 +476,7 @@ internal fun CourseExceptionsSection(
                             val targetDow = ex.newDayOfWeek ?: baseCourse.dayOfWeek
                             val sp = ex.newStartPeriod ?: baseCourse.startPeriod
                             val ep = ex.newEndPeriod ?: baseCourse.endPeriod
-                            val dowLabel = ctx.getString(R.string.weekday_prefix, ctx.weekdayShort(targetDow))
+                            val dowLabel = resources.getString(R.string.weekday_prefix, ctx.weekdayShort(targetDow))
                             val baseText =
                                 if (sp == ep) {
                                     stringResource(R.string.course_exception_move_single, ex.week, targetWeek, dowLabel, sp)
@@ -501,12 +503,12 @@ internal fun CourseExceptionsSection(
                             actions.commit(
                                 ChangeSet(
                                     Ids.next(),
-                                    ctx.getString(R.string.restore_class_desc, course.name),
+                                    resources.getString(R.string.restore_class_desc, course.name),
                                     Source.MANUAL,
                                     System.currentTimeMillis(),
                                     listOf(Change.Remove(ex)),
                                 ),
-                                ctx.getString(R.string.restore_class_toast),
+                                resources.getString(R.string.restore_class_toast),
                             )
                         }) {
                             Text(stringResource(R.string.course_exception_restore))
