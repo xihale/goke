@@ -5,7 +5,6 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.goke.R
@@ -129,7 +129,7 @@ fun ReliabilityScreen(onBack: () -> Unit) {
         runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    val appDetails = Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+    val appDetails = Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${ctx.packageName}".toUri())
 
     // 厂商识别：只展开本机对应的品牌指引，其余收进「查看其他系统设置说明」
     val mfr = Build.MANUFACTURER.lowercase()
@@ -189,7 +189,7 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                     if (!exactOn) {
                         item {
                             CheckRow(stringResource(R.string.reliability_exact), stringResource(R.string.reliability_exact_desc), exactOn, stringResource(R.string.reliability_fix)) {
-                                open(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
+                                open(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${ctx.packageName}".toUri()))
                             }
                         }
                     }

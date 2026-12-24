@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import app.goke.R
 import app.goke.core.util.QrMatrix
 import kotlinx.coroutines.Dispatchers
@@ -363,7 +364,7 @@ internal fun openQqGroup(
         val ok =
             runCatching {
                 ctx.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    Intent(Intent.ACTION_VIEW, uri.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
             }.isSuccess
         if (ok) return

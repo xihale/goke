@@ -82,6 +82,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.repair.RepairBuilding
@@ -390,7 +392,7 @@ private suspend fun compressUriToJpeg(
                     val ratio = PHOTO_MAX_EDGE_PX.toFloat() / edge.toFloat()
                     val w = (rotated.width * ratio).roundToInt().coerceAtLeast(1)
                     val h = (rotated.height * ratio).roundToInt().coerceAtLeast(1)
-                    Bitmap.createScaledBitmap(rotated, w, h, true).also {
+                    rotated.scale(w, h).also {
                         if (it !== rotated) rotated.recycle()
                     }
                 } else {
@@ -458,12 +460,12 @@ private fun dialPhone(
 ) {
     val clean = phone.trim()
     if (clean.isEmpty()) return
-    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val intent = Intent(Intent.ACTION_DIAL, "tel:$clean".toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }
 }
 
 private fun openRepairWebPortal(context: Context) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(REPAIR_WEB_PORTAL_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val intent = Intent(Intent.ACTION_VIEW, REPAIR_WEB_PORTAL_URL.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }
 }
 

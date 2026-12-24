@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import app.goke.core.campus.CampusVault
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -68,7 +69,7 @@ class SecretStore(
 
     init {
         // 清掉历史版本遗留的 AI Key（内置 AI 已移除，改用自建服务的 MCP 入口）
-        if (sp.contains("ai")) sp.edit().remove("ai").apply()
+        if (sp.contains("ai")) sp.edit { remove("ai") }
     }
 
     private fun key(): SecretKey {
@@ -95,7 +96,7 @@ class SecretStore(
         plain: String,
     ) {
         if (plain.isBlank()) {
-            sp.edit().remove(name).apply()
+            sp.edit { remove(name) }
             cachePut(name, null)
             return
         }
@@ -103,7 +104,7 @@ class SecretStore(
         c.init(Cipher.ENCRYPT_MODE, key())
         val enc = c.doFinal(plain.toByteArray(Charsets.UTF_8))
         val packed = c.iv + enc
-        sp.edit().putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
+        sp.edit { putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)) }
         cachePut(name, plain)
     }
 

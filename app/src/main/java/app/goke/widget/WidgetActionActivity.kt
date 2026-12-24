@@ -2,8 +2,8 @@ package app.goke.widget
 
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
+import androidx.core.net.toUri
 import app.goke.MainActivity
 import app.goke.core.change.Edits
 import app.goke.gokeApp
@@ -68,7 +68,7 @@ class WidgetActionActivity : Activity() {
 
             !rawUri.isNullOrBlank() -> {
                 startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(rawUri), this, MainActivity::class.java)
+                    Intent(Intent.ACTION_VIEW, rawUri.toUri(), this, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 )
             }

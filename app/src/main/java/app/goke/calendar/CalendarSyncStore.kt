@@ -2,6 +2,7 @@ package app.goke.calendar
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import app.goke.core.sync.CalendarTaskLink
 import app.goke.core.sync.CourseExportLink
 import app.goke.core.util.MintJson
@@ -54,14 +55,13 @@ class CalendarSyncStore(
     }
 
     fun writePrefs(prefs: CalendarSyncPrefs) {
-        sp
-            .edit()
-            .putBoolean("enabled", prefs.enabled)
-            .putStringSet("selected_ids", prefs.selectedCalendarIds.map { it.toString() }.toSet())
-            .putLong("primary_id", prefs.primaryCalendarId ?: -1L)
-            .putBoolean("export_courses", prefs.exportCourses)
-            .putLong("last_sync_at", prefs.lastSyncAt ?: -1L)
-            .apply()
+        sp.edit {
+            putBoolean("enabled", prefs.enabled)
+            putStringSet("selected_ids", prefs.selectedCalendarIds.map { it.toString() }.toSet())
+            putLong("primary_id", prefs.primaryCalendarId ?: -1L)
+            putBoolean("export_courses", prefs.exportCourses)
+            putLong("last_sync_at", prefs.lastSyncAt ?: -1L)
+        }
     }
 
     fun hasCourseLinks(): Boolean {
@@ -94,7 +94,7 @@ class CalendarSyncStore(
         val raw = MintJson.encodeToString(ListSerializer(CalendarTaskLink.serializer()), snapshot)
         synchronized(taskLinksLock) {
             cachedTaskLinks = snapshot
-            sp.edit().putString(KEY_TASK_LINKS, raw).apply()
+            sp.edit { putString(KEY_TASK_LINKS, raw) }
         }
     }
 
@@ -121,7 +121,7 @@ class CalendarSyncStore(
         synchronized(courseLinksLock) {
             cachedCourseLinks = snapshot
             cachedHasCourseLinks = snapshot.isNotEmpty()
-            sp.edit().putString(KEY_COURSE_LINKS, raw).apply()
+            sp.edit { putString(KEY_COURSE_LINKS, raw) }
         }
     }
 

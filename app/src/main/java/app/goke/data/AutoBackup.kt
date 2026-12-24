@@ -1,6 +1,7 @@
 package app.goke.data
 
 import android.content.Context
+import androidx.core.content.edit
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.Snapshot
 import java.io.File
@@ -53,7 +54,7 @@ object AutoBackup {
                 ExportBundle(exportedAt = now, snapshot = snap).toJson(),
                 Charsets.UTF_8,
             )
-            sp.edit().putLong("last", now).apply()
+            sp.edit { putLong("last", now) }
             pruneByPrefix(dir, AUTO_PREFIX, st.backupKeep.coerceAtLeast(1))
         }
     }

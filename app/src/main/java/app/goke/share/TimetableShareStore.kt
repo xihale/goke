@@ -1,6 +1,7 @@
 package app.goke.share
 
 import android.content.Context
+import androidx.core.content.edit
 import app.goke.data.ShareTokenVault
 
 /** 课表快速分享非敏感状态的本机持久化；管理密钥另存于 [ShareTokenVault]。 */
@@ -17,43 +18,43 @@ class TimetableShareStore(
 
     var serverUrl: String
         get() = sp.getString("serverUrl", "") ?: ""
-        set(v) = sp.edit().putString("serverUrl", v).apply()
+        set(v) = sp.edit { putString("serverUrl", v) }
 
     var displayName: String
         get() = sp.getString("displayName", "") ?: ""
-        set(v) = sp.edit().putString("displayName", v).apply()
+        set(v) = sp.edit { putString("displayName", v) }
 
     var manualStudentId: String
         get() = sp.getString("manualStudentId", "") ?: ""
-        set(v) = sp.edit().putString("manualStudentId", v).apply()
+        set(v) = sp.edit { putString("manualStudentId", v) }
 
     var code: String?
         get() = sp.getString("code", null)
-        set(v) = sp.edit().apply { if (v == null) remove("code") else putString("code", v) }.apply()
+        set(v) = sp.edit { if (v == null) remove("code") else putString("code", v) }
 
     var shareUrl: String?
         get() = sp.getString("shareUrl", null)
-        set(v) = sp.edit().apply { if (v == null) remove("shareUrl") else putString("shareUrl", v) }.apply()
+        set(v) = sp.edit { if (v == null) remove("shareUrl") else putString("shareUrl", v) }
 
     var boundStudentId: String?
         get() = sp.getString("boundStudentId", null)
-        set(v) = sp.edit().apply { if (v == null) remove("boundStudentId") else putString("boundStudentId", v) }.apply()
+        set(v) = sp.edit { if (v == null) remove("boundStudentId") else putString("boundStudentId", v) }
 
     var semesterName: String?
         get() = sp.getString("semesterName", null)
-        set(v) = sp.edit().apply { if (v == null) remove("semesterName") else putString("semesterName", v) }.apply()
+        set(v) = sp.edit { if (v == null) remove("semesterName") else putString("semesterName", v) }
 
     var updatedAt: Long?
         get() = if (sp.contains("updatedAt")) sp.getLong("updatedAt", 0L) else null
-        set(v) = sp.edit().apply { if (v == null) remove("updatedAt") else putLong("updatedAt", v) }.apply()
+        set(v) = sp.edit { if (v == null) remove("updatedAt") else putLong("updatedAt", v) }
 
     var expiresAt: Long?
         get() = if (sp.contains("expiresAt")) sp.getLong("expiresAt", 0L) else null
-        set(v) = sp.edit().apply { if (v == null) remove("expiresAt") else putLong("expiresAt", v) }.apply()
+        set(v) = sp.edit { if (v == null) remove("expiresAt") else putLong("expiresAt", v) }
 
     var expiryPresetDays: Int
         get() = sp.getInt("expiryPresetDays", 30)
-        set(v) = sp.edit().putInt("expiryPresetDays", v).apply()
+        set(v) = sp.edit { putInt("expiryPresetDays", v) }
 
     fun saveActive(
         serverUrl: String,
@@ -69,30 +70,27 @@ class TimetableShareStore(
         if (!manageToken.isNullOrBlank()) {
             secrets.setShareManageToken(manageToken)
         }
-        sp
-            .edit()
-            .putString("serverUrl", serverUrl)
-            .putString("displayName", displayName)
-            .putString("boundStudentId", boundStudentId)
-            .putString("code", code)
-            .putString("shareUrl", shareUrl)
-            .apply {
-                if (semesterName != null) putString("semesterName", semesterName) else remove("semesterName")
-            }.putLong("updatedAt", updatedAt)
-            .putLong("expiresAt", expiresAt)
-            .apply()
+        sp.edit {
+            putString("serverUrl", serverUrl)
+            putString("displayName", displayName)
+            putString("boundStudentId", boundStudentId)
+            putString("code", code)
+            putString("shareUrl", shareUrl)
+            if (semesterName != null) putString("semesterName", semesterName) else remove("semesterName")
+            putLong("updatedAt", updatedAt)
+            putLong("expiresAt", expiresAt)
+        }
     }
 
     fun clearActive() {
         secrets.setShareManageToken("")
-        sp
-            .edit()
-            .remove("code")
-            .remove("shareUrl")
-            .remove("boundStudentId")
-            .remove("semesterName")
-            .remove("updatedAt")
-            .remove("expiresAt")
-            .apply()
+        sp.edit {
+            remove("code")
+            remove("shareUrl")
+            remove("boundStudentId")
+            remove("semesterName")
+            remove("updatedAt")
+            remove("expiresAt")
+        }
     }
 }

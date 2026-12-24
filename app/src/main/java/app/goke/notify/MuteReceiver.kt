@@ -12,6 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.service.notification.Condition
 import androidx.annotation.RequiresApi
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import app.goke.MainActivity
 import app.goke.R
 
@@ -38,20 +40,19 @@ class MuteReceiver : BroadcastReceiver() {
         when (action) {
             ACTION_MUTE -> {
                 if (!sp.getBoolean(KEY_ACTIVE_MUTE, false)) {
-                    sp
-                        .edit()
-                        .putBoolean(KEY_ACTIVE_MUTE, true)
-                        .putInt(KEY_PREV_RINGER_MODE, am.ringerMode)
-                        .apply()
+                    sp.edit {
+                        putBoolean(KEY_ACTIVE_MUTE, true)
+                        putInt(KEY_PREV_RINGER_MODE, am.ringerMode)
+                    }
                 }
                 if (mode == MODE_VIBRATE) {
                     setZenActive(context, nm, sp, active = false)
                     runCatching { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
-                    sp.edit().putInt(KEY_EXPECTED_RINGER_MODE, AudioManager.RINGER_MODE_VIBRATE).apply()
+                    sp.edit { putInt(KEY_EXPECTED_RINGER_MODE, AudioManager.RINGER_MODE_VIBRATE) }
                 } else {
                     setZenActive(context, nm, sp, active = true)
                     runCatching { am.ringerMode = AudioManager.RINGER_MODE_SILENT }
-                    sp.edit().putInt(KEY_EXPECTED_RINGER_MODE, AudioManager.RINGER_MODE_SILENT).apply()
+                    sp.edit { putInt(KEY_EXPECTED_RINGER_MODE, AudioManager.RINGER_MODE_SILENT) }
                 }
             }
 
@@ -60,12 +61,11 @@ class MuteReceiver : BroadcastReceiver() {
                 if (sp.getBoolean(KEY_ACTIVE_MUTE, false)) {
                     val prev = sp.getInt(KEY_PREV_RINGER_MODE, AudioManager.RINGER_MODE_NORMAL)
                     val expected = sp.getInt(KEY_EXPECTED_RINGER_MODE, -1)
-                    sp
-                        .edit()
-                        .remove(KEY_ACTIVE_MUTE)
-                        .remove(KEY_PREV_RINGER_MODE)
-                        .remove(KEY_EXPECTED_RINGER_MODE)
-                        .apply()
+                    sp.edit {
+                        remove(KEY_ACTIVE_MUTE)
+                        remove(KEY_PREV_RINGER_MODE)
+                        remove(KEY_EXPECTED_RINGER_MODE)
+                    }
                     if (expected == -1 || am.ringerMode == expected) {
                         runCatching { am.ringerMode = prev }
                     }
@@ -98,7 +98,7 @@ class MuteReceiver : BroadcastReceiver() {
         // 首次切到显式 ZenRule 时置一次 ALL（仅释放本应用的隐式规则，不影响用户手动勿扰）。
         if (!sp.getBoolean(KEY_MIGRATED_IMPLICIT, false)) {
             runCatching { nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
-            sp.edit().putBoolean(KEY_MIGRATED_IMPLICIT, true).apply()
+            sp.edit { putBoolean(KEY_MIGRATED_IMPLICIT, true) }
         }
 
         val ruleId = ensureZenRule(context, nm, sp)
@@ -116,7 +116,7 @@ class MuteReceiver : BroadcastReceiver() {
                     nm.setAutomaticZenRuleState(ruleId, Condition(CONDITION_ID, summary, Condition.STATE_TRUE))
                 }.isSuccess
             if (!ok) {
-                sp.edit().remove(KEY_RULE_ID).apply()
+                sp.edit { remove(KEY_RULE_ID) }
                 handleLegacyFilter(nm, sp, true)
             }
         } else {
@@ -142,7 +142,7 @@ class MuteReceiver : BroadcastReceiver() {
                     ?.key
             }.getOrNull()
         if (existingId != null) {
-            sp.edit().putString(KEY_RULE_ID, existingId).apply()
+            sp.edit { putString(KEY_RULE_ID, existingId) }
             return existingId
         }
 
@@ -157,7 +157,7 @@ class MuteReceiver : BroadcastReceiver() {
                 true,
             )
         val createdId = runCatching { nm.addAutomaticZenRule(rule) }.getOrNull() ?: return null
-        sp.edit().putString(KEY_RULE_ID, createdId).apply()
+        sp.edit { putString(KEY_RULE_ID, createdId) }
         return createdId
     }
 
@@ -170,12 +170,12 @@ class MuteReceiver : BroadcastReceiver() {
             if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_NONE &&
                 nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
             ) {
-                sp.edit().putInt(PREV_FILTER, nm.currentInterruptionFilter).apply()
+                sp.edit { putInt(PREV_FILTER, nm.currentInterruptionFilter) }
             }
             nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
         } else {
             val prev = sp.getInt(PREV_FILTER, NotificationManager.INTERRUPTION_FILTER_ALL)
-            sp.edit().remove(PREV_FILTER).apply()
+            sp.edit { remove(PREV_FILTER) }
             if (nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE) {
                 nm.setInterruptionFilter(prev)
             }
@@ -195,6 +195,6 @@ class MuteReceiver : BroadcastReceiver() {
         private const val KEY_ACTIVE_MUTE = "active_mute"
         private const val KEY_PREV_RINGER_MODE = "prev_ringer_mode"
         private const val KEY_EXPECTED_RINGER_MODE = "expected_ringer_mode"
-        val CONDITION_ID: Uri = Uri.parse("goke://automute")
+        val CONDITION_ID: Uri = "goke://automute".toUri()
     }
 }

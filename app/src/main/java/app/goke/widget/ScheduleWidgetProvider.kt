@@ -6,11 +6,11 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.net.toUri
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.agenda.Agenda
@@ -348,7 +348,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(
                 R.id.sched_list,
                 Intent(ctx, ScheduleWidgetService::class.java)
-                    .setData(Uri.parse("goke://widget/schedule/$widgetId?compact=${size.compactWidth}")),
+                    .setData("goke://widget/schedule/$widgetId?compact=${size.compactWidth}".toUri()),
             )
             views.setEmptyView(R.id.sched_list, R.id.sched_empty)
             views.setPendingIntentTemplate(

@@ -2,9 +2,9 @@ package app.goke.data
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import app.goke.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -346,7 +346,7 @@ class UpdateChecker(
             val permIntent =
                 Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}"),
+                    "package:${context.packageName}".toUri(),
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             return if (runCatching { context.startActivity(permIntent) }.isSuccess) {
                 InstallLaunchResult.NEEDS_PERMISSION

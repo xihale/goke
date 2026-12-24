@@ -22,6 +22,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import app.goke.DeepLinks
 import app.goke.MainActivity
 import app.goke.R
@@ -473,7 +474,7 @@ object Notifications {
                             persistent = insistent,
                             important = important,
                             targetAtMs = targetAtMs,
-                        ).setData(Uri.parse("goke://notif/$id/open"))
+                        ).setData("goke://notif/$id/open".toUri())
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
 
@@ -485,7 +486,7 @@ object Notifications {
                             dateStr = courseDate,
                             startPeriod = courseStartPeriod,
                             endPeriod = courseEndPeriod,
-                        ).setData(Uri.parse("goke://notif/$id/open"))
+                        ).setData("goke://notif/$id/open".toUri())
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
 
@@ -505,7 +506,7 @@ object Notifications {
         fun actionIntent(op: String): Intent =
             Intent(ctx, TaskActionReceiver::class.java)
                 .setAction(op)
-                .setData(Uri.parse("goke://notif/$id/$op"))
+                .setData("goke://notif/$id/$op".toUri())
                 .putExtra(TaskActionReceiver.EXTRA_TASK_ID, taskId)
                 .putExtra(TaskActionReceiver.EXTRA_NOTIFICATION_ID, id)
                 .putExtra(ReminderReceiver.EXTRA_TITLE, title)
@@ -788,7 +789,7 @@ object Notifications {
     internal fun rawUri(
         ctx: Context,
         resId: Int,
-    ): Uri = Uri.parse("android.resource://${ctx.packageName}/$resId")
+    ): Uri = "android.resource://${ctx.packageName}/$resId".toUri()
 
     internal fun normalChimeUri(ctx: Context): Uri = rawUri(ctx, R.raw.goke_chime_normal)
 

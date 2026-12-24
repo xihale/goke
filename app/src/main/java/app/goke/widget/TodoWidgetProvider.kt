@@ -6,12 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.net.toUri
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.model.Snapshot
@@ -393,7 +393,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(
                 R.id.widget_list,
                 Intent(ctx, TodoWidgetService::class.java)
-                    .setData(Uri.parse("goke://widget/todo/$widgetId?compact=${size.compactWidth}&range=${range.name}")),
+                    .setData("goke://widget/todo/$widgetId?compact=${size.compactWidth}&range=${range.name}".toUri()),
             )
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
             views.setPendingIntentTemplate(

@@ -6,12 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.net.toUri
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.agenda.Agenda
@@ -537,7 +537,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(
                 R.id.today_list,
                 Intent(ctx, TodayWidgetService::class.java)
-                    .setData(Uri.parse("goke://widget/today/$widgetId?compact=${size.compactWidth}")),
+                    .setData("goke://widget/today/$widgetId?compact=${size.compactWidth}".toUri()),
             )
             views.setTextViewText(
                 R.id.today_empty,

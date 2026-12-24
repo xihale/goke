@@ -1,7 +1,6 @@
 package app.goke.ui.screens
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwNotice
@@ -109,7 +109,7 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
                 val opened =
                     runCatching {
                         ctx.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(notice.url))
+                            Intent(Intent.ACTION_VIEW, notice.url.toUri())
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         )
                     }.isSuccess
@@ -338,7 +338,7 @@ private fun JxfwNoticesErrorBanner(
                     onClick = {
                         runCatching {
                             ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(host))
+                                Intent(Intent.ACTION_VIEW, host.toUri())
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                             )
                         }

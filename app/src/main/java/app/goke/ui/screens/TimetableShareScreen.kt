@@ -3,7 +3,6 @@ package app.goke.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -53,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.export.ShareExpiry
@@ -198,7 +198,7 @@ fun TimetableShareScreen(onBack: () -> Unit) {
                                 .mintClickable(pressedScale = 0.98f, role = Role.Button) {
                                     runCatching {
                                         ctx.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(activeUrl))
+                                            Intent(Intent.ACTION_VIEW, activeUrl.toUri())
                                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                         )
                                     }

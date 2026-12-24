@@ -6,12 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.net.toUri
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.model.Snapshot
@@ -291,7 +291,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(
                 R.id.parcel_list,
                 Intent(ctx, ParcelWidgetService::class.java)
-                    .setData(Uri.parse("goke://widget/parcel/$widgetId?compact=${size.compactWidth}")),
+                    .setData("goke://widget/parcel/$widgetId?compact=${size.compactWidth}".toUri()),
             )
             views.setTextViewText(
                 R.id.parcel_empty,

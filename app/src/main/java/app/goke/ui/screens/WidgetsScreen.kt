@@ -9,7 +9,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
@@ -66,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.goke.R
@@ -226,7 +226,7 @@ internal fun openWidgetPermissionSettings(ctx: Context) {
                 .putExtra("extra_pkgname", ctx.packageName),
             Intent(
                 AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:${ctx.packageName}"),
+                "package:${ctx.packageName}".toUri(),
             ),
         )
     for (intent in candidates) {
