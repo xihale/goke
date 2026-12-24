@@ -866,6 +866,7 @@ private fun RouteHost(
     CompositionLocalProvider(
         LocalNavigationEventDispatcherOwner provides scopedOwner,
         LocalRouteBackHolder provides backHolder,
+        LocalRouteIsTop provides isTop,
     ) {
         PredictiveBackHandler(enabled = isTop) { progress ->
             var startY: Float? = null
@@ -993,8 +994,8 @@ private fun RouteContent(
             CalendarSyncScreen(onBack)
         }
 
-        Route.Jxfw -> {
-            JxfwScreen(onBack)
+        is Route.Jxfw -> {
+            JxfwScreen(onBack = onBack, returnToCaller = route.returnToCaller)
         }
 
         Route.JxfwNotices -> {

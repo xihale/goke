@@ -343,7 +343,7 @@ fun SettingsScreen() {
                     }
                 } else {
                     item(key = "campus_hub_card", contentType = "campus_card") {
-                        CampusHubCard { nav.push(Route.Jxfw) }
+                        CampusHubCard { nav.push(Route.Jxfw()) }
                     }
                     item(key = "academic_section", contentType = "form_section") {
                         val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
