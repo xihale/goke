@@ -983,8 +983,8 @@ private fun RouteContent(
     onBack: () -> Unit,
 ) {
     when (route) {
-        Route.EditTimetable -> {
-            EditTimetableScreen(onBack)
+        is Route.EditTimetable -> {
+            EditTimetableScreen(onBack = onBack, semesterId = route.semesterId)
         }
 
         Route.Appearance -> {

@@ -564,7 +564,7 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             sectionRes = R.string.me_section_academic,
             keywordsRes = R.string.settings_search_kw_edit_timetable,
             icon = Icons.Rounded.CalendarViewWeek,
-            route = Route.EditTimetable,
+            route = Route.EditTimetable(),
             isTopLevel = true,
         ),
         SettingsSearchSpec(

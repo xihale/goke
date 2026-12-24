@@ -1067,7 +1067,7 @@ fun ImportScreen(
                                 stringResource(R.string.import_no_semester),
                                 icon = Icons.Rounded.UploadFile,
                                 actionLabel = stringResource(R.string.timetable_create_semester),
-                                onAction = { nav.push(Route.EditTimetable) },
+                                onAction = { nav.push(Route.EditTimetable()) },
                             )
                             return@Column
                         }

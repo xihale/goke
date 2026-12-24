@@ -33,7 +33,9 @@ data class BackEntry(
 
 @Serializable
 sealed interface Route {
-    @Serializable data object EditTimetable : Route
+    @Serializable data class EditTimetable(
+        val semesterId: String? = null,
+    ) : Route
 
     @Serializable data object Appearance : Route
 

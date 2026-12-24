@@ -106,12 +106,18 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 @Composable
-fun EditTimetableScreen(onBack: () -> Unit) {
+fun EditTimetableScreen(
+    onBack: () -> Unit,
+    semesterId: String? = null,
+) {
     val ctx = LocalContext.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
-    val sem = snap.currentSemester
+    val sem =
+        remember(snap.semesters, semesterId) {
+            semesterId?.let { id -> snap.semesters.firstOrNull { it.id == id } } ?: snap.currentSemester
+        }
     if (sem == null) {
         CreateSemesterScreen(snap = snap, onBack = onBack)
         return

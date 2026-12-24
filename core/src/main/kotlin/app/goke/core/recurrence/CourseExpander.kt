@@ -24,6 +24,19 @@ data class CourseOccurrence(
     val originalWeek: Int = week,
 )
 
+/** 某一周被单周停课（`ExceptionType.CANCEL`）的课程出现，专供课表恢复条与幽灵卡使用，绝不进入活跃课表展开结果。 */
+data class CancelledCourseOccurrence(
+    val course: Course,
+    val exception: CourseException,
+    val week: Int,
+    val date: LocalDate,
+    val startPeriod: Int,
+    val endPeriod: Int,
+    val start: LocalDateTime,
+    val end: LocalDateTime,
+    val room: String,
+)
+
 /**
  * 面向单次调度/渲染过程的不可变课程出现索引：
  * 一次性预计算 [SemesterCalendar]、有效课程映射、有效例外映射以及经 `promoteExamOccurrences` 归并并排序后的整学期课次，
@@ -321,6 +334,49 @@ object CourseExpander {
     ): List<CourseOccurrence> {
         val cal = SemesterCalendar(semester)
         return occurrences(semester, courses, exceptions, cal.weekStart(week), cal.weekEnd(week))
+    }
+
+    /**
+     * 查询指定学期与教学周内所有生效的 `ExceptionType.CANCEL` 停课记录，按原排课日期、节次与名称排序。
+     * 与 [occurrences] / [occurrencesInWeek] 完全隔离，确保提醒、小组件、日历同步与冲突检查保持仅含活跃课次。
+     */
+    fun cancelledInWeek(
+        semester: Semester,
+        courses: List<Course>,
+        exceptions: List<CourseException>,
+        week: Int,
+    ): List<CancelledCourseOccurrence> {
+        if (exceptions.isEmpty()) return emptyList()
+        val cal = SemesterCalendar(semester)
+        val exByCourse = HashMap<String, CourseException>()
+        for (ex in exceptions) {
+            if (ex.deletedAt != null || ex.week != week) continue
+            exByCourse[ex.courseId] = ex
+        }
+        if (exByCourse.isEmpty()) return emptyList()
+        val out = mutableListOf<CancelledCourseOccurrence>()
+        for (c in courses) {
+            if (c.deletedAt != null || c.semesterId != semester.id) continue
+            if (week !in c.weeks) continue
+            val ex = exByCourse[c.id] ?: continue
+            if (ex.type != ExceptionType.CANCEL) continue
+            val date = cal.dateOf(week, c.dayOfWeek)
+            val startClock = c.startTime ?: cal.startTime(c.startPeriod) ?: continue
+            val endClock = c.endTime ?: cal.endTime(c.endPeriod) ?: continue
+            out +=
+                CancelledCourseOccurrence(
+                    course = c,
+                    exception = ex,
+                    week = week,
+                    date = date,
+                    startPeriod = c.startPeriod,
+                    endPeriod = c.endPeriod,
+                    start = date.atTime(startClock),
+                    end = date.atTime(endClock),
+                    room = c.room,
+                )
+        }
+        return out.sortedWith(compareBy({ it.date }, { it.startPeriod }, { it.endPeriod }, { it.course.name }))
     }
 
     /** 某课程下一次上课（严格晚于 after），自动归并同学期同名的多时段课程。 */
