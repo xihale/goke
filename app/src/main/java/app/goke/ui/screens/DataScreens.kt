@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -410,6 +411,37 @@ fun DataScreen(onBack: () -> Unit) {
         }
     }
 
+    fun performManualBackup() {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                val result =
+                    withContext(Dispatchers.IO) {
+                        AutoBackup.saveManualBackup(
+                            ctx = ctx,
+                            snap = app.repo.snapshot.value,
+                            keep = st.backupKeep,
+                        )
+                    }
+                val savedFile = result.getOrNull()
+                if (savedFile != null) {
+                    localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
+                    actions.feedback(FeedbackEvent.SUCCESS)
+                    actions.toast(ctx.getString(R.string.backup_now_saved_toast, savedFile.name))
+                } else {
+                    actions.toast(ctx.getString(R.string.backup_now_failed_toast))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                actions.toast(ctx.getString(R.string.backup_now_failed_toast))
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     val pickBackup =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
@@ -460,6 +492,16 @@ fun DataScreen(onBack: () -> Unit) {
                                         }
                                     }
                                 }
+                            }
+                        }
+                        item {
+                            NavRow(
+                                stringResource(R.string.backup_now),
+                                null,
+                                Icons.Rounded.AddCircle,
+                                enabled = !busy,
+                            ) {
+                                performManualBackup()
                             }
                         }
                     }
@@ -691,10 +733,10 @@ private fun LocalBackupRow(
     val ctx = LocalContext.current
     val kindLabel =
         stringResource(
-            if (entry.kind == AutoBackup.BackupKind.PRE_RESTORE) {
-                R.string.local_backup_kind_pre_restore
-            } else {
-                R.string.local_backup_kind_auto
+            when (entry.kind) {
+                AutoBackup.BackupKind.PRE_RESTORE -> R.string.local_backup_kind_pre_restore
+                AutoBackup.BackupKind.MANUAL -> R.string.local_backup_kind_manual
+                AutoBackup.BackupKind.AUTO -> R.string.local_backup_kind_auto
             },
         )
     val timeLabel = remember(entry.lastModifiedMs) { formatBackupTimestamp(entry.lastModifiedMs) }
@@ -896,7 +938,7 @@ private fun PreviewInfoRow(
 
 private enum class IcsMode { COURSES, EVENTS }
 
-private sealed interface ImportState {
+internal sealed interface ImportState {
     data object Pick : ImportState
 
     data object Loading : ImportState
@@ -909,10 +951,48 @@ private sealed interface ImportState {
         val kind: Kind,
         val bytes: ByteArray?,
         val text: String?,
+        val backupBundle: ExportBundle? = null,
     ) : ImportState
 
-    enum class Kind { XLSX, WAKEUP, ICS, SHIFT_CSV, SHIFT_XLSX }
+    enum class Kind { XLSX, WAKEUP, ICS, SHIFT_CSV, SHIFT_XLSX, BACKUP_JSON }
 }
+
+internal fun classifyTextImport(
+    name: String,
+    text: String,
+    unsupportedMessage: String,
+): ImportState =
+    when {
+        ShiftCsvImporter.looksLikeShiftCsv(text) -> {
+            ImportState.Ready(ImportState.Kind.SHIFT_CSV, null, text)
+        }
+
+        WakeUpImporter.looksLikeWakeUp(text) || name.endsWith(".wakeup_schedule", ignoreCase = true) -> {
+            ImportState.Ready(ImportState.Kind.WAKEUP, null, text)
+        }
+
+        text.contains("BEGIN:VCALENDAR") || name.endsWith(".ics", ignoreCase = true) -> {
+            ImportState.Ready(ImportState.Kind.ICS, null, text)
+        }
+
+        else -> {
+            val bundle =
+                try {
+                    ExportBundle.fromJson(text)
+                } catch (_: SerializationException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                } catch (_: IllegalStateException) {
+                    null
+                }
+            if (bundle != null) {
+                ImportState.Ready(ImportState.Kind.BACKUP_JSON, null, text, backupBundle = bundle)
+            } else {
+                ImportState.Failed(unsupportedMessage)
+            }
+        }
+    }
 
 private fun readName(
     ctx: Context,
@@ -967,6 +1047,7 @@ fun ImportScreen(
     }
 
     fun load(u: Uri) {
+        useSuggestedWeek1 = false
         state = ImportState.Loading
         scope.launch {
             val res =
@@ -974,6 +1055,7 @@ fun ImportScreen(
                     runCatching {
                         val name = readName(ctx, u)
                         val tooLargeMsg = ctx.getString(R.string.import_failed)
+                        val unsupportedMsg = ctx.getString(R.string.import_unsupported_format)
                         name to
                             ctx.contentResolver.openInputStream(u)!!.use { raw ->
                                 val input = BufferedInputStream(raw)
@@ -998,13 +1080,7 @@ fun ImportScreen(
                                     ImportState.Ready(kind, bytes, null)
                                 } else {
                                     val text = readUtf8Bounded(input, MAX_IMPORT_BYTES, tooLargeMsg)
-                                    val kind =
-                                        when {
-                                            ShiftCsvImporter.looksLikeShiftCsv(text) -> ImportState.Kind.SHIFT_CSV
-                                            WakeUpImporter.looksLikeWakeUp(text) || name.endsWith(".wakeup_schedule", ignoreCase = true) -> ImportState.Kind.WAKEUP
-                                            else -> ImportState.Kind.ICS
-                                        }
-                                    ImportState.Ready(kind, null, text)
+                                    classifyTextImport(name, text, unsupportedMsg)
                                 }
                             }
                     }
@@ -1017,7 +1093,7 @@ fun ImportScreen(
         }
     }
     LaunchedEffect(uri) { if (uri != null) load(uri.toUri()) }
-    val pickerMimes = arrayOf("text/calendar", "text/csv", "text/comma-separated-values", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream", "*/*")
+    val pickerMimes = arrayOf("application/json", "text/calendar", "text/csv", "text/comma-separated-values", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream", "*/*")
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) load(u) }
     // 从课表「课表文件」进来时直接弹出系统选择器，不再先看一页空状态
     LaunchedEffect(Unit) { if (uri == null) picker.launch(pickerMimes) }
@@ -1052,17 +1128,148 @@ fun ImportScreen(
                 is ImportState.Failed -> {
                     Text(stringResource(R.string.import_failed), style = MaterialTheme.typography.titleMedium)
                     Text(s.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FilledTonalButton(onClick = { state = ImportState.Pick }) { Text(stringResource(R.string.import_pick_again)) }
+                    FilledTonalButton(onClick = { picker.launch(pickerMimes) }) { Text(stringResource(R.string.import_pick_again)) }
                 }
 
                 is ImportState.Ready -> {
+                    if (s.kind == ImportState.Kind.BACKUP_JSON && s.backupBundle != null) {
+                        val preview =
+                            remember(fileName, s.backupBundle) {
+                                RestorePreview(fileName.ifBlank { ctx.getString(R.string.restore_json) }, s.backupBundle)
+                            }
+                        var backupBusy by remember(s) { mutableStateOf(false) }
+                        var showBackupSheet by remember(s) { mutableStateOf(true) }
+                        var confirmReplace by remember(s) { mutableStateOf<RestorePreview?>(null) }
+                        var snapshotFailedReplace by remember(s) { mutableStateOf<RestorePreview?>(null) }
+
+                        fun performBackupMerge(target: RestorePreview) {
+                            if (backupBusy) return
+                            scope.launch {
+                                backupBusy = true
+                                try {
+                                    val current = app.repo.snapshot.value
+                                    val desc = ctx.getString(R.string.restore_merge_op_desc, target.fileName)
+                                    val cs =
+                                        withContext(Dispatchers.Default) {
+                                            buildBackupMergeChangeSet(
+                                                current = current,
+                                                incoming = target.bundle.snapshot,
+                                                description = desc,
+                                            )
+                                        }
+                                    if (cs.isEmpty) {
+                                        actions.toast(ctx.getString(R.string.restore_merge_noop))
+                                    } else {
+                                        actions.commit(
+                                            cs,
+                                            ctx.getString(R.string.restore_merged_toast, cs.changes.size),
+                                            undoable = true,
+                                        )
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                        showBackupSheet = false
+                                        onBack()
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    actions.toast(ctx.getString(R.string.restore_failed))
+                                } finally {
+                                    backupBusy = false
+                                }
+                            }
+                        }
+
+                        fun performBackupReplace(
+                            target: RestorePreview,
+                            skipPreSnapshot: Boolean = false,
+                        ) {
+                            if (backupBusy) return
+                            scope.launch {
+                                backupBusy = true
+                                try {
+                                    val beforeReplace: (suspend (Snapshot) -> Unit)? =
+                                        if (skipPreSnapshot) {
+                                            null
+                                        } else {
+                                            { current ->
+                                                val saved = AutoBackup.savePreRestoreSnapshot(ctx, current)
+                                                saved.exceptionOrNull()?.let { throw PreSnapshotFailedException(it) }
+                                            }
+                                        }
+                                    app.repo.replaceAll(target.bundle.snapshot, beforeReplace = beforeReplace)
+                                    showBackupSheet = false
+                                    actions.feedback(FeedbackEvent.SUCCESS)
+                                    actions.toast(ctx.getString(R.string.restored_toast))
+                                    onBack()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: PreSnapshotFailedException) {
+                                    snapshotFailedReplace = target
+                                } catch (_: Throwable) {
+                                    actions.toast(ctx.getString(R.string.restore_failed))
+                                } finally {
+                                    backupBusy = false
+                                }
+                            }
+                        }
+
+                        MintCard {
+                            Text(preview.fileName, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(R.string.import_kind_backup_json),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(
+                            enabled = !backupBusy,
+                            onClick = { showBackupSheet = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.restore_preview_title)) }
+                        FilledTonalButton(
+                            enabled = !backupBusy,
+                            onClick = { picker.launch(pickerMimes) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.import_pick_again)) }
+
+                        if (showBackupSheet) {
+                            RestorePreviewSheet(
+                                preview = preview,
+                                busy = backupBusy,
+                                onDismiss = { if (!backupBusy) showBackupSheet = false },
+                                onMerge = { performBackupMerge(preview) },
+                                onRequestReplace = { confirmReplace = preview },
+                            )
+                        }
+                        confirmReplace?.let { target ->
+                            ConfirmDialog(
+                                title = stringResource(R.string.restore_confirm_title),
+                                text = stringResource(R.string.restore_confirm),
+                                confirm = stringResource(R.string.restore_action),
+                                onConfirm = { performBackupReplace(target, skipPreSnapshot = false) },
+                                onDismiss = { confirmReplace = null },
+                                danger = true,
+                            )
+                        }
+                        snapshotFailedReplace?.let { target ->
+                            ConfirmDialog(
+                                title = stringResource(R.string.restore_pre_snapshot_failed_title),
+                                text = stringResource(R.string.restore_pre_snapshot_failed_desc),
+                                confirm = stringResource(R.string.restore_skip_snapshot_action),
+                                onConfirm = { performBackupReplace(target, skipPreSnapshot = true) },
+                                onDismiss = { snapshotFailedReplace = null },
+                                danger = true,
+                            )
+                        }
+                        return@Column
+                    }
                     if (s.kind == ImportState.Kind.SHIFT_CSV || s.kind == ImportState.Kind.SHIFT_XLSX) {
                         if (sem == null) {
                             EmptyState(
                                 stringResource(R.string.import_no_semester),
                                 icon = Icons.Rounded.UploadFile,
                                 actionLabel = stringResource(R.string.timetable_create_semester),
-                                onAction = { nav.push(Route.EditTimetable) },
+                                onAction = { nav.push(Route.EditTimetable()) },
                             )
                             return@Column
                         }
@@ -1139,7 +1346,7 @@ fun ImportScreen(
                             }
                         }
                         FilledTonalButton(
-                            onClick = { state = ImportState.Pick },
+                            onClick = { picker.launch(pickerMimes) },
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(stringResource(R.string.import_pick_again)) }
                         return@Column
@@ -1426,10 +1633,7 @@ fun ImportScreen(
                     }
                     FilledTonalButton(
                         enabled = !committed,
-                        onClick = {
-                            state = ImportState.Pick
-                            useSuggestedWeek1 = false
-                        },
+                        onClick = { picker.launch(pickerMimes) },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(stringResource(R.string.import_pick_again)) }
                 }

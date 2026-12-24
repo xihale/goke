@@ -400,9 +400,4 @@ object TimetableDiff {
             .distinctBy { listOf(it.week, it.dayOfWeek, it.startPeriod, it.endPeriod, it.incomingCourseId, it.existingName) }
             .sortedWith(compareBy({ it.week }, { it.dayOfWeek }, { it.startPeriod }, { it.existingName }))
     }
-
-    fun weekOfDate(
-        s: Snapshot,
-        date: java.time.LocalDate,
-    ): Int? = s.live().currentSemester?.let { SemesterCalendar(it).weekOf(date) }
 }

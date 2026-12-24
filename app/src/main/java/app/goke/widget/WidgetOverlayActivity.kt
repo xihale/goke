@@ -188,16 +188,19 @@ import app.goke.ui.icons.Repeat
 import app.goke.ui.icons.Schedule
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.screens.QuickAddComposer
-import app.goke.ui.screens.QuickOverride
-import app.goke.ui.screens.QuickPanel
-import app.goke.ui.screens.TokenHighlight
+import app.goke.ui.screens.QuickAddDiscardDialog
+import app.goke.ui.screens.QuickAddWhenPanel
 import app.goke.ui.screens.WhenPanel
 import app.goke.ui.screens.WhenPick
 import app.goke.ui.screens.buildQuickTasks
 import app.goke.ui.screens.freqLabel
 import app.goke.ui.screens.pruneDismissedTokens
+import app.goke.ui.screens.pruneDismissedTokensOnFieldChange
+import app.goke.ui.screens.rememberQuickAddDraftState
+import app.goke.ui.screens.rememberQuickAddTokenHighlight
 import app.goke.ui.screens.remindSummaryLabel
 import app.goke.ui.screens.rewriteQuickField
+import app.goke.ui.screens.toTaskSchedule
 import app.goke.ui.screens.tokenRanges
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalReduceMotion
@@ -981,47 +984,25 @@ private fun OverlayQuickAddCard(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    val colors = MintTheme.colors
     val now = remember { LocalDateTime.now() }
     val linkedCourse = remember(snap, initialCourseId) { initialCourseId?.let { id -> snap.courses.firstOrNull { it.id == id } } }
 
     var field by remember(initialText) { mutableStateOf(TextFieldValue(initialText, TextRange(initialText.length))) }
     var dismissedTokens by remember(initialText) { mutableStateOf(emptySet<app.goke.core.todo.QuickToken>()) }
     val text = field.text
-    var toolPanel by remember { mutableStateOf<QuickPanel?>(null) }
-    var whenPanel by remember { mutableStateOf(false) }
-    var panelWhen by remember { mutableStateOf<WhenPick?>(null) }
-    var panelRemindList by remember { mutableStateOf<List<Int>>(emptyList()) }
-    var panelPersistent by remember { mutableStateOf(false) }
-    var panelFreq by remember { mutableStateOf<Freq?>(null) }
-    var panelInterval by remember { mutableIntStateOf(1) }
-    var panelUntil by remember { mutableStateOf<LocalDate?>(null) }
-    var panelByDays by remember { mutableStateOf(emptySet<Int>()) }
-    var panelByMonths by remember { mutableStateOf(emptySet<Int>()) }
-    var confirmDiscard by remember { mutableStateOf(false) }
+    val draft = rememberQuickAddDraftState()
 
     val parsed =
         remember(text, now, quickAddConfig, dismissedTokens) {
             if (text.isBlank()) null else QuickAdd.parse(text, now, quickAddConfig, dismissedTokens)
         }
-    val tokens = parsed?.tokens.orEmpty()
-    val remindHighlightColor = if (parsed?.remindPersistent == true) scheme.error else scheme.primary
-    val highlight =
-        remember(tokens, scheme.primary, scheme.error, scheme.tertiary, scheme.secondary, remindHighlightColor, colors) {
-            if (tokens.isEmpty()) {
-                VisualTransformation.None
-            } else {
-                val prioColor = colors.priorityColor(parsed?.priority ?: 3) ?: scheme.error
-                TokenHighlight(tokens, scheme.primary, prioColor, scheme.tertiary, scheme.secondary, remindHighlightColor)
-            }
-        }
+    val highlight = rememberQuickAddTokenHighlight(parsed)
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    val hasDraft = text.isNotBlank() || panelWhen != null || panelRemindList.isNotEmpty() || panelFreq != null
+    val hasDraft = text.isNotBlank() || draft.hasPanelOverrides
     LaunchedEffect(hasDraft) {
-        registerDismissHook(if (hasDraft) (true to { confirmDiscard = true }) else null)
+        registerDismissHook(if (hasDraft) (true to { draft.confirmDiscard = true }) else null)
     }
 
     fun rewriteToken(
@@ -1050,27 +1031,7 @@ private fun OverlayQuickAddCard(
             } else {
                 ctx.getString(R.string.todo_batch_toast, items.size)
             }
-        val ov =
-            if (panelWhen != null || panelRemindList.isNotEmpty() || panelFreq != null) {
-                QuickOverride(
-                    whenPick = panelWhen,
-                    remindList = panelRemindList,
-                    persistent = panelPersistent,
-                    repeat =
-                        panelFreq?.let { f ->
-                            Recurrence(
-                                freq = f,
-                                interval = panelInterval.coerceAtLeast(1),
-                                byDays = if (f == Freq.DAILY) emptySet() else panelByDays,
-                                until = panelUntil,
-                                byMonths = if (f == Freq.YEARLY) panelByMonths else emptySet(),
-                            )
-                        },
-                )
-            } else {
-                null
-            }
-        var cs = buildQuickTasks(snap, items, defaultListId = null, defaultBucket = null, now = now, desc = desc, override = ov)
+        var cs = buildQuickTasks(snap, items, defaultListId = null, defaultBucket = null, now = now, desc = desc, override = draft.toQuickOverride())
         if (linkedCourse != null) {
             cs =
                 cs.copy(
@@ -1105,107 +1066,52 @@ private fun OverlayQuickAddCard(
         now = now,
         field = field,
         onFieldChange = { next ->
-            if (next.text != field.text) {
-                dismissedTokens = pruneDismissedTokens(dismissedTokens, next.text)
-            }
+            dismissedTokens = pruneDismissedTokensOnFieldChange(field, next, dismissedTokens)
             field = next
         },
         parsed = parsed,
         highlight = highlight,
         focusRequester = focusRequester,
         onDismissToken = { tok -> dismissedTokens = dismissedTokens + tok },
-        toolPanel = toolPanel,
-        onToolPanelChange = { toolPanel = it },
-        panelWhen = panelWhen,
-        panelRemindList = panelRemindList,
-        panelFreq = panelFreq,
-        panelInterval = panelInterval,
-        panelByDays = panelByDays,
-        panelByMonths = panelByMonths,
+        toolPanel = draft.toolPanel,
+        onToolPanelChange = { draft.toolPanel = it },
+        panelWhen = draft.panelWhen,
+        panelRemindList = draft.panelRemindList,
+        panelFreq = draft.panelFreq,
+        panelInterval = draft.panelInterval,
+        panelByDays = draft.panelByDays,
+        panelByMonths = draft.panelByMonths,
         linkedCourse = linkedCourse,
-        panelPersistent = panelPersistent,
+        panelPersistent = draft.panelPersistent,
         quickAddConfig = quickAddConfig,
         expandLabel = stringResource(R.string.widget_overlay_expand_app),
         onExpand = { onExpand(text) },
         submitLabel = stringResource(R.string.widgets_add_action),
         canSubmit = hasBodyText,
         onSubmit = { submit() },
-        onOpenWhenPanel = { whenPanel = true },
-        onSetPanelRemind = { mins, persistent ->
-            panelRemindList = mins
-            panelPersistent = persistent
-        },
-        onClearPanelRemind = {
-            panelRemindList = emptyList()
-            panelPersistent = false
-        },
+        onOpenWhenPanel = { draft.whenPanel = true },
+        onSetPanelRemind = draft::setPanelRemind,
+        onClearPanelRemind = draft::clearPanelRemind,
         onRewriteToken = ::rewriteToken,
     )
 
-    if (whenPanel) {
-        val initialRemind = panelRemindList.ifEmpty { parsed?.remindMinutesList.orEmpty() }
-        val initialPers = if (panelRemindList.isNotEmpty()) panelPersistent else (parsed?.remindPersistent == true)
-        val initialRepeat = parsed?.repeat
-        WhenPanel(
-            initial =
-                panelWhen ?: parsed?.due?.let { d ->
-                    WhenPick(d.toLocalDate(), if (parsed.dueHasTime) d.toLocalTime() else null)
-                },
-            defaultDate = now.toLocalDate(),
-            defaultMinutes = defaultBlockMinutes,
-            initialRemindList = initialRemind,
-            initialPersistent = initialPers,
-            initialFreq = panelFreq ?: initialRepeat?.freq,
-            initialInterval = if (panelFreq != null) panelInterval else (initialRepeat?.interval ?: 1),
-            initialUntil = if (panelFreq != null) panelUntil else initialRepeat?.until,
-            initialByDays = if (panelFreq != null) panelByDays else initialRepeat?.byDays.orEmpty(),
-            initialByMonths = if (panelFreq != null) panelByMonths else initialRepeat?.byMonths.orEmpty(),
-            semesterEnd = snap.currentSemester?.let { SemesterCalendar(it).weekEnd(it.totalWeeks) },
-            onDismiss = { whenPanel = false },
-            onPick = { r ->
-                panelWhen = r.whenPick
-                panelRemindList = r.remindMinutesList
-                panelPersistent = r.remindPersistent
-                panelFreq = r.freq
-                panelInterval = r.interval
-                panelUntil = r.until
-                panelByDays = r.byDays
-                panelByMonths = r.byMonths
-                val toStrip =
-                    buildSet {
-                        if (r.whenPick == null && r.remindMinutesList.isEmpty() && r.freq == null) {
-                            add(QuickTokenKind.DATE)
-                            add(QuickTokenKind.TIME)
-                            add(QuickTokenKind.REPEAT)
-                        }
-                        if (r.remindMinutesList.isEmpty() && parsed?.remindMinutesList?.isNotEmpty() == true) {
-                            add(QuickTokenKind.REMIND)
-                        }
-                        if (r.freq == null && parsed?.repeat != null) {
-                            add(QuickTokenKind.REPEAT)
-                        }
-                    }
-                if (toStrip.isNotEmpty()) {
-                    rewriteToken(toStrip, null)
-                }
-                whenPanel = false
-            },
-        )
-    }
+    QuickAddWhenPanel(
+        draft = draft,
+        parsed = parsed,
+        now = now,
+        defaultMinutes = defaultBlockMinutes,
+        snap = snap,
+        onStripTokens = { rewriteToken(it, null) },
+    )
 
-    if (confirmDiscard) {
-        ConfirmDialog(
-            title = stringResource(R.string.detail_editor_discard_title),
-            text = stringResource(R.string.detail_editor_discard_desc),
-            confirm = stringResource(R.string.detail_editor_discard),
-            onConfirm = {
-                confirmDiscard = false
-                onDismiss()
-            },
-            onDismiss = { confirmDiscard = false },
-            danger = true,
-        )
-    }
+    QuickAddDiscardDialog(
+        visible = draft.confirmDiscard,
+        onConfirm = {
+            draft.confirmDiscard = false
+            onDismiss()
+        },
+        onDismiss = { draft.confirmDiscard = false },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1697,27 +1603,7 @@ private fun OverlayTaskCard(
             repeatChanged
 
     fun buildUpdated(ms: Long): Task {
-        val w = whenPick
-        var blockStartAt: LocalDateTime? = null
-        var dueAt: LocalDateTime? = null
-        var blockMinutes: Int? = null
-        var hasTime = false
-        if (w != null) {
-            val dur = w.minutes
-            if (w.start != null) {
-                val at = LocalDateTime.of(w.date, w.start)
-                if (dur != null) {
-                    blockStartAt = at
-                    blockMinutes = dur
-                    dueAt = at.plusMinutes(dur.toLong())
-                } else {
-                    dueAt = at
-                }
-                hasTime = true
-            } else {
-                dueAt = w.date.atTime(23, 59)
-            }
-        }
+        val schedule = whenPick.toTaskSchedule()
         val nextExtra =
             task.extra.toMutableMap().apply {
                 val loc = location.trim()
@@ -1732,10 +1618,10 @@ private fun OverlayTaskCard(
             done = done,
             doneAt = if (done) (task.doneAt ?: ms) else null,
             dropped = if (!done) false else task.dropped,
-            blockStart = blockStartAt,
-            blockMinutes = blockMinutes,
-            due = dueAt,
-            dueHasTime = hasTime,
+            blockStart = schedule.blockStart,
+            blockMinutes = schedule.blockMinutes,
+            due = schedule.due,
+            dueHasTime = schedule.dueHasTime,
             remindMinutes = remindList.firstOrNull(),
             remindMinutesList = remindList,
             remindPersistent = remindList.isNotEmpty() && persistent,

@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +72,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -169,6 +171,8 @@ internal fun CalendarTimelineView(
     onGotoToday: () -> Unit,
     onOpenCourse: (CourseOccurrence) -> Unit,
     onOpenEvent: (String) -> Unit,
+    onTapEmptySlot: (LocalDate, Int, Int) -> Unit = { _, _, _ -> },
+    onQuickAdd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -567,7 +571,7 @@ internal fun CalendarTimelineView(
                                 }
                             }
 
-                            // Tap-to-place gesture overlay across columns when a drawer task is selected
+                            // Tap-to-place & empty-slot quick-add gesture overlay across columns
                             Row(Modifier.fillMaxSize()) {
                                 pageLayouts.forEachIndexed { colIndex, dayLayout ->
                                     Box(
@@ -575,20 +579,31 @@ internal fun CalendarTimelineView(
                                             Modifier
                                                 .weight(1f)
                                                 .fillMaxHeight()
-                                                .pointerInput(tapToPlaceTask, dayLayout.date, defaultBlockMinutes) {
+                                                .testTag("timeline_day_col_${dayLayout.date}")
+                                                .pointerInput(tapToPlaceTask, dayLayout.date, defaultBlockMinutes, onTapEmptySlot) {
                                                     detectTapGestures { tapOffset ->
-                                                        val pending = tapToPlaceTask ?: return@detectTapGestures
-                                                        val duration = TimelineLayout.defaultBlockDuration(pending, defaultBlockMinutes)
-                                                        val rawMin = (tapOffset.y / minuteHeightPx).roundToInt()
-                                                        val snapped = TimelineLayout.snapStartForDuration(rawMin, duration)
-                                                        commitScheduleTask(
-                                                            task = pending,
-                                                            targetDate = dayLayout.date,
-                                                            startMinute = snapped,
-                                                            durationMinutes = duration,
-                                                            isReschedule = false,
-                                                        )
-                                                        tapToPlaceTask = null
+                                                        if (drawerDrag != null || blockMove != null || blockResize != null) {
+                                                            return@detectTapGestures
+                                                        }
+                                                        val pending = tapToPlaceTask
+                                                        if (pending != null) {
+                                                            val duration = TimelineLayout.defaultBlockDuration(pending, defaultBlockMinutes)
+                                                            val rawMin = (tapOffset.y / minuteHeightPx).roundToInt()
+                                                            val snapped = TimelineLayout.snapStartForDuration(rawMin, duration)
+                                                            commitScheduleTask(
+                                                                task = pending,
+                                                                targetDate = dayLayout.date,
+                                                                startMinute = snapped,
+                                                                durationMinutes = duration,
+                                                                isReschedule = false,
+                                                            )
+                                                            tapToPlaceTask = null
+                                                        } else {
+                                                            val duration = defaultBlockMinutes
+                                                            val rawMin = (tapOffset.y / minuteHeightPx).roundToInt()
+                                                            val snapped = TimelineLayout.snapStartForDuration(rawMin, duration)
+                                                            onTapEmptySlot(dayLayout.date, snapped, duration)
+                                                        }
                                                     }
                                                 },
                                     ) {
@@ -799,6 +814,7 @@ internal fun CalendarTimelineView(
                 defaultBlockMinutes = defaultBlockMinutes,
                 onFilterChange = { filter = it },
                 onExpandedChange = onDrawerExpandedChange,
+                onQuickAdd = onQuickAdd,
                 onTapTask = { task ->
                     tapToPlaceTask = if (tapToPlaceTask?.id == task.id) null else task
                     if (tapToPlaceTask != null) {
@@ -1473,6 +1489,7 @@ private fun UnscheduledTodoDrawer(
     defaultBlockMinutes: Int,
     onFilterChange: (UnscheduledFilter) -> Unit,
     onExpandedChange: (Boolean) -> Unit,
+    onQuickAdd: () -> Unit,
     onTapTask: (Task) -> Unit,
     onDragStart: (Task, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
@@ -1528,8 +1545,12 @@ private fun UnscheduledTodoDrawer(
                 exit = fadeOut(MintTheme.spec()) + shrinkVertically(),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Filter chips: Today / Inbox / All
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Filter chips: Today / Inbox / All + quick-create trigger
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         val filters =
                             listOf(
                                 UnscheduledFilter.TODAY to stringResource(R.string.timeline_filter_today),
@@ -1552,6 +1573,34 @@ private fun UnscheduledTodoDrawer(
                                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onQuickAdd),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.new_entry),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
                         }

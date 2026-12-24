@@ -21,7 +21,7 @@ LANWEB_APP_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "lanweb" / "app
 
 def _build_mock_sync_payload() -> dict:
     start_date = (datetime.date.today() - datetime.timedelta(days=14)).isoformat()
-    now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+    now_ms = int(datetime.datetime.now(datetime.UTC).timestamp() * 1000)
     return {
         "cursor": 1,
         "more": False,
@@ -162,7 +162,7 @@ def _build_mock_sync_payload() -> dict:
 
 
 class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
-    def log_message(self, format: str, *args) -> None:  # noqa: A002
+    def log_message(self, format: str, *args) -> None:
         return
 
     def _send_json(self, payload: dict, status: int = 200) -> None:
@@ -189,7 +189,7 @@ class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path in ("/", "/app", "/app/", "/app/index.html"):
             self._send_static("index.html", "text/html; charset=utf-8")
@@ -217,7 +217,7 @@ class _LanWebMockHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         path = urlparse(self.path).path
         length = int(self.headers.get("Content-Length", "0"))
         if length:
@@ -324,19 +324,29 @@ class LanWebInspectorFocusTest(unittest.TestCase):
             self.assertEqual(self._active_info(page)["focusKey"], "inspector-course-remind-30")
 
             # Reschedule toggle keeps focus on toggle, and reschedule cancel returns focus to toggle
-            reschedule_toggle = page.locator('[data-focus-key="inspector-course-reschedule-toggle"]')
+            reschedule_toggle = page.locator(
+                '[data-focus-key="inspector-course-reschedule-toggle"]'
+            )
             reschedule_toggle.focus()
             page.keyboard.press("Enter")
-            self.assertEqual(self._active_info(page)["focusKey"], "inspector-course-reschedule-toggle")
+            self.assertEqual(
+                self._active_info(page)["focusKey"], "inspector-course-reschedule-toggle"
+            )
 
-            reschedule_cancel = page.locator('[data-focus-key="inspector-course-reschedule-cancel"]')
+            reschedule_cancel = page.locator(
+                '[data-focus-key="inspector-course-reschedule-cancel"]'
+            )
             reschedule_cancel.wait_for()
             reschedule_cancel.focus()
             page.keyboard.press("Enter")
-            self.assertEqual(self._active_info(page)["focusKey"], "inspector-course-reschedule-toggle")
+            self.assertEqual(
+                self._active_info(page)["focusKey"], "inspector-course-reschedule-toggle"
+            )
 
             # Footer delete trigger -> cancel button -> delete trigger
-            delete_trigger = page.locator('#inspector-footer [data-focus-key="inspector-delete-trigger"]')
+            delete_trigger = page.locator(
+                '#inspector-footer [data-focus-key="inspector-delete-trigger"]'
+            )
             delete_trigger.focus()
             page.keyboard.press("Enter")
             self.assertEqual(self._active_info(page)["focusKey"], "inspector-delete-cancel")
@@ -355,7 +365,11 @@ class LanWebInspectorFocusTest(unittest.TestCase):
         context, page, errors = self._open_authenticated_page()
         try:
             page.click('#nav-list .nav-item[data-view="tasks"]')
-            task_item = page.locator("#main-stage", has_text="完成实验报告").get_by_text("完成实验报告").first
+            task_item = (
+                page.locator("#main-stage", has_text="完成实验报告")
+                .get_by_text("完成实验报告")
+                .first
+            )
             task_item.wait_for()
 
             # Opening a new task inspector focuses the primary title input
@@ -398,25 +412,33 @@ class LanWebInspectorFocusTest(unittest.TestCase):
             sub2_delete = page.locator('[data-focus-key="inspector-subtask-sub-2-delete"]')
             sub2_delete.focus()
             page.keyboard.press("Enter")
-            page.wait_for_function("() => document.querySelectorAll('#inspector-subtask-list .subtask-row').length === 2")
+            page.wait_for_function(
+                "() => document.querySelectorAll('#inspector-subtask-list .subtask-row').length === 2"
+            )
             info = self._active_info(page)
             self.assertEqual(info["subtaskId"], "sub-3")
             self.assertEqual(info["subtaskRole"], "delete")
 
             # Delete last subtask (sub-3) -> focus moves to previous subtask delete button (sub-1)
             page.keyboard.press("Enter")
-            page.wait_for_function("() => document.querySelectorAll('#inspector-subtask-list .subtask-row').length === 1")
+            page.wait_for_function(
+                "() => document.querySelectorAll('#inspector-subtask-list .subtask-row').length === 1"
+            )
             info = self._active_info(page)
             self.assertEqual(info["subtaskId"], "sub-1")
             self.assertEqual(info["subtaskRole"], "delete")
 
             # Delete final remaining subtask (sub-1) -> focus moves to #inspector-task-subtask-input
             page.keyboard.press("Enter")
-            page.wait_for_function("() => document.querySelectorAll('#inspector-subtask-list .subtask-row').length === 0")
+            page.wait_for_function(
+                "() => document.querySelectorAll('#inspector-subtask-list .subtask-row').length === 0"
+            )
             self.assertEqual(self._active_info(page)["id"], "inspector-task-subtask-input")
 
             # Footer delete trigger -> cancel -> delete trigger
-            delete_trigger = page.locator('#inspector-footer [data-focus-key="inspector-delete-trigger"]')
+            delete_trigger = page.locator(
+                '#inspector-footer [data-focus-key="inspector-delete-trigger"]'
+            )
             delete_trigger.focus()
             page.keyboard.press("Enter")
             self.assertEqual(self._active_info(page)["focusKey"], "inspector-delete-cancel")
@@ -441,7 +463,9 @@ class LanWebInspectorFocusTest(unittest.TestCase):
             page.keyboard.press("Enter")
             sub_input.fill("草稿子任务 B")
             page.keyboard.press("Enter")
-            page.wait_for_function("() => document.querySelectorAll('#inspector-subtask-list .subtask-row').length === 2")
+            page.wait_for_function(
+                "() => document.querySelectorAll('#inspector-subtask-list .subtask-row').length === 2"
+            )
 
             row_ids = page.evaluate(
                 "() => Array.from(document.querySelectorAll('#inspector-subtask-list .subtask-row')).map(r => r.dataset.subtaskId)"

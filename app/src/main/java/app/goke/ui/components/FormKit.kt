@@ -147,6 +147,7 @@ fun TonalField(
     shape: Shape = RoundedCornerShape(12.dp),
     textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     showFocusBorder: Boolean = containerColor != Color.Transparent,
+    focusRequester: FocusRequester? = null,
 ) {
     val focus = LocalFocusManager.current
     val scheme = MaterialTheme.colorScheme
@@ -198,6 +199,7 @@ fun TonalField(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
                     .semantics { if (label.isNotBlank()) contentDescription = label },
             textStyle = textStyle.copy(color = scheme.onSurface),
             cursorBrush = SolidColor(scheme.primary),

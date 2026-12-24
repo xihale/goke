@@ -101,14 +101,6 @@ data class RemoteDelete(
     val eventId: Long,
 )
 
-data class PendingPullLink(
-    val taskId: String,
-    val calendarId: Long,
-    val eventId: Long,
-    val taskHash: String,
-    val eventHash: String,
-)
-
 data class BidirectionalPlan(
     val localChanges: ChangeSet?,
     val remoteInserts: List<RemoteInsert>,

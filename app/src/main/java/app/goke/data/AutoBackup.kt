@@ -19,11 +19,13 @@ object AutoBackup {
     private const val INTERVAL_MS = 20 * 3600_000L
     const val PRE_RESTORE_KEEP = 10
     private const val AUTO_PREFIX = "goke-"
+    private const val MANUAL_PREFIX = "goke-manual-"
     private const val PRE_RESTORE_PREFIX = "pre-restore-"
     private const val JSON_SUFFIX = ".json"
 
     enum class BackupKind {
         AUTO,
+        MANUAL,
         PRE_RESTORE,
     }
 
@@ -79,7 +81,12 @@ object AutoBackup {
                     name = file.name,
                     sizeBytes = file.length(),
                     lastModifiedMs = file.lastModified(),
-                    kind = if (file.name.startsWith(PRE_RESTORE_PREFIX)) BackupKind.PRE_RESTORE else BackupKind.AUTO,
+                    kind =
+                        when {
+                            file.name.startsWith(PRE_RESTORE_PREFIX) -> BackupKind.PRE_RESTORE
+                            file.name.startsWith(MANUAL_PREFIX) -> BackupKind.MANUAL
+                            else -> BackupKind.AUTO
+                        },
                 )
             }.sortedWith(
                 compareByDescending<LocalBackupEntry> { it.lastModifiedMs }
@@ -88,6 +95,38 @@ object AutoBackup {
     }
 
     fun deleteBackup(file: File): Boolean = runCatching { file.delete() }.getOrDefault(false)
+
+    fun saveManualBackup(
+        ctx: Context,
+        snap: Snapshot,
+        keep: Int,
+        now: Long = System.currentTimeMillis(),
+    ): Result<File> {
+        val dir = backupDir(ctx) ?: return Result.failure(IOException("Backup directory unavailable"))
+        return saveManualBackupToDir(dir, snap, keep = keep, now = now)
+    }
+
+    internal fun saveManualBackupToDir(
+        dir: File,
+        snap: Snapshot,
+        keep: Int,
+        now: Long = System.currentTimeMillis(),
+    ): Result<File> =
+        runCatching {
+            if (!dir.exists() && !dir.mkdirs()) {
+                throw IOException("Failed to create backup directory")
+            }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
+            var target = File(dir, "$MANUAL_PREFIX$stamp$JSON_SUFFIX")
+            var suffix = 1
+            while (target.exists()) {
+                target = File(dir, "$MANUAL_PREFIX$stamp-$suffix$JSON_SUFFIX")
+                suffix++
+            }
+            target.writeText(ExportBundle(exportedAt = now, snapshot = snap).toJson(), Charsets.UTF_8)
+            pruneByPrefix(dir, AUTO_PREFIX, keep.coerceAtLeast(1))
+            target
+        }
 
     fun savePreRestoreSnapshot(
         ctx: Context,

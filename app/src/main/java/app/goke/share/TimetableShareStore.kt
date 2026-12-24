@@ -14,8 +14,6 @@ class TimetableShareStore(
 
     fun manageToken(): String? = secrets.shareManageToken()
 
-    fun setManageToken(plain: String) = secrets.setShareManageToken(plain)
-
     var serverUrl: String
         get() = sp.getString("serverUrl", "") ?: ""
         set(v) = sp.edit { putString("serverUrl", v) }

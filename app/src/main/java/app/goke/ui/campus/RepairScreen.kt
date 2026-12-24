@@ -103,6 +103,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
@@ -560,6 +561,12 @@ fun RepairScreen(onBack: () -> Unit) {
     }
 
     // 仅从本地缓存恢复历史工单，严禁打开页面时静默发起明文 HTTP 登录
+    OnJxfwAuthReturn(nav = nav) {
+        if (app.repair.isSupported && !isBusy) {
+            requireCleartextSessionThen { refreshNow(showToast = false) }
+        }
+    }
+
     LaunchedEffect(app.repair.isSupported) {
         if (!app.repair.isSupported) return@LaunchedEffect
         app.repair.hydrate()
@@ -619,7 +626,7 @@ fun RepairScreen(onBack: () -> Unit) {
                             hint = stringResource(R.string.repair_need_login_hint),
                             icon = Icons.Rounded.Build,
                             actionLabel = stringResource(R.string.erke_bind_jxfw_action),
-                            onAction = { nav.push(Route.Jxfw) },
+                            onAction = { nav.push(Route.Jxfw(returnToCaller = true)) },
                         )
                     }
                 } else {
@@ -710,7 +717,7 @@ fun RepairScreen(onBack: () -> Unit) {
                                 onPrimaryAction = { requireCleartextSessionThen { refreshNow(showToast = true) } },
                                 primaryActionEnabled = !isBusy,
                                 secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
-                                onSecondaryAction = if (needsRelogin) ({ nav.push(Route.Jxfw) }) else null,
+                                onSecondaryAction = if (needsRelogin) ({ nav.push(Route.Jxfw(returnToCaller = true)) }) else null,
                                 trailingAction =
                                     if (showDiagnostics) {
                                         {

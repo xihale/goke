@@ -866,6 +866,7 @@ private fun RouteHost(
     CompositionLocalProvider(
         LocalNavigationEventDispatcherOwner provides scopedOwner,
         LocalRouteBackHolder provides backHolder,
+        LocalRouteIsTop provides isTop,
     ) {
         PredictiveBackHandler(enabled = isTop) { progress ->
             var startY: Float? = null
@@ -901,8 +902,8 @@ private fun RouteContent(
     onBack: () -> Unit,
 ) {
     when (route) {
-        Route.EditTimetable -> {
-            EditTimetableScreen(onBack)
+        is Route.EditTimetable -> {
+            EditTimetableScreen(onBack = onBack, semesterId = route.semesterId)
         }
 
         Route.Appearance -> {
@@ -973,8 +974,8 @@ private fun RouteContent(
             DeveloperToolsScreen(onBack)
         }
 
-        Route.Periods -> {
-            PeriodsScreen(onBack)
+        is Route.Periods -> {
+            PeriodsScreen(onBack = onBack, semesterId = route.semesterId)
         }
 
         Route.About -> {
@@ -993,8 +994,8 @@ private fun RouteContent(
             CalendarSyncScreen(onBack)
         }
 
-        Route.Jxfw -> {
-            JxfwScreen(onBack)
+        is Route.Jxfw -> {
+            JxfwScreen(onBack = onBack, returnToCaller = route.returnToCaller)
         }
 
         Route.JxfwNotices -> {
@@ -1084,6 +1085,9 @@ private fun RouteContent(
                 repeatByDaysArg = route.repeatByDays,
                 repeatByMonthsArg = route.repeatByMonths,
                 ignoredTokensArg = route.ignoredTokens,
+                priorityArg = route.priority,
+                tagsArg = route.tags,
+                pendingListNameArg = route.pendingListName,
                 onBack = onBack,
             )
         }

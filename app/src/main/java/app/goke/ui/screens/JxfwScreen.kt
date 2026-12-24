@@ -95,9 +95,12 @@ private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:
 
 internal fun jxfwStamp(ms: Long): String = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault()).format(STAMP)
 
-/** 「教务系统」：登录学校教务 → 自动导入课表 / 考试，每周日晚增量同步。 */
+/** 「教务系统」：登录学校教务 → 自动导入课表 / 考试，每周日晚增量同步；[returnToCaller] 为 true 时仅登录并返回调用页。 */
 @Composable
-fun JxfwScreen(onBack: () -> Unit) {
+fun JxfwScreen(
+    onBack: () -> Unit,
+    returnToCaller: Boolean = false,
+) {
     val app = LocalApp.current
     val state by app.jxfw.state.collectAsStateWithLifecycle()
     val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
@@ -112,7 +115,7 @@ fun JxfwScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             DebugHooks.JxfwDebugBanner()
-            if (!app.jxfw.isSupported && !state.loggedIn) {
+            if (!app.jxfw.isSupported && (!state.loggedIn || returnToCaller)) {
                 MintCard {
                     Text(
                         stringResource(R.string.adapter_unavailable_banner),
@@ -121,7 +124,16 @@ fun JxfwScreen(onBack: () -> Unit) {
                     )
                 }
             }
-            if (state.loggedIn) AccountPanel(state, noticesState) else LoginPanel(state, noticesState)
+            if (state.loggedIn && !returnToCaller) {
+                AccountPanel(state, noticesState)
+            } else {
+                LoginPanel(
+                    state = state,
+                    noticesState = noticesState,
+                    returnToCaller = returnToCaller,
+                    onReturnToCaller = onBack,
+                )
+            }
         }
     }
 }
@@ -243,12 +255,20 @@ internal fun JxfwErrorGuidance(
 
 internal fun handleJxfwLoginSuccess(
     beforeSnap: Snapshot,
-    plan: JxfwPlan,
+    plan: JxfwPlan?,
     ctx: Context,
     nav: Nav,
     showToast: (String) -> Unit,
+    returnToCaller: Boolean = false,
+    onReturnToCaller: () -> Unit = { nav.pop() },
 ) {
-    if (!plan.isNoop) {
+    if (returnToCaller) {
+        showToast(ctx.getString(R.string.jxfw_login_done_toast))
+        nav.jxfwAuthTick++
+        onReturnToCaller()
+        return
+    }
+    if (plan != null && !plan.isNoop) {
         val report = TimetableDiff.fromChangeSet(beforeSnap, plan.changeSet)
         val message =
             if (!report.isEmpty) {
@@ -259,7 +279,7 @@ internal fun handleJxfwLoginSuccess(
         showToast(message)
         nav.tab = Tab.TIMETABLE
         nav.clearToRoot()
-    } else if (plan.skippedReason == null) {
+    } else if (plan != null && plan.skippedReason == null) {
         showToast(ctx.getString(R.string.jxfw_done_toast))
         nav.tab = Tab.TIMETABLE
         nav.clearToRoot()
@@ -270,21 +290,30 @@ internal fun handleJxfwLoginSuccess(
 private fun LoginPanel(
     state: JxfwState,
     noticesState: JxfwNoticesState,
+    returnToCaller: Boolean = false,
+    onReturnToCaller: () -> Unit = {},
 ) {
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
     val ctx = LocalContext.current
-    var user by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf(state.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var localBusy by remember { mutableStateOf(false) }
     val busy = localBusy || state.busy
+    var triggerCaptcha: (() -> Unit)? = null
 
     /** 真正的登录动作：验证码通过或无需验证码时调用。 */
-    suspend fun runLogin() {
+    suspend fun runLogin(allowAutoCaptcha: Boolean = true) {
         val beforeSnap = app.repo.snapshot.value
         try {
-            val plan = app.jxfw.login(user.trim(), password)
+            val plan =
+                if (returnToCaller) {
+                    app.jxfw.loginOnly(user.trim(), password)
+                    null
+                } else {
+                    app.jxfw.login(user.trim(), password)
+                }
             password = ""
             actions.feedback(FeedbackEvent.SUCCESS)
             handleJxfwLoginSuccess(
@@ -293,9 +322,14 @@ private fun LoginPanel(
                 ctx = ctx,
                 nav = nav,
                 showToast = { actions.toast(it) },
+                returnToCaller = returnToCaller,
+                onReturnToCaller = onReturnToCaller,
             )
-        } catch (_: JxfwException) {
-            // 错误已写入状态并显示
+        } catch (e: JxfwException) {
+            // 错误已写入状态并显示；若登录接口直接触发验证码挑战则拉起滑块
+            if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha) {
+                triggerCaptcha?.invoke()
+            }
         }
     }
 
@@ -307,13 +341,14 @@ private fun LoginPanel(
                 app.scope.launch {
                     localBusy = true
                     try {
-                        runLogin()
+                        runLogin(allowAutoCaptcha = false)
                     } finally {
                         localBusy = false
                     }
                 }
             },
         )
+    triggerCaptcha = captcha::start
 
     Column(
         Modifier.padding(top = 4.dp),
@@ -358,6 +393,7 @@ private fun LoginPanel(
             raw = state.lastError,
             onRetry = submitLogin,
             retryEnabled = canSubmitLogin,
+            onStartCaptcha = captcha::start,
         )
         Spacer(Modifier.height(4.dp))
         Button(
@@ -371,7 +407,7 @@ private fun LoginPanel(
                     Text(state.progress ?: stringResource(R.string.jxfw_progress_login))
                 }
             } else {
-                Text(stringResource(R.string.jxfw_login))
+                Text(stringResource(if (returnToCaller) R.string.jxfw_card_bind_action else R.string.jxfw_login))
             }
         }
         Text(
@@ -380,18 +416,20 @@ private fun LoginPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        ExpressiveGroup {
-            item {
-                NavRow(
-                    title = stringResource(R.string.jxfw_notices_title),
-                    subtitle = stringResource(R.string.jxfw_notices_entry_desc),
-                    icon = Icons.Rounded.NotificationsNone,
-                    trailing =
-                        noticesState.activeUnreadIds.size
-                            .takeIf { it > 0 }
-                            ?.let { stringResource(R.string.jxfw_notices_unread_count, it) },
-                    onClick = { nav.push(Route.JxfwNotices) },
-                )
+        if (!returnToCaller) {
+            ExpressiveGroup {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.jxfw_notices_title),
+                        subtitle = stringResource(R.string.jxfw_notices_entry_desc),
+                        icon = Icons.Rounded.NotificationsNone,
+                        trailing =
+                            noticesState.activeUnreadIds.size
+                                .takeIf { it > 0 }
+                                ?.let { stringResource(R.string.jxfw_notices_unread_count, it) },
+                        onClick = { nav.push(Route.JxfwNotices) },
+                    )
+                }
             }
         }
     }

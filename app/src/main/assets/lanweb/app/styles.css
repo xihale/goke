@@ -844,6 +844,17 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.topbar-left > .title-md,
+.topbar-right .btn-pill,
+.topbar-right .badge--sync {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topbar-right {
+  flex-shrink: 0;
+}
+
 .connection-banner {
   display: flex;
   align-items: center;
@@ -1148,6 +1159,40 @@ textarea:focus-visible {
 }
 .semester-select:hover { background: var(--surface-high); }
 
+.task-list-select {
+  height: 36px;
+  max-width: 120px;
+  padding: 0 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-pill);
+  background: var(--surface-high);
+  color: var(--on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.task-list-select:hover { background: var(--surface-highest); }
+
+.task-list-badge {
+  max-width: 112px;
+  flex-shrink: 0;
+  color: var(--on-surface-variant);
+}
+
+.search-scope-cue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--r-md);
+  border: 0.5px solid var(--outline-variant);
+  background: var(--surface-high);
+  color: var(--on-surface);
+}
+
 .topbar-mobile-only {
   display: none;
 }
@@ -1157,7 +1202,9 @@ textarea:focus-visible {
   align-items: center;
   gap: 8px;
   height: 36px;
-  width: 260px;
+  width: 200px;
+  min-width: 140px;
+  flex: 0 1 200px;
   max-width: 100%;
   padding: 0 12px;
   border: 1px solid var(--control-border);
@@ -1940,6 +1987,95 @@ textarea:focus-visible {
   --cb-bg: var(--surface-muted-hover);
 }
 .course-block.is-exam { border-left-color: var(--error); }
+
+.tt-cancelled-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--surface-high);
+  border-bottom: 1px solid var(--outline-variant);
+  cursor: pointer;
+}
+
+.tt-cancelled-strip-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--on-surface);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.course-block.is-cancelled {
+  --cb-bg: var(--surface-muted);
+  --cb-fg: var(--on-surface-variant);
+  --cb-bar: var(--outline-variant);
+  background: var(--surface-muted);
+  color: var(--on-surface-variant);
+  border: 1px dashed var(--outline);
+  border-left: 1px dashed var(--outline);
+  opacity: 0.88;
+}
+
+.course-block.is-cancelled:hover,
+.course-block.is-cancelled:focus-visible {
+  background: var(--surface-high);
+  border-color: var(--primary);
+  opacity: 1;
+}
+
+.course-block.is-cancelled .course-block-name {
+  text-decoration: line-through;
+  font-weight: 500;
+}
+
+.badge--cancelled {
+  background: var(--surface-high);
+  color: var(--on-surface-variant);
+  border: 1px solid var(--outline-variant);
+}
+
+.cancelled-modal {
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(76vh, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.cancelled-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cancelled-modal-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--surface-high);
+  border: 1px solid var(--outline-variant);
+}
+
+.cancelled-modal-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cancelled-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
 
 .course-block-top {
   display: flex;
@@ -2808,6 +2944,14 @@ textarea:focus-visible {
   .semester-select {
     max-width: 140px;
     font-size: 14px;
+  }
+
+  .task-list-select {
+    max-width: 100%;
+  }
+
+  .search-scope-cue {
+    flex-wrap: wrap;
   }
 
   .badge--semester {

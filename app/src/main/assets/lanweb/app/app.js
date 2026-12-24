@@ -162,8 +162,10 @@
     view: 'timetable', // today | timetable | tasks | workstudy | mcp
     selectedSemesterId: null,
     currentWeek: 1,
+    reauthPreserveWeek: false,
     timetableFilter: 'all', // all | NORMAL | EXAM | SHIFT
     taskFilter: 'all', // all | today | parcel | exam | dropped | done
+    taskListFilter: '', // '' | taskList.id
     taskSearch: '',
     workStudyMonth: currentYearMonth(),
     hourlyWage: savedHourlyWage !== null ? savedHourlyWage : 25,
@@ -173,6 +175,7 @@
     inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object, baseline: string, remoteBaseline: string|null, pendingAction: object|null, remoteNotice: string|null, subtaskDraftText: string, confirmDelete?: boolean }
     weekPopoverOpen: false,
     shortcutHelpOpen: false,
+    cancelledModal: null, // null | { mode: 'week' } | { mode: 'ghost', courseId: string, week: number }
 
     // IME & deferred background render state
     isComposing: false,
@@ -1500,6 +1503,76 @@
     return results;
   }
 
+  function expandCancelledWeekCourses(sem, week) {
+    if (!sem) return [];
+    const cancelByCourse = new Map();
+    for (const ex of state.courseExceptions.values()) {
+      if (ex.week === week && ex.type === 'CANCEL') {
+        cancelByCourse.set(ex.courseId, ex);
+      }
+    }
+    if (cancelByCourse.size === 0) return [];
+    const results = [];
+    for (const c of state.courses.values()) {
+      if (c.semesterId && c.semesterId !== sem.id) continue;
+      const weeks = Array.isArray(c.weeks) ? c.weeks : [];
+      if (!weeks.includes(week)) continue;
+      const ex = cancelByCourse.get(c.id);
+      if (!ex) continue;
+      results.push({
+        course: c,
+        exception: ex,
+        dayOfWeek: c.dayOfWeek,
+        startPeriod: c.startPeriod,
+        endPeriod: c.endPeriod,
+        room: c.room || '',
+        week,
+      });
+    }
+    return results.sort((a, b) => {
+      const dayDiff = (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
+      if (dayDiff !== 0) return dayDiff;
+      const startDiff = (a.startPeriod || 1) - (b.startPeriod || 1);
+      if (startDiff !== 0) return startDiff;
+      const endDiff = (a.endPeriod || a.startPeriod || 1) - (b.endPeriod || b.startPeriod || 1);
+      if (endDiff !== 0) return endDiff;
+      return String((a.course && a.course.name) || '').localeCompare(String((b.course && b.course.name) || ''));
+    });
+  }
+
+  function matchesTimetableFilter(course) {
+    if (state.timetableFilter === 'all') return true;
+    if (state.timetableFilter === 'SHIFT') return isShiftCourse(course);
+    if (state.timetableFilter === 'EXAM') return course.kind === 'EXAM';
+    return course.kind === 'NORMAL' && !isShiftCourse(course);
+  }
+
+  async function restoreCourseException(ex, options = {}) {
+    if (!ex) return false;
+    const snap = cloneRecord(ex);
+    const wire = buildWireRecord('courseException', 'CourseException', snap, Date.now());
+    const ok = await pushWireRecords(
+      [wire],
+      null,
+      { preserveInspector: Boolean(options.preserveInspector) },
+    );
+    if (ok) {
+      pushUndoableEntry({
+        message: `已恢复第 ${snap.week} 周原排课`,
+        undoMessage: `已撤销第 ${snap.week} 周恢复`,
+        items: [
+          {
+            typeTag: 'courseException',
+            kindName: 'CourseException',
+            record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
+            tombstone: false,
+          },
+        ],
+      });
+    }
+    return ok;
+  }
+
   function courseTimeRange(occ, periods) {
     const c = occ.course;
     if (c.startTime && c.endTime) {
@@ -1766,6 +1839,7 @@
     state.token = '';
     state.user = null;
     state.undoStack = [];
+    state.reauthPreserveWeek = true;
     state.connectionState = 'expired';
     state.connectionError = '';
     state.consecutivePollFailures = 0;
@@ -1773,7 +1847,7 @@
     stopPolling();
     renderConnectionBanner();
     setGateHostStatus('connected');
-    showGate('会话已过期或已断开，请重新输入 6 位连接码');
+    showGate('会话已过期或已断开，请重新输入 6 位连接码', { preserveWorkbench: true });
   }
 
   function setSyncIndicator(status, label) {
@@ -1898,10 +1972,10 @@
     const mainStageEl = document.getElementById('main-stage');
     const activeEl = document.activeElement;
 
-    // 1. Topbar: only rebuild when semesters changed on timetable/today and no editable control is active
+    // 1. Topbar: only rebuild when semesters or task lists changed on affected views and no editable control is active
     const needsTopbar =
-      changedKinds.has('semester') &&
-      (state.view === 'timetable' || state.view === 'today');
+      (changedKinds.has('semester') && (state.view === 'timetable' || state.view === 'today')) ||
+      (changedKinds.has('tasklist') && state.view === 'tasks');
     if (needsTopbar) {
       const topbarFocused = topbarEl && topbarEl.contains(activeEl) && isEditableElement(activeEl);
       if (topbarFocused || state.isComposing) {
@@ -1946,6 +2020,9 @@
     const wasDisconnected = state.connectionState !== 'online';
     setSyncIndicator('syncing', wasDisconnected ? '重连中…' : '同步中…');
     renderConnectionBanner();
+    const prevSemesterId = state.selectedSemesterId;
+    const preserveWeekOnReset = Boolean(fullReset && state.reauthPreserveWeek);
+    if (fullReset) state.reauthPreserveWeek = false;
     try {
       if (fullReset) {
         state.cursor = 0;
@@ -2012,7 +2089,12 @@
       state.lastSyncAt = new Date();
       const sem = getActiveSemester();
       if (fullReset && sem) {
-        state.currentWeek = computeCurrentWeek(sem);
+        const maxW = sem.totalWeeks || 20;
+        if (preserveWeekOnReset && prevSemesterId && sem.id === prevSemesterId) {
+          state.currentWeek = Math.min(Math.max(Number(state.currentWeek) || 1, 1), maxW);
+        } else {
+          state.currentWeek = computeCurrentWeek(sem);
+        }
       }
       setConnectionState('online');
       setSyncIndicator('idle', '已同步');
@@ -2326,7 +2408,8 @@
       else input.removeAttribute('aria-invalid');
     });
   }
-  function showGate(errorMsg = '') {
+  function showGate(errorMsg = '', options = {}) {
+    const preserveWorkbench = Boolean(options && options.preserveWorkbench);
     const shell = document.getElementById('app-shell');
     const gate = document.getElementById('gate-view');
     shell.classList.add('hidden');
@@ -2337,7 +2420,15 @@
     state.weekPopoverOpen = false;
     weekPopoverFocus.clearTrigger();
     closeShortcutHelp({ restoreFocus: false });
-    closeInspector(false);
+    if (preserveWorkbench) {
+      if (state.inspector && state.inspector.pendingAction) {
+        state.inspector.pendingAction = null;
+        renderInspectorBanners();
+      }
+      inspectorFocus.syncModalState();
+    } else {
+      closeInspector(false, true);
+    }
     const errEl = document.getElementById('gate-error');
     if (errorMsg) {
       errEl.textContent = errorMsg;
@@ -2410,12 +2501,21 @@
         setPinInvalid(false);
         if (input.value && idx < inputs.length - 1) {
           inputs[idx + 1].focus();
+        } else if (input.value && idx === inputs.length - 1) {
+          const allFilled = inputs.every((i) => i.value.trim().length === 1);
+          if (allFilled && Date.now() >= state.lockoutUntil && !btn.disabled) {
+            form.requestSubmit();
+          }
         }
       });
 
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Backspace' && !input.value && idx > 0) {
+          e.preventDefault();
+          inputs[idx - 1].value = '';
           inputs[idx - 1].focus();
+          errEl.classList.add('hidden');
+          setPinInvalid(false);
         } else if (e.key === 'ArrowLeft' && idx > 0) {
           inputs[idx - 1].focus();
         } else if (e.key === 'ArrowRight' && idx < inputs.length - 1) {
@@ -2513,6 +2613,8 @@
     state.token = '';
     state.user = null;
     state.undoStack = [];
+    state.reauthPreserveWeek = false;
+    state.selectedSemesterId = null;
     state.connectionState = 'online';
     state.connectionError = '';
     state.consecutivePollFailures = 0;
@@ -2619,6 +2721,207 @@
     );
     modal.classList.remove('hidden');
     shortcutHelpFocus.syncState();
+  }
+
+  function openCancelledWeekModal() {
+    state.cancelledModal = { mode: 'week' };
+    renderCancelledModal();
+  }
+
+  function openCancelledGhostModal(item) {
+    if (!item || !item.course) return;
+    state.cancelledModal = { mode: 'ghost', courseId: item.course.id, week: item.week };
+    renderCancelledModal();
+  }
+
+  function closeCancelledModal() {
+    state.cancelledModal = null;
+    const modal = document.getElementById('cancelled-recovery-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+  }
+
+  function formatCancelledSlotText(item) {
+    const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
+    const endP = Math.min(Math.max(item.endPeriod || startP, startP), 12);
+    const dayLabel = DAY_NAMES[item.dayOfWeek] || '';
+    const periodLabel = startP === endP ? `第 ${startP} 节` : `第 ${startP}-${endP} 节`;
+    const roomText = formatRoomCompact(item.room);
+    return roomText ? `${dayLabel} ${periodLabel} · ${roomText}` : `${dayLabel} ${periodLabel}`;
+  }
+
+  function renderCancelledModal() {
+    const modal = document.getElementById('cancelled-recovery-modal');
+    if (!modal) return;
+    const cfg = state.cancelledModal;
+    if (!cfg || state.view !== 'timetable') {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      return;
+    }
+    const sem = getActiveSemester();
+    const cancelledAll = expandCancelledWeekCourses(sem, state.currentWeek);
+    if (cfg.mode === 'week') {
+      if (cancelledAll.length === 0) {
+        closeCancelledModal();
+        return;
+      }
+      const list = el('div', { className: 'cancelled-modal-list' });
+      for (const item of cancelledAll) {
+        const c = item.course;
+        const isExam = c.kind === 'EXAM';
+        const isShift = isShiftCourse(c);
+        const titleRow = el(
+          'div',
+          { className: 'course-block-top' },
+          el('span', { className: 'title-sm', text: c.name || '未命名课程' }),
+        );
+        if (isExam) {
+          titleRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
+        } else if (isShift) {
+          titleRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
+        }
+        list.appendChild(
+          el(
+            'div',
+            { className: 'cancelled-modal-item', dataset: { courseId: c.id } },
+            el(
+              'div',
+              { className: 'cancelled-modal-meta' },
+              titleRow,
+              el('span', { className: 'label-md text-muted tabular', text: formatCancelledSlotText(item) }),
+            ),
+            el(
+              'div',
+              { className: 'cancelled-modal-actions' },
+              el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                text: '恢复上课',
+                onClick: async () => {
+                  const ok = await restoreCourseException(item.exception);
+                  if (ok && cancelledAll.length <= 1) closeCancelledModal();
+                },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-sm',
+                text: '课程详情',
+                onClick: () => {
+                  closeCancelledModal();
+                  openCourseInspector(c, item.week);
+                },
+              }),
+            ),
+          ),
+        );
+      }
+      modal.replaceChildren(
+        el(
+          'section',
+          { className: 'cancelled-modal surface-card' },
+          el(
+            'div',
+            { className: 'section-head' },
+            el(
+              'div',
+              null,
+              el('h2', { id: 'cancelled-recovery-title', className: 'title-md', text: `第 ${state.currentWeek} 周已停课` }),
+              el('span', { className: 'label-md text-muted', text: '点击即可一键恢复原排课，恢复后仍可撤销' }),
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'icon-btn',
+                'aria-label': '关闭停课列表',
+                onClick: () => closeCancelledModal(),
+              },
+              icon('close', 'ic-18'),
+            ),
+          ),
+          list,
+        ),
+      );
+      modal.classList.remove('hidden');
+      return;
+    }
+
+    const target = cancelledAll.find((it) => it.course.id === cfg.courseId && it.week === cfg.week);
+    if (!target) {
+      closeCancelledModal();
+      return;
+    }
+    const c = target.course;
+    const startP = Math.min(Math.max(target.startPeriod || 1, 1), 12);
+    const endP = Math.min(Math.max(target.endPeriod || startP, startP), 12);
+    modal.replaceChildren(
+      el(
+        'section',
+        { className: 'cancelled-modal surface-card' },
+        el(
+          'div',
+          { className: 'section-head' },
+          el(
+            'div',
+            null,
+            el('h2', { id: 'cancelled-recovery-title', className: 'title-md', text: c.name || '未命名课程' }),
+            el('span', {
+              className: 'label-md text-muted tabular',
+              text: `第 ${target.week} 周已停课 · ${formatCancelledSlotText(target)}`,
+            }),
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              'aria-label': '关闭恢复弹窗',
+              onClick: () => closeCancelledModal(),
+            },
+            icon('close', 'ic-18'),
+          ),
+        ),
+        el(
+          'div',
+          { className: 'cancelled-modal-actions' },
+          el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            text: '恢复上课',
+            onClick: async () => {
+              const ok = await restoreCourseException(target.exception);
+              if (ok) closeCancelledModal();
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-sm',
+            text: '课程详情',
+            onClick: () => {
+              closeCancelledModal();
+              openCourseInspector(c, target.week);
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-sm',
+            text: '在此节次新建',
+            onClick: () => {
+              closeCancelledModal();
+              openCourseInspector(null, target.week, null, {
+                dayOfWeek: target.dayOfWeek,
+                startPeriod: startP,
+                endPeriod: endP,
+              });
+            },
+          }),
+        ),
+      ),
+    );
+    modal.classList.remove('hidden');
   }
 
   function renderSemesterControl(sem) {
@@ -2884,8 +3187,36 @@
         }),
       );
 
+      if (state.taskListFilter && !state.taskLists.has(state.taskListFilter)) {
+        state.taskListFilter = '';
+      }
+      const syncedLists = Array.from(state.taskLists.values()).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+      if (syncedLists.length > 0) {
+        center.appendChild(
+          el(
+            'select',
+            {
+              id: 'task-list-filter',
+              className: 'task-list-select',
+              'aria-label': '按清单筛选',
+              onChange: (e) => {
+                state.taskListFilter = e.target.value || '';
+                renderAll();
+              },
+            },
+            el('option', { value: '', selected: !state.taskListFilter, text: '全部清单' }),
+            syncedLists.map((l) => el('option', { value: l.id, selected: state.taskListFilter === l.id, text: l.name })),
+          ),
+        );
+      }
+
       createBtn.classList.remove('hidden');
-      createLabel.textContent = '+ 新建待办';
+      createLabel.textContent =
+        state.taskFilter === 'parcel'
+          ? '+ 新建快递'
+          : state.taskFilter === 'exam'
+            ? '+ 新建考试'
+            : '+ 新建待办';
     } else if (state.view === 'workstudy') {
       const sem = getActiveSemester();
       const [y, m] = state.workStudyMonth.split('-').map(Number);
@@ -3026,6 +3357,35 @@
       card.appendChild(allDayRow);
     }
 
+    const cancelledAll = expandCancelledWeekCourses(sem, state.currentWeek);
+    if (cancelledAll.length > 0) {
+      card.appendChild(
+        el(
+          'div',
+          {
+            className: 'tt-cancelled-strip',
+            dataset: { cancelledCount: String(cancelledAll.length) },
+            onClick: () => openCancelledWeekModal(),
+          },
+          el(
+            'div',
+            { className: 'tt-cancelled-strip-info' },
+            el('span', { className: 'badge badge--sm badge--cancelled', text: '已停课' }),
+            el('span', { className: 'tabular', text: `本周已停课 ${cancelledAll.length} 节` }),
+          ),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-sm',
+            text: '查看恢复',
+            onClick: (e) => {
+              e.stopPropagation();
+              openCancelledWeekModal();
+            },
+          }),
+        ),
+      );
+    }
+
     // 1-12 Period Grid
     const grid = el('div', { className: 'tt-grid' });
     for (let i = 1; i <= 12; i += 1) {
@@ -3045,12 +3405,7 @@
     }
 
     const occs = expandWeekCourses(sem, state.currentWeek)
-      .filter((occ) => {
-        if (state.timetableFilter === 'all') return true;
-        if (state.timetableFilter === 'SHIFT') return isShiftCourse(occ.course);
-        if (state.timetableFilter === 'EXAM') return occ.course.kind === 'EXAM';
-        return occ.course.kind === 'NORMAL' && !isShiftCourse(occ.course);
-      })
+      .filter((occ) => matchesTimetableFilter(occ.course))
       .sort((a, b) => {
         const dayDiff = (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
         if (dayDiff !== 0) return dayDiff;
@@ -3139,6 +3494,59 @@
         metaLines,
       );
       grid.appendChild(block);
+    }
+
+    const cancelledGhosts = cancelledAll.filter((item) => {
+      if (!matchesTimetableFilter(item.course)) return false;
+      const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
+      const endP = Math.min(Math.max(item.endPeriod || startP, startP), 12);
+      for (let p = startP; p <= endP; p += 1) {
+        if (occupiedSlots.has(`${item.dayOfWeek}-${p}`)) return false;
+      }
+      return true;
+    });
+
+    for (const item of cancelledGhosts) {
+      const c = item.course;
+      const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
+      const endP = Math.min(Math.max(item.endPeriod || startP, startP), 12);
+      const span = Math.max(1, endP - startP + 1);
+      for (let p = startP; p <= endP; p += 1) {
+        occupiedSlots.add(`${item.dayOfWeek}-${p}`);
+      }
+      const courseName = c.name || '未命名课程';
+      const roomText = formatRoomCompact(item.room);
+      const dayLabel = DAY_NAMES[item.dayOfWeek] || '';
+      const periodLabel = startP === endP ? `第 ${startP} 节` : `第 ${startP}-${endP} 节`;
+      const topRow = el(
+        'div',
+        { className: 'course-block-top' },
+        el('span', { className: 'course-block-name', text: courseName }),
+        el('span', { className: 'badge badge--sm badge--tag badge--cancelled', text: '已停课' }),
+      );
+      const metaLines = el('div', { className: 'course-block-meta' });
+      if (roomText) metaLines.appendChild(el('span', { className: 'truncate', text: roomText }));
+      metaLines.appendChild(el('span', { className: 'tabular', text: `${startP}-${endP}节` }));
+
+      grid.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'course-block is-cancelled',
+            'aria-label': `已停课 · ${dayLabel} · ${periodLabel} · ${courseName}`,
+            dataset: {
+              cancelledCourseId: c.id,
+              day: item.dayOfWeek,
+              start: startP,
+              span,
+            },
+            onClick: () => openCancelledGhostModal(item),
+          },
+          topRow,
+          metaLines,
+        ),
+      );
     }
 
     const emptySlots = [];
@@ -3613,6 +4021,7 @@
     const isDone = Boolean(task.done && !isDropped);
     const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
     const course = task.courseId ? state.courses.get(task.courseId) : null;
+    const taskList = task.listId ? state.taskLists.get(task.listId) : null;
     const courseWeek = task.extra && task.extra.courseWeek ? task.extra.courseWeek : '';
     const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === task.id);
     const subDone = subtasks.filter((t) => t.done).length;
@@ -3654,6 +4063,16 @@
       left.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
     }
 
+    if (taskList && taskList.name) {
+      left.appendChild(
+        el('span', {
+          className: 'badge badge--sm badge--surface task-list-badge truncate',
+          text: taskList.name,
+          title: taskList.name,
+        }),
+      );
+    }
+
     if (task.remindPersistent && !isDone && !isDropped) {
       left.appendChild(icon('bell', 'ic-16', '持续提醒'));
     }
@@ -3689,26 +4108,32 @@
     });
   }
 
-  function fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot) {
+  function fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot) {
     const q = state.taskSearch.trim().toLowerCase();
     const todayStr = formatDate(new Date());
+    if (state.taskListFilter && !state.taskLists.has(state.taskListFilter)) {
+      state.taskListFilter = '';
+    }
+    const activeListFilter = state.taskListFilter;
 
     const topLevel = Array.from(state.tasks.values()).filter((t) => !t.parentId);
     const matchesSearch = (t) => {
       if (!q) return true;
       const meta = getParcelMeta(t);
       const course = t.courseId ? state.courses.get(t.courseId) : null;
-      const hay = [t.title, t.note, meta.code, meta.place, meta.company, course ? course.name : ''].join(' ').toLowerCase();
+      const taskList = t.listId ? state.taskLists.get(t.listId) : null;
+      const hay = [t.title, t.note, meta.code, meta.place, meta.company, course ? course.name : '', taskList ? taskList.name : ''].join(' ').toLowerCase();
       return hay.includes(q);
     };
 
-    const filtered = topLevel.filter(matchesSearch);
+    const searchMatched = topLevel.filter(matchesSearch);
+    const filtered = activeListFilter ? searchMatched.filter((t) => t.listId === activeListFilter) : searchMatched;
     const parcels = filtered.filter((t) => isParcelTask(t));
     const regular = filtered.filter((t) => !isParcelTask(t));
 
     // Compact Work-Study preview strip on "all" filter if shifts exist
     wsSlot.replaceChildren();
-    if (state.taskFilter === 'all' && !q) {
+    if (state.taskFilter === 'all' && !activeListFilter && !q) {
       const ws = summarizeWorkStudyMonth(state.workStudyMonth);
       if (ws.shifts.length > 0) {
         const [, m] = state.workStudyMonth.split('-').map(Number);
@@ -3742,6 +4167,7 @@
       .filter((p) => {
         if (state.taskFilter === 'parcel') return true;
         if (state.taskFilter === 'today') return !p.done && !p.dropped;
+        if (q) return true;
         return !p.dropped;
       })
       .sort((a, b) => Number(a.done) - Number(b.done) || (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -3761,7 +4187,7 @@
               type: 'button',
               className: 'btn btn-tonal btn-pill',
               text: '+ 添加快递取件',
-              onClick: () => openTaskInspector(null, true),
+              onClick: () => openTaskInspector(null, true, { defaults: activeListFilter ? { listId: activeListFilter } : {} }),
             }),
           ),
         );
@@ -3769,6 +4195,7 @@
     }
 
     // Todos section
+    let visibleTodoCount = 0;
     if (todoCountEl && todoListSlot && state.taskFilter !== 'parcel') {
       const visibleTodos = regular
         .filter((t) => {
@@ -3780,7 +4207,8 @@
             const dt = parseLocalDateTime(t.due);
             return !dt || formatDate(dt) <= todayStr;
           }
-          // 'all': active first, then dropped/done collapsed below
+          // 'all': when searching, include completed and dropped tasks; otherwise active + dropped
+          if (q) return true;
           return !t.done || t.dropped;
         })
         .sort((a, b) => {
@@ -3791,8 +4219,9 @@
           return (b.updatedAt || 0) - (a.updatedAt || 0);
         });
 
+      visibleTodoCount = visibleTodos.length;
       const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length;
-      todoCountEl.textContent = `${state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项`;
+      todoCountEl.textContent = `${q || state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项`;
       todoListSlot.replaceChildren();
 
       if (visibleTodos.length === 0) {
@@ -3810,13 +4239,49 @@
         todoListSlot.appendChild(list);
       }
     }
+
+    // Hidden-matches recovery cue when active tab or list filter hides matching search results
+    if (searchCueSlot) {
+      searchCueSlot.replaceChildren();
+      const visibleCount = (showParcels ? visibleParcels.length : 0) + visibleTodoCount;
+      const hiddenCount = Math.max(0, searchMatched.length - visibleCount);
+      if (q && hiddenCount > 0 && (state.taskFilter !== 'all' || activeListFilter)) {
+        searchCueSlot.appendChild(
+          el(
+            'div',
+            { id: 'tasks-search-scope-cue', className: 'search-scope-cue', role: 'status' },
+            el('span', {
+              className: 'body-md',
+              text: visibleCount === 0
+                ? `当前筛选下无结果，其他标签或清单中还有 ${hiddenCount} 项匹配`
+                : `当前筛选隐藏了另外 ${hiddenCount} 项匹配结果`,
+            }),
+            el('button', {
+              id: 'search-show-all-btn',
+              type: 'button',
+              className: 'btn btn-tonal btn-pill btn-sm',
+              text: `查看全部 ${searchMatched.length} 项匹配`,
+              onClick: () => {
+                state.taskFilter = 'all';
+                state.taskListFilter = '';
+                renderAll();
+                const searchInput = document.getElementById('task-search-input');
+                if (searchInput) searchInput.focus();
+              },
+            }),
+          ),
+        );
+      }
+    }
   }
 
   function renderTasksView(stage) {
     const wrap = el('div', { className: 'page-center' });
     const wsSlot = el('div', { id: 'tasks-ws-slot' });
+    const searchCueSlot = el('div', { id: 'tasks-search-cue-slot' });
     const parcelSlot = el('div', { id: 'tasks-parcel-slot' });
     wrap.appendChild(wsSlot);
+    wrap.appendChild(searchCueSlot);
     wrap.appendChild(parcelSlot);
 
     let todoCountEl = null;
@@ -3824,19 +4289,23 @@
     if (state.taskFilter !== 'parcel') {
       todoCountEl = el('span', { id: 'tasks-todo-count', className: 'label-md text-muted tabular' });
       todoListSlot = el('div', { id: 'tasks-todo-list-slot' });
+      const activeListOverrides = () =>
+        state.taskListFilter && state.taskLists.has(state.taskListFilter) ? { listId: state.taskListFilter } : {};
       let quickAddBar = null;
       if (state.taskFilter === 'exam') {
         quickAddBar = renderQuickAddBar({
           placeholder: '输入考试或倒计时标题，回车新建…',
-          overrides: () => ({ extra: { kind: 'EXAM' } }),
+          overrides: () => Object.assign(activeListOverrides(), { extra: { kind: 'EXAM' } }),
         });
       } else if (state.taskFilter === 'today') {
         quickAddBar = renderQuickAddBar({
           placeholder: '输入今日待办标题，回车新建…',
-          overrides: () => ({ due: formatDate(new Date()), dueHasTime: false }),
+          overrides: () => Object.assign(activeListOverrides(), { due: formatDate(new Date()), dueHasTime: false }),
         });
       } else if (state.taskFilter !== 'done' && state.taskFilter !== 'dropped') {
-        quickAddBar = renderQuickAddBar();
+        quickAddBar = renderQuickAddBar({
+          overrides: activeListOverrides,
+        });
       }
       const todoSec = el(
         'section',
@@ -3853,18 +4322,19 @@
       wrap.appendChild(todoSec);
     }
 
-    fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot);
+    fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot);
     stage.appendChild(wrap);
   }
 
   function refreshMainStagePreservingQuickAdd() {
     if (state.view === 'tasks') {
       const wsSlot = document.getElementById('tasks-ws-slot');
+      const searchCueSlot = document.getElementById('tasks-search-cue-slot');
       const parcelSlot = document.getElementById('tasks-parcel-slot');
       const todoCountEl = document.getElementById('tasks-todo-count');
       const todoListSlot = document.getElementById('tasks-todo-list-slot');
       if (wsSlot && parcelSlot) {
-        fillTasksSlots(wsSlot, parcelSlot, todoCountEl, todoListSlot);
+        fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot);
         return;
       }
     } else if (state.view === 'today') {
@@ -4473,7 +4943,27 @@
     }
     const remoteNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, remote));
     const draftNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, state.inspector.draft));
-    if (remoteNorm !== draftNorm && state.inspector.remoteBaseline && remoteNorm !== state.inspector.remoteBaseline) {
+    if (remoteNorm === draftNorm) {
+      state.inspector.baseline = remoteNorm;
+      state.inspector.remoteBaseline = remoteNorm;
+      if (state.inspector.remoteNotice) {
+        state.inspector.remoteNotice = null;
+        renderInspectorBanners();
+      }
+      return;
+    }
+    if (!isInspectorDirty()) {
+      const freshDraft = JSON.parse(JSON.stringify(remote));
+      freshDraft.remindMinutesList = normalizeRemindList(freshDraft);
+      if (state.inspector.kind === 'task' && !freshDraft.extra) freshDraft.extra = {};
+      state.inspector.draft = freshDraft;
+      state.inspector.baseline = remoteNorm;
+      state.inspector.remoteBaseline = remoteNorm;
+      state.inspector.remoteNotice = null;
+      renderInspector();
+      return;
+    }
+    if (state.inspector.remoteBaseline && remoteNorm !== state.inspector.remoteBaseline) {
       state.inspector.remoteBaseline = remoteNorm;
       state.inspector.remoteNotice = 'updated';
       renderInspectorBanners();
@@ -4710,7 +5200,7 @@
           document.querySelector('.topbar'),
           document.getElementById('main-stage'),
         ].filter(Boolean),
-      isOpen: () => Boolean(state.inspector),
+      isOpen: () => Boolean(state.inspector && state.token),
       isModalActive: () => MOBILE_INSPECTOR_MQ.matches,
       getInitialFocus: () => {
         const bodyEl = document.getElementById('inspector-body');
@@ -4928,6 +5418,28 @@
     );
   }
 
+  function buildTaskContextDefaults() {
+    const defaults = {};
+    if (state.view === 'tasks') {
+      if (state.taskFilter === 'parcel') {
+        defaults.source = 'PARCEL';
+        defaults.extra = { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' };
+      } else if (state.taskFilter === 'exam') {
+        defaults.extra = { kind: 'EXAM' };
+      } else if (state.taskFilter === 'today') {
+        defaults.due = formatDate(new Date());
+        defaults.dueHasTime = false;
+      }
+      if (state.taskListFilter && state.taskLists.has(state.taskListFilter)) {
+        defaults.listId = state.taskListFilter;
+      }
+    } else if (state.view === 'today') {
+      defaults.due = formatDate(new Date());
+      defaults.dueHasTime = false;
+    }
+    return defaults;
+  }
+
   function openTaskInspector(task, asParcel = false, options = {}) {
     if (!options.force && state.inspector && state.inspector.kind === 'task' && task && state.inspector.id === task.id) {
       return;
@@ -4935,18 +5447,30 @@
     if (!options.force && isInspectorDirty()) {
       requestInspectorAction({
         label: '切换任务',
-        run: () => openTaskInspector(task, asParcel, { force: true }),
+        run: () => openTaskInspector(task, asParcel, Object.assign({}, options, { force: true })),
       });
       return;
     }
     inspectorFocus.captureTrigger({ itemKind: 'task', itemId: task ? task.id : null });
+    const extraDefaults = options && options.defaults ? options.defaults : {};
+    const parcelMode = Boolean(asParcel || extraDefaults.source === 'PARCEL');
+    const mergedDefaults = Object.assign(
+      {},
+      parcelMode
+        ? { source: 'PARCEL', extra: { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' } }
+        : {},
+      extraDefaults,
+    );
+    if (parcelMode || extraDefaults.extra) {
+      mergedDefaults.extra = Object.assign(
+        {},
+        parcelMode ? { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' } : {},
+        extraDefaults.extra || {},
+      );
+    }
     const base = task
       ? JSON.parse(JSON.stringify(task))
-      : createBlankTask(
-          asParcel
-            ? { source: 'PARCEL', extra: { code: '', place: '', company: '', windowStart: '10:00', windowEnd: '20:00' } }
-            : {},
-        );
+      : createBlankTask(mergedDefaults);
     base.remindMinutesList = normalizeRemindList(base);
     if (!base.extra) base.extra = {};
     const baseline = JSON.stringify(normalizeDraftForCompare('task', base));
@@ -5535,28 +6059,8 @@
                 className: 'btn btn-soft btn-sm',
                 text: '恢复',
                 onClick: async () => {
-                  const snap = cloneRecord(ex);
-                  const wire = buildWireRecord('courseException', 'CourseException', snap, Date.now());
-                  const ok = await pushWireRecords(
-                    [wire],
-                    null,
-                    { preserveInspector: true },
-                  );
-                  if (ok) {
-                    pushUndoableEntry({
-                      message: `已恢复第 ${snap.week} 周原排课`,
-                      undoMessage: `已撤销第 ${snap.week} 周恢复`,
-                      items: [
-                        {
-                          typeTag: 'courseException',
-                          kindName: 'CourseException',
-                          record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
-                          tombstone: false,
-                        },
-                      ],
-                    });
-                    renderInspector();
-                  }
+                  const ok = await restoreCourseException(ex, { preserveInspector: true });
+                  if (ok) renderInspector();
                 },
               }),
             ),
@@ -5941,7 +6445,8 @@
     const d = state.inspector.draft;
     const errors = state.inspector.errors || {};
     const isParcel = isParcelTask(d);
-    titleEl.textContent = isNew ? (isParcel ? '新建快递取件' : '新建待办') : '任务详情 / 编辑';
+    const isExam = isExamTask(d);
+    titleEl.textContent = isNew ? (isParcel ? '新建快递取件' : isExam ? '新建考试' : '新建待办') : '任务详情 / 编辑';
 
     const titleErrorEl = el('p', {
       id: 'inspector-task-title-error',
@@ -6001,14 +6506,40 @@
         (next) => {
           d.source = next ? 'PARCEL' : 'MANUAL';
           if (!d.extra) d.extra = {};
-          if (next && !d.extra.code) d.extra.code = '';
-          if (!next) {
+          if (next) {
+            if (!d.extra.code) d.extra.code = '';
+            if (d.extra.kind === 'EXAM' || d.extra.kind === 'COUNTDOWN') {
+              delete d.extra.kind;
+            }
+          } else {
             delete d.extra.code;
             delete d.extra.pickupCode;
           }
           renderInspector();
         },
         'inspector-task-parcel',
+      ),
+    );
+
+    // Exam toggle
+    bodyEl.appendChild(
+      renderSwitchRow(
+        '考试 / 倒计时',
+        '归入考试标签并在任务列表中突出显示',
+        isExam,
+        (next) => {
+          if (!d.extra) d.extra = {};
+          if (next) {
+            d.source = 'MANUAL';
+            delete d.extra.code;
+            delete d.extra.pickupCode;
+            d.extra.kind = 'EXAM';
+          } else {
+            delete d.extra.kind;
+          }
+          renderInspector();
+        },
+        'inspector-task-exam',
       ),
     );
 
@@ -7044,6 +7575,7 @@
   function renderAll(options = {}) {
     renderTopbar();
     renderMainStage();
+    renderCancelledModal();
     if (state.inspector && !options.skipInspectorRender) renderInspector();
   }
 
@@ -7158,6 +7690,13 @@
       });
     }
 
+    const cancelledModal = document.getElementById('cancelled-recovery-modal');
+    if (cancelledModal) {
+      cancelledModal.addEventListener('click', (e) => {
+        if (e.target === cancelledModal) closeCancelledModal();
+      });
+    }
+
     document.addEventListener('click', (e) => {
       if (state.weekPopoverOpen && !(e.target && e.target.closest && e.target.closest('.week-switcher'))) {
         closeWeekPopover(true, { restoreFocus: false });
@@ -7168,7 +7707,10 @@
       if (state.view === 'timetable') openCourseInspector(null);
       else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
       else if (state.view === 'mcp') fetchMcpStatus(false);
-      else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
+      else {
+        const defaults = buildTaskContextDefaults();
+        openTaskInspector(null, defaults.source === 'PARCEL', { defaults });
+      }
     });
 
     // Track CJK IME composition & flush deferred background refreshes safely
@@ -7197,6 +7739,10 @@
         tag === 'SELECT' ||
         Boolean(target && target.isContentEditable);
       if (e.key === 'Escape') {
+        if (state.cancelledModal) {
+          closeCancelledModal();
+          return;
+        }
         if (state.shortcutHelpOpen) {
           closeShortcutHelp({ restoreFocus: true });
           return;
@@ -7244,13 +7790,27 @@
         closeShortcutHelp({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
-        else openTaskInspector(null, state.view === 'tasks' && state.taskFilter === 'parcel');
+        else {
+          const defaults = buildTaskContextDefaults();
+          openTaskInspector(null, defaults.source === 'PARCEL', { defaults });
+        }
       } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         closeShortcutHelp({ restoreFocus: false });
-        if (state.view !== 'tasks') switchView('tasks');
+        if (state.view !== 'tasks') {
+          switchView('tasks');
+          if (state.view !== 'tasks') return;
+        }
+        if (state.taskFilter !== 'all' || state.taskListFilter) {
+          state.taskFilter = 'all';
+          state.taskListFilter = '';
+          renderAll();
+        }
         const search = document.getElementById('task-search-input');
-        if (search) search.focus();
+        if (search) {
+          search.focus();
+          search.select();
+        }
       } else if (e.key === '[') {
         if (state.view === 'timetable') {
           if (state.currentWeek > 1) {
