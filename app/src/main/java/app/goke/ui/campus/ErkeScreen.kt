@@ -76,6 +76,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
@@ -518,6 +519,15 @@ fun ErkeScreen(onBack: () -> Unit) {
         }
     }
 
+    OnJxfwAuthReturn(nav = nav) {
+        if (app.erke.isSupported && !isBusy) {
+            doRefresh(force = true)
+            if (activeTab == ErkeTab.SQUARE && !squareLoading) {
+                loadSquare(reset = true, targetCampusId = selectedCampusId)
+            }
+        }
+    }
+
     val allMyActivities =
         remember(erkeState.myActivities, myActivitiesExtra) {
             if (myActivitiesExtra.isEmpty()) {
@@ -565,7 +575,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                         hint = stringResource(R.string.erke_need_login_hint),
                         icon = Icons.Rounded.Star,
                         actionLabel = stringResource(R.string.erke_bind_jxfw_action),
-                        onAction = { nav.push(Route.Jxfw) },
+                        onAction = { nav.push(Route.Jxfw(returnToCaller = true)) },
                     )
                 }
             } else {
@@ -596,7 +606,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                             onPrimaryAction = { doRefresh(force = true) },
                             primaryActionEnabled = !isBusy,
                             secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
-                            onSecondaryAction = if (needsRelogin) ({ nav.push(Route.Jxfw) }) else null,
+                            onSecondaryAction = if (needsRelogin) ({ nav.push(Route.Jxfw(returnToCaller = true)) }) else null,
                             trailingAction =
                                 if (showDiagnostics) {
                                     {

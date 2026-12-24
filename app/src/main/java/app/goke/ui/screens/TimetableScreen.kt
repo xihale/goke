@@ -513,7 +513,7 @@ fun TimetableScreen() {
                 title = stringResource(R.string.timetable_empty_title),
                 icon = Icons.Rounded.CalendarViewWeek,
                 actionLabel = stringResource(R.string.timetable_import_jxfw),
-                onAction = { nav.push(Route.Jxfw) },
+                onAction = { nav.push(Route.Jxfw()) },
                 secondaryLabel = stringResource(R.string.timetable_create_semester),
                 onSecondary = { nav.push(Route.EditTimetable) },
                 tertiaryLabel = stringResource(R.string.import_file),
@@ -1013,7 +1013,7 @@ fun TimetableScreen() {
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
                 EmptyTimetableBanner(
-                    onImportJxfw = { nav.push(Route.Jxfw) },
+                    onImportJxfw = { nav.push(Route.Jxfw()) },
                     onImportFile = { nav.push(Route.Import(null)) },
                     onDismiss = { emptyBannerDismissed = true },
                 )
@@ -1269,7 +1269,7 @@ fun TimetableScreen() {
             onDismiss = { showImportSheet = false },
             onImportJxfw = {
                 showImportSheet = false
-                nav.push(Route.Jxfw)
+                nav.push(Route.Jxfw())
             },
             onImportFile = {
                 showImportSheet = false

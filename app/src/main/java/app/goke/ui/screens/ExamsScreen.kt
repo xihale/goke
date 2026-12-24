@@ -77,6 +77,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.EmptyState
@@ -173,6 +174,12 @@ fun ExamsScreen(onBack: () -> Unit) {
         )
     }
 
+    OnJxfwAuthReturn(nav = nav) {
+        if (!jxfwState.busy) {
+            runSync(allowAutoCaptcha = true)
+        }
+    }
+
     ExamsContent(
         snap = snap,
         now = remember(snap) { LocalDateTime.now() },
@@ -187,7 +194,7 @@ fun ExamsScreen(onBack: () -> Unit) {
         onBack = onBack,
         onSync = { runSync(allowAutoCaptcha = true) },
         onStartCaptcha = onStartCaptcha,
-        onOpenJxfw = { nav.push(Route.Jxfw) },
+        onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
         onAddExam = onAddExam,
         onToggleDeferred = { entry ->
             app.settings.update { st ->
