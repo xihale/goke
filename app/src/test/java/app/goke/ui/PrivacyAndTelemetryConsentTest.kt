@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import app.goke.BuildConfig
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
@@ -95,18 +96,35 @@ class PrivacyAndTelemetryConsentTest {
         }
         rule.waitForIdle()
 
-        rule.onNodeWithText(app.getString(R.string.telemetry_notice_title)).assertIsDisplayed()
-        rule.onNodeWithText(app.getString(R.string.telemetry_notice_keep)).assertIsDisplayed()
-        rule.onNodeWithText(app.getString(R.string.telemetry_notice_disable)).assertIsDisplayed()
-        saveShot("direct_inline_telemetry_banner")
+        if (BuildConfig.STORE_BUILD) {
+            rule.onNodeWithText(app.getString(R.string.privacy_dialog_title)).assertIsDisplayed()
+            rule.onNodeWithText(app.getString(R.string.telemetry_switch_title)).assertIsDisplayed()
+            rule.onNodeWithText(app.getString(R.string.telemetry_notice_title)).assertDoesNotExist()
 
-        // Dismiss by disabling telemetry
-        rule.onNodeWithText(app.getString(R.string.telemetry_notice_disable)).performClick()
-        rule.waitForIdle()
+            // Toggle telemetry off inside the store privacy dialog before agreeing
+            rule.onNodeWithText(app.getString(R.string.telemetry_switch_title)).performClick()
+            rule.onNodeWithText(app.getString(R.string.privacy_dialog_agree)).performClick()
+            rule.waitForIdle()
 
-        assertTrue(app.settings.value.telemetryNoticeSeen)
-        assertFalse(app.settings.value.telemetryEnabled)
-        rule.onNodeWithText(app.getString(R.string.telemetry_notice_title)).assertDoesNotExist()
+            assertTrue(app.settings.value.privacyAccepted)
+            assertTrue(app.settings.value.telemetryNoticeSeen)
+            assertFalse(app.settings.value.telemetryEnabled)
+            rule.onNodeWithText(app.getString(R.string.privacy_dialog_title)).assertDoesNotExist()
+            rule.onNodeWithText(app.getString(R.string.telemetry_notice_title)).assertDoesNotExist()
+        } else {
+            rule.onNodeWithText(app.getString(R.string.telemetry_notice_title)).assertIsDisplayed()
+            rule.onNodeWithText(app.getString(R.string.telemetry_notice_keep)).assertIsDisplayed()
+            rule.onNodeWithText(app.getString(R.string.telemetry_notice_disable)).assertIsDisplayed()
+            saveShot("direct_inline_telemetry_banner")
+
+            // Dismiss by disabling telemetry
+            rule.onNodeWithText(app.getString(R.string.telemetry_notice_disable)).performClick()
+            rule.waitForIdle()
+
+            assertTrue(app.settings.value.telemetryNoticeSeen)
+            assertFalse(app.settings.value.telemetryEnabled)
+            rule.onNodeWithText(app.getString(R.string.telemetry_notice_title)).assertDoesNotExist()
+        }
     }
 
     @Test
