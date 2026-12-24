@@ -188,8 +188,6 @@ data class Settings(
     val deferredExamKeys: Set<String> = emptySet(),
     /** 用户在考试安排页手动取消自动缓考识别的场次键。 */
     val dismissedAutoDeferredExamKeys: Set<String> = emptySet(),
-    /** 用户是否已同意《隐私政策》（国内商店渠道包在同意前禁止网络请求与敏感权限触发）。 */
-    val privacyAccepted: Boolean = false,
     /** 是否开启每日匿名活跃统计（无设备 ID，仅聚合平台/渠道/版本/系统版本），默认开启且首次进入会明确告知。 */
     val telemetryEnabled: Boolean = true,
     /** 用户是否已看过首次进入时的匿名统计告知弹窗（确认前绝不发送心跳）。 */
@@ -404,7 +402,6 @@ class SettingsStore(
             quickRemindBangPersistent = sp.getBoolean("quickRemindBangPersistent", d.quickRemindBangPersistent),
             deferredExamKeys = sp.getStringSet("deferredExamKeys", emptySet()).orEmpty().toSet(),
             dismissedAutoDeferredExamKeys = sp.getStringSet("dismissedAutoDeferredExamKeys", emptySet()).orEmpty().toSet(),
-            privacyAccepted = sp.getBoolean("privacyAccepted", d.privacyAccepted),
             telemetryEnabled = sp.getBoolean("telemetryEnabled", d.telemetryEnabled),
             telemetryNoticeSeen = sp.getBoolean("telemetryNoticeSeen", d.telemetryNoticeSeen),
             lastTelemetryPingDay = sp.getString("lastTelemetryPingDay", d.lastTelemetryPingDay).orEmpty(),
@@ -517,7 +514,6 @@ class SettingsStore(
             .putBoolean("quickRemindBangPersistent", n.quickRemindBangPersistent)
             .putStringSet("deferredExamKeys", n.deferredExamKeys.toSet())
             .putStringSet("dismissedAutoDeferredExamKeys", n.dismissedAutoDeferredExamKeys.toSet())
-            .putBoolean("privacyAccepted", n.privacyAccepted)
             .putBoolean("telemetryEnabled", n.telemetryEnabled)
             .putBoolean("telemetryNoticeSeen", n.telemetryNoticeSeen)
             .putString("lastTelemetryPingDay", n.lastTelemetryPingDay)
