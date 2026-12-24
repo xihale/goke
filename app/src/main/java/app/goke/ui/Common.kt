@@ -157,10 +157,6 @@ fun rememberNowGatedState(): State<LocalDateTime> {
     }
 }
 
-/** [rememberNowGatedState] 的直接拆箱便捷版（新代码请优先用 [rememberNowGatedState] 将读取下沉到叶作用域）。 */
-@Composable
-fun rememberNowGated(): LocalDateTime = rememberNowGatedState().value
-
 /**
  * 门控版「今天」：由 [rememberNowGatedState] 经 [derivedStateOf] 派生 + structural equality，
  * 同日 30 秒心跳不触发调用方重组，仅跨天时更新；后台与隐藏 Tab 不养 30 秒协程。

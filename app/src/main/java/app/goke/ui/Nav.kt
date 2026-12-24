@@ -35,7 +35,10 @@ data class BackEntry(
 
 @Serializable
 sealed interface Route {
-    @Serializable data object EditTimetable : Route
+    /** 目标课表 ID；为空时默认编辑主课表。 */
+    @Serializable data class EditTimetable(
+        val semesterId: String? = null,
+    ) : Route
 
     @Serializable data object Appearance : Route
 
@@ -71,7 +74,10 @@ sealed interface Route {
 
     @Serializable data object DeveloperTools : Route
 
-    @Serializable data object Periods : Route
+    /** 目标课表 ID；为空时默认编辑主课表作息。 */
+    @Serializable data class Periods(
+        val semesterId: String? = null,
+    ) : Route
 
     @Serializable data object About : Route
 
@@ -203,9 +209,6 @@ class Nav(
 
     /** 要求课表打开某门课程的只读详情抽屉（DeepLink.Course 用），课表消费后清空。 */
     var pendingCourseId by mutableStateOf<String?>(null)
-
-    /** 从「今日」逾期摘要跳转待办并立即拉起整理面板（一次性消费）。 */
-    var openTodoTidy by mutableStateOf(false)
 
     /** 再次点按当前 Tab 时自增，供各 Tab 内滚动回顶部。 */
     var reselect by mutableIntStateOf(0)

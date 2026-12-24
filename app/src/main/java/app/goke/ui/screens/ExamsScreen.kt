@@ -63,6 +63,7 @@ import app.goke.core.agenda.ExamSourceKind
 import app.goke.core.agenda.ExamStatus
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.change.Edits
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwGradeCheck
 import app.goke.core.jxfw.JxfwSync
@@ -108,6 +109,7 @@ import app.goke.ui.weekdayShort
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 internal fun activeExamInitialWeek(
     snap: Snapshot,
@@ -134,6 +136,7 @@ fun ExamsScreen(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
 
+    var showEventSheet by remember { mutableStateOf(false) }
     var editingEvent by remember { mutableStateOf<Event?>(null) }
     val captchaUsername = jxfwState.username?.trim().orEmpty()
     var triggerCaptcha: (() -> Unit)? = null
@@ -166,12 +169,22 @@ fun ExamsScreen(onBack: () -> Unit) {
     val onStartCaptcha: (() -> Unit)? = if (captchaUsername.isNotEmpty()) captchaRecovery::start else null
 
     val onAddExam: () -> Unit = {
-        nav.push(
-            Route.CourseEdit(
-                initialWeek = activeExamInitialWeek(snap, LocalDate.now()),
-                initialKind = EventKind.EXAM.name,
-            ),
-        )
+        editingEvent = null
+        showEventSheet = true
+    }
+
+    val deleteExam: (ExamEntry) -> Unit = { entry ->
+        val target =
+            when (entry.sourceKind) {
+                ExamSourceKind.EVENT -> snap.events.firstOrNull { it.deletedAt == null && it.id == entry.sourceId }
+                ExamSourceKind.COURSE -> snap.courses.firstOrNull { it.deletedAt == null && it.id == entry.sourceId }
+                ExamSourceKind.TASK -> snap.tasks.firstOrNull { it.deletedAt == null && it.id == entry.sourceId }
+            }
+        if (target != null) {
+            val desc = ctx.getString(R.string.delete_desc, entry.title)
+            actions.feedback(FeedbackEvent.DELETE)
+            actions.commit(Edits.delete(snap, target, desc, System.currentTimeMillis()), desc)
+        }
     }
 
     OnJxfwAuthReturn(nav = nav) {
@@ -230,32 +243,63 @@ fun ExamsScreen(onBack: () -> Unit) {
                     val target = snap.events.firstOrNull { it.deletedAt == null && it.id == entry.sourceId }
                     if (target != null) {
                         editingEvent = target
+                        showEventSheet = true
                     }
                 }
             }
         },
+        onDeleteExam = deleteExam,
+        onOpenReminders = { nav.push(Route.Reminders) },
     )
 
-    editingEvent?.let { original ->
+    if (showEventSheet) {
+        val original = editingEvent
         ExamEventEditSheet(
             event = original,
-            onDismiss = { editingEvent = null },
-            onSave = { updated ->
+            onDismiss = {
+                showEventSheet = false
+                editingEvent = null
+            },
+            onSave = { saved ->
                 val nowMillis = System.currentTimeMillis()
-                val next = updated.copy(updatedAt = nowMillis)
-                val desc = ctx.getString(R.string.exams_edit_event_title)
+                val next = saved.copy(updatedAt = nowMillis)
+                val (desc, change, toast) =
+                    if (original == null) {
+                        Triple(
+                            ctx.getString(R.string.exams_add_event_title),
+                            Change.Add(next),
+                            ctx.getString(R.string.exams_add_saved_toast),
+                        )
+                    } else {
+                        Triple(
+                            ctx.getString(R.string.exams_edit_event_title),
+                            Change.Modify(before = original, after = next),
+                            ctx.getString(R.string.exams_edit_saved_toast),
+                        )
+                    }
                 val cs =
                     ChangeSet(
                         id = Ids.next(),
                         description = desc,
                         source = Source.MANUAL,
                         createdAt = nowMillis,
-                        changes = listOf(Change.Modify(before = original, after = next)),
+                        changes = listOf(change),
                     )
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.commit(cs, ctx.getString(R.string.exams_edit_saved_toast))
+                actions.commit(cs, toast)
+                showEventSheet = false
                 editingEvent = null
             },
+            onDelete =
+                original?.let { target ->
+                    {
+                        val desc = ctx.getString(R.string.delete_desc, target.title)
+                        actions.feedback(FeedbackEvent.DELETE)
+                        actions.commit(Edits.delete(snap, target, desc, System.currentTimeMillis()), desc)
+                        showEventSheet = false
+                        editingEvent = null
+                    }
+                },
         )
     }
 
@@ -277,6 +321,8 @@ internal fun ExamsContent(
     onToggleDeferred: (ExamEntry) -> Unit,
     onEditExam: (ExamEntry) -> Unit,
     onAddExam: () -> Unit = {},
+    onDeleteExam: (ExamEntry) -> Unit = {},
+    onOpenReminders: () -> Unit = {},
     autoGradeCheck: Boolean = true,
     syncError: String? = null,
     syncErrorKind: JxfwException.Kind? = null,
@@ -486,6 +532,14 @@ internal fun ExamsContent(
             onEdit = {
                 inspecting = null
                 onEditExam(currentInspecting)
+            },
+            onDelete = {
+                inspecting = null
+                onDeleteExam(currentInspecting)
+            },
+            onOpenReminders = {
+                inspecting = null
+                onOpenReminders()
             },
         )
     }
@@ -807,6 +861,8 @@ private fun ExamDetailSheet(
     onDismiss: () -> Unit,
     onToggleDeferred: () -> Unit,
     onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)? = null,
+    onOpenReminders: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val seatSuffix = stringResource(R.string.widget_exam_seat_suffix)
@@ -912,23 +968,54 @@ private fun ExamDetailSheet(
                     }
                 }
             }
+            if (onDelete != null || onOpenReminders != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onDelete != null) {
+                        TextButton(
+                            onClick = onDelete,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.delete),
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (onOpenReminders != null) {
+                        OutlinedButton(
+                            onClick = onOpenReminders,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.exams_action_reminders), maxLines = 1)
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
 internal fun ExamEventEditSheet(
-    event: Event,
+    event: Event?,
     onDismiss: () -> Unit,
     onSave: (Event) -> Unit,
+    onDelete: (() -> Unit)? = null,
+    defaultDate: LocalDate = LocalDate.now(),
 ) {
     val ctx = LocalContext.current
-    var title by remember(event.id) { mutableStateOf(event.title) }
-    var date by remember(event.id) { mutableStateOf(event.start.toLocalDate()) }
-    var startTime by remember(event.id) { mutableStateOf(event.start.toLocalTime()) }
-    var endTime by remember(event.id) { mutableStateOf(event.end.toLocalTime()) }
-    var location by remember(event.id) { mutableStateOf(event.location) }
-    var note by remember(event.id) { mutableStateOf(event.note) }
+    val isCreate = event == null
+    var title by remember(event?.id) { mutableStateOf(event?.title.orEmpty()) }
+    var date by remember(event?.id) { mutableStateOf(event?.start?.toLocalDate() ?: defaultDate) }
+    var startTime by remember(event?.id) { mutableStateOf(event?.start?.toLocalTime() ?: LocalTime.of(9, 0)) }
+    var endTime by remember(event?.id) { mutableStateOf(event?.end?.toLocalTime() ?: LocalTime.of(11, 0)) }
+    var location by remember(event?.id) { mutableStateOf(event?.location.orEmpty()) }
+    var note by remember(event?.id) { mutableStateOf(event?.note.orEmpty()) }
     var pickDate by remember { mutableStateOf(false) }
     var pickStart by remember { mutableStateOf(false) }
     var pickEnd by remember { mutableStateOf(false) }
@@ -947,7 +1034,7 @@ internal fun ExamEventEditSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                stringResource(R.string.exams_edit_event_title),
+                stringResource(if (isCreate) R.string.exams_add_event_title else R.string.exams_edit_event_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -1005,7 +1092,20 @@ internal fun ExamEventEditSheet(
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (!isCreate && onDelete != null) {
+                    TextButton(
+                        onClick = onDelete,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.delete),
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -1015,15 +1115,28 @@ internal fun ExamEventEditSheet(
                 Button(
                     enabled = canSave,
                     onClick = {
-                        onSave(
-                            event.copy(
-                                title = trimmedTitle,
-                                start = LocalDateTime.of(date, startTime),
-                                end = LocalDateTime.of(date, endTime),
-                                location = location.trim(),
-                                note = note.trim(),
-                            ),
-                        )
+                        val savedEvent =
+                            if (event != null) {
+                                event.copy(
+                                    title = trimmedTitle,
+                                    start = LocalDateTime.of(date, startTime),
+                                    end = LocalDateTime.of(date, endTime),
+                                    location = location.trim(),
+                                    note = note.trim(),
+                                )
+                            } else {
+                                Event(
+                                    id = Ids.next(),
+                                    title = trimmedTitle,
+                                    start = LocalDateTime.of(date, startTime),
+                                    end = LocalDateTime.of(date, endTime),
+                                    location = location.trim(),
+                                    note = note.trim(),
+                                    kind = EventKind.EXAM,
+                                    source = Source.MANUAL,
+                                )
+                            }
+                        onSave(savedEvent)
                     },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {

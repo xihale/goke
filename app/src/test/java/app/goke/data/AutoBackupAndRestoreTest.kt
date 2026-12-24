@@ -8,8 +8,10 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.ui.screens.BackupLoadException
+import app.goke.ui.screens.ImportState
 import app.goke.ui.screens.backupLoadErrorMessage
 import app.goke.ui.screens.buildBackupMergeChangeSet
+import app.goke.ui.screens.classifyTextImport
 import app.goke.ui.screens.parseBackupStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -196,5 +198,60 @@ class AutoBackupAndRestoreTest {
         val ioErr = runCatching { parseBackupStream(ioStream, maxBytes = 1024) }.exceptionOrNull()
         assertTrue(ioErr is BackupLoadException.IoError)
         assertEquals(app.getString(R.string.restore_failed_io), backupLoadErrorMessage(app, ioErr!!))
+    }
+
+    @Test
+    fun `saveManualBackupToDir writes valid bundle classifies as MANUAL and prunes combined auto and manual backups`() {
+        val dir = Files.createTempDirectory("goke-manual-backup-test").toFile()
+        try {
+            val olderAuto = File(dir, "goke-20261220-0800.json").apply { writeText("{}") }
+            olderAuto.setLastModified(1_000L)
+
+            val snap = Snapshot(tasks = listOf(Task("t-manual", "Manual backup task", important = true)))
+            repeat(3) { idx ->
+                val result = AutoBackup.saveManualBackupToDir(dir, snap, keep = 2, now = 1_766_486_400_000L + idx * 1_000L)
+                assertTrue(result.isSuccess)
+                result.getOrThrow().setLastModified(10_000L + idx * 1_000L)
+            }
+
+            val listed = AutoBackup.listBackupsInDir(dir)
+            assertEquals(2, listed.size)
+            assertTrue(listed.all { it.kind == AutoBackup.BackupKind.MANUAL })
+            val decoded = ExportBundle.fromJson(listed.first().file.readText(Charsets.UTF_8))
+            assertEquals(
+                "t-manual",
+                decoded.snapshot.tasks
+                    .single()
+                    .id,
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `classifyTextImport detects ICS JSON backup and rejects unsupported text`() {
+        val icsState = classifyTextImport("schedule.ics", "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR", "unsupported")
+        assertTrue(icsState is ImportState.Ready)
+        assertEquals(ImportState.Kind.ICS, (icsState as ImportState.Ready).kind)
+
+        val bundleJson = ExportBundle(exportedAt = 1_766_486_400_000L, snapshot = Snapshot(tasks = listOf(Task("t1", "Task 1")))).toJson()
+        val jsonState = classifyTextImport("goke-backup.json", bundleJson, "unsupported")
+        assertTrue(jsonState is ImportState.Ready)
+        val readyJson = jsonState as ImportState.Ready
+        assertEquals(ImportState.Kind.BACKUP_JSON, readyJson.kind)
+        assertNotNull(readyJson.backupBundle)
+        assertEquals(
+            "t1",
+            readyJson.backupBundle
+                ?.snapshot
+                ?.tasks
+                ?.single()
+                ?.id,
+        )
+
+        val unknownState = classifyTextImport("notes.txt", "hello world plain text", "unsupported")
+        assertTrue(unknownState is ImportState.Failed)
+        assertEquals("unsupported", (unknownState as ImportState.Failed).message)
     }
 }

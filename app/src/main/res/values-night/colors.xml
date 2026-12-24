@@ -12,12 +12,9 @@
     <color name="widget_overdue">#FF8F84</color>
     <color name="widget_priority_mid">#E0B45C</color>
     <color name="widget_priority_low">#98A1AE</color>
-    <color name="widget_now_bg">#1E3E66</color>
-    <color name="widget_now_fg">#D6E6FB</color>
     <color name="widget_course_done_bg">#242830</color>
     <color name="widget_course_done_fg">#7B8594</color>
     <color name="widget_course_progress_overlay">#9916191E</color>
-    <color name="widget_next_progress_overlay">#2C3542</color>
 
     <!-- 智慧热水小组件（深色蓝色默认回退） -->
     <color name="widget_hw_idle_bg">#1E3E66</color>
@@ -34,22 +31,4 @@
     <color name="widget_hw_error_bg">#44232A</color>
     <color name="widget_hw_error_stroke">#63333C</color>
     <color name="widget_hw_error_ripple">#28FF8F84</color>
-
-    <!-- 8 组植物课表色（深色模式：深底浅字） -->
-    <color name="widget_course0_bg">#2B4350</color>
-    <color name="widget_course0_fg">#BFE0F0</color>
-    <color name="widget_course1_bg">#24463F</color>
-    <color name="widget_course1_fg">#B2E3D8</color>
-    <color name="widget_course2_bg">#38355A</color>
-    <color name="widget_course2_fg">#D3D0F5</color>
-    <color name="widget_course3_bg">#4A4224</color>
-    <color name="widget_course3_fg">#F0E5B6</color>
-    <color name="widget_course4_bg">#503629</color>
-    <color name="widget_course4_fg">#F5D2BF</color>
-    <color name="widget_course5_bg">#33442F</color>
-    <color name="widget_course5_fg">#CFE5C8</color>
-    <color name="widget_course6_bg">#56323E</color>
-    <color name="widget_course6_fg">#F4CBD7</color>
-    <color name="widget_course7_bg">#303A5E</color>
-    <color name="widget_course7_fg">#C9D3F5</color>
 </resources>

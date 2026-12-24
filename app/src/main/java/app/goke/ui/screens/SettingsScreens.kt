@@ -354,7 +354,7 @@ fun SettingsScreen() {
                                     stringResource(R.string.edit_timetable),
                                     null,
                                     Icons.Rounded.CalendarViewWeek,
-                                ) { nav.push(Route.EditTimetable) }
+                                ) { nav.push(Route.EditTimetable()) }
                             }
                             item {
                                 NavRow(
