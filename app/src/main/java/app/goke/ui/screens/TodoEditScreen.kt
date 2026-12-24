@@ -376,9 +376,14 @@ fun TodoEditScreen(
             }
         }
     var timeSheet by remember { mutableStateOf(false) }
+    var creatingList by remember { mutableStateOf(false) }
     var newSub by remember { mutableStateOf("") }
     var subReset by remember { mutableIntStateOf(0) }
-    var subsOpen by remember { mutableStateOf(false) }
+    val existingSubs =
+        remember(existing?.id, snap.tasks) {
+            if (existing != null) TaskLogic.subtasks(snap.tasks, existing.id) else emptyList()
+        }
+    var subsOpen by remember(existing?.id) { mutableStateOf(existingSubs.isNotEmpty()) }
     var draftSubs by remember { mutableStateOf(emptyList<SubtaskDraft>()) }
     var pendingSubEdits by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -960,8 +965,6 @@ fun TodoEditScreen(
                 }
             }
             if (!asShift) {
-                val existingSubs = if (existing != null) TaskLogic.subtasks(snap.tasks, existing.id) else emptyList()
-
                 fun appendSubtask() {
                     val trimmed = newSub.trim()
                     if (trimmed.isEmpty()) return
@@ -1177,6 +1180,14 @@ fun TodoEditScreen(
                                         },
                                     )
                                 }
+                                FlatOptionRow(
+                                    label = stringResource(R.string.quick_add_new_list),
+                                    selected = false,
+                                    onClick = {
+                                        barPanel = null
+                                        creatingList = true
+                                    },
+                                )
                             }
                         }
 
@@ -1493,17 +1504,44 @@ fun TodoEditScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     if (!asShift) {
+                        val subCount = if (existing != null) existingSubs.size else draftSubs.size
                         val subsTint by animateColorAsState(
-                            if (subsOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            if (subsOpen || subCount > 0) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                             MintTheme.fastEffects(),
                             label = "todo-edit-subs-tint",
                         )
                         IconButton(onClick = { subsOpen = !subsOpen }) {
-                            Icon(
-                                Icons.Rounded.Checklist,
-                                stringResource(R.string.add_subtask),
-                                tint = subsTint,
-                            )
+                            Box {
+                                Icon(
+                                    Icons.Rounded.Checklist,
+                                    stringResource(R.string.add_subtask),
+                                    tint = subsTint,
+                                )
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = subCount > 0,
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                    enter = scaleIn(MintTheme.expressivePop()) + fadeIn(MintTheme.fastEffects()),
+                                    exit = scaleOut(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .heightIn(min = 14.dp)
+                                            .widthIn(min = 14.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .padding(horizontal = 3.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (subCount > 99) "99+" else subCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Clip,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     if (currentSem != null) {
@@ -1681,6 +1719,29 @@ fun TodoEditScreen(
                 }
                 timeSheet = false
             },
+        )
+    }
+    if (creatingList) {
+        TaskListNameDialog(
+            title = stringResource(R.string.list_new_title),
+            confirmLabel = stringResource(R.string.list_create_action),
+            onConfirm = { trimmed ->
+                val existingList = snap.lists.firstOrNull { it.name == trimmed }
+                if (existingList != null) {
+                    listId = existingList.id
+                } else {
+                    val nowMs = System.currentTimeMillis()
+                    val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
+                    actions.feedback(FeedbackEvent.SUCCESS)
+                    actions.commit(
+                        Edits.save(snap, created, ctx.getString(R.string.list_created_desc, created.name), nowMs),
+                        ctx.getString(R.string.list_created_toast, created.name),
+                        undoable = true,
+                    )
+                    listId = created.id
+                }
+            },
+            onDismiss = { creatingList = false },
         )
     }
 }

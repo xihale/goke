@@ -26,6 +26,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,13 +38,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -280,6 +284,7 @@ fun TodoLine(
     onClick: (Task) -> Unit = {},
     onLongClick: ((Task) -> Unit)? = null,
     onToggleExpand: ((String) -> Unit)? = null,
+    onAddSubtask: ((Task) -> Unit)? = null,
 ) {
     val colors = MintTheme.colors
     val scheme = MaterialTheme.colorScheme
@@ -323,11 +328,27 @@ fun TodoLine(
         colors.priorityColor(model.task.priority)
             ?: model.listColorIndex?.let { colors.fg(it) }
             ?: if (model.isOverdue && !isDone) colors.removed.copy(alpha = 0.78f) else null
+    val addSubtaskLabel = stringResource(R.string.add_subtask)
+    val rowSemanticsMod =
+        if (onAddSubtask != null && !selectMode && !isDone) {
+            Modifier.semantics {
+                customActions =
+                    listOf(
+                        CustomAccessibilityAction(addSubtaskLabel) {
+                            onAddSubtask(model.task)
+                            true
+                        },
+                    )
+            }
+        } else {
+            Modifier
+        }
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
                 .then(rowBgModifier)
+                .then(rowSemanticsMod)
                 .mintClickable(
                     enabled = !(selectMode && isDone),
                     pressedScale = 0.98f,
@@ -482,7 +503,7 @@ fun TodoLine(
         if (code != null && !selectMode) {
             ParcelCodeCopyButton(code)
         }
-        if (model.hasSubtasks && onToggleExpand != null) {
+        if ((model.hasSubtasks || expanded) && onToggleExpand != null) {
             val chevronMod = if (expanded) Modifier else Modifier.rotate(-90f)
             IconButton(onClick = { onToggleExpand(model.task.id) }, Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.ExpandMore, stringResource(R.string.todo_toggle_subtasks), chevronMod, tint = subColor)
@@ -550,6 +571,7 @@ internal fun TodoRow(
     onLongClick: ((Task) -> Unit)? = null,
     onSwipeLeft: (Task) -> Unit,
     onToggleExpand: ((String) -> Unit)? = null,
+    onAddSubtask: ((Task) -> Unit)? = null,
     modifier: Modifier = Modifier,
     shape: Shape = RowSwipeShape,
     containerColor: Color = Color.Unspecified,
@@ -641,6 +663,7 @@ internal fun TodoRow(
             onClick = onClick,
             onLongClick = onLongClick,
             onToggleExpand = onToggleExpand,
+            onAddSubtask = onAddSubtask,
         )
     }
 }
@@ -744,10 +767,19 @@ internal fun InlineSubAdd(
     parent: Task,
     snap: Snapshot,
     modifier: Modifier = Modifier,
+    autoFocus: Boolean = false,
+    onAutoFocusHandled: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val actions = LocalActions.current
     var text by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) {
+            focusRequester.requestFocus()
+            onAutoFocusHandled()
+        }
+    }
 
     fun add() {
         val title = text.trim()
@@ -771,6 +803,7 @@ internal fun InlineSubAdd(
         onImeAction = { add() },
         containerColor = Color.Transparent,
         textStyle = MaterialTheme.typography.bodyMedium,
+        focusRequester = focusRequester,
         trailingContent = {
             IconButton(
                 onClick = { add() },

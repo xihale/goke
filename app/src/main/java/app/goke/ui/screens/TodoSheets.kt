@@ -2,6 +2,7 @@ package app.goke.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,17 +18,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -39,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +53,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
@@ -55,16 +61,22 @@ import app.goke.core.change.ChangeSet
 import app.goke.core.change.Edits
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.core.model.TaskList
+import app.goke.core.util.Ids
 import app.goke.ui.LocalActions
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.HoldDragMenu
 import app.goke.ui.components.HoldDragOption
+import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.dueLabel
 import app.goke.ui.icons.Block
 import app.goke.ui.icons.CalendarMonth
+import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
@@ -428,6 +440,7 @@ internal fun BulkBar(
     onDone: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onAddSubtask: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
@@ -442,7 +455,15 @@ internal fun BulkBar(
             HoldDragOption(0, stringResource(R.string.priority_0), dotColor = scheme.outline),
         )
     Surface(modifier, shape = CircleShape, color = MintTheme.card, shadowElevation = 0.dp, tonalElevation = 2.dp) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (onAddSubtask != null) {
+                BulkActionButton(Icons.Rounded.Checklist, stringResource(R.string.add_subtask), onClick = onAddSubtask)
+            }
             BulkActionButton(Icons.Rounded.Event, stringResource(R.string.todo_reschedule), onClick = onReschedule)
             HoldDragMenu(
                 options = listOptions,
@@ -472,4 +493,141 @@ internal fun BulkBar(
             BulkActionButton(Icons.Rounded.Delete, stringResource(R.string.delete), tint = scheme.error, onClick = onDelete)
         }
     }
+}
+
+/** 根据去空格后的名称构造新清单；空白名称返回 null。 */
+internal fun createTaskListRecord(
+    snap: Snapshot,
+    rawName: String,
+    now: Long,
+): TaskList? {
+    val trimmed = rawName.trim()
+    if (trimmed.isEmpty()) return null
+    val nextSort = (snap.lists.maxOfOrNull { it.sort } ?: -1) + 1
+    return TaskList(
+        id = Ids.next(),
+        name = trimmed,
+        colorIndex = snap.lists.size % 8,
+        sort = nextSort,
+        updatedAt = now,
+    )
+}
+
+/** 新建 / 重命名清单对话框：自动聚焦并拦截空白名称。 */
+@Composable
+internal fun TaskListNameDialog(
+    title: String,
+    confirmLabel: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+    initialName: String = "",
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    val focusRequester = remember { FocusRequester() }
+    val canSubmit = name.trim().isNotEmpty()
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+    fun submit() {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        onConfirm(trimmed)
+        onDismiss()
+    }
+
+    MintAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            TonalField(
+                label = "",
+                value = name,
+                onChange = { name = it },
+                placeholder = stringResource(R.string.list_name_hint),
+                singleLine = true,
+                imeAction = ImeAction.Done,
+                onImeAction = ::submit,
+                focusRequester = focusRequester,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSubmit,
+                onClick = ::submit,
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+/** 删除自定义清单确认对话框：说明任务会移回收集箱且不会丢失。 */
+@Composable
+internal fun DeleteTaskListDialog(
+    list: TaskList,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ConfirmDialog(
+        title = stringResource(R.string.list_delete_title, list.name),
+        text = stringResource(R.string.list_delete_desc),
+        confirm = stringResource(R.string.list_delete_action),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        danger = true,
+    )
+}
+
+/** 长按清单标签弹出的轻量管理菜单：重命名或删除。 */
+@Composable
+internal fun TaskListManageDialog(
+    list: TaskList,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    MintAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(list.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                            onDismiss()
+                            onRename()
+                        }.heightIn(min = 48.dp)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(Icons.Rounded.Edit, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Text(stringResource(R.string.list_rename_action), style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                            onDismiss()
+                            onDelete()
+                        }.heightIn(min = 48.dp)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(Icons.Rounded.Delete, null, tint = scheme.error, modifier = Modifier.size(20.dp))
+                    Text(stringResource(R.string.list_delete_action), style = MaterialTheme.typography.bodyLarge, color = scheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
