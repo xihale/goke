@@ -13,12 +13,9 @@
     <color name="widget_overdue">#B23E50</color>
     <color name="widget_priority_mid">#B07F1E</color>
     <color name="widget_priority_low">#55606E</color>
-    <color name="widget_now_bg">#D6E4F5</color>
-    <color name="widget_now_fg">#0F3258</color>
     <color name="widget_course_done_bg">#E6EBF1</color>
     <color name="widget_course_done_fg">#7B8594</color>
     <color name="widget_course_progress_overlay">#8AC6CFD9</color>
-    <color name="widget_next_progress_overlay">#D4DEE8</color>
 
     <!-- 智慧热水小组件（蓝色默认回退） -->
     <color name="widget_hw_idle_bg">#D6E4F5</color>
@@ -35,22 +32,4 @@
     <color name="widget_hw_error_bg">#F9E4E7</color>
     <color name="widget_hw_error_stroke">#E7BCC3</color>
     <color name="widget_hw_error_ripple">#24B23E50</color>
-
-    <!-- 8 组植物课表色（浅底深字），与 Theme.kt MintColors / web COURSE_COLORS.light 一致 -->
-    <color name="widget_course0_bg">#D9E8EF</color>
-    <color name="widget_course0_fg">#3B6173</color>
-    <color name="widget_course1_bg">#BFDCD5</color>
-    <color name="widget_course1_fg">#2C5B53</color>
-    <color name="widget_course2_bg">#DAD8EE</color>
-    <color name="widget_course2_fg">#4F4D7C</color>
-    <color name="widget_course3_bg">#F3EBCF</color>
-    <color name="widget_course3_fg">#75662F</color>
-    <color name="widget_course4_bg">#F7DFD2</color>
-    <color name="widget_course4_fg">#85503A</color>
-    <color name="widget_course5_bg">#DFE8DA</color>
-    <color name="widget_course5_fg">#4B5F49</color>
-    <color name="widget_course6_bg">#F4D9E0</color>
-    <color name="widget_course6_fg">#83465A</color>
-    <color name="widget_course7_bg">#D2D8EA</color>
-    <color name="widget_course7_fg">#454F7A</color>
 </resources>

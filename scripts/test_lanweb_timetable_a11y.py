@@ -24,7 +24,7 @@ def _build_sync_payload(semester_count: int = 1, include_courses: bool = True) -
     today = datetime.date.today()
     monday_this_week = today - datetime.timedelta(days=today.weekday())
     start_date = (monday_this_week - datetime.timedelta(days=14)).isoformat()
-    now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+    now_ms = int(datetime.datetime.now(datetime.UTC).timestamp() * 1000)
 
     records: list[dict] = []
     if semester_count >= 1:
@@ -151,7 +151,7 @@ def _build_sync_payload(semester_count: int = 1, include_courses: bool = True) -
 class _ConfigurableMockHandler(http.server.BaseHTTPRequestHandler):
     payload_factory = staticmethod(lambda: _build_sync_payload(1, True))
 
-    def log_message(self, format: str, *args) -> None:  # noqa: A002
+    def log_message(self, format: str, *args) -> None:
         return
 
     def _send_json(self, payload: dict, status: int = 200) -> None:
@@ -178,7 +178,7 @@ class _ConfigurableMockHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path in ("/", "/app", "/app/", "/app/index.html"):
             self._send_static("index.html", "text/html; charset=utf-8")
@@ -198,7 +198,7 @@ class _ConfigurableMockHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         path = urlparse(self.path).path
         length = int(self.headers.get("Content-Length", "0"))
         if length:
@@ -334,13 +334,15 @@ class LanWebTimetableA11yTest(unittest.TestCase):
                         self.assertEqual(audit["positiveTabindex"], 0)
                         self.assertFalse(audit["horizontalOverflow"], audit)
 
-                        scroll_wrap_labelledby = page.locator(".timetable-scroll-wrap").get_attribute(
-                            "aria-labelledby"
-                        )
+                        scroll_wrap_labelledby = page.locator(
+                            ".timetable-scroll-wrap"
+                        ).get_attribute("aria-labelledby")
                         self.assertEqual(scroll_wrap_labelledby, "timetable-heading")
 
                         if os.environ.get("CAPTURE_SHOTS") == "1" and sem_count == 1:
-                            shot_path = f"/tmp/lanweb-timetable-{label}-{vp['width']}x{vp['height']}.png"
+                            shot_path = (
+                                f"/tmp/lanweb-timetable-{label}-{vp['width']}x{vp['height']}.png"
+                            )
                             page.screenshot(path=shot_path, full_page=False)
                     finally:
                         context.close()
@@ -450,40 +452,52 @@ class LanWebTimetableA11yTest(unittest.TestCase):
             # ArrowDown -> (1, 6), ArrowUp -> (1, 5), ArrowRight -> (2, 5), ArrowLeft -> (1, 5)
             page.keyboard.press("ArrowDown")
             self.assertEqual(
-                page.evaluate("() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"),
+                page.evaluate(
+                    "() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"
+                ),
                 [1, 6],
             )
             self.assertEqual(page.locator('.tt-empty-slot[tabindex="0"]').count(), 1)
 
             page.keyboard.press("ArrowUp")
             self.assertEqual(
-                page.evaluate("() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"),
+                page.evaluate(
+                    "() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"
+                ),
                 [1, 5],
             )
 
             page.keyboard.press("ArrowRight")
             self.assertEqual(
-                page.evaluate("() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"),
+                page.evaluate(
+                    "() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"
+                ),
                 [2, 5],
             )
 
             page.keyboard.press("ArrowLeft")
             self.assertEqual(
-                page.evaluate("() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"),
+                page.evaluate(
+                    "() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"
+                ),
                 [1, 5],
             )
 
             # End -> (7, 12), Home -> (1, 5)
             page.keyboard.press("End")
             self.assertEqual(
-                page.evaluate("() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"),
+                page.evaluate(
+                    "() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"
+                ),
                 [7, 12],
             )
             self.assertEqual(page.locator('.tt-empty-slot[tabindex="0"]').count(), 1)
 
             page.keyboard.press("Home")
             self.assertEqual(
-                page.evaluate("() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"),
+                page.evaluate(
+                    "() => [Number(document.activeElement.dataset.day), Number(document.activeElement.dataset.start)]"
+                ),
                 [1, 5],
             )
 

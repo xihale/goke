@@ -375,10 +375,6 @@ class UpdateChecker(
         return if (launched) InstallLaunchResult.LAUNCHED else InstallLaunchResult.FAILED
     }
 
-    fun resetDownloadState() {
-        _downloadState.value = UpdateDownloadState.Idle
-    }
-
     companion object {
         const val LANDING_URL = "https://goke.xeed.ink"
         const val PRIVACY_URL = "https://goke.xeed.ink/privacy.html"

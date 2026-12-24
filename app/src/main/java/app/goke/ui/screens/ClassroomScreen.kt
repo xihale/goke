@@ -129,6 +129,7 @@ import app.goke.jxfw.JxfwException
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
@@ -504,6 +505,9 @@ fun ClassroomScreen(
     var overlayPersonal by rememberSaveable { mutableStateOf(true) }
     var detailOccupancy by remember { mutableStateOf<ClassroomOccupancy?>(null) }
     var reloadToken by remember { mutableIntStateOf(0) }
+    OnJxfwAuthReturn(nav = nav) {
+        reloadToken++
+    }
     val captchaRecovery =
         rememberJxfwCaptchaRecovery(
             username = jxfwState.username.orEmpty(),
@@ -667,7 +671,7 @@ fun ClassroomScreen(
                 hint = stringResource(R.string.classroom_not_logged_in_hint),
                 icon = Icons.Rounded.School,
                 actionLabel = stringResource(R.string.jxfw_card_bind_action),
-                onAction = { nav.push(Route.Jxfw) },
+                onAction = { nav.push(Route.Jxfw(returnToCaller = true)) },
                 modifier = Modifier.padding(top = 48.dp, start = 24.dp, end = 24.dp),
             )
             return@MintScreen
@@ -735,7 +739,7 @@ fun ClassroomScreen(
                         onRetry = {
                             reloadToken++
                         },
-                        onOpenJxfw = { nav.push(Route.Jxfw) },
+                        onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
                         onStartCaptcha = captchaRecovery::start,
                         onTapOccupancy = { detailOccupancy = it },
                         onSelectBox = { boxWeekStart, days, firstP, lastP, occByDay, personalByDay ->
@@ -817,7 +821,7 @@ fun ClassroomScreen(
                         onRetry = {
                             reloadToken++
                         },
-                        onOpenJxfw = { nav.push(Route.Jxfw) },
+                        onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
                         onStartCaptcha = captchaRecovery::start,
                         onSelectRoom = { r -> selectedRoomCode = r.code },
                     )

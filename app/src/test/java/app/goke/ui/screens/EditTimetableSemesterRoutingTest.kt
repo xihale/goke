@@ -1,0 +1,441 @@
+package app.goke.ui.screens
+
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
+import app.goke.R
+import app.goke.SmokeTestApp
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
+import app.goke.core.model.Course
+import app.goke.core.model.GdutPeriods
+import app.goke.core.model.PeriodTime
+import app.goke.core.model.Semester
+import app.goke.core.model.Source
+import app.goke.data.Settings
+import app.goke.ui.Actions
+import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Nav
+import app.goke.ui.Route
+import app.goke.ui.Tab
+import app.goke.ui.theme.GokeTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.LocalTime
+
+/** 校验编辑课表 / 节次设置 / 课表切换抽屉按目标 semesterId 透传与防误改主课表守卫。 */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h1200dp-xxhdpi", application = SmokeTestApp::class)
+class EditTimetableSemesterRoutingTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+    private val app get() = ApplicationProvider.getApplicationContext<GokeApp>()
+
+    private fun seedSemesters(
+        primary: Semester,
+        vararg others: Semester,
+        courses: List<Course> = emptyList(),
+    ) = runBlocking {
+        app.repo.load()
+        val existing =
+            app.repo.snapshot.value
+                .live()
+        val clearChanges =
+            existing.courses.map { Change.Remove(it) } + existing.semesters.map { Change.Remove(it) }
+        if (clearChanges.isNotEmpty()) {
+            app.repo.commit(
+                ChangeSet(
+                    id = "clear-${System.nanoTime()}",
+                    description = "clear",
+                    source = Source.MANUAL,
+                    createdAt = 50L,
+                    changes = clearChanges,
+                ),
+            )
+        }
+        val allSemesters = listOf(primary) + others
+        val cs =
+            ChangeSet(
+                id = "seed-${System.nanoTime()}",
+                description = "seed",
+                source = Source.MANUAL,
+                createdAt = 100L,
+                changes = allSemesters.map { Change.Add(it) } + courses.map { Change.Add(it) },
+            )
+        app.repo.commit(cs)
+    }
+
+    private fun testActions(nav: Nav) = Actions(app, rule.activity.lifecycleScopeOrMain(), nav)
+
+    @Test
+    fun `PeriodsScreen 按参考课表 semesterId 加载展示名称徽标且退出仅写入参考课表`() {
+        val primaryPeriods = GdutPeriods.default.take(4)
+        val refPeriods =
+            listOf(
+                PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+                PeriodTime(2, LocalTime.of(8, 55), LocalTime.of(9, 40)),
+            )
+        val primary =
+            Semester(
+                id = "sem-primary",
+                name = "2026 主课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                periods = primaryPeriods,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val ref =
+            Semester(
+                id = "sem-ref",
+                name = "室友参考课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 16,
+                periods = refPeriods,
+                isCurrent = false,
+                isReference = true,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary, ref)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        var showPeriods by mutableStateOf(true)
+
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val actions = remember(nav) { Actions(app, scope, nav) }
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    if (showPeriods) {
+                        PeriodsScreen(onBack = { showPeriods = false }, semesterId = ref.id)
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithText(ref.name).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.timetable_badge_reference)).assertIsDisplayed()
+        rule.onNodeWithText("08:00").assertIsDisplayed()
+
+        // 添加一节课并退出页面触发 DisposableEffect 自动保存
+        rule.onNodeWithText(ctx.getString(R.string.add_period)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.period_n, 3)).assertIsDisplayed()
+        rule.onNodeWithContentDescription(ctx.getString(R.string.back)).performClick()
+        rule.waitForIdle()
+
+        rule.waitUntil(5_000) {
+            val liveRef =
+                app.repo.snapshot.value
+                    .live()
+                    .semesters
+                    .firstOrNull { it.id == ref.id }
+            liveRef?.periods?.size == 3
+        }
+
+        val liveSnap =
+            app.repo.snapshot.value
+                .live()
+        assertEquals(primaryPeriods, liveSnap.semesters.first { it.id == primary.id }.periods)
+        assertEquals(
+            3,
+            liveSnap.semesters
+                .first { it.id == ref.id }
+                .periods.size,
+        )
+    }
+
+    @Test
+    fun `EditTimetableScreen 按参考课表 semesterId 加载并向嵌套路由透传该 semesterId`() {
+        val primary =
+            Semester(
+                id = "sem-primary-edit",
+                name = "主课表学期",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val ref =
+            Semester(
+                id = "sem-ref-edit",
+                name = "搭子课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 16,
+                isCurrent = false,
+                isReference = true,
+                updatedAt = 10L,
+            )
+        val primaryCourse =
+            Course(
+                id = "c-primary",
+                semesterId = primary.id,
+                name = "高等数学",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2),
+                updatedAt = 10L,
+            )
+        val refCourse =
+            Course(
+                id = "c-ref",
+                semesterId = ref.id,
+                name = "线性代数",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2),
+                updatedAt = 10L,
+            )
+        seedSemesters(primary, ref, courses = listOf(primaryCourse, refCourse))
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    EditTimetableScreen(onBack = {}, semesterId = ref.id)
+                }
+            }
+        }
+
+        // 展示参考课表徽标与该课表课程，不展示主课表课程
+        rule.onNodeWithText(ctx.getString(R.string.timetable_badge_reference)).assertIsDisplayed()
+        rule.onNodeWithText("线性代数").assertIsDisplayed()
+        rule.onAllNodesWithText("高等数学").assertCountEquals(0)
+
+        // 点击节次时间 -> 透传 Route.Periods(semesterId = ref.id)
+        rule.onNodeWithText(ctx.getString(R.string.semester_schedule_label)).performClick()
+        rule.waitForIdle()
+        assertEquals(Route.Periods(semesterId = ref.id), nav.topEntry?.route)
+
+        // 点击新建课程 -> 透传 Route.CourseEdit(null, semesterId = ref.id)
+        rule.onNodeWithText(ctx.getString(R.string.new_course)).performClick()
+        rule.waitForIdle()
+        assertEquals(Route.CourseEdit(id = null, semesterId = ref.id), nav.topEntry?.route)
+    }
+
+    @Test
+    fun `TimetableSwitcherSheet 每一行包括单主课表与参考课表都提供编辑入口`() {
+        val primary =
+            Semester(
+                id = "sem-sw-primary",
+                name = "主课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val ref =
+            Semester(
+                id = "sem-sw-ref",
+                name = "参考课表A",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 16,
+                isCurrent = false,
+                isReference = true,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary, ref)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+        val editedTargets = mutableListOf<String>()
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    TimetableSwitcherSheet(
+                        visible = true,
+                        snap =
+                            app.repo.snapshot.value
+                                .live(),
+                        primarySemester = primary,
+                        viewedSemester = primary,
+                        onSelect = {},
+                        onCreatedAndSelect = {},
+                        onEditSemester = { editedTargets += it.id },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+
+        // 两行都应展示更多菜单按钮
+        val moreButtons = rule.onAllNodesWithContentDescription(ctx.getString(R.string.more_options))
+        moreButtons.assertCountEquals(2)
+
+        // 打开第二行（参考课表）菜单并点击「编辑课表」
+        moreButtons[1].performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.edit_timetable)).performClick()
+        rule.waitForIdle()
+
+        assertEquals(listOf(ref.id), editedTargets)
+    }
+
+    @Test
+    fun `目标课表在编辑期间被删除时自动关闭且不误改主课表`() {
+        val primaryPeriods = GdutPeriods.default.take(4)
+        val refPeriods = GdutPeriods.default.take(2)
+        val primary =
+            Semester(
+                id = "sem-del-primary",
+                name = "主课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                periods = primaryPeriods,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val ref =
+            Semester(
+                id = "sem-del-ref",
+                name = "待删除参考课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 16,
+                periods = refPeriods,
+                isCurrent = false,
+                isReference = true,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary, ref)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+        var backedOut by mutableStateOf(false)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    if (!backedOut) {
+                        PeriodsScreen(onBack = { backedOut = true }, semesterId = ref.id)
+                    }
+                }
+            }
+        }
+
+        // 先在编辑态添加一节
+        rule.onNodeWithText(ctx.getString(R.string.add_period)).performClick()
+        rule.waitForIdle()
+
+        // 外部删除目标参考课表
+        runBlocking {
+            app.repo.commit(
+                ChangeSet(
+                    id = "delete-ref",
+                    description = "delete",
+                    source = Source.MANUAL,
+                    createdAt = 200L,
+                    changes = listOf(Change.Remove(ref)),
+                ),
+            )
+        }
+
+        rule.waitUntil(5_000) { backedOut }
+        assertTrue(backedOut)
+
+        // 主课表未受污染，参考课表仍保持已删除状态
+        val liveSnap =
+            app.repo.snapshot.value
+                .live()
+        assertEquals(primaryPeriods, liveSnap.semesters.first { it.id == primary.id }.periods)
+        assertTrue(liveSnap.semesters.none { it.id == ref.id })
+    }
+
+    @Test
+    fun `无参打开 EditTimetableScreen 保持默认加载主课表`() {
+        val primary =
+            Semester(
+                id = "sem-default-primary",
+                name = "默认主课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val ref =
+            Semester(
+                id = "sem-default-ref",
+                name = "默认参考课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 16,
+                isCurrent = false,
+                isReference = true,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary, ref)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    EditTimetableScreen(onBack = {})
+                }
+            }
+        }
+
+        // 主课表不显示参考课表徽标，且点击节次时间透传主课表 ID
+        rule.onAllNodesWithText(ctx.getString(R.string.timetable_badge_reference)).assertCountEquals(0)
+        rule.onNodeWithText(ctx.getString(R.string.semester_schedule_label)).performClick()
+        rule.waitForIdle()
+        assertEquals(Route.Periods(semesterId = primary.id), nav.topEntry?.route)
+    }
+
+    private fun ComponentActivity.lifecycleScopeOrMain() = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
+}

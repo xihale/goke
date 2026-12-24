@@ -35,8 +35,6 @@ class SemesterCalendar(
     /** 今天所在周次，限制在 1..totalWeeks；返回是否在学期内。 */
     fun currentWeek(today: LocalDate): Int = weekOf(today).coerceIn(1, totalWeeks)
 
-    fun isInSemester(date: LocalDate): Boolean = weekOf(date) in 1..totalWeeks
-
     fun period(index: Int): PeriodTime? = periods.firstOrNull { it.index == index }
 
     fun startTime(period: Int): LocalTime? = period(period)?.start

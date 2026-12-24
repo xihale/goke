@@ -62,6 +62,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
@@ -102,6 +103,7 @@ fun GradesScreen(onBack: () -> Unit) {
     val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
     var transcriptBusy by remember { mutableStateOf(false) }
     var lastFailedTranscript by remember { mutableStateOf(false) }
+    var pendingTranscriptAfterAuth by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<Pair<JxfwException.Kind?, String>?>(null) }
     LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
 
@@ -120,7 +122,8 @@ fun GradesScreen(onBack: () -> Unit) {
 
     val onTranscriptLookup: () -> Unit = {
         if (!jxfwState.loggedIn) {
-            nav.push(Route.Jxfw)
+            pendingTranscriptAfterAuth = true
+            nav.push(Route.Jxfw(returnToCaller = true))
         } else if (!gradesState.busy && !transcriptBusy) {
             localError = null
             lastFailedTranscript = true
@@ -161,12 +164,24 @@ fun GradesScreen(onBack: () -> Unit) {
             onRetry = onRefresh,
         )
 
+    OnJxfwAuthReturn(nav = nav) {
+        if (pendingTranscriptAfterAuth) {
+            pendingTranscriptAfterAuth = false
+            onTranscriptLookup()
+        } else if (!gradesState.busy) {
+            onRefresh()
+        }
+    }
+
     GradesContent(
         loggedIn = jxfwState.loggedIn,
         gradesState = effectiveGradesState,
         transcriptBusy = transcriptBusy,
         onBack = onBack,
-        onOpenJxfw = { nav.push(Route.Jxfw) },
+        onOpenJxfw = {
+            pendingTranscriptAfterAuth = false
+            nav.push(Route.Jxfw(returnToCaller = true))
+        },
         onRefresh = onRefresh,
         onTranscriptLookup = onTranscriptLookup,
         onRetryError = {

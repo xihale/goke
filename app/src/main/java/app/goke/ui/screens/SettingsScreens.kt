@@ -343,7 +343,7 @@ fun SettingsScreen() {
                     }
                 } else {
                     item(key = "campus_hub_card", contentType = "campus_card") {
-                        CampusHubCard { nav.push(Route.Jxfw) }
+                        CampusHubCard { nav.push(Route.Jxfw()) }
                     }
                     item(key = "academic_section", contentType = "form_section") {
                         val noticesState by app.jxfw.noticesState.collectAsStateWithLifecycle()
@@ -354,7 +354,7 @@ fun SettingsScreen() {
                                     stringResource(R.string.edit_timetable),
                                     null,
                                     Icons.Rounded.CalendarViewWeek,
-                                ) { nav.push(Route.EditTimetable) }
+                                ) { nav.push(Route.EditTimetable()) }
                             }
                             item {
                                 NavRow(
@@ -1845,82 +1845,80 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
             }
             ExpressiveGroup(title = stringResource(R.string.update_section_title)) {
-                if (!BuildConfig.STORE_BUILD) {
-                    if (pendingInfo != null) {
-                        item {
-                            pendingInfo.let { info ->
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .mintClickable(pressedScale = 0.98f, role = Role.Button) {
-                                            dialogInfo = info
-                                        }.padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        stringResource(R.string.update_new_version_title, info.version),
-                                        Modifier.weight(1f).padding(end = 12.dp),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
-                                    Tag(
-                                        stringResource(R.string.update_new_badge),
-                                        MaterialTheme.colorScheme.errorContainer,
-                                        MaterialTheme.colorScheme.onErrorContainer,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                if (pendingInfo != null) {
                     item {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .mintClickable(enabled = !checking, pressedScale = 0.98f, role = Role.Button) {
-                                    scope.launch {
-                                        when (val res = app.updateChecker.checkNow()) {
-                                            is UpdateCheckResult.Newer -> {
-                                                dialogInfo = res.info
-                                            }
-
-                                            UpdateCheckResult.UpToDate -> {
-                                                Toast.makeText(ctx, R.string.update_uptodate, Toast.LENGTH_SHORT).show()
-                                            }
-
-                                            UpdateCheckResult.Error -> {
-                                                Toast.makeText(ctx, R.string.update_check_failed, Toast.LENGTH_SHORT).show()
-                                            }
-
-                                            UpdateCheckResult.Idle -> {}
-                                        }
-                                    }
-                                }.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.update_check),
-                                Modifier.weight(1f).padding(end = 16.dp),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            if (checking) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        pendingInfo.let { info ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                        dialogInfo = info
+                                    }.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(R.string.update_new_version_title, info.version),
+                                    Modifier.weight(1f).padding(end = 12.dp),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Tag(
+                                    stringResource(R.string.update_new_badge),
+                                    MaterialTheme.colorScheme.errorContainer,
+                                    MaterialTheme.colorScheme.onErrorContainer,
                                 )
                             }
                         }
                     }
-                    item {
-                        NavRow(
-                            title = stringResource(R.string.update_auto_check),
-                            trailing = stringResource(st.updateInterval.labelRes()),
-                            onClick = { showIntervalDialog = true },
+                }
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .mintClickable(enabled = !checking, pressedScale = 0.98f, role = Role.Button) {
+                                scope.launch {
+                                    when (val res = app.updateChecker.checkNow()) {
+                                        is UpdateCheckResult.Newer -> {
+                                            dialogInfo = res.info
+                                        }
+
+                                        UpdateCheckResult.UpToDate -> {
+                                            Toast.makeText(ctx, R.string.update_uptodate, Toast.LENGTH_SHORT).show()
+                                        }
+
+                                        UpdateCheckResult.Error -> {
+                                            Toast.makeText(ctx, R.string.update_check_failed, Toast.LENGTH_SHORT).show()
+                                        }
+
+                                        UpdateCheckResult.Idle -> {}
+                                    }
+                                }
+                            }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.update_check),
+                            Modifier.weight(1f).padding(end = 16.dp),
+                            style = MaterialTheme.typography.bodyLarge,
                         )
+                        if (checking) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
+                }
+                item {
+                    NavRow(
+                        title = stringResource(R.string.update_auto_check),
+                        trailing = stringResource(st.updateInterval.labelRes()),
+                        onClick = { showIntervalDialog = true },
+                    )
                 }
                 item {
                     NavRow(
