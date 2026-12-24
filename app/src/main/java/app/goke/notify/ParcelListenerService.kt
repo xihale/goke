@@ -11,7 +11,6 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import app.goke.BuildConfig
 import app.goke.gokeApp
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -69,7 +68,7 @@ class ParcelListenerService : NotificationListenerService() {
         }
     }
 
-    private fun canUseSmsCatchUp(): Boolean = !BuildConfig.STORE_BUILD && ParcelCapture.hasReadSmsPermission(this)
+    private fun canUseSmsCatchUp(): Boolean = ParcelCapture.hasReadSmsPermission(this)
 
     private fun registerUnlockCatchUp() {
         if (unlockReceiver != null) return

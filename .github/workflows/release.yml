@@ -1,7 +1,7 @@
 name: Release
 
 # 正式发版时通过 ADAPTERS_SSH_KEY（Deploy Key）从私有仓库拉取 adapters/ 后由 CI 签名打包并发布。
-# verify（规范+单测）与 build（签名打包）并行执行，publish 在两者均通过后发布 GitHub Release。
+# resolve-adapters 先解析并校验 .adapters-ref（或手动传入的 adapters_ref），随后 verify 与 build 并行检出同一提交，publish 在两者均通过后发布 GitHub Release。
 on:
   push:
     tags: ['v*']
@@ -10,6 +10,10 @@ on:
       tag:
         description: 'Tag or ref to build (e.g. v0.0.1-beta.14)'
         required: true
+        type: string
+      adapters_ref:
+        description: 'Optional 40-char xihale/goke-adapters commit SHA override (defaults to .adapters-ref at tag)'
+        required: false
         type: string
 
 permissions:
@@ -20,7 +24,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  resolve-adapters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      adapters_sha: ${{ steps.resolve.outputs.adapters_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - name: Resolve and validate adapters ref
+        id: resolve
+        env:
+          INPUT_ADAPTERS_REF: ${{ inputs.adapters_ref }}
+        run: |
+          set -euo pipefail
+          TRIMMED_INPUT="$(printf '%s' "$INPUT_ADAPTERS_REF" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -n "$TRIMMED_INPUT" ]; then
+            SOURCE="workflow_dispatch input (adapters_ref)"
+            RAW_SHA="$TRIMMED_INPUT"
+          else
+            SOURCE=".adapters-ref"
+            if [ ! -f .adapters-ref ]; then
+              echo "::error::Missing .adapters-ref at checked-out ref. Commit a 40-character lowercase hex xihale/goke-adapters commit SHA in .adapters-ref or supply the adapters_ref workflow_dispatch input."
+              exit 1
+            fi
+            NON_EMPTY_LINES="$(grep -cve '^[[:space:]]*$' .adapters-ref || true)"
+            if [ "$NON_EMPTY_LINES" -ne 1 ]; then
+              echo "::error::Invalid .adapters-ref: expected exactly one 40-character lowercase hex commit SHA."
+              exit 1
+            fi
+            RAW_SHA="$(tr -d '\r' < .adapters-ref | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          fi
+
+          if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid adapters commit SHA from ${SOURCE}: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
+            exit 1
+          fi
+
+          echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Resolved xihale/goke-adapters SHA from ${SOURCE}: ${RAW_SHA}"
+          {
+            echo "### Resolved Adapters Ref"
+            echo "- Repository: \`xihale/goke-adapters\`"
+            echo "- Commit SHA: \`${RAW_SHA}\`"
+            echo "- Source: ${SOURCE}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   verify:
+    needs: resolve-adapters
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -43,6 +96,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
+          ref: ${{ needs.resolve-adapters.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
 
@@ -64,14 +118,11 @@ jobs:
         with:
           cache-read-only: true
 
-      - name: Verify strings, UI rules, lint, store compliance and tests
+      - name: Verify strings, UI rules, lint and tests
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
-          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest :app:testStoreDebugUnitTest :app:lintDirectDebug :app:verifyStoreCompliance --stacktrace
-          MANIFEST=app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml
-          echo "== storeRelease uses-permission 清单（应无短信/自安装/蓝牙/定位）=="
-          grep -o '<uses-permission android:name="android.permission\.[A-Z_0-9]*"' "$MANIFEST" | sort -u
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest :app:lintDirectDebug --stacktrace
 
       - name: Upload test and lint reports on failure
         if: failure()
@@ -87,6 +138,7 @@ jobs:
           retention-days: 7
 
   build:
+    needs: resolve-adapters
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -138,6 +190,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
+          ref: ${{ needs.resolve-adapters.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
 
@@ -171,8 +224,10 @@ jobs:
         id: meta
         env:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
         run: |
           VERSION="${TAG_NAME#v}"
+          HOST_SHA="$(git rev-parse HEAD)"
           src="app/build/outputs/apk/direct/release/app-direct-release.apk"
           if [ ! -f "$src" ]; then
             echo "::error::缺少构建产物: $src"
@@ -180,7 +235,21 @@ jobs:
           fi
           cp "$src" "release-payload/Goke-${VERSION}-arm64-v8a.apk"
           (cd release-payload && sha256sum "Goke-${VERSION}-arm64-v8a.apk" > SHA256SUMS.txt)
+          HOST_SHA="$HOST_SHA" python3 -c '
+          import json, os
+          metadata = {
+              "tag": os.environ["TAG_NAME"],
+              "host_repo": os.environ["GITHUB_REPOSITORY"],
+              "host_sha": os.environ["HOST_SHA"],
+              "adapters_repo": "xihale/goke-adapters",
+              "adapters_sha": os.environ["ADAPTERS_SHA"],
+          }
+          with open("release-payload/release-metadata.json", "w", encoding="utf-8") as f:
+              json.dump(metadata, f, indent=2)
+              f.write("\n")
+          '
           cat release-payload/SHA256SUMS.txt
+          cat release-payload/release-metadata.json
           ls -lh "release-payload/Goke-${VERSION}-arm64-v8a.apk"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           if [[ "$VERSION" == *-* ]]; then
@@ -205,7 +274,7 @@ jobs:
           retention-days: 90
 
   publish:
-    needs: [verify, build]
+    needs: [resolve-adapters, verify, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -221,9 +290,22 @@ jobs:
           path: release-payload
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release-payload/Goke-*.apk
+
+      - name: Record release metadata summary
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Release Build Provenance & Metadata"
+            echo "- Tag: \`${TAG_NAME}\`"
+            echo "- Adapters Repository: \`xihale/goke-adapters\`"
+            echo "- Adapters Commit SHA: \`${ADAPTERS_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create GitHub Release
         env:
@@ -237,8 +319,8 @@ jobs:
             FLAGS+=(--prerelease)
           fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" release-payload/Goke-*.apk release-payload/SHA256SUMS.txt --clobber
+            gh release upload "$TAG_NAME" release-payload/Goke-*.apk release-payload/SHA256SUMS.txt release-payload/release-metadata.json --clobber
             gh release edit "$TAG_NAME" "${FLAGS[@]}"
           else
-            gh release create "$TAG_NAME" release-payload/Goke-*.apk release-payload/SHA256SUMS.txt "${FLAGS[@]}"
+            gh release create "$TAG_NAME" release-payload/Goke-*.apk release-payload/SHA256SUMS.txt release-payload/release-metadata.json "${FLAGS[@]}"
           fi

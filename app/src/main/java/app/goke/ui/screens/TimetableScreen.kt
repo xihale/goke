@@ -137,7 +137,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.goke.BuildConfig
 import app.goke.R
 import app.goke.advanced.SyncDiffPreview
 import app.goke.core.agenda.Agenda
@@ -513,7 +512,7 @@ fun TimetableScreen() {
                 title = stringResource(R.string.timetable_empty_title),
                 icon = Icons.Rounded.CalendarViewWeek,
                 actionLabel = stringResource(R.string.timetable_import_jxfw),
-                onAction = { nav.push(Route.Jxfw) },
+                onAction = { nav.push(Route.Jxfw()) },
                 secondaryLabel = stringResource(R.string.timetable_create_semester),
                 onSecondary = { nav.push(Route.EditTimetable) },
                 tertiaryLabel = stringResource(R.string.import_file),
@@ -1013,7 +1012,7 @@ fun TimetableScreen() {
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
                 EmptyTimetableBanner(
-                    onImportJxfw = { nav.push(Route.Jxfw) },
+                    onImportJxfw = { nav.push(Route.Jxfw()) },
                     onImportFile = { nav.push(Route.Import(null)) },
                     onDismiss = { emptyBannerDismissed = true },
                 )
@@ -1269,7 +1268,7 @@ fun TimetableScreen() {
             onDismiss = { showImportSheet = false },
             onImportJxfw = {
                 showImportSheet = false
-                nav.push(Route.Jxfw)
+                nav.push(Route.Jxfw())
             },
             onImportFile = {
                 showImportSheet = false
@@ -1293,9 +1292,7 @@ fun TimetableScreen() {
             week = pager.currentPage + 1,
             onQuickShare = {
                 showExportSheet = false
-                if (!BuildConfig.STORE_BUILD) {
-                    nav.push(Route.TimetableShare)
-                }
+                nav.push(Route.TimetableShare)
             },
         )
         TimetableQuickSettingsSheet(
@@ -4322,13 +4319,11 @@ private fun TimetableImportSheet(
                 icon = Icons.Rounded.UploadFile,
                 onClick = onImportFile,
             )
-            if (!BuildConfig.STORE_BUILD) {
-                NavRow(
-                    title = stringResource(R.string.timetable_import_share),
-                    icon = Icons.Rounded.Share,
-                    onClick = onImportShare,
-                )
-            }
+            NavRow(
+                title = stringResource(R.string.timetable_import_share),
+                icon = Icons.Rounded.Share,
+                onClick = onImportShare,
+            )
             NavRow(
                 title = stringResource(R.string.timetable_import_shift),
                 icon = Icons.Rounded.Schedule,
@@ -4396,18 +4391,15 @@ private fun TimetableExportSheet(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-            // 商店渠道禁用在线课表分享（需向开发者服务器上传姓名/学号/课表），仅保留本地导出
-            if (!BuildConfig.STORE_BUILD) {
-                ExpressiveGroup(modifier = Modifier.padding(bottom = 10.dp)) {
-                    item {
-                        NavRow(
-                            title = stringResource(R.string.timetable_export_quick_share),
-                            icon = Icons.Rounded.Cloud,
-                            trailing = stringResource(R.string.share_experimental_tag),
-                            enabled = !busy,
-                            onClick = onQuickShare,
-                        )
-                    }
+            ExpressiveGroup(modifier = Modifier.padding(bottom = 10.dp)) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_export_quick_share),
+                        icon = Icons.Rounded.Cloud,
+                        trailing = stringResource(R.string.share_experimental_tag),
+                        enabled = !busy,
+                        onClick = onQuickShare,
+                    )
                 }
             }
             ExpressiveGroup {

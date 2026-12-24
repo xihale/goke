@@ -903,7 +903,7 @@ private fun TodayDayPage(
                         actionLabel = stringResource(R.string.shortcut_add_task),
                         onAction = onOpenQuickAdd,
                         secondaryLabel = if (needsTimetableImport) stringResource(R.string.today_import_jxfw) else null,
-                        onSecondary = if (needsTimetableImport) ({ nav.push(Route.Jxfw) }) else null,
+                        onSecondary = if (needsTimetableImport) ({ nav.push(Route.Jxfw()) }) else null,
                     )
                 }
             }
