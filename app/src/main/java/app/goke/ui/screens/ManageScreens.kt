@@ -52,7 +52,6 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.goke.BuildConfig
 import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.model.Course
@@ -464,7 +463,7 @@ fun ParcelScreen(onBack: () -> Unit) {
                                 onClick = { if (!granted) openListenerSettings() },
                             )
                         }
-                        val showSmsRow = hasTelephony && !BuildConfig.STORE_BUILD
+                        val showSmsRow = hasTelephony
                         if (showSmsRow) {
                             item {
                                 ValueRow(

@@ -58,7 +58,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.goke.BuildConfig
 import app.goke.R
 import app.goke.advanced.PreviewPersonSwitcher
 import app.goke.core.change.Change
@@ -437,10 +436,8 @@ fun DataScreen(onBack: () -> Unit) {
                         item {
                             NavRow(stringResource(R.string.import_file), null, Icons.Rounded.UploadFile) { nav.push(Route.Import(null)) }
                         }
-                        if (!BuildConfig.STORE_BUILD) {
-                            item {
-                                NavRow(stringResource(R.string.share_import_title), null, Icons.Rounded.Share) { nav.push(Route.ShareImport()) }
-                            }
+                        item {
+                            NavRow(stringResource(R.string.share_import_title), null, Icons.Rounded.Share) { nav.push(Route.ShareImport()) }
                         }
                     }
                 }
@@ -510,18 +507,15 @@ fun DataScreen(onBack: () -> Unit) {
                 }
                 item(key = "export") {
                     ExpressiveGroup(title = stringResource(R.string.section_export)) {
-                        // 商店渠道禁用在线课表分享入口
-                        if (!BuildConfig.STORE_BUILD) {
-                            item {
-                                NavRow(
-                                    stringResource(R.string.timetable_export_quick_share),
-                                    null,
-                                    Icons.Rounded.IosShare,
-                                    trailing = stringResource(R.string.share_experimental_tag),
-                                    enabled = !busy,
-                                ) {
-                                    nav.push(Route.TimetableShare)
-                                }
+                        item {
+                            NavRow(
+                                stringResource(R.string.timetable_export_quick_share),
+                                null,
+                                Icons.Rounded.IosShare,
+                                trailing = stringResource(R.string.share_experimental_tag),
+                                enabled = !busy,
+                            ) {
+                                nav.push(Route.TimetableShare)
                             }
                         }
                         item {

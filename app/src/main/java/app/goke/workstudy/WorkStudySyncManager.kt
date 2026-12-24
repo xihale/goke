@@ -34,7 +34,6 @@ class WorkStudySyncManager(
     private val settingsProvider: () -> Settings,
     private val snapshotProvider: () -> Snapshot,
     private val hasCredentials: () -> Boolean,
-    private val networkAllowed: () -> Boolean,
     private val courseTitle: () -> String,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -193,7 +192,7 @@ class WorkStudySyncManager(
         }
     }
 
-    private fun canSync(): Boolean = workStudy.isSupported && networkAllowed() && hasCredentials()
+    private fun canSync(): Boolean = workStudy.isSupported && hasCredentials()
 
     private suspend fun submitEntriesAwait(
         month: String,
