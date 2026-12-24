@@ -137,7 +137,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.goke.BuildConfig
 import app.goke.R
 import app.goke.advanced.SyncDiffPreview
 import app.goke.core.agenda.Agenda
@@ -442,7 +441,7 @@ internal enum class TimetableTopBarLayout {
     /** 宽屏：标题 + 「回到本周」+ 4 个操作按钮全部平铺。 */
     EXPANDED,
 
-    /** 常规/较窄屏：保留「新建」+「更多」菜单，完整显示「回到本周」。 */
+    /** 常规/较窄屏：保留「新建」+「课表设置」+「更多」菜单，完整显示「回到本周」。 */
     COMPACT_OVERFLOW,
 
     /** 窄屏或大字号：保留「新建」+「更多」菜单，紧凑边距与「本周」短胶囊。 */
@@ -513,9 +512,9 @@ fun TimetableScreen() {
                 title = stringResource(R.string.timetable_empty_title),
                 icon = Icons.Rounded.CalendarViewWeek,
                 actionLabel = stringResource(R.string.timetable_import_jxfw),
-                onAction = { nav.push(Route.Jxfw) },
+                onAction = { nav.push(Route.Jxfw()) },
                 secondaryLabel = stringResource(R.string.timetable_create_semester),
-                onSecondary = { nav.push(Route.EditTimetable) },
+                onSecondary = { nav.push(Route.EditTimetable()) },
                 tertiaryLabel = stringResource(R.string.import_file),
                 onTertiary = { nav.push(Route.Import(null)) },
             )
@@ -871,11 +870,11 @@ fun TimetableScreen() {
                     IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
                     IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                 } else {
-                    if (topBarLayout == TimetableTopBarLayout.COMPACT_OVERFLOW) {
-                        IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
-                    }
                     if (topBarLayout != TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
                         IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
+                    }
+                    if (topBarLayout == TimetableTopBarLayout.COMPACT_OVERFLOW) {
+                        IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                     }
                     Box {
                         IconButton(onClick = { showMoreMenu = true }) {
@@ -883,16 +882,14 @@ fun TimetableScreen() {
                         }
                         // ui-lint-ok: 顶栏溢出菜单
                         DropdownMenu(showMoreMenu, { showMoreMenu = false }, properties = noFocusPopup) {
-                            if (topBarLayout != TimetableTopBarLayout.COMPACT_OVERFLOW) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.timetable_switcher_title)) },
-                                    leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showSwitcherSheet = true
-                                    },
-                                )
-                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_switcher_title)) },
+                                leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showSwitcherSheet = true
+                                },
+                            )
                             if (topBarLayout == TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.new_course)) },
@@ -903,14 +900,16 @@ fun TimetableScreen() {
                                     },
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.timetable_quick_settings)) },
-                                leadingIcon = { Icon(Icons.Rounded.Tune, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showQuickSettingsSheet = true
-                                },
-                            )
+                            if (topBarLayout != TimetableTopBarLayout.COMPACT_OVERFLOW) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.timetable_quick_settings)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showQuickSettingsSheet = true
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.timetable_import_sheet_title)) },
                                 leadingIcon = { Icon(Icons.Rounded.IosImport, null) },
@@ -925,14 +924,6 @@ fun TimetableScreen() {
                                 onClick = {
                                     showMoreMenu = false
                                     showExportSheet = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.edit_timetable)) },
-                                leadingIcon = { Icon(Icons.Rounded.Edit, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    nav.push(Route.EditTimetable)
                                 },
                             )
                         }
@@ -1013,7 +1004,7 @@ fun TimetableScreen() {
                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
             ) {
                 EmptyTimetableBanner(
-                    onImportJxfw = { nav.push(Route.Jxfw) },
+                    onImportJxfw = { nav.push(Route.Jxfw()) },
                     onImportFile = { nav.push(Route.Import(null)) },
                     onDismiss = { emptyBannerDismissed = true },
                 )
@@ -1269,7 +1260,7 @@ fun TimetableScreen() {
             onDismiss = { showImportSheet = false },
             onImportJxfw = {
                 showImportSheet = false
-                nav.push(Route.Jxfw)
+                nav.push(Route.Jxfw())
             },
             onImportFile = {
                 showImportSheet = false
@@ -1293,9 +1284,7 @@ fun TimetableScreen() {
             week = pager.currentPage + 1,
             onQuickShare = {
                 showExportSheet = false
-                if (!BuildConfig.STORE_BUILD) {
-                    nav.push(Route.TimetableShare)
-                }
+                nav.push(Route.TimetableShare)
             },
         )
         TimetableQuickSettingsSheet(
@@ -1310,11 +1299,11 @@ fun TimetableScreen() {
             },
             onOpenPeriods = {
                 showQuickSettingsSheet = false
-                nav.push(Route.Periods)
+                nav.push(Route.Periods(semesterId = sem.id))
             },
             onOpenEditTimetable = {
                 showQuickSettingsSheet = false
-                nav.push(Route.EditTimetable)
+                nav.push(Route.EditTimetable(semesterId = sem.id))
             },
             onDismiss = { showQuickSettingsSheet = false },
         )
@@ -1346,6 +1335,10 @@ fun TimetableScreen() {
             onCreatedAndSelect = { created ->
                 viewedSemesterId = if (primarySem != null && created.id == primarySem.id) null else created.id
                 showSwitcherSheet = false
+            },
+            onEditSemester = { target ->
+                showSwitcherSheet = false
+                nav.push(Route.EditTimetable(semesterId = target.id))
             },
             onDismiss = { showSwitcherSheet = false },
         )
@@ -4322,13 +4315,11 @@ private fun TimetableImportSheet(
                 icon = Icons.Rounded.UploadFile,
                 onClick = onImportFile,
             )
-            if (!BuildConfig.STORE_BUILD) {
-                NavRow(
-                    title = stringResource(R.string.timetable_import_share),
-                    icon = Icons.Rounded.Share,
-                    onClick = onImportShare,
-                )
-            }
+            NavRow(
+                title = stringResource(R.string.timetable_import_share),
+                icon = Icons.Rounded.Share,
+                onClick = onImportShare,
+            )
             NavRow(
                 title = stringResource(R.string.timetable_import_shift),
                 icon = Icons.Rounded.Schedule,
@@ -4396,18 +4387,15 @@ private fun TimetableExportSheet(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-            // 商店渠道禁用在线课表分享（需向开发者服务器上传姓名/学号/课表），仅保留本地导出
-            if (!BuildConfig.STORE_BUILD) {
-                ExpressiveGroup(modifier = Modifier.padding(bottom = 10.dp)) {
-                    item {
-                        NavRow(
-                            title = stringResource(R.string.timetable_export_quick_share),
-                            icon = Icons.Rounded.Cloud,
-                            trailing = stringResource(R.string.share_experimental_tag),
-                            enabled = !busy,
-                            onClick = onQuickShare,
-                        )
-                    }
+            ExpressiveGroup(modifier = Modifier.padding(bottom = 10.dp)) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_export_quick_share),
+                        icon = Icons.Rounded.Cloud,
+                        trailing = stringResource(R.string.share_experimental_tag),
+                        enabled = !busy,
+                        onClick = onQuickShare,
+                    )
                 }
             }
             ExpressiveGroup {
@@ -4487,11 +4475,9 @@ private fun WeekPickerSheet(
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
-    var previewWeek by remember(selectedWeek, totalWeeks) {
-        mutableIntStateOf(selectedWeek.coerceIn(1, totalWeeks))
-    }
-    val start = remember(cal, previewWeek) { cal.weekStart(previewWeek) }
-    val end = remember(cal, previewWeek) { cal.weekEnd(previewWeek) }
+    val clampedSelectedWeek = selectedWeek.coerceIn(1, totalWeeks)
+    val start = remember(cal, clampedSelectedWeek) { cal.weekStart(clampedSelectedWeek) }
+    val end = remember(cal, clampedSelectedWeek) { cal.weekEnd(clampedSelectedWeek) }
     val dateRange =
         if (start.monthValue == end.monthValue) {
             stringResource(R.string.week_range_same_month, start.monthValue, start.dayOfMonth, end.dayOfMonth)
@@ -4518,7 +4504,7 @@ private fun WeekPickerSheet(
                 )
             }
             WeekScrubberBar(
-                selectedWeek = previewWeek,
+                selectedWeek = clampedSelectedWeek,
                 currentWeek = currentWeek,
                 totalWeeks = totalWeeks,
                 subtitle = dateRange,
@@ -4530,16 +4516,9 @@ private fun WeekPickerSheet(
                     } else {
                         ""
                     },
-                onSelect = { w -> previewWeek = w },
+                onSelect = onSelectWeek,
                 onJumpCurrent = { onSelectWeek(currentWeek) },
             )
-            Button(
-                onClick = { onSelectWeek(previewWeek) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text(stringResource(R.string.ok))
-            }
         }
     }
 }

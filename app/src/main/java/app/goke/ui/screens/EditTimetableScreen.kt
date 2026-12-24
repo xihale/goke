@@ -106,16 +106,30 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 @Composable
-fun EditTimetableScreen(onBack: () -> Unit) {
+fun EditTimetableScreen(
+    onBack: () -> Unit,
+    semesterId: String? = null,
+) {
     val ctx = LocalContext.current
+    val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
-    val sem = snap.currentSemester
+    val sem =
+        if (semesterId != null) {
+            snap.semesters.firstOrNull { it.id == semesterId && it.deletedAt == null }
+        } else {
+            snap.currentSemester
+        }
     if (sem == null) {
+        if (semesterId != null) {
+            LaunchedEffect(semesterId) { onBack() }
+            return
+        }
         CreateSemesterScreen(snap = snap, onBack = onBack)
         return
     }
+    val isPrimary = snap.currentSemester?.id == sem.id
 
     var name by remember(sem.id) { mutableStateOf(sem.name) }
     var week1 by remember(sem.id) { mutableStateOf(sem.week1Monday) }
@@ -129,7 +143,6 @@ fun EditTimetableScreen(onBack: () -> Unit) {
     // 离开页面时自动保存学期信息（有改动才写）
     val latest by rememberUpdatedState(Triple(name, week1, total))
     val semNow by rememberUpdatedState(sem)
-    val snapNow by rememberUpdatedState(snap)
 
     fun flushPendingSemesterEdit(): Pair<Snapshot, Semester> {
         val trimmed = name.trim()
@@ -149,14 +162,17 @@ fun EditTimetableScreen(onBack: () -> Unit) {
     DisposableEffect(sem.id) {
         onDispose {
             if (skipDisposeFlush) return@onDispose
+            val liveSnap =
+                app.repo.snapshot.value
+                    .live()
+            val s = liveSnap.semesters.firstOrNull { it.id == semNow.id && it.deletedAt == null } ?: return@onDispose
             val (n, w, t) = latest
-            val s = semNow
             val trimmed = n.trim()
             val monday = w.with(java.time.DayOfWeek.MONDAY)
             if (trimmed.isNotBlank() && (trimmed != s.name || monday != s.week1Monday || t != s.totalWeeks)) {
                 val upd = s.copy(name = trimmed, week1Monday = monday, totalWeeks = t)
                 val desc = ctx.getString(R.string.edit_semester_desc)
-                actions.commit(Edits.save(snapNow, upd, desc, System.currentTimeMillis()), desc)
+                actions.commit(Edits.save(liveSnap, upd, desc, System.currentTimeMillis()), desc)
             }
         }
     }
@@ -197,6 +213,9 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (!isPrimary) {
+                TargetSemesterHeaderBanner(semester = sem)
+            }
             JxfwSyncCard(sem)
 
             ExpressiveGroup(
@@ -225,7 +244,7 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                     ValueRow(
                         label = stringResource(R.string.semester_schedule_label),
                         value = scheduleSummary,
-                        onClick = { nav.push(Route.Periods) },
+                        onClick = { nav.push(Route.Periods(semesterId = sem.id)) },
                         valueColor = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -248,7 +267,7 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .mintClickable(pressedScale = 0.98f) { nav.push(Route.CourseEdit(null)) }
+                                .mintClickable(pressedScale = 0.98f) { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -331,7 +350,7 @@ fun EditTimetableScreen(onBack: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     allSemesters.forEach { target ->
-                        val isCur = target.id == sem.id
+                        val isCur = target.id == snap.currentSemester?.id
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -559,7 +578,7 @@ private fun JxfwSyncCard(sem: Semester) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
-            Button(onClick = { nav.push(Route.Jxfw) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Button(onClick = { nav.push(Route.Jxfw()) }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.jxfw_card_bind_action))
             }
         } else {
@@ -600,7 +619,7 @@ private fun JxfwSyncCard(sem: Semester) {
                 ) {
                     Text(stringResource(R.string.jxfw_card_sync_now))
                 }
-                TextButton(onClick = { nav.push(Route.Jxfw) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = { nav.push(Route.Jxfw()) }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.jxfw_title))
                 }
             }
@@ -674,29 +693,41 @@ private fun CourseGroupRow(
 }
 
 @Composable
-fun PeriodsScreen(onBack: () -> Unit) {
+fun PeriodsScreen(
+    onBack: () -> Unit,
+    semesterId: String? = null,
+) {
     val ctx = LocalContext.current
+    val app = LocalApp.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
-    val sem = snap.currentSemester
+    val sem =
+        if (semesterId != null) {
+            snap.semesters.firstOrNull { it.id == semesterId && it.deletedAt == null }
+        } else {
+            snap.currentSemester
+        }
     if (sem == null) {
-        LaunchedEffect(Unit) { onBack() }
+        LaunchedEffect(semesterId) { onBack() }
         return
     }
+    val isPrimary = snap.currentSemester?.id == sem.id
     var periods by remember(sem.id) { mutableStateOf(sem.periods.sortedBy { it.index }) }
     var editing by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
     var menu by remember { mutableStateOf(false) }
     val noFocusPopup = rememberNoFocusPopup()
     val latest by rememberUpdatedState(periods)
     val semNow by rememberUpdatedState(sem)
-    val snapNow by rememberUpdatedState(snap)
     DisposableEffect(sem.id) {
         onDispose {
+            val liveSnap =
+                app.repo.snapshot.value
+                    .live()
+            val s = liveSnap.semesters.firstOrNull { it.id == semNow.id && it.deletedAt == null } ?: return@onDispose
             val next = latest
-            val s = semNow
             if (next != s.periods) {
                 val desc = ctx.getString(R.string.edit_periods_op)
-                actions.commit(Edits.save(snapNow, s.copy(periods = next), desc, System.currentTimeMillis()), desc)
+                actions.commit(Edits.save(liveSnap, s.copy(periods = next), desc, System.currentTimeMillis()), desc)
             }
         }
     }
@@ -728,6 +759,12 @@ fun PeriodsScreen(onBack: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
         ) {
+            if (!isPrimary) {
+                TargetSemesterHeaderBanner(
+                    semester = sem,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             val indexedPeriods = periods.mapIndexed { i, p -> i to p }
             val periodGroups =
                 listOf(
@@ -851,6 +888,52 @@ private fun TimeTap(
             style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun TargetSemesterHeaderBanner(
+    semester: Semester,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isRef = semester.isReference
+    val containerColor = if (isRef) scheme.tertiaryContainer.copy(alpha = 0.65f) else scheme.secondaryContainer.copy(alpha = 0.65f)
+    val badgeBg = if (isRef) scheme.tertiary else scheme.secondary
+    val badgeFg = if (isRef) scheme.onTertiary else scheme.onSecondary
+    val accentColor = semester.accentColorIndex?.let { MintTheme.colors.fg(it) }
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(containerColor)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (accentColor != null) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accentColor),
+            )
+        }
+        Tag(
+            text = stringResource(if (isRef) R.string.timetable_badge_reference else R.string.timetable_badge_archive),
+            bg = badgeBg,
+            fg = badgeFg,
+        )
+        Text(
+            text = semester.name,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
 }

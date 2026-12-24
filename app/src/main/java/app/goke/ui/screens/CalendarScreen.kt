@@ -129,6 +129,7 @@ import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
@@ -219,6 +220,7 @@ fun CalendarScreen() {
 
     var showPicker by remember { mutableStateOf(false) }
     var quickAddOpen by rememberSaveable { mutableStateOf(false) }
+    var quickAddInitialWhen by remember { mutableStateOf<WhenPick?>(null) }
     var previewDate by remember { mutableStateOf<LocalDate?>(null) }
     var selectedEventId by remember { mutableStateOf<String?>(null) }
     var timelineDrawerExpanded by rememberSaveable { mutableStateOf(false) }
@@ -299,6 +301,22 @@ fun CalendarScreen() {
                     onGotoToday = onGotoToday,
                     onOpenCourse = onOpenCourse,
                     onOpenEvent = onOpenEvent,
+                    onTapEmptySlot = { date, startMinute, durationMinutes ->
+                        val clamped = startMinute.coerceIn(0, 23 * 60 + 59)
+                        timelineDrawerExpanded = false
+                        quickAddInitialWhen =
+                            WhenPick(
+                                date = date,
+                                start = LocalTime.of(clamped / 60, clamped % 60),
+                                minutes = durationMinutes,
+                            )
+                        quickAddOpen = true
+                    },
+                    onQuickAdd = {
+                        timelineDrawerExpanded = false
+                        quickAddInitialWhen = null
+                        quickAddOpen = true
+                    },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
@@ -357,7 +375,11 @@ fun CalendarScreen() {
         }
         MintFab(
             visible = !quickAddOpen && previewDate == null && (!isTimelineMode || !timelineDrawerExpanded) && selectedCourse == null,
-            onClick = { quickAddOpen = true },
+            onClick = {
+                timelineDrawerExpanded = false
+                quickAddInitialWhen = null
+                quickAddOpen = true
+            },
             modifier =
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -371,8 +393,12 @@ fun CalendarScreen() {
             defaultBucket = null,
             focusSignal = 0,
             visible = quickAddOpen,
-            onDismiss = { quickAddOpen = false },
-            anchorDate = selectedDateState.value,
+            onDismiss = {
+                quickAddOpen = false
+                quickAddInitialWhen = null
+            },
+            anchorDate = quickAddInitialWhen?.date ?: selectedDateState.value,
+            initialWhen = quickAddInitialWhen,
             acceptShare = false,
             modifier = Modifier.align(Alignment.TopCenter).fillMaxSize(),
         )

@@ -410,9 +410,14 @@ fun TodoEditScreen(
             }
         }
     var timeSheet by remember { mutableStateOf(false) }
+    var creatingList by remember { mutableStateOf(false) }
     var newSub by remember { mutableStateOf("") }
     var subReset by remember { mutableIntStateOf(0) }
-    var subsOpen by remember { mutableStateOf(false) }
+    val existingSubs =
+        remember(existing?.id, snap.tasks) {
+            if (existing != null) TaskLogic.subtasks(snap.tasks, existing.id) else emptyList()
+        }
+    var subsOpen by remember(existing?.id) { mutableStateOf(existingSubs.isNotEmpty()) }
     var draftSubs by remember { mutableStateOf(emptyList<SubtaskDraft>()) }
     var pendingSubEdits by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -671,27 +676,7 @@ fun TodoEditScreen(
                 dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
                 sortOrder = (snap.tasks.maxOfOrNull { it.sortOrder } ?: 0) + 1,
             )
-        // 日程：blockStart + blockMinutes；待办带时刻：只写 due（带时分）；仅日期：当天 23:59、不带时间
-        var blockStartAt: LocalDateTime? = null
-        var dueAt: LocalDateTime? = null
-        var blockMinutes: Int? = null
-        var hasTime = false
-        if (w != null) {
-            val dur = w.minutes
-            if (w.start != null) {
-                val at = LocalDateTime.of(w.date, w.start)
-                if (dur != null) {
-                    blockStartAt = at
-                    blockMinutes = dur
-                    dueAt = at.plusMinutes(dur.toLong())
-                } else {
-                    dueAt = at
-                }
-                hasTime = true
-            } else {
-                dueAt = w.date.atTime(23, 59)
-            }
-        }
+        val schedule = w.toTaskSchedule()
         val nextExtra =
             base.extra.toMutableMap().apply {
                 val loc = location.trim()
@@ -715,10 +700,10 @@ fun TodoEditScreen(
                 tags = finalTags,
                 courseId = linkedCourseId,
                 dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
-                blockStart = blockStartAt,
-                blockMinutes = blockMinutes,
-                due = dueAt,
-                dueHasTime = hasTime,
+                blockStart = schedule.blockStart,
+                blockMinutes = schedule.blockMinutes,
+                due = schedule.due,
+                dueHasTime = schedule.dueHasTime,
                 remindMinutes = effectiveRemindList.firstOrNull(),
                 remindMinutesList = effectiveRemindList,
                 remindPersistent = effectiveRemindList.isNotEmpty() && effectivePersistent,
@@ -1026,8 +1011,6 @@ fun TodoEditScreen(
                 }
             }
             if (!asShift) {
-                val existingSubs = if (existing != null) TaskLogic.subtasks(snap.tasks, existing.id) else emptyList()
-
                 fun appendSubtask() {
                     val trimmed = newSub.trim()
                     if (trimmed.isEmpty()) return
@@ -1193,407 +1176,395 @@ fun TodoEditScreen(
                     BarPanel.SHIFT -> if (currentSem != null && currentCal != null) BarPanel.SHIFT else null
                     null -> null
                 }
-            var lastVisiblePanel by remember { mutableStateOf<BarPanel?>(null) }
-            if (visiblePanel != null) lastVisiblePanel = visiblePanel
-            AnimatedVisibility(
-                visible = visiblePanel != null,
-                enter = expandVertically(MintTheme.spec(), expandFrom = Alignment.Bottom) + fadeIn(MintTheme.effects()),
-                exit = shrinkVertically(MintTheme.tuckExit(), shrinkTowards = Alignment.Bottom) + fadeOut(MintTheme.fastEffects()),
-            ) {
-                val activePanel = visiblePanel ?: lastVisiblePanel ?: return@AnimatedVisibility
-                val panelFadeIn = fadeIn(MintTheme.effects())
-                val panelFadeOut = fadeOut(MintTheme.fastEffects())
-                val panelSizeSpec = MintTheme.spec<IntSize>()
-                AnimatedContent(
-                    targetState = activePanel,
-                    transitionSpec = {
-                        if (reduce) {
-                            EnterTransition.None togetherWith ExitTransition.None
-                        } else {
-                            (panelFadeIn togetherWith panelFadeOut).using(
-                                SizeTransform(clip = true) { _, _ -> panelSizeSpec },
-                            )
-                        }
-                    },
-                    label = "todo-edit-bar-panel",
-                ) { panel ->
-                    when (panel) {
-                        BarPanel.LIST -> {
+            AnimatedBottomToolPanel(
+                visiblePanel = visiblePanel,
+                label = "todo-edit-bar-panel",
+                reduce = reduce,
+            ) { panel ->
+                when (panel) {
+                    BarPanel.LIST -> {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
                             val activePending = if (listId == null) pendingListName?.trim()?.takeIf { it.isNotEmpty() } else null
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 200.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                            ) {
-                                if (activePending != null) {
-                                    FlatOptionRow(
-                                        label = "#$activePending",
-                                        detail = stringResource(R.string.todo_edit_pending_list_new),
-                                        selected = true,
-                                        onClick = { barPanel = null },
-                                    )
-                                }
+                            if (activePending != null) {
                                 FlatOptionRow(
-                                    label = stringResource(R.string.bucket_inbox),
-                                    selected = listId == null && activePending == null,
+                                    label = "#$activePending",
+                                    detail = stringResource(R.string.todo_edit_pending_list_new),
+                                    selected = true,
+                                    onClick = { barPanel = null },
+                                )
+                            }
+                            FlatOptionRow(
+                                label = stringResource(R.string.bucket_inbox),
+                                selected = listId == null && activePending == null,
+                                onClick = {
+                                    listId = null
+                                    pendingListName = null
+                                    barPanel = null
+                                },
+                            )
+                            snap.lists.sortedBy { it.sort }.forEach { l ->
+                                FlatOptionRow(
+                                    label = l.name,
+                                    selected = listId == l.id,
                                     onClick = {
-                                        listId = null
+                                        listId = l.id
                                         pendingListName = null
                                         barPanel = null
                                     },
                                 )
-                                snap.lists.sortedBy { it.sort }.forEach { l ->
-                                    FlatOptionRow(
-                                        label = l.name,
-                                        selected = listId == l.id,
-                                        onClick = {
-                                            listId = l.id
-                                            pendingListName = null
-                                            barPanel = null
-                                        },
-                                    )
-                                }
+                            }
+                            FlatOptionRow(
+                                label = stringResource(R.string.quick_add_new_list),
+                                selected = false,
+                                onClick = {
+                                    barPanel = null
+                                    creatingList = true
+                                },
+                            )
+                        }
+                    }
+
+                    BarPanel.TAG -> {
+                        val scheme = MaterialTheme.colorScheme
+                        val allPanelTags =
+                            remember(tags, existingWorkspaceTags) {
+                                (tags + existingWorkspaceTags).distinctBy { it.lowercase() }
+                            }
+                        val canAddTag = normalizeTag(newTag) != null
+
+                        fun appendTag() {
+                            val updated = appendTagIfAbsent(tags, newTag)
+                            if (updated != tags) {
+                                tags = updated
+                            }
+                            if (newTag.isNotEmpty()) {
+                                newTag = ""
+                                tagReset++
                             }
                         }
 
-                        BarPanel.TAG -> {
-                            val scheme = MaterialTheme.colorScheme
-                            val allPanelTags =
-                                remember(tags, existingWorkspaceTags) {
-                                    (tags + existingWorkspaceTags).distinctBy { it.lowercase() }
-                                }
-                            val canAddTag = normalizeTag(newTag) != null
-
-                            fun appendTag() {
-                                val updated = appendTagIfAbsent(tags, newTag)
-                                if (updated != tags) {
-                                    tags = updated
-                                }
-                                if (newTag.isNotEmpty()) {
-                                    newTag = ""
-                                    tagReset++
-                                }
-                            }
-
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.field_tags),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    stringResource(R.string.field_tags),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = scheme.onSurfaceVariant,
+                                Icon(
+                                    Icons.Outlined.LocalOffer,
+                                    null,
+                                    tint = scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.LocalOffer,
-                                        null,
-                                        tint = scheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    FlatField(
-                                        value = newTag,
-                                        placeholder = stringResource(R.string.todo_edit_add_tag_hint),
-                                        onChange = { newTag = it },
-                                        reset = tagReset,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(onDone = { appendTag() }),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (canAddTag) {
-                                        TextButton(onClick = { appendTag() }) {
-                                            Text(stringResource(R.string.add))
-                                        }
-                                    }
-                                }
-                                if (allPanelTags.isNotEmpty()) {
-                                    Column(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 176.dp)
-                                            .verticalScroll(rememberScrollState()),
-                                    ) {
-                                        allPanelTags.forEach { tag ->
-                                            val selected = tags.any { it.equals(tag, ignoreCase = true) }
-                                            FlatOptionRow(
-                                                label = "@$tag",
-                                                selected = selected,
-                                                onClick = { tags = toggleTag(tags, tag) },
-                                            )
-                                        }
+                                Spacer(Modifier.width(10.dp))
+                                FlatField(
+                                    value = newTag,
+                                    placeholder = stringResource(R.string.todo_edit_add_tag_hint),
+                                    onChange = { newTag = it },
+                                    reset = tagReset,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { appendTag() }),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (canAddTag) {
+                                    TextButton(onClick = { appendTag() }) {
+                                        Text(stringResource(R.string.add))
                                     }
                                 }
                             }
-                        }
-
-                        BarPanel.COURSE -> {
-                            val scheme = MaterialTheme.colorScheme
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        stringResource(R.string.quick_add_link_course),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = scheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (linkedCourse != null) {
-                                        TextButton(
-                                            onClick = {
-                                                linkedCourseId = null
-                                                linkedCourseWeek = null
-                                                dueBeforeNextClass = false
-                                                barPanel = null
-                                            },
-                                        ) {
-                                            Text(stringResource(R.string.quick_add_unlink_course))
-                                        }
-                                    }
-                                }
-                                if (linkedCourse != null) {
-                                    val isPinnedSession = linkedCourseWeek != null && targetCourseOcc != null
-                                    val sub =
-                                        when {
-                                            isPinnedSession -> {
-                                                stringResource(
-                                                    R.string.course_link_before_session_desc_time,
-                                                    ctx.dueLabel(targetCourseOcc.start, true, today),
-                                                )
-                                            }
-
-                                            targetCourseOcc != null -> {
-                                                stringResource(
-                                                    R.string.course_link_before_class_desc_time,
-                                                    ctx.dueLabel(targetCourseOcc.start, true, today),
-                                                )
-                                            }
-
-                                            else -> {
-                                                stringResource(R.string.course_link_before_class_desc)
-                                            }
-                                        }
-                                    SwitchRow(
-                                        title = stringResource(if (isPinnedSession) R.string.course_link_before_session else R.string.course_link_before_class),
-                                        subtitle = sub,
-                                        checked = dueBeforeNextClass,
-                                        onChange = { on ->
-                                            dueBeforeNextClass = on
-                                            if (on) {
-                                                picked = null
-                                                cleared = true
-                                                freq = null
-                                                until = null
-                                                byDays = emptySet()
-                                                byMonths = emptySet()
-                                            }
-                                        },
-                                    )
-                                }
+                            if (allPanelTags.isNotEmpty()) {
                                 Column(
                                     Modifier
                                         .fillMaxWidth()
                                         .heightIn(max = 176.dp)
                                         .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    semesterCourses.forEach { c ->
-                                        val selected =
-                                            linkedCourse != null &&
-                                                (c.id == linkedCourse.id || (c.semesterId == linkedCourse.semesterId && c.name.trim() == linkedCourse.name.trim()))
-                                        val rowBg by animateColorAsState(
-                                            if (selected) scheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
-                                            MintTheme.fastEffects(),
-                                            label = "todo-edit-course-bg",
+                                    allPanelTags.forEach { tag ->
+                                        val selected = tags.any { it.equals(tag, ignoreCase = true) }
+                                        FlatOptionRow(
+                                            label = "@$tag",
+                                            selected = selected,
+                                            onClick = { tags = toggleTag(tags, tag) },
                                         )
-                                        val checkProgress by animateFloatAsState(
-                                            if (selected) 1f else 0f,
-                                            if (selected) MintTheme.expressivePop() else MintTheme.tuckExit(),
-                                            label = "todo-edit-course-check",
-                                        )
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 42.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(rowBg)
-                                                .semantics { this.selected = selected }
-                                                .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
-                                                    if (!selected) {
-                                                        linkedCourseId = c.id
-                                                        linkedCourseWeek = null
-                                                        if (whenPick == null) dueBeforeNextClass = true
-                                                    }
-                                                    barPanel = null
-                                                }.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Box(
-                                                Modifier
-                                                    .width(4.dp)
-                                                    .height(16.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MintTheme.colors.fg(c.colorIndex)),
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    BarPanel.COURSE -> {
+                        val scheme = MaterialTheme.colorScheme
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(R.string.quick_add_link_course),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (linkedCourse != null) {
+                                    TextButton(
+                                        onClick = {
+                                            linkedCourseId = null
+                                            linkedCourseWeek = null
+                                            dueBeforeNextClass = false
+                                            barPanel = null
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.quick_add_unlink_course))
+                                    }
+                                }
+                            }
+                            if (linkedCourse != null) {
+                                val isPinnedSession = linkedCourseWeek != null && targetCourseOcc != null
+                                val sub =
+                                    when {
+                                        isPinnedSession -> {
+                                            stringResource(
+                                                R.string.course_link_before_session_desc_time,
+                                                ctx.dueLabel(targetCourseOcc.start, true, today),
                                             )
-                                            Spacer(Modifier.width(10.dp))
-                                            Column(Modifier.weight(1f)) {
+                                        }
+
+                                        targetCourseOcc != null -> {
+                                            stringResource(
+                                                R.string.course_link_before_class_desc_time,
+                                                ctx.dueLabel(targetCourseOcc.start, true, today),
+                                            )
+                                        }
+
+                                        else -> {
+                                            stringResource(R.string.course_link_before_class_desc)
+                                        }
+                                    }
+                                SwitchRow(
+                                    title = stringResource(if (isPinnedSession) R.string.course_link_before_session else R.string.course_link_before_class),
+                                    subtitle = sub,
+                                    checked = dueBeforeNextClass,
+                                    onChange = { on ->
+                                        dueBeforeNextClass = on
+                                        if (on) {
+                                            picked = null
+                                            cleared = true
+                                            freq = null
+                                            until = null
+                                            byDays = emptySet()
+                                            byMonths = emptySet()
+                                        }
+                                    },
+                                )
+                            }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 176.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                semesterCourses.forEach { c ->
+                                    val selected =
+                                        linkedCourse != null &&
+                                            (c.id == linkedCourse.id || (c.semesterId == linkedCourse.semesterId && c.name.trim() == linkedCourse.name.trim()))
+                                    val rowBg by animateColorAsState(
+                                        if (selected) scheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
+                                        MintTheme.fastEffects(),
+                                        label = "todo-edit-course-bg",
+                                    )
+                                    val checkProgress by animateFloatAsState(
+                                        if (selected) 1f else 0f,
+                                        if (selected) MintTheme.expressivePop() else MintTheme.tuckExit(),
+                                        label = "todo-edit-course-check",
+                                    )
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(rowBg)
+                                            .semantics { this.selected = selected }
+                                            .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
+                                                if (!selected) {
+                                                    linkedCourseId = c.id
+                                                    linkedCourseWeek = null
+                                                    if (whenPick == null) dueBeforeNextClass = true
+                                                }
+                                                barPanel = null
+                                            }.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .width(4.dp)
+                                                .height(16.dp)
+                                                .clip(CircleShape)
+                                                .background(MintTheme.colors.fg(c.colorIndex)),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                c.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (c.teacher.isNotBlank()) {
                                                 Text(
-                                                    c.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    c.teacher,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
-                                                if (c.teacher.isNotBlank()) {
-                                                    Text(
-                                                        c.teacher,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = scheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
                                             }
-                                            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                                                if (selected || checkProgress > 0.01f) {
-                                                    Icon(
-                                                        Icons.Rounded.Check,
-                                                        null,
-                                                        tint = scheme.primary,
-                                                        modifier =
-                                                            Modifier
-                                                                .size(16.dp)
-                                                                .graphicsLayer {
-                                                                    val p = checkProgress
-                                                                    scaleX = 0.55f + 0.45f * p
-                                                                    scaleY = 0.55f + 0.45f * p
-                                                                    alpha = p.coerceIn(0f, 1f)
-                                                                },
-                                                    )
-                                                }
+                                        }
+                                        Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                                            if (selected || checkProgress > 0.01f) {
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    null,
+                                                    tint = scheme.primary,
+                                                    modifier =
+                                                        Modifier
+                                                            .size(16.dp)
+                                                            .graphicsLayer {
+                                                                val p = checkProgress
+                                                                scaleX = 0.55f + 0.45f * p
+                                                                scaleY = 0.55f + 0.45f * p
+                                                                alpha = p.coerceIn(0f, 1f)
+                                                            },
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        BarPanel.SHIFT -> {
-                            val sem = currentSem ?: return@AnimatedContent
-                            val cal = currentCal ?: return@AnimatedContent
-                            val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
-                            val anchorDate = whenPick?.date ?: argDate ?: today
-                            val anchorWeek = cal.weekOf(anchorDate).coerceIn(1, totalWeeks)
-                            val monthEndWeeks =
-                                remember(cal, anchorDate, totalWeeks) {
-                                    WeekTrackMath.weeksUntilMonthEnd(cal, anchorDate, totalWeeks)
-                                }
-                            val thisWeekDetail = stringResource(R.string.week_n, anchorWeek)
-                            val monthEndDetail =
-                                if (monthEndWeeks.size <= 1) {
-                                    stringResource(R.string.week_n, monthEndWeeks.firstOrNull() ?: anchorWeek)
-                                } else {
-                                    stringResource(R.string.todo_edit_shift_week_range, monthEndWeeks.min(), monthEndWeeks.max())
-                                }
-                            val effectiveCustomWeeks = customShiftWeeks.ifEmpty { setOf(anchorWeek) }
-                            val customDetail =
-                                if (shiftWeekMode == ShiftWeekMode.CUSTOM) {
-                                    stringResource(R.string.weeks_value, WeekSets.format(effectiveCustomWeeks))
-                                } else {
-                                    null
-                                }
-                            val showPresets =
-                                recentShifts.size > 1 ||
-                                    (recentShifts.isNotEmpty() && field.text.trim() != recentShifts.first().name)
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    BarPanel.SHIFT -> {
+                        val sem = currentSem ?: return@AnimatedBottomToolPanel
+                        val cal = currentCal ?: return@AnimatedBottomToolPanel
+                        val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
+                        val anchorDate = whenPick?.date ?: argDate ?: today
+                        val anchorWeek = cal.weekOf(anchorDate).coerceIn(1, totalWeeks)
+                        val monthEndWeeks =
+                            remember(cal, anchorDate, totalWeeks) {
+                                WeekTrackMath.weeksUntilMonthEnd(cal, anchorDate, totalWeeks)
+                            }
+                        val thisWeekDetail = stringResource(R.string.week_n, anchorWeek)
+                        val monthEndDetail =
+                            if (monthEndWeeks.size <= 1) {
+                                stringResource(R.string.week_n, monthEndWeeks.firstOrNull() ?: anchorWeek)
+                            } else {
+                                stringResource(R.string.todo_edit_shift_week_range, monthEndWeeks.min(), monthEndWeeks.max())
+                            }
+                        val effectiveCustomWeeks = customShiftWeeks.ifEmpty { setOf(anchorWeek) }
+                        val customDetail =
+                            if (shiftWeekMode == ShiftWeekMode.CUSTOM) {
+                                stringResource(R.string.weeks_value, WeekSets.format(effectiveCustomWeeks))
+                            } else {
+                                null
+                            }
+                        val showPresets =
+                            recentShifts.size > 1 ||
+                                (recentShifts.isNotEmpty() && field.text.trim() != recentShifts.first().name)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        stringResource(R.string.todo_edit_shift_badge),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            asShift = false
-                                            barPanel = null
-                                        },
-                                    ) {
-                                        Text(stringResource(R.string.todo_edit_convert_to_todo))
-                                    }
-                                }
-                                if (showPresets) {
-                                    recentShifts.take(3).forEach { preset ->
-                                        FlatOptionRow(
-                                            label = preset.name,
-                                            detail = preset.room.takeIf { it.isNotBlank() },
-                                            selected = field.text.trim() == preset.name,
-                                            onClick = {
-                                                field = TextFieldValue(preset.name, TextRange(preset.name.length))
-                                                if (preset.room.isNotBlank()) location = preset.room
-                                                shiftColor = preset.colorIndex
-                                            },
-                                        )
-                                    }
-                                }
-                                FlatOptionRow(
-                                    label = stringResource(R.string.todo_edit_shift_week_this),
-                                    detail = thisWeekDetail,
-                                    selected = shiftWeekMode == ShiftWeekMode.THIS_WEEK,
-                                    onClick = { shiftWeekMode = ShiftWeekMode.THIS_WEEK },
+                                Text(
+                                    stringResource(R.string.todo_edit_shift_badge),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                FlatOptionRow(
-                                    label = stringResource(R.string.todo_edit_shift_week_month_end),
-                                    detail = monthEndDetail,
-                                    selected = shiftWeekMode == ShiftWeekMode.UNTIL_MONTH_END,
-                                    onClick = { shiftWeekMode = ShiftWeekMode.UNTIL_MONTH_END },
-                                )
-                                FlatOptionRow(
-                                    label = stringResource(R.string.todo_edit_shift_week_custom),
-                                    detail = customDetail,
-                                    selected = shiftWeekMode == ShiftWeekMode.CUSTOM,
+                                TextButton(
                                     onClick = {
-                                        if (customShiftWeeks.isEmpty()) customShiftWeeks = setOf(anchorWeek)
-                                        shiftWeekMode = ShiftWeekMode.CUSTOM
+                                        asShift = false
+                                        barPanel = null
                                     },
-                                )
-                                AnimatedVisibility(
-                                    visible = shiftWeekMode == ShiftWeekMode.CUSTOM,
-                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
                                 ) {
-                                    WeekRangeTrack(
-                                        selectedWeeks = effectiveCustomWeeks,
-                                        totalWeeks = totalWeeks,
-                                        anchorWeek = anchorWeek,
-                                        onChange = { customShiftWeeks = it },
-                                        modifier = Modifier.padding(top = 4.dp),
-                                        expandPastLabel = stringResource(R.string.week_track_expand_past),
-                                        collapsePastLabel = stringResource(R.string.week_track_collapse_past),
-                                        summaryPrefix = stringResource(R.string.week_track_summary_prefix),
-                                        emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
-                                        startBoundLabel = stringResource(R.string.week_n, anchorWeek),
-                                        endBoundLabel = stringResource(R.string.week_n, totalWeeks),
+                                    Text(stringResource(R.string.todo_edit_convert_to_todo))
+                                }
+                            }
+                            if (showPresets) {
+                                recentShifts.take(3).forEach { preset ->
+                                    FlatOptionRow(
+                                        label = preset.name,
+                                        detail = preset.room.takeIf { it.isNotBlank() },
+                                        selected = field.text.trim() == preset.name,
+                                        onClick = {
+                                            field = TextFieldValue(preset.name, TextRange(preset.name.length))
+                                            if (preset.room.isNotBlank()) location = preset.room
+                                            shiftColor = preset.colorIndex
+                                        },
                                     )
                                 }
+                            }
+                            FlatOptionRow(
+                                label = stringResource(R.string.todo_edit_shift_week_this),
+                                detail = thisWeekDetail,
+                                selected = shiftWeekMode == ShiftWeekMode.THIS_WEEK,
+                                onClick = { shiftWeekMode = ShiftWeekMode.THIS_WEEK },
+                            )
+                            FlatOptionRow(
+                                label = stringResource(R.string.todo_edit_shift_week_month_end),
+                                detail = monthEndDetail,
+                                selected = shiftWeekMode == ShiftWeekMode.UNTIL_MONTH_END,
+                                onClick = { shiftWeekMode = ShiftWeekMode.UNTIL_MONTH_END },
+                            )
+                            FlatOptionRow(
+                                label = stringResource(R.string.todo_edit_shift_week_custom),
+                                detail = customDetail,
+                                selected = shiftWeekMode == ShiftWeekMode.CUSTOM,
+                                onClick = {
+                                    if (customShiftWeeks.isEmpty()) customShiftWeeks = setOf(anchorWeek)
+                                    shiftWeekMode = ShiftWeekMode.CUSTOM
+                                },
+                            )
+                            AnimatedVisibility(
+                                visible = shiftWeekMode == ShiftWeekMode.CUSTOM,
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                            ) {
+                                WeekRangeTrack(
+                                    selectedWeeks = effectiveCustomWeeks,
+                                    totalWeeks = totalWeeks,
+                                    anchorWeek = anchorWeek,
+                                    onChange = { customShiftWeeks = it },
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    expandPastLabel = stringResource(R.string.week_track_expand_past),
+                                    collapsePastLabel = stringResource(R.string.week_track_collapse_past),
+                                    summaryPrefix = stringResource(R.string.week_track_summary_prefix),
+                                    emptyLabel = stringResource(R.string.slot_picker_weeks_empty),
+                                    startBoundLabel = stringResource(R.string.week_n, anchorWeek),
+                                    endBoundLabel = stringResource(R.string.week_n, totalWeeks),
+                                )
                             }
                         }
                     }
@@ -1655,17 +1626,44 @@ fun TodoEditScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (!asShift) {
+                            val subCount = if (existing != null) existingSubs.size else draftSubs.size
                             val subsTint by animateColorAsState(
-                                if (subsOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                if (subsOpen || subCount > 0) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                                 MintTheme.fastEffects(),
                                 label = "todo-edit-subs-tint",
                             )
                             IconButton(onClick = { subsOpen = !subsOpen }) {
-                                Icon(
-                                    Icons.Rounded.Checklist,
-                                    stringResource(R.string.add_subtask),
-                                    tint = subsTint,
-                                )
+                                Box {
+                                    Icon(
+                                        Icons.Rounded.Checklist,
+                                        stringResource(R.string.add_subtask),
+                                        tint = subsTint,
+                                    )
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = subCount > 0,
+                                        modifier = Modifier.align(Alignment.TopEnd),
+                                        enter = scaleIn(MintTheme.expressivePop()) + fadeIn(MintTheme.fastEffects()),
+                                        exit = scaleOut(MintTheme.tuckExit()) + fadeOut(MintTheme.fastEffects()),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .heightIn(min = 14.dp)
+                                                .widthIn(min = 14.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .padding(horizontal = 3.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = if (subCount > 99) "99+" else subCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Clip,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             val tagActive = tags.isNotEmpty() || barPanel == BarPanel.TAG
                             val tagTint by animateColorAsState(
@@ -1872,6 +1870,29 @@ fun TodoEditScreen(
                 }
                 timeSheet = false
             },
+        )
+    }
+    if (creatingList) {
+        TaskListNameDialog(
+            title = stringResource(R.string.list_new_title),
+            confirmLabel = stringResource(R.string.list_create_action),
+            onConfirm = { trimmed ->
+                val existingList = snap.lists.firstOrNull { it.name == trimmed }
+                if (existingList != null) {
+                    listId = existingList.id
+                } else {
+                    val nowMs = System.currentTimeMillis()
+                    val created = createTaskListRecord(snap, trimmed, nowMs) ?: return@TaskListNameDialog
+                    actions.feedback(FeedbackEvent.SUCCESS)
+                    actions.commit(
+                        Edits.save(snap, created, ctx.getString(R.string.list_created_desc, created.name), nowMs),
+                        ctx.getString(R.string.list_created_toast, created.name),
+                        undoable = true,
+                    )
+                    listId = created.id
+                }
+            },
+            onDismiss = { creatingList = false },
         )
     }
 }

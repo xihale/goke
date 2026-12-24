@@ -19,7 +19,7 @@ import os
 import re
 import subprocess
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -152,9 +152,10 @@ def classify_report(report: dict[str, Any]) -> tuple[str, str, str]:
     )
 
     for reason, pattern in EXTERNAL_NETWORK_PATTERNS:
-        if pattern.search(summary) or (is_campus_context and pattern.search(detail[:1000])):
-            if reason == "dns_resolution_failed" or is_campus_context:
-                return ("external_network", reason, host)
+        if (pattern.search(summary) or (is_campus_context and pattern.search(detail[:1000]))) and (
+            reason == "dns_resolution_failed" or is_campus_context
+        ):
+            return ("external_network", reason, host)
 
     return ("actionable", "code_or_unknown", host)
 
@@ -254,7 +255,7 @@ def build_snapshot(
         group["versions"] = dict(group["versions"])
         group["platforms"] = dict(group["platforms"])
 
-    generated_at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    generated_at = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     payload: dict[str, Any] = {
         "schemaVersion": "1.0",
         "generatedAt": generated_at,
@@ -303,7 +304,7 @@ def build_context_body(
     expire_days: int,
 ) -> dict[str, Any]:
     expire_time = (
-        (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=expire_days))
+        (dt.datetime.now(dt.UTC) + dt.timedelta(days=expire_days))
         .replace(microsecond=0)
         .isoformat()
         .replace("+00:00", "Z")
@@ -324,7 +325,9 @@ def build_context_body(
     }
     encoded_len = len(json.dumps(body, ensure_ascii=False).encode("utf-8"))
     if encoded_len > MAX_PAYLOAD_BYTES:
-        raise ValueError(f"Payload size {encoded_len} bytes exceeds safety cap ({MAX_PAYLOAD_BYTES} bytes)")
+        raise ValueError(
+            f"Payload size {encoded_len} bytes exceeds safety cap ({MAX_PAYLOAD_BYTES} bytes)"
+        )
     return body
 
 
@@ -347,7 +350,10 @@ def save_context_id(state_file: Path, workspace_id: str, context_id: str) -> Non
             {
                 "workspaceId": workspace_id,
                 "contextId": context_id,
-                "updatedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                "updatedAt": dt.datetime.now(dt.UTC)
+                .replace(microsecond=0)
+                .isoformat()
+                .replace("+00:00", "Z"),
             },
             indent=2,
         )
@@ -494,12 +500,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dry_run:
         try:
             resp = json.loads(out)
-            new_id = (
-                (resp.get("data") or {}).get("id")
-                or resp.get("id")
-                or existing_id
-                or ""
-            )
+            new_id = (resp.get("data") or {}).get("id") or resp.get("id") or existing_id or ""
             if isinstance(new_id, str) and new_id:
                 save_context_id(args.state_file, args.workspace, new_id)
         except Exception:

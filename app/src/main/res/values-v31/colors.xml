@@ -8,11 +8,8 @@
     <color name="widget_accent">@android:color/system_accent1_600</color>
     <color name="widget_pill_bg">@android:color/system_accent1_100</color>
     <color name="widget_pill_fg">@android:color/system_accent1_900</color>
-    <color name="widget_now_bg">@android:color/system_accent1_100</color>
-    <color name="widget_now_fg">@android:color/system_accent1_900</color>
     <color name="widget_course_done_bg">@android:color/system_neutral2_100</color>
     <color name="widget_course_done_fg">@android:color/system_neutral2_500</color>
-    <color name="widget_next_progress_overlay">@android:color/system_accent1_100</color>
 
     <!-- 智慧热水小组件（浅色莫奈） -->
     <color name="widget_hw_idle_bg">@android:color/system_accent1_100</color>
@@ -24,22 +21,4 @@
     <color name="widget_hw_open_fg">@android:color/system_neutral1_0</color>
     <color name="widget_hw_open_sub">@android:color/system_accent1_50</color>
     <color name="widget_hw_work_stroke">@android:color/system_neutral2_200</color>
-
-    <!-- 8 组莫奈同色系课表色（浅底深字） -->
-    <color name="widget_course0_bg">@android:color/system_accent1_100</color>
-    <color name="widget_course0_fg">@android:color/system_accent1_800</color>
-    <color name="widget_course1_bg">@android:color/system_accent2_100</color>
-    <color name="widget_course1_fg">@android:color/system_accent2_800</color>
-    <color name="widget_course2_bg">@android:color/system_accent3_100</color>
-    <color name="widget_course2_fg">@android:color/system_accent3_800</color>
-    <color name="widget_course3_bg">@android:color/system_accent1_50</color>
-    <color name="widget_course3_fg">@android:color/system_accent1_700</color>
-    <color name="widget_course4_bg">@android:color/system_accent2_50</color>
-    <color name="widget_course4_fg">@android:color/system_accent2_700</color>
-    <color name="widget_course5_bg">@android:color/system_accent3_50</color>
-    <color name="widget_course5_fg">@android:color/system_accent3_700</color>
-    <color name="widget_course6_bg">@android:color/system_accent1_200</color>
-    <color name="widget_course6_fg">@android:color/system_accent1_900</color>
-    <color name="widget_course7_bg">@android:color/system_accent2_200</color>
-    <color name="widget_course7_fg">@android:color/system_accent2_900</color>
 </resources>

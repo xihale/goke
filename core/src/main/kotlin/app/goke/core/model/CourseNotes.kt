@@ -74,12 +74,6 @@ object CourseNotes {
         return week in ws && m.groupValues[2].trim().isNotEmpty()
     }
 
-    fun stripWeekPrefix(line: String): String {
-        val trimmed = line.trim()
-        val m = WEEK_LINE_RE.matchEntire(trimmed) ?: return trimmed
-        return m.groupValues[2].trim()
-    }
-
     fun appendUserNote(
         existingNote: String,
         addition: String,
