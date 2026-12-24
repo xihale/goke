@@ -63,4 +63,5 @@ python3 -m unittest discover -s scripts/mcp/goke-errors -v # Python MCP 脚本�
 # 官网 landing/ 静态资源检查（与 CI landing-check 保持一致）
 python3 -m json.tool landing/altstore.json >/dev/null
 node --check landing/app.js
+python3 scripts/check_landing_images.py
 ```
