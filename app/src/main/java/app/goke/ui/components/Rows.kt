@@ -194,10 +194,25 @@ fun AgendaRow(
                 }
             val kindTag =
                 when (e.kind) {
-                    EventKind.EXAM -> examDisplay?.badgeFull ?: stringResource(R.string.kind_exam)
-                    EventKind.COUNTDOWN -> stringResource(R.string.kind_countdown)
-                    EventKind.SHIFT -> stringResource(R.string.shift_course_name)
-                    EventKind.NORMAL -> null
+                    EventKind.EXAM -> {
+                        examDisplay?.badgeFull ?: stringResource(R.string.kind_exam)
+                    }
+
+                    EventKind.COUNTDOWN -> {
+                        stringResource(R.string.kind_countdown)
+                    }
+
+                    EventKind.SHIFT -> {
+                        stringResource(R.string.shift_course_name)
+                    }
+
+                    EventKind.NORMAL -> {
+                        if (item.readOnly) {
+                            item.subscriptionTitle?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cal_sub_readonly_badge)
+                        } else {
+                            null
+                        }
+                    }
                 }
             RowShell(
                 modifier = modifier,
@@ -723,13 +738,15 @@ fun ParcelCodeCopyButton(
 
 /**
  * 日程详情底部抽屉：展示标题、考试/倒数日徽标、时间（或全天）、地点、重复规则与备注；
- * 支持「转为待办编辑」（统一迁移至待办）与「删除」（带撤销）。
+ * 本地日程支持「转为待办编辑」与「删除」；只读订阅日程仅展示来源与只读说明，不提供编辑或删除操作。
  */
 @Composable
 fun EventDetailSheet(
     event: Event?,
     snap: Snapshot,
     onDismiss: () -> Unit,
+    readOnly: Boolean = false,
+    subscriptionTitle: String? = null,
 ) {
     val e = event ?: return
     val ctx = LocalContext.current
@@ -791,6 +808,9 @@ fun EventDetailSheet(
                 if (kindLabel != null) {
                     Spacer(Modifier.width(8.dp))
                     Tag(kindLabel, colors.bg(e.colorIndex), colors.fg(e.colorIndex))
+                } else if (readOnly) {
+                    Spacer(Modifier.width(8.dp))
+                    Tag(stringResource(R.string.cal_sub_readonly_badge), colors.bg(e.colorIndex), colors.fg(e.colorIndex))
                 }
             }
             Text(
@@ -799,6 +819,12 @@ fun EventDetailSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 14.dp),
             )
+            if (readOnly) {
+                EventInfoRow(
+                    stringResource(R.string.cal_sub_readonly_source),
+                    subscriptionTitle?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cal_sub_section),
+                )
+            }
             if (e.location.isNotBlank()) {
                 EventInfoRow(stringResource(R.string.field_location), e.location.trim())
             }
@@ -823,52 +849,66 @@ fun EventDetailSheet(
                 )
             }
             Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    enabled = !converting,
-                    onClick = {
-                        if (converting) return@TextButton
-                        converting = true
-                        val desc = ctx.getString(R.string.delete_desc, e.title)
-                        actions.feedback(FeedbackEvent.DELETE)
-                        actions.commit(Edits.delete(snap, e, desc, System.currentTimeMillis()), desc)
-                        onDismiss()
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
+            if (readOnly) {
+                Text(
+                    stringResource(R.string.cal_sub_readonly_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            } else {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
-                Button(
-                    enabled = !converting,
-                    onClick = {
-                        if (converting) return@Button
-                        converting = true
-                        val newId = Ids.next()
-                        val sortOrder = (snap.tasks.maxOfOrNull { it.sortOrder } ?: 0) + 1
-                        val task = Unify.eventToTask(e, newId, sortOrder)
-                        val desc = ctx.getString(R.string.event_detail_convert)
-                        val cs =
-                            ChangeSet(
-                                Ids.next(),
-                                desc,
-                                Source.MANUAL,
-                                System.currentTimeMillis(),
-                                listOf(Change.Add(task), Change.Remove(e)),
-                            )
-                        actions.commit(cs, ctx.getString(R.string.event_detail_converted_toast), undoable = false)
-                        scope.launch {
-                            app.repo.snapshot.first { s -> s.tasks.any { it.id == newId } }
+                    TextButton(
+                        enabled = !converting,
+                        onClick = {
+                            if (converting) return@TextButton
+                            converting = true
+                            val desc = ctx.getString(R.string.delete_desc, e.title)
+                            actions.feedback(FeedbackEvent.DELETE)
+                            actions.commit(Edits.delete(snap, e, desc, System.currentTimeMillis()), desc)
                             onDismiss()
-                            nav.openTask(newId)
-                        }
-                    },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.event_detail_convert))
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(
+                        enabled = !converting,
+                        onClick = {
+                            if (converting) return@Button
+                            converting = true
+                            val newId = Ids.next()
+                            val sortOrder = (snap.tasks.maxOfOrNull { it.sortOrder } ?: 0) + 1
+                            val task = Unify.eventToTask(e, newId, sortOrder)
+                            val desc = ctx.getString(R.string.event_detail_convert)
+                            val cs =
+                                ChangeSet(
+                                    Ids.next(),
+                                    desc,
+                                    Source.MANUAL,
+                                    System.currentTimeMillis(),
+                                    listOf(Change.Add(task), Change.Remove(e)),
+                                )
+                            actions.commit(cs, ctx.getString(R.string.event_detail_converted_toast), undoable = false)
+                            scope.launch {
+                                app.repo.snapshot.first { s -> s.tasks.any { it.id == newId } }
+                                onDismiss()
+                                nav.openTask(newId)
+                            }
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.event_detail_convert))
+                    }
                 }
             }
         }

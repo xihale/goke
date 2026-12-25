@@ -97,6 +97,7 @@ import app.goke.core.change.Edits
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.ui.Actions
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.Nav
@@ -161,6 +162,7 @@ internal fun CalendarTimelineView(
     today: LocalDate,
     nowState: State<LocalDateTime>,
     snap: Snapshot,
+    subscribedEvents: List<SubscribedEvent> = emptyList(),
     defaultBlockMinutes: Int,
     actions: Actions,
     nav: Nav,
@@ -206,8 +208,8 @@ internal fun CalendarTimelineView(
             (0 until dayCount).map { currentPageStart.plusDays(it.toLong()) }
         }
     val currentAgendaMap =
-        remember(snap, currentDates, defaultBlockMinutes) {
-            Agenda.range(snap, currentDates.first(), currentDates.last(), defaultBlockMinutes)
+        remember(snap, subscribedEvents, currentDates, defaultBlockMinutes) {
+            Agenda.range(snap, currentDates.first(), currentDates.last(), defaultBlockMinutes, subscribedEvents = subscribedEvents)
         }
     val currentLayouts =
         remember(currentDates, currentAgendaMap) {
@@ -477,8 +479,8 @@ internal fun CalendarTimelineView(
                             (0 until dayCount).map { pageStart.plusDays(it.toLong()) }
                         }
                     val pageAgenda =
-                        remember(snap, pageDates, defaultBlockMinutes) {
-                            Agenda.range(snap, pageDates.first(), pageDates.last(), defaultBlockMinutes)
+                        remember(snap, subscribedEvents, pageDates, defaultBlockMinutes) {
+                            Agenda.range(snap, pageDates.first(), pageDates.last(), defaultBlockMinutes, subscribedEvents = subscribedEvents)
                         }
                     val pageLayouts =
                         remember(pageDates, pageAgenda) {
@@ -911,7 +913,11 @@ internal fun CalendarTimelineView(
         overflowAllDayDate?.let { date ->
             val items =
                 currentLayouts.firstOrNull { it.date == date }?.allDayItems
-                    ?: TimelineLayout.layoutDay(date, Agenda.range(snap, date, date, defaultBlockMinutes)[date].orEmpty()).allDayItems
+                    ?: TimelineLayout
+                        .layoutDay(
+                            date,
+                            Agenda.range(snap, date, date, defaultBlockMinutes, subscribedEvents = subscribedEvents)[date].orEmpty(),
+                        ).allDayItems
             MintBottomSheet(onDismissRequest = { overflowAllDayDate = null }) {
                 Column(
                     modifier =

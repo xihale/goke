@@ -165,6 +165,7 @@
     parcelHighlightsRev: '',
     serverWorkStudy: null,
     workStudyRev: '',
+    subscribedEvents: [],
     wsWageTouched: savedHourlyWage !== null,
     wsOnePeriodOneHourTouched: savedOnePeriodOneHour !== null,
 
@@ -2441,7 +2442,7 @@
   }
 
   function applyBackgroundSyncRender(syncSummary) {
-    const { changedKinds, changedRecords, parcelHighlightsChanged, workStudyChanged } = syncSummary;
+    const { changedKinds, changedRecords, parcelHighlightsChanged, workStudyChanged, subscribedEventsChanged } = syncSummary;
     const topbarEl = document.querySelector('.topbar');
     const mainStageEl = document.getElementById('main-stage');
     const activeEl = document.activeElement;
@@ -2464,7 +2465,8 @@
     const needsMainStage =
       changedRecords.size > 0 ||
       (parcelHighlightsChanged && (state.view === 'tasks' || state.view === 'today')) ||
-      (workStudyChanged && (state.view === 'workstudy' || state.view === 'tasks'));
+      (workStudyChanged && (state.view === 'workstudy' || state.view === 'tasks')) ||
+      (subscribedEventsChanged && state.view === 'today');
 
     if (needsMainStage) {
       const quickAddEl = document.getElementById('quick-add-input');
@@ -2510,12 +2512,14 @@
         state.parcelHighlightsRev = '';
         state.serverWorkStudy = null;
         state.workStudyRev = '';
+        state.subscribedEvents = [];
       }
       let hasDataChanged = false;
       const changedKinds = new Set();
       const changedRecords = new Map();
       let parcelHighlightsChanged = false;
       let workStudyChanged = false;
+      let subscribedEventsChanged = false;
 
       let more = true;
       let guard = 0;
@@ -2573,6 +2577,15 @@
             state.onePeriodOneHour = payload.workStudy.onePeriodOneHour;
           }
         }
+        if (Array.isArray(payload.subscribedEvents)) {
+          const prevJson = JSON.stringify(state.subscribedEvents || []);
+          const nextJson = JSON.stringify(payload.subscribedEvents);
+          if (prevJson !== nextJson) {
+            state.subscribedEvents = payload.subscribedEvents;
+            subscribedEventsChanged = true;
+            hasDataChanged = true;
+          }
+        }
         more = Boolean(payload.more);
       }
       state.pullInFlight = false;
@@ -2608,6 +2621,7 @@
           changedRecords,
           parcelHighlightsChanged,
           workStudyChanged,
+          subscribedEventsChanged,
         });
       }
       return true;
@@ -4776,6 +4790,29 @@
         onClick: () => openTaskInspector(task),
       });
     }
+
+    for (const subEv of state.subscribedEvents || []) {
+      if (!subEv || subEv.date !== todayStr) continue;
+      const isAllDay = Boolean(subEv.allDay);
+      const startMin = isAllDay ? -1 : parseMinutes(subEv.startTime) || 0;
+      const endMin = isAllDay ? 0 : parseMinutes(subEv.endTime) || startMin + 60;
+      const subMeta = [subEv.subscriptionTitle, subEv.location].filter(Boolean).join(' · ');
+      timelineItems.push({
+        sortMin: startMin,
+        endMin,
+        start: isAllDay ? '全天' : subEv.startTime || '',
+        end: isAllDay ? '' : subEv.endTime || '',
+        title: subEv.title || '(无标题)',
+        subtitle: subMeta,
+        color: (((subEv.colorIndex || 0) % 8) + 8) % 8,
+        isExam: false,
+        isShift: false,
+        isSubscribed: true,
+        persistent: false,
+        dataset: { subscribedEventId: subEv.id },
+        onClick: () => openSubscribedEventInspector(subEv),
+      });
+    }
     timelineItems.sort((a, b) => a.sortMin - b.sortMin);
 
     const totalTodayItems = todayAllDayEvents.length + timelineItems.length;
@@ -4829,6 +4866,7 @@
         );
         if (item.isExam) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
         else if (item.isShift) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
+        else if (item.isSubscribed) head.appendChild(el('span', { className: 'badge badge--sm badge--tag', text: '只读' }));
         else if (item.persistent) head.appendChild(icon('bell', 'ic-14', '持续提醒'));
 
         list.appendChild(
@@ -8140,6 +8178,58 @@
       inspector.submitting = false;
       syncInspectorActionButtons(inspector);
     }
+  }
+
+  function openSubscribedEventInspector(subEv) {
+    if (!subEv) return;
+    if (isInspectorDirty()) {
+      requestInspectorAction({
+        label: '查看订阅日程',
+        run: () => openSubscribedEventInspector(subEv),
+      });
+      return;
+    }
+    inspectorFocus.captureTrigger({ itemKind: 'subscribed', itemId: subEv.id });
+    state.inspector = {
+      kind: 'subscribed',
+      id: subEv.id,
+      draft: subEv,
+      baseline: '{}',
+      remoteBaseline: '{}',
+      pendingAction: null,
+      remoteNotice: null,
+      subtaskDraftText: '',
+      draftSubtasks: [],
+    };
+    const panel = document.getElementById('inspector');
+    const titleEl = document.getElementById('inspector-title');
+    const bodyEl = document.getElementById('inspector-body');
+    const footerEl = document.getElementById('inspector-footer');
+    if (titleEl) titleEl.textContent = subEv.title || '(无标题)';
+    if (bodyEl) {
+      const timeText = subEv.allDay
+        ? `${subEv.date} · 全天`
+        : `${subEv.date} ${subEv.startTime || ''}${subEv.endTime ? `–${subEv.endTime}` : ''}`;
+      const rows = [
+        el('div', { className: 'field-group' }, el('span', { className: 'label-md text-muted', text: '来源' }), el('div', { className: 'body-md', text: `${subEv.subscriptionTitle || '日历订阅'}（只读）` })),
+        el('div', { className: 'field-group' }, el('span', { className: 'label-md text-muted', text: '时间' }), el('div', { className: 'body-md tabular', text: timeText })),
+      ];
+      if (subEv.location) {
+        rows.push(el('div', { className: 'field-group' }, el('span', { className: 'label-md text-muted', text: '地点' }), el('div', { className: 'body-md', text: subEv.location })));
+      }
+      if (subEv.note) {
+        rows.push(el('div', { className: 'field-group' }, el('span', { className: 'label-md text-muted', text: '备注' }), el('div', { className: 'body-md', text: subEv.note })));
+      }
+      bodyEl.replaceChildren(...rows);
+    }
+    if (footerEl) {
+      footerEl.replaceChildren(
+        el('span', { className: 'label-md text-muted', text: '订阅日程为只读，无法在此编辑' }),
+        el('button', { type: 'button', className: 'btn btn-tonal btn-pill', text: '关闭', onClick: () => closeInspector(true, true) }),
+      );
+    }
+    if (panel) panel.classList.remove('hidden');
+    inspectorFocus.syncModalState();
   }
 
   function closeInspector(rerender = true, force = false) {

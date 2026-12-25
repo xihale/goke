@@ -4,12 +4,14 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.model.Course
+import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
 import app.goke.core.parcel.ParcelPlaceHighlight
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
 import app.goke.core.util.Ids
@@ -65,6 +67,7 @@ class LanWebServerTest {
     private var fakeNow: LocalDateTime = LocalDateTime.of(2026, 9, 2, 12, 0)
     private var fakeSettings: Settings = Settings(workStudyHourlyWage = 25.0f, workStudyOnePeriodOneHour = false)
     private var fakeMcpStatus: McpStatusPayload = McpStatusPayload.unavailable(toolCount = 12)
+    private var fakeSubscribedEvents: List<SubscribedEvent> = emptyList()
 
     private val testAssets =
         mapOf(
@@ -109,6 +112,7 @@ class LanWebServerTest {
                             now = now,
                         )
                     },
+                    subscribedEventsProvider = { fakeSubscribedEvents },
                 )
             server.start()
         }
@@ -1413,6 +1417,42 @@ class LanWebServerTest {
                 ).room,
             )
         }
+
+    @Test
+    fun syncPullIncludesReadOnlySubscribedOverlayEvents() {
+        fakeSubscribedEvents =
+            listOf(
+                SubscribedEvent(
+                    subscriptionId = "sub-holidays",
+                    subscriptionTitle = "School Holidays",
+                    event =
+                        Event(
+                            id = "sub-ev-1",
+                            title = "Mid-Autumn Festival",
+                            start = LocalDateTime.of(2026, 9, 2, 14, 0),
+                            end = LocalDateTime.of(2026, 9, 2, 16, 0),
+                            allDay = false,
+                            location = "Main Hall",
+                            note = "Read-only feed item",
+                            colorIndex = 3,
+                            source = Source.IMPORT,
+                        ),
+                ),
+            )
+        val token = login()
+        val pull = request("GET", "/api/v1/sync/pull", bearer = token)
+        assertEquals(200, pull.code)
+        val json = MintJson.parseToJsonElement(pull.body).jsonObject
+        val subs = json["subscribedEvents"]?.jsonArray
+        assertNotNull(subs)
+        assertEquals(1, subs!!.size)
+        val item = subs[0].jsonObject
+        assertEquals("Mid-Autumn Festival", item["title"]?.jsonPrimitive?.content)
+        assertEquals("School Holidays", item["subscriptionTitle"]?.jsonPrimitive?.content)
+        assertEquals("sub-holidays", item["subscriptionId"]?.jsonPrimitive?.content)
+        assertEquals(3, item["colorIndex"]?.jsonPrimitive?.int)
+        assertEquals(true, item["readOnly"]?.jsonPrimitive?.boolean)
+    }
 
     private data class HttpResult(
         val code: Int,

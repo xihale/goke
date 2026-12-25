@@ -6,6 +6,7 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.ErrorReporter
 import app.goke.data.Repository
@@ -54,6 +55,7 @@ class LanWebManager internal constructor(
     private val mcp: LocalMcpManager? = null,
     private val settingsProvider: () -> Settings = { Settings() },
     private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
+    private val subscribedEventsProvider: () -> List<SubscribedEvent> = { emptyList() },
     private val lanIpProvider: () -> String? = Companion::detectLanIpv4,
 ) {
     constructor(
@@ -62,6 +64,7 @@ class LanWebManager internal constructor(
         mcp: LocalMcpManager? = null,
         settingsProvider: () -> Settings = { Settings() },
         shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
+        subscribedEventsProvider: () -> List<SubscribedEvent> = { emptyList() },
         errors: ErrorReporter? = null,
     ) : this(
         context = context.applicationContext ?: context,
@@ -78,6 +81,7 @@ class LanWebManager internal constructor(
         mcp = mcp,
         settingsProvider = settingsProvider,
         shiftCourseTitle = shiftCourseTitle,
+        subscribedEventsProvider = subscribedEventsProvider,
     )
 
     private val mutex = Mutex()
@@ -152,6 +156,7 @@ class LanWebManager internal constructor(
                     clock = clock,
                     settingsProvider = settingsProvider,
                     shiftCourseTitle = shiftCourseTitle,
+                    subscribedEventsProvider = subscribedEventsProvider,
                     mcpStatusProvider = ::buildMcpStatus,
                 )
             val result = runCatching { srv.start() }

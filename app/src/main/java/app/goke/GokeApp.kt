@@ -7,6 +7,8 @@ import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import app.goke.advanced.AdvancedController
+import app.goke.calendar.CalendarSubscriptionManager
+import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.calendar.CalendarSyncStore
 import app.goke.calendar.SystemCalendarSync
 import app.goke.core.campus.CampusAdapterFactory
@@ -99,6 +101,8 @@ open class GokeApp : Application() {
         private set
     lateinit var calendarSync: SystemCalendarSync
         private set
+    lateinit var calendarSubscriptions: CalendarSubscriptionManager
+        private set
     lateinit var jxfw: JxfwAdapter
         private set
     lateinit var tzcs: TzcsAdapter
@@ -161,6 +165,7 @@ open class GokeApp : Application() {
         reminders = ReminderScheduler(this)
         advanced = AdvancedController(this)
         calendarSync = SystemCalendarSync(this, repo, settings, CalendarSyncStore(this), scope, errors = errors)
+        calendarSubscriptions = CalendarSubscriptionManager(this, CalendarSubscriptionStore(this), scope)
 
         val campusHost = createCampusHost()
         val adapterFactory = loadCampusAdapterFactory()
@@ -189,6 +194,7 @@ open class GokeApp : Application() {
                 mcp = mcp,
                 settingsProvider = { settings.value },
                 shiftCourseTitle = { getString(R.string.shift_course_name) },
+                subscribedEventsProvider = { calendarSubscriptions.enabledOverlayEvents() },
                 errors = errors,
             )
         workStudySync =
@@ -239,6 +245,7 @@ open class GokeApp : Application() {
                     calendarSync.updateObserving(active)
                     if (active) {
                         calendarSync.requestSync(1200)
+                        launch { calendarSubscriptions.refreshAll(dueOnly = true) }
                         launch { jxfw.catchUp() }
                         launch(Dispatchers.IO) { telemetry.maybePingDaily() }
                         if (settings.value.smsCaptureEnabled) {

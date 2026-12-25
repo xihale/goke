@@ -13,6 +13,8 @@ import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.recurrence.CourseExpander
+import app.goke.core.recurrence.EventExpander
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
 import app.goke.core.todo.QuickAdd
@@ -103,6 +105,7 @@ internal class LanWebServer(
     private val settingsProvider: () -> Settings = { Settings() },
     private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
     private val nowProvider: () -> LocalDateTime = LocalDateTime::now,
+    private val subscribedEventsProvider: () -> List<SubscribedEvent> = { emptyList() },
     private val mcpStatusProvider: () -> McpStatusPayload = { McpStatusPayload.unavailable() },
     private val parcelKeyLocationExtractor: (String) -> String = ParcelPlaceHighlight::extractKeyLocation,
     private val workStudySummarizer: (
@@ -465,6 +468,7 @@ internal class LanWebServer(
                 workStudy = if (includeWorkStudy) workStudyCached.summary else null,
                 parcelHighlightsRev = parcelCached.rev,
                 workStudyRev = workStudyCached.rev,
+                subscribedEvents = buildSubscribedEvents(),
             )
         val jsonBytes = PullResponseJson.encodeToString(PullResponse.serializer(), resp).toByteArray(Charsets.UTF_8)
         writeResponse(output, 200, "OK", extraHeaders = apiHeaders(), contentType = JSON_CONTENT_TYPE, body = jsonBytes)
@@ -596,6 +600,52 @@ internal class LanWebServer(
             workStudyCache = next
             next
         }
+
+    private fun buildSubscribedEvents(): List<SubscribedOverlayPullItem> {
+        val overlays = runCatching { subscribedEventsProvider() }.getOrDefault(emptyList())
+        if (overlays.isEmpty()) return emptyList()
+        val today = nowProvider().toLocalDate()
+        val from = today.minusDays(7)
+        val to = today.plusDays(30)
+        val metaById = overlays.associateBy { it.event.id }
+        val occurrences = EventExpander.occurrences(overlays.map { it.event }, from, to)
+        val out = ArrayList<SubscribedOverlayPullItem>(occurrences.size)
+        for (occ in occurrences) {
+            val meta = metaById[occ.event.id] ?: continue
+            val allDay = occ.event.allDay
+            var d = occ.start.toLocalDate()
+            val last =
+                if (allDay) {
+                    occ.end.toLocalDate()
+                } else if (occ.end.toLocalTime() == java.time.LocalTime.MIDNIGHT && occ.end.isAfter(occ.start)) {
+                    occ.end.toLocalDate().minusDays(1)
+                } else {
+                    occ.end.toLocalDate()
+                }
+            while (!d.isAfter(last) && !d.isAfter(to)) {
+                if (!d.isBefore(from)) {
+                    out.add(
+                        SubscribedOverlayPullItem(
+                            id = "${occ.event.id}@$d",
+                            subscriptionId = meta.subscriptionId,
+                            subscriptionTitle = meta.subscriptionTitle,
+                            title = occ.event.title,
+                            date = d.toString(),
+                            startTime = if (allDay) "" else occ.start.format(HHMM_FORMAT),
+                            endTime = if (allDay) "" else occ.end.format(HHMM_FORMAT),
+                            allDay = allDay,
+                            location = occ.event.location,
+                            note = occ.event.note,
+                            colorIndex = occ.event.colorIndex,
+                            readOnly = true,
+                        ),
+                    )
+                }
+                d = d.plusDays(1)
+            }
+        }
+        return out
+    }
 
     private fun buildWorkStudySummary(
         summary: WorkStudyMonthSummary,
@@ -1055,6 +1105,22 @@ internal class LanWebServer(
     )
 
     @Serializable
+    private data class SubscribedOverlayPullItem(
+        val id: String,
+        val subscriptionId: String,
+        val subscriptionTitle: String,
+        val title: String,
+        val date: String,
+        val startTime: String,
+        val endTime: String,
+        val allDay: Boolean,
+        val location: String = "",
+        val note: String = "",
+        val colorIndex: Int = 0,
+        val readOnly: Boolean,
+    )
+
+    @Serializable
     private data class PullResponse(
         val records: List<WireRecord>,
         val cursor: Long,
@@ -1063,6 +1129,7 @@ internal class LanWebServer(
         val workStudy: WorkStudyPullSummary? = null,
         val parcelHighlightsRev: String,
         val workStudyRev: String,
+        val subscribedEvents: List<SubscribedOverlayPullItem> = emptyList(),
     )
 
     @Serializable

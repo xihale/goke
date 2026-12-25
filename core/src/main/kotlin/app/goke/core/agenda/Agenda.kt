@@ -7,6 +7,7 @@ import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.recurrence.EventExpander
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.todo.TaskLogic
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -31,6 +32,9 @@ data class EventItem(
     val start: LocalDateTime,
     val end: LocalDateTime,
     val allDay: Boolean,
+    val readOnly: Boolean = false,
+    val subscriptionId: String? = null,
+    val subscriptionTitle: String? = null,
 ) : AgendaItem {
     override val sortKey get() = if (allDay) start.toLocalDate().atStartOfDay() else start
     override val rank get() = if (allDay) 0 else 1
@@ -72,6 +76,7 @@ object Agenda {
         to: LocalDate,
         defaultBlockMinutes: Int = 30,
         includeDoneTasks: Boolean = true,
+        subscribedEvents: List<SubscribedEvent> = emptyList(),
     ): Map<LocalDate, List<AgendaItem>> {
         val s = snapshot.live()
         val out = HashMap<LocalDate, MutableList<AgendaItem>>()
@@ -101,6 +106,38 @@ object Agenda {
             while (!d.isAfter(last) && !d.isAfter(to)) {
                 add(d, EventItem(o.event, o.start, o.end, all))
                 d = d.plusDays(1)
+            }
+        }
+        if (subscribedEvents.isNotEmpty()) {
+            val metaByEventId = subscribedEvents.associateBy { it.event.id }
+            val subEventList = subscribedEvents.map { it.event }
+            for (o in EventExpander.occurrences(subEventList, from, to)) {
+                val meta = metaByEventId[o.event.id]
+                val all = o.event.allDay
+                var d = o.start.toLocalDate()
+                val last =
+                    if (all) {
+                        o.end.toLocalDate()
+                    } else if (o.end.toLocalTime() == LocalTime.MIDNIGHT && o.end.isAfter(o.start)) {
+                        o.end.toLocalDate().minusDays(1)
+                    } else {
+                        o.end.toLocalDate()
+                    }
+                while (!d.isAfter(last) && !d.isAfter(to)) {
+                    add(
+                        d,
+                        EventItem(
+                            event = o.event,
+                            start = o.start,
+                            end = o.end,
+                            allDay = all,
+                            readOnly = true,
+                            subscriptionId = meta?.subscriptionId,
+                            subscriptionTitle = meta?.subscriptionTitle,
+                        ),
+                    )
+                    d = d.plusDays(1)
+                }
             }
         }
         val fromStart = from.atStartOfDay()
@@ -134,7 +171,8 @@ object Agenda {
         snapshot: Snapshot,
         date: LocalDate,
         defaultBlockMinutes: Int = 30,
-    ): List<AgendaItem> = range(snapshot, date, date, defaultBlockMinutes)[date].orEmpty()
+        subscribedEvents: List<SubscribedEvent> = emptyList(),
+    ): List<AgendaItem> = range(snapshot, date, date, defaultBlockMinutes, subscribedEvents = subscribedEvents)[date].orEmpty()
 
     /**
      * 待办时间块落到课表的哪几行（返回节次编号）。时间落在作息之外时吸附到最近一节，
@@ -156,8 +194,9 @@ object Agenda {
         snapshot: Snapshot,
         from: LocalDate,
         to: LocalDate,
+        subscribedEvents: List<SubscribedEvent> = emptyList(),
     ): Map<LocalDate, DayMarks> =
-        range(snapshot, from, to).mapValues { (_, items) ->
+        range(snapshot, from, to, subscribedEvents = subscribedEvents).mapValues { (_, items) ->
             val openTaskIds =
                 items
                     .mapNotNull {
