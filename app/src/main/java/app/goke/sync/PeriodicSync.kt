@@ -2,6 +2,7 @@ package app.goke.sync
 
 import android.content.Context
 import android.provider.CalendarContract
+import androidx.core.content.edit
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -25,6 +26,8 @@ object PeriodicSync {
     internal const val CAL_WORK_NAME = "goke-periodic-cal-sync"
     internal const val CAL_CONTENT_WORK_NAME = "goke-cal-content-sync"
     internal const val KEY_CONTENT_TRIGGERED = "content_triggered"
+    internal const val GUARD_PREFS_NAME = "goke_startup_guards"
+    internal const val KEY_LEGACY_CLOUD_CANCELLED = "legacy_cloud_sync_cancelled"
 
     private val fallbackConstraints =
         Constraints
@@ -41,9 +44,13 @@ object PeriodicSync {
             .setTriggerContentMaxDelay(1, TimeUnit.MINUTES)
             .build()
 
-    /** 清理历史版本遗留的云同步周期任务。 */
-    fun cancelLegacyCloudSync(context: Context) {
+    /** 清理历史版本遗留的云同步周期任务（持久化一次性标记，避免每次冷启动重复写 WorkManager）。 */
+    fun cancelLegacyCloudSync(context: Context): Boolean {
+        val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        if (sp.getBoolean(KEY_LEGACY_CLOUD_CANCELLED, false)) return false
         WorkManager.getInstance(context).cancelUniqueWork(LEGACY_CLOUD_WORK_NAME)
+        sp.edit { putBoolean(KEY_LEGACY_CLOUD_CANCELLED, true) }
+        return true
     }
 
     /** 跟随系统日历同步开关排 / 撤后台对账任务（内容触发器 + 6 小时兜底周期任务）。 */
