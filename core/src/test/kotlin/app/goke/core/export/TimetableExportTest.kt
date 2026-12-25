@@ -3,6 +3,7 @@ package app.goke.core.export
 import app.goke.core.importer.CellRange
 import app.goke.core.importer.IcsParser
 import app.goke.core.importer.IcsWriter
+import app.goke.core.importer.ImportTargetMode
 import app.goke.core.importer.XlsxReader
 import app.goke.core.importer.XlsxTimetableImporter
 import app.goke.core.model.Course
@@ -613,5 +614,117 @@ class TimetableExportTest {
         val imported = XlsxTimetableImporter.import(bytes, fallSem, 0L, SequentialIds())
         assertNull(imported.value)
         assertEquals(listOf("no_courses"), imported.errors)
+    }
+
+    @Test
+    fun `SharedTimetable imports iOS-formatted v1 JSON across destination modes and rejects unsupported schema`() {
+        val iosJson =
+            """
+            {
+              "courses": [
+                {
+                  "colorIndex": 2,
+                  "dayOfWeek": 3,
+                  "endPeriod": 4,
+                  "kind": "NORMAL",
+                  "name": "计算机网络",
+                  "note": "带实验报告",
+                  "room": "教3-402",
+                  "startPeriod": 3,
+                  "teacher": "王老师",
+                  "weeks": [1, 2, 3, 4]
+                }
+              ],
+              "exceptions": [
+                {
+                  "courseIndex": 0,
+                  "newDayOfWeek": 5,
+                  "newEndPeriod": 2,
+                  "newRoom": "实验楼201",
+                  "newStartPeriod": 1,
+                  "newWeek": 4,
+                  "type": "RESCHEDULE",
+                  "week": 3
+                }
+              ],
+              "name": "iOS分享课表",
+              "schema": "goke.timetable.v1",
+              "semester": {
+                "name": "2026-2027学年第一学期",
+                "periods": [
+                  {"end": "09:15", "index": 1, "start": "08:30"},
+                  {"end": "10:05", "index": 2, "start": "09:20"}
+                ],
+                "totalWeeks": 18,
+                "week1Monday": "2026-09-07"
+              },
+              "updatedAt": 1700000000000
+            }
+            """.trimIndent()
+
+        val payload = SharedTimetable.fromJson(iosJson)
+        val res = SharedTimetable.toImport(payload, fallSem, now = 1000L, ids = SequentialIds())
+        assertTrue(res.ok, res.errors.toString())
+        val imported = res.value!!
+        assertEquals(1, imported.courses.size)
+        assertEquals(1, imported.exceptions.size)
+        assertEquals("计算机网络", imported.courses.single().name)
+        assertEquals(imported.courses.single().id, imported.exceptions.single().courseId)
+        assertEquals(ExceptionType.RESCHEDULE, imported.exceptions.single().type)
+        assertEquals("实验楼201", imported.exceptions.single().newRoom)
+        assertEquals(LocalDate.of(2026, 9, 7), imported.suggestedWeek1Monday)
+        assertEquals(18, imported.suggestedTotalWeeks)
+        assertEquals(2, imported.suggestedPeriods.size)
+
+        // New reference destination creates a reference semester without mutating primary
+        val existingSnap = Snapshot(semesters = listOf(fallSem))
+        val refCs =
+            SharedTimetable.planImportForDestination(
+                snapshot = existingSnap,
+                mode = ImportTargetMode.NEW_REFERENCE,
+                existingSemester = fallSem,
+                baseFallbackSemester = fallSem,
+                imported = imported,
+                now = 2000L,
+                description = "导入课表",
+                newSemesterId = "sem-ref-new",
+                referenceName = "iOS分享课表",
+                autoPrimaryName = "默认学期",
+                fallbackWeek1Monday = LocalDate.of(2026, 9, 7),
+                ids = SequentialIds(),
+            )
+        assertEquals(Source.IMPORT, refCs.source)
+        assertEquals(3, refCs.addCount) // 1 reference semester + 1 course + 1 exception
+        assertEquals(0, refCs.modifyCount)
+
+        // Auto-primary destination when no semester exists
+        val autoPrimaryCs =
+            SharedTimetable.planImportForDestination(
+                snapshot = Snapshot(),
+                mode = ImportTargetMode.AUTO_PRIMARY,
+                existingSemester = null,
+                baseFallbackSemester = null,
+                imported = imported,
+                now = 2000L,
+                description = "导入课表",
+                newSemesterId = "sem-auto-primary",
+                referenceName = "iOS分享课表",
+                autoPrimaryName = imported.semesterName,
+                fallbackWeek1Monday = LocalDate.of(2026, 9, 7),
+                ids = SequentialIds(),
+            )
+        assertEquals(3, autoPrimaryCs.addCount)
+
+        // Unsupported schema version fails cleanly
+        val v2Payload = payload.copy(schema = "goke.timetable.v2")
+        val v2Res = SharedTimetable.toImport(v2Payload, fallSem, now = 1000L, ids = SequentialIds())
+        assertFalse(v2Res.ok)
+        assertEquals(listOf("unsupported_schema"), v2Res.errors)
+
+        // Empty course list yields empty courses list cleanly
+        val emptyPayload = payload.copy(courses = emptyList(), exceptions = emptyList())
+        val emptyRes = SharedTimetable.toImport(emptyPayload, fallSem, now = 1000L, ids = SequentialIds())
+        assertTrue(emptyRes.ok)
+        assertTrue(emptyRes.value!!.courses.isEmpty())
     }
 }
