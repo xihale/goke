@@ -21,6 +21,7 @@ import app.goke.core.change.Edits
 import app.goke.core.model.Course
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.sync.CalendarTaskLink
 import app.goke.core.sync.CourseExportLink
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
@@ -32,6 +33,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -380,6 +382,148 @@ class SystemCalendarSyncTest {
                 lazyScope.cancel()
             }
         }
+
+    @Test
+    fun noopSyncWithinThrottleWindowPerformsZeroPrefsWritesWhileUpdatingInMemoryLastSyncAt() =
+        runBlocking {
+            app.repo.load()
+            val today = LocalDate.now()
+            val nowMs = AtomicLong(System.currentTimeMillis())
+            val task =
+                Task(
+                    id = Ids.next(),
+                    title = "Idle Sync Check",
+                    due = today.plusDays(1).atTime(14, 0),
+                    dueHasTime = true,
+                    remindMinutes = 15,
+                )
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(task), "seed-idle", nowMs.get()))
+
+            val prefsName = "cal_noop_sync_${UUID.randomUUID()}"
+            val countingSp = CountingSharedPreferences(app.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE))
+            val taskEncodes = AtomicInteger(0)
+            val courseEncodes = AtomicInteger(0)
+            val store =
+                CalendarSyncStore(
+                    sp = countingSp,
+                    taskLinksEncoder = { links ->
+                        taskEncodes.incrementAndGet()
+                        MintJson.encodeToString(ListSerializer(CalendarTaskLink.serializer()), links)
+                    },
+                    courseLinksEncoder = { links ->
+                        courseEncodes.incrementAndGet()
+                        MintJson.encodeToString(ListSerializer(CourseExportLink.serializer()), links)
+                    },
+                )
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope, clock = { nowMs.get() })
+
+            // Initial sync writes 1 remote event, persists links, suppression deadline, and lastSyncAt
+            val t0 = nowMs.get()
+            assertEquals(1, sync.syncNow())
+            assertEquals(t0 + SystemCalendarSync.SELF_WRITE_SUPPRESSION_WINDOW_MS, store.readSuppressWorkerUntil())
+            assertEquals(t0, store.readPrefs().lastSyncAt)
+            assertEquals(t0, sync.state.value.prefs.lastSyncAt)
+
+            // Advance 5 seconds (within throttle window): no-op sync must perform 0 SP writes and 0 JSON encodes
+            countingSp.resetCounts()
+            taskEncodes.set(0)
+            courseEncodes.set(0)
+            val t1 = t0 + 5_000L
+            nowMs.set(t1)
+
+            assertEquals(0, sync.syncNow())
+            assertEquals(0, countingSp.applyCalls.get())
+            assertEquals(0, countingSp.commitCalls.get())
+            assertEquals(0, taskEncodes.get())
+            assertEquals(0, courseEncodes.get())
+            // In-memory state.prefs.lastSyncAt updated for SyncScreen, while persisted lastSyncAt stays at t0
+            assertEquals(t1, sync.state.value.prefs.lastSyncAt)
+            assertEquals(t0, store.readPrefs().lastSyncAt)
+
+            // Advance past LAST_SYNC_PERSIST_INTERVAL_MS: no-op sync persists updated lastSyncAt without re-encoding links
+            val t2 = t0 + SystemCalendarSync.LAST_SYNC_PERSIST_INTERVAL_MS
+            nowMs.set(t2)
+            assertEquals(0, sync.syncNow())
+            assertEquals(1, countingSp.applyCalls.get())
+            assertEquals(0, taskEncodes.get())
+            assertEquals(0, courseEncodes.get())
+            assertEquals(t2, store.readPrefs().lastSyncAt)
+            assertEquals(t2, sync.state.value.prefs.lastSyncAt)
+        }
+
+    @Test
+    fun suppressionDeadlineRecordedOnlyOnRemoteWritesAndSurvivesRestart() =
+        runBlocking {
+            app.repo.load()
+            val nowMs = AtomicLong(System.currentTimeMillis())
+            val prefsName = "cal_suppress_sync_${UUID.randomUUID()}"
+
+            // Seed an external calendar event (no local tasks) so syncNow pulls it without remote writes
+            val startMillis = nowMs.get() + 3_600_000L
+            val extValues =
+                ContentValues().apply {
+                    put(CalendarContract.Events.CALENDAR_ID, 1L)
+                    put(CalendarContract.Events.TITLE, "External Dentist")
+                    put(CalendarContract.Events.DTSTART, startMillis)
+                    put(CalendarContract.Events.DTEND, startMillis + 3_600_000L)
+                    put(CalendarContract.Events.ALL_DAY, 0)
+                }
+            provider.insert(CalendarContract.Events.CONTENT_URI, extValues)
+            provider.resetCounters()
+
+            val store = CalendarSyncStore(app, prefsName)
+            store.writePrefs(
+                CalendarSyncPrefs(
+                    enabled = true,
+                    selectedCalendarIds = setOf(1L),
+                    primaryCalendarId = 1L,
+                    exportCourses = false,
+                ),
+            )
+            val sync = SystemCalendarSync(app, app.repo, app.settings, store, testScope, clock = { nowMs.get() })
+
+            // Pull-only sync: changedCount == 1 (local commit), 0 remote writes -> must NOT set suppression deadline
+            assertEquals(1, sync.syncNow())
+            assertEquals(0, provider.applyBatchCalls.get())
+            assertEquals(0L, store.readSuppressWorkerUntil())
+            assertFalse(sync.isWithinSelfWriteSuppressionWindow())
+
+            // Now add a local task -> triggers remote write -> sets persisted suppression deadline
+            val localTask =
+                Task(
+                    id = Ids.next(),
+                    title = "Local Homework",
+                    due = LocalDate.now().plusDays(1).atTime(20, 0),
+                    dueHasTime = true,
+                )
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(localTask), "add-local", nowMs.get()))
+
+            val writeTime = nowMs.get() + 1_000L
+            nowMs.set(writeTime)
+            assertEquals(1, sync.syncNow())
+            assertEquals(1, provider.applyBatchCalls.get())
+            val expectedDeadline = writeTime + SystemCalendarSync.SELF_WRITE_SUPPRESSION_WINDOW_MS
+            assertEquals(expectedDeadline, store.readSuppressWorkerUntil())
+
+            // Simulate process restart with fresh store & SystemCalendarSync instance
+            val restartedStore = CalendarSyncStore(app, prefsName)
+            val restartedSync = SystemCalendarSync(app, app.repo, app.settings, restartedStore, testScope, clock = { nowMs.get() })
+            assertTrue(restartedSync.isWithinSelfWriteSuppressionWindow())
+
+            nowMs.set(expectedDeadline - 1L)
+            assertTrue(restartedSync.isWithinSelfWriteSuppressionWindow())
+
+            nowMs.set(expectedDeadline)
+            assertFalse(restartedSync.isWithinSelfWriteSuppressionWindow())
+        }
 }
 
 class FakeCalendarProvider : ContentProvider() {
@@ -399,6 +543,7 @@ class FakeCalendarProvider : ContentProvider() {
     val reminders = LinkedHashMap<Long, MutableList<Int>>()
 
     val applyBatchCalls = AtomicInteger(0)
+    val queryCalls = AtomicInteger(0)
     val directInsertCalls = AtomicInteger(0)
     val directUpdateCalls = AtomicInteger(0)
     val directDeleteCalls = AtomicInteger(0)
@@ -423,6 +568,7 @@ class FakeCalendarProvider : ContentProvider() {
 
     fun resetCounters() {
         applyBatchCalls.set(0)
+        queryCalls.set(0)
         directInsertCalls.set(0)
         directUpdateCalls.set(0)
         directDeleteCalls.set(0)
@@ -473,6 +619,7 @@ class FakeCalendarProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        queryCalls.incrementAndGet()
         val cols = projection ?: emptyArray()
         val cursor = MatrixCursor(cols)
         when {

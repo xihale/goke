@@ -13,21 +13,23 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sync-altstore
   cancel-in-progress: false
 
 jobs:
-  sync:
+  fetch-and-validate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.fetch.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Fetch and validate altstore.json from xihale/goke-ios
         id: fetch
@@ -37,6 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           TMP_JSON="$RUNNER_TEMP/altstore.json"
+          VALIDATED_JSON="$RUNNER_TEMP/validated/altstore.json"
           MAIN_RAW_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/main/altstore.json"
 
           if [ -n "$DISPATCH_TAG" ]; then
@@ -55,12 +58,38 @@ jobs:
             curl -fsSL --retry 3 --retry-delay 2 "$MAIN_RAW_URL" -o "$TMP_JSON"
           fi
 
-          python3 scripts/validate_altstore.py "$TMP_JSON" --output landing/altstore.json
+          python3 scripts/validate_altstore.py "$TMP_JSON" --output "$VALIDATED_JSON"
           echo "tag=${DISPATCH_TAG:-main}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload validated altstore.json
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validated-altstore-json
+          path: ${{ runner.temp }}/validated/altstore.json
+          if-no-files-found: error
+          retention-days: 1
+
+  commit-sync:
+    needs: fetch-and-validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download validated altstore.json
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: validated-altstore-json
+          path: landing
 
       - name: Commit and push updated landing/altstore.json
         env:
-          SYNC_TAG: ${{ steps.fetch.outputs.tag }}
+          SYNC_TAG: ${{ needs.fetch-and-validate.outputs.tag }}
         run: |
           set -euo pipefail
           git add landing/altstore.json
