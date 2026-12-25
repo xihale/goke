@@ -1,0 +1,329 @@
+package app.goke.sync
+
+import android.content.Context
+import app.goke.R
+import app.goke.core.sync.RemoteBackupInfo
+import app.goke.core.sync.SyncCryptoErrorCode
+import app.goke.core.sync.SyncCryptoException
+import app.goke.core.sync.WebDavClient
+import app.goke.core.sync.WebDavConfig
+import app.goke.core.sync.WebDavErrorCode
+import app.goke.core.sync.WebDavException
+import app.goke.core.sync.WebDavSyncOutcome
+import app.goke.data.ErrorReporter
+import app.goke.data.Repository
+import app.goke.data.WebDavCredentialVault
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+data class WebDavSyncState(
+    val prefs: WebDavPrefs = WebDavPrefs(),
+    val syncing: Boolean = false,
+    val testing: Boolean = false,
+    val connectionVerified: Boolean = false,
+    val lastError: String? = null,
+    val remoteBackups: List<RemoteBackupInfo> = emptyList(),
+    val loadingBackups: Boolean = false,
+)
+
+/**
+ * Coordinates encrypted WebDAV snapshot synchronization on Android:
+ * - Credentials stored exclusively in [WebDavCredentialVault] (Android Keystore AES-GCM).
+ * - Non-sensitive config stored in [WebDavSyncStore] (`sync.xml`, excluded from cloud backup).
+ * - Debounced foreground sync on local edits with self-write suppression.
+ * - Rolling remote backup listing and point-in-time rollback.
+ */
+class WebDavSyncManager(
+    private val context: Context,
+    private val repo: Repository,
+    private val store: WebDavSyncStore,
+    private val vault: WebDavCredentialVault,
+    private val scope: CoroutineScope,
+    private val client: WebDavClient = WebDavClient(),
+    private val errors: ErrorReporter? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val _state = MutableStateFlow(WebDavSyncState(prefs = store.load()))
+    val state: StateFlow<WebDavSyncState> = _state.asStateFlow()
+
+    private val syncMutex = Mutex()
+    private var debounceJob: Job? = null
+
+    @Volatile
+    private var applyingRemote = false
+
+    init {
+        repo.setTrackPurges(_state.value.prefs.enabled)
+    }
+
+    fun storedPassword(): String = vault.webDavPassword().orEmpty()
+
+    fun storedPassphrase(): String = vault.webDavPassphrase().orEmpty()
+
+    suspend fun testConnection(
+        serverUrl: String,
+        username: String,
+        password: String,
+        remotePath: String,
+        allowInsecureHttp: Boolean,
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            _state.update { it.copy(testing = true, lastError = null) }
+            try {
+                val cfg =
+                    WebDavConfig(
+                        serverUrl = serverUrl.trim(),
+                        username = username.trim(),
+                        password = password,
+                        remotePath = remotePath.trim().ifEmpty { WebDavConfig.DEFAULT_REMOTE_PATH },
+                        allowInsecureHttp = allowInsecureHttp,
+                    )
+                client.testConnection(cfg)
+                _state.update { it.copy(testing = false, connectionVerified = true, lastError = null) }
+                Result.success(Unit)
+            } catch (e: Exception) {
+                val msg = localizedError(e)
+                _state.update { it.copy(testing = false, connectionVerified = false, lastError = msg) }
+                Result.failure(IllegalStateException(msg, e))
+            }
+        }
+
+    fun saveConfig(
+        serverUrl: String,
+        username: String,
+        password: String,
+        remotePath: String,
+        passphrase: String,
+        allowInsecureHttp: Boolean,
+        enabled: Boolean,
+    ) {
+        vault.setWebDavPassword(password)
+        vault.setWebDavPassphrase(passphrase)
+        val current = _state.value.prefs
+        val updated =
+            current.copy(
+                serverUrl = serverUrl.trim(),
+                username = username.trim(),
+                remotePath = remotePath.trim().ifEmpty { WebDavConfig.DEFAULT_REMOTE_PATH },
+                allowInsecureHttp = allowInsecureHttp,
+                hasPassphrase = passphrase.isNotEmpty(),
+                enabled = enabled,
+            )
+        store.save(updated)
+        repo.setTrackPurges(updated.enabled)
+        _state.update { it.copy(prefs = updated, lastError = null) }
+    }
+
+    fun setEnabled(enabled: Boolean) {
+        val updated = _state.value.prefs.copy(enabled = enabled)
+        store.save(updated)
+        repo.setTrackPurges(enabled)
+        _state.update { it.copy(prefs = updated) }
+    }
+
+    fun onLocalSnapshotChanged() {
+        if (applyingRemote) return
+        val prefs = _state.value.prefs
+        if (!prefs.enabled || !prefs.isConfigured) return
+        requestDebouncedSync()
+    }
+
+    fun requestDebouncedSync(delayMs: Long = DEBOUNCE_MS) {
+        val prefs = _state.value.prefs
+        if (!prefs.enabled || !prefs.isConfigured) return
+        debounceJob?.cancel()
+        debounceJob =
+            scope.launch(Dispatchers.IO) {
+                delay(delayMs)
+                runCatching { syncNow() }
+            }
+    }
+
+    suspend fun syncNow(): Result<WebDavSyncOutcome> =
+        withContext(Dispatchers.IO) {
+            syncMutex.withLock {
+                val prefs = _state.value.prefs
+                if (!prefs.isConfigured) {
+                    return@withLock Result.failure(IllegalStateException(context.getString(R.string.webdav_error_not_configured)))
+                }
+                repo.ready.first { it }
+                _state.update { it.copy(syncing = true, lastError = null) }
+                try {
+                    val cfg = currentConfig(prefs)
+                    val now = clock()
+                    val shouldBackup =
+                        prefs.lastRemoteBackupAt == null || (now - prefs.lastRemoteBackupAt) >= REMOTE_BACKUP_INTERVAL_MS
+                    var uploadedPurgedIds: List<String> = emptyList()
+
+                    val outcome =
+                        client.sync(
+                            config = cfg,
+                            localProvider = {
+                                val purged = runBlocking { repo.pendingPurged() }
+                                uploadedPurgedIds = purged.map { it.id }
+                                repo.snapshot.value to purged
+                            },
+                            onApplyRemote = { mergeResult ->
+                                applyingRemote = true
+                                try {
+                                    runBlocking {
+                                        if (mergeResult.discardPristineLocal) {
+                                            repo.discardAllLocal()
+                                        }
+                                        if (mergeResult.toApplyLocally.isNotEmpty()) {
+                                            repo.applyRemote(mergeResult.toApplyLocally)
+                                        }
+                                    }
+                                } finally {
+                                    applyingRemote = false
+                                }
+                            },
+                            shouldWriteRemoteBackup = shouldBackup,
+                        )
+
+                    if (outcome.mergeResult.remoteNeedsUpdate && uploadedPurgedIds.isNotEmpty()) {
+                        repo.clearPurged(uploadedPurgedIds)
+                    }
+
+                    val nextPrefs =
+                        prefs.copy(
+                            lastSyncAt = outcome.syncedAt,
+                            lastPulledCount = outcome.mergeResult.pulledCount,
+                            lastPushedCount = outcome.mergeResult.pushedCount,
+                            lastConflictCount = outcome.mergeResult.conflictCount,
+                            lastEtag = outcome.etag,
+                            lastRemoteBackupAt = if (outcome.remoteBackupCreated) outcome.syncedAt else prefs.lastRemoteBackupAt,
+                        )
+                    store.save(nextPrefs)
+                    _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null, connectionVerified = true) }
+                    Result.success(outcome)
+                } catch (e: Exception) {
+                    val msg = localizedError(e)
+                    errors?.record("WebDavSync", e)
+                    _state.update { it.copy(syncing = false, lastError = msg) }
+                    Result.failure(IllegalStateException(msg, e))
+                }
+            }
+        }
+
+    suspend fun refreshRemoteBackups(): Result<List<RemoteBackupInfo>> =
+        withContext(Dispatchers.IO) {
+            val prefs = _state.value.prefs
+            if (!prefs.isConfigured) return@withContext Result.success(emptyList())
+            _state.update { it.copy(loadingBackups = true) }
+            try {
+                val list = client.listRemoteBackups(currentConfig(prefs))
+                _state.update { it.copy(remoteBackups = list, loadingBackups = false) }
+                Result.success(list)
+            } catch (e: Exception) {
+                val msg = localizedError(e)
+                _state.update { it.copy(loadingBackups = false, lastError = msg) }
+                Result.failure(IllegalStateException(msg, e))
+            }
+        }
+
+    suspend fun restoreRemoteBackup(fileName: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            syncMutex.withLock {
+                val prefs = _state.value.prefs
+                if (!prefs.isConfigured) {
+                    return@withLock Result.failure(IllegalStateException(context.getString(R.string.webdav_error_not_configured)))
+                }
+                _state.update { it.copy(syncing = true, lastError = null) }
+                try {
+                    val cfg = currentConfig(prefs)
+                    val bundle = client.fetchRemoteBackup(cfg, fileName)
+                    applyingRemote = true
+                    try {
+                        repo.replaceAll(bundle.snapshot)
+                    } finally {
+                        applyingRemote = false
+                    }
+                    val etag = client.pushSnapshotDirect(cfg, bundle.snapshot)
+                    val now = clock()
+                    val nextPrefs =
+                        prefs.copy(
+                            lastSyncAt = now,
+                            lastPulledCount = bundle.snapshot.allRecords().size,
+                            lastPushedCount = 0,
+                            lastConflictCount = 0,
+                            lastEtag = etag,
+                        )
+                    store.save(nextPrefs)
+                    _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null) }
+                    Result.success(Unit)
+                } catch (e: Exception) {
+                    val msg = localizedError(e)
+                    errors?.record("WebDavSync.Restore", e)
+                    _state.update { it.copy(syncing = false, lastError = msg) }
+                    Result.failure(IllegalStateException(msg, e))
+                }
+            }
+        }
+
+    /** Disconnects WebDAV sync without deleting local SQLite data or remote WebDAV files; wipes credentials immediately. */
+    fun disconnect() {
+        debounceJob?.cancel()
+        debounceJob = null
+        vault.clearWebDavCredentials()
+        store.clear()
+        repo.setTrackPurges(false)
+        _state.value = WebDavSyncState(prefs = WebDavPrefs())
+    }
+
+    private fun currentConfig(prefs: WebDavPrefs): WebDavConfig =
+        WebDavConfig(
+            serverUrl = prefs.serverUrl,
+            username = prefs.username,
+            password = vault.webDavPassword().orEmpty(),
+            remotePath = prefs.remotePath,
+            passphrase = vault.webDavPassphrase()?.takeIf { it.isNotEmpty() },
+            allowInsecureHttp = prefs.allowInsecureHttp,
+            remoteBackupKeep = prefs.remoteBackupKeep,
+        )
+
+    private fun localizedError(e: Throwable): String {
+        val crypto = e as? SyncCryptoException ?: e.cause as? SyncCryptoException
+        if (crypto != null) {
+            return when (crypto.code) {
+                SyncCryptoErrorCode.PASSPHRASE_REQUIRED -> context.getString(R.string.webdav_error_passphrase_required)
+                SyncCryptoErrorCode.WRONG_PASSPHRASE_OR_CORRUPTED -> context.getString(R.string.webdav_error_wrong_passphrase)
+                SyncCryptoErrorCode.UNSUPPORTED_FORMAT -> context.getString(R.string.webdav_error_unsupported_format)
+                SyncCryptoErrorCode.INVALID_PAYLOAD -> context.getString(R.string.webdav_error_invalid_payload)
+            }
+        }
+        val dav = e as? WebDavException
+        if (dav != null) {
+            return when (dav.code) {
+                WebDavErrorCode.INVALID_URL -> context.getString(R.string.webdav_error_invalid_url)
+                WebDavErrorCode.INSECURE_HTTP_NOT_ALLOWED -> context.getString(R.string.webdav_error_https_required)
+                WebDavErrorCode.AUTH_FAILED -> context.getString(R.string.webdav_error_auth_failed)
+                WebDavErrorCode.FORBIDDEN -> context.getString(R.string.webdav_error_forbidden)
+                WebDavErrorCode.NOT_FOUND -> context.getString(R.string.webdav_error_not_found)
+                WebDavErrorCode.CONFLICT_PRECONDITION_FAILED -> context.getString(R.string.webdav_error_conflict)
+                WebDavErrorCode.RATE_LIMITED -> context.getString(R.string.webdav_error_rate_limited)
+                WebDavErrorCode.SERVER_ERROR -> context.getString(R.string.webdav_error_server, dav.statusCode ?: 500)
+                WebDavErrorCode.NETWORK_ERROR -> context.getString(R.string.webdav_error_network)
+                WebDavErrorCode.CRYPTO_ERROR -> context.getString(R.string.webdav_error_wrong_passphrase)
+            }
+        }
+        return context.getString(R.string.webdav_error_network)
+    }
+
+    companion object {
+        const val DEBOUNCE_MS = 3_000L
+        const val REMOTE_BACKUP_INTERVAL_MS = 60L * 60L * 1000L
+    }
+}

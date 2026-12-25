@@ -8,6 +8,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -17,12 +18,13 @@ import app.goke.gokeApp
 import java.util.concurrent.TimeUnit
 
 /**
- * 后台系统日历对账：
- * - 通过 `CalendarContract.Events.CONTENT_URI` 内容触发器即时响应外部日历变更（5s 防抖、最长 1 分钟延迟）；
- * - 辅以 6 小时低电量约束周期任务兜底，防止系统在重启或低电量窗口丢弃内容触发器。
+ * 后台系统日历对账与 WebDAV 加密云同步调度：
+ * - 系统日历：内容触发器 + 6 小时低电量约束周期任务兜底；
+ * - WebDAV 云同步：联网且非低电量约束的周期任务，指数退避重试。
  */
 object PeriodicSync {
     private const val LEGACY_CLOUD_WORK_NAME = "goke-periodic-sync"
+    internal const val WEBDAV_WORK_NAME = "goke-webdav-periodic-sync"
     internal const val CAL_WORK_NAME = "goke-periodic-cal-sync"
     internal const val CAL_CONTENT_WORK_NAME = "goke-cal-content-sync"
     internal const val KEY_CONTENT_TRIGGERED = "content_triggered"
@@ -32,6 +34,13 @@ object PeriodicSync {
     private val fallbackConstraints =
         Constraints
             .Builder()
+            .setRequiresBatteryNotLow(true)
+            .build()
+
+    private val webDavConstraints =
+        Constraints
+            .Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
 
@@ -83,6 +92,38 @@ object PeriodicSync {
                 .setInputData(workDataOf(KEY_CONTENT_TRIGGERED to true))
                 .build()
         WorkManager.getInstance(context).enqueueUniqueWork(CAL_CONTENT_WORK_NAME, policy, req)
+    }
+
+    /** 跟随 WebDAV 自动同步开关排 / 撤后台周期同步任务（联网 + 非低电量约束，每 1 小时一次）。 */
+    fun followWebDav(
+        context: Context,
+        enabled: Boolean,
+    ) {
+        val wm = WorkManager.getInstance(context)
+        if (enabled) {
+            val req =
+                PeriodicWorkRequestBuilder<WebDavSyncWorker>(1, TimeUnit.HOURS)
+                    .setConstraints(webDavConstraints)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                    .build()
+            wm.enqueueUniquePeriodicWork(WEBDAV_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
+        } else {
+            wm.cancelUniqueWork(WEBDAV_WORK_NAME)
+        }
+    }
+}
+
+/** 一次后台 WebDAV 加密快照同步：联网且电量正常时自动合并远端与本地变更。 */
+class WebDavSyncWorker(
+    context: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.gokeApp
+        val prefs = app.webDavSync.state.value.prefs
+        if (!prefs.enabled || !prefs.isConfigured) return Result.success()
+        val outcome = app.webDavSync.syncNow()
+        return if (outcome.isSuccess) Result.success() else Result.retry()
     }
 }
 

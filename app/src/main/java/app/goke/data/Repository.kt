@@ -58,6 +58,14 @@ class Repository(
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
+    @Volatile
+    var trackPurges: Boolean = false
+        private set
+
+    fun setTrackPurges(enabled: Boolean) {
+        trackPurges = enabled
+    }
+
     private val lock = Mutex()
 
     /** 缓存已解析的变更集，避免历史页重组时反复 JSON 反序列化；按 LRU 限制上限。 */
@@ -173,10 +181,12 @@ class Repository(
                 val now = clock()
                 val next = _snapshot.value.undo(cs, now)
                 val touched = cs.changes.map { it.record.id }.distinct()
-                val deletes = cs.changes.filterIsInstance<Change.Add>().map { it.after.id }
+                val addedChanges = cs.changes.filterIsInstance<Change.Add>()
+                val deletes = addedChanges.map { it.after.id }
                 val deleteIds = deletes.toHashSet()
                 val upserts = touched.filter { it !in deleteIds }.mapNotNull { next.find(it) }
-                db.write(upserts, deletes, null, opId to now)
+                val tombstones = if (trackPurges) addedChanges.map { it.after.withMeta(now, now) } else emptyList()
+                db.write(upserts, deletes, null, opId to now, purged = tombstones)
                 _snapshot.value = next
                 if (historyLoaded) _history.value = db.ops(100)
                 true
@@ -217,9 +227,62 @@ class Repository(
     suspend fun purge(records: Collection<Record>) =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                db.write(emptyList(), records.map { it.id })
+                val now = clock()
+                val tombstones =
+                    if (trackPurges) {
+                        records.map { r -> if (r.deletedAt != null) r else r.withMeta(now, now) }
+                    } else {
+                        emptyList()
+                    }
+                db.write(emptyList(), records.map { it.id }, purged = tombstones)
                 _snapshot.value = _snapshot.value.purgeAll(records)
             }
+        }
+
+    /** 应用远端合并记录（严格更新或本地缺失，同时间戳时删除胜出），不写入 oplog 撤销历史。 */
+    suspend fun applyRemote(records: Collection<Record>): Int =
+        withContext(Dispatchers.IO) {
+            if (records.isEmpty()) return@withContext 0
+            lock.withLock {
+                val current = _snapshot.value
+                val toWrite =
+                    records.filter { remote ->
+                        val local = current.find(remote.id)
+                        when {
+                            local == null -> true
+                            remote.updatedAt > local.updatedAt -> true
+                            remote.updatedAt == local.updatedAt && remote.deletedAt != null && local.deletedAt == null -> true
+                            else -> false
+                        }
+                    }
+                if (toWrite.isEmpty()) return@withLock 0
+                db.write(toWrite, emptyList())
+                _snapshot.value = current.putAll(toWrite)
+                toWrite.size
+            }
+        }
+
+    /** 清空本地全部记录但不写墓碑（用于全新安装首次从云端拉取时丢弃自动生成的空默认学期）。 */
+    suspend fun discardAllLocal() =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val allIds = _snapshot.value.allRecords().map { it.id }
+                if (allIds.isNotEmpty()) {
+                    db.write(emptyList(), allIds)
+                }
+                _snapshot.value = Snapshot()
+            }
+        }
+
+    suspend fun pendingPurged(): List<Record> =
+        withContext(Dispatchers.IO) {
+            lock.withLock { db.loadPurged() }
+        }
+
+    suspend fun clearPurged(ids: Collection<String>) =
+        withContext(Dispatchers.IO) {
+            if (ids.isEmpty()) return@withContext
+            lock.withLock { db.clearPurged(ids) }
         }
 
     /**

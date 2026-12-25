@@ -33,12 +33,26 @@ interface ShareTokenVault {
     fun setShareManageToken(plain: String)
 }
 
+/** WebDAV 云同步密码与端到端加密口令的保管处；明文仅由 Keystore 加密落盘，绝不进备份与日志。 */
+interface WebDavCredentialVault {
+    fun webDavPassword(): String?
+
+    fun setWebDavPassword(plain: String)
+
+    fun webDavPassphrase(): String?
+
+    fun setWebDavPassphrase(plain: String)
+
+    fun clearWebDavCredentials()
+}
+
 /** 用 Android Keystore 里的 AES-GCM 密钥加密保存同步令牌、本地 MCP 令牌与教务密码；明文永远不落盘、不进备份与日志。 */
 class SecretStore(
     context: Context,
 ) : SyncTokenVault,
     McpTokenVault,
     ShareTokenVault,
+    WebDavCredentialVault,
     CampusVault {
     private val sp = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 
@@ -167,6 +181,21 @@ class SecretStore(
     override fun repairPhone(): String? = get("repair_phone")
 
     override fun setRepairPhone(plain: String) = put("repair_phone", plain)
+
+    /** WebDAV 登录密码或应用专用密码：加密落盘，断开连接时立即清除。 */
+    override fun webDavPassword(): String? = get("webdav_password")
+
+    override fun setWebDavPassword(plain: String) = put("webdav_password", plain)
+
+    /** WebDAV 客户端加密口令：加密落盘，断开连接时立即清除。 */
+    override fun webDavPassphrase(): String? = get("webdav_passphrase")
+
+    override fun setWebDavPassphrase(plain: String) = put("webdav_passphrase", plain)
+
+    override fun clearWebDavCredentials() {
+        put("webdav_password", "")
+        put("webdav_passphrase", "")
+    }
 
     companion object {
         // 历史命名（曾是 AI Key 的别名）；换名会生成新密钥，导致旧密文（同步令牌/教务密码）无法解密

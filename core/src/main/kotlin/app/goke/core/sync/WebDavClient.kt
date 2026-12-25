@@ -1,0 +1,510 @@
+package app.goke.core.sync
+
+import app.goke.core.export.ExportBundle
+import app.goke.core.model.Record
+import app.goke.core.model.Snapshot
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Base64
+
+data class WebDavConfig(
+    val serverUrl: String,
+    val username: String,
+    val password: String,
+    val remotePath: String = DEFAULT_REMOTE_PATH,
+    val passphrase: String? = null,
+    val allowInsecureHttp: Boolean = false,
+    val remoteBackupKeep: Int = DEFAULT_BACKUP_KEEP,
+) {
+    companion object {
+        const val DEFAULT_REMOTE_PATH = "/goke-sync"
+        const val DEFAULT_BACKUP_KEEP = 5
+    }
+}
+
+enum class WebDavErrorCode {
+    INVALID_URL,
+    INSECURE_HTTP_NOT_ALLOWED,
+    AUTH_FAILED,
+    FORBIDDEN,
+    NOT_FOUND,
+    CONFLICT_PRECONDITION_FAILED,
+    RATE_LIMITED,
+    SERVER_ERROR,
+    NETWORK_ERROR,
+    CRYPTO_ERROR,
+}
+
+class WebDavException(
+    val code: WebDavErrorCode,
+    message: String,
+    val statusCode: Int? = null,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
+data class WebDavHttpRequest(
+    val method: String,
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val body: ByteArray? = null,
+)
+
+data class WebDavHttpResponse(
+    val statusCode: Int,
+    val headers: Map<String, String> = emptyMap(),
+    val body: ByteArray = ByteArray(0),
+) {
+    fun header(name: String): String? = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+}
+
+interface WebDavTransport {
+    fun execute(request: WebDavHttpRequest): WebDavHttpResponse
+}
+
+data class RemoteBackupInfo(
+    val fileName: String,
+    val url: String,
+)
+
+data class WebDavSyncOutcome(
+    val mergeResult: MergeResult,
+    val etag: String?,
+    val syncedAt: Long,
+    val remoteBackupCreated: Boolean,
+)
+
+/**
+ * Standard `HttpURLConnection` WebDAV transport (supports `PROPFIND`, `MKCOL`, `GET`, `PUT`, `DELETE`).
+ */
+class HttpUrlConnectionWebDavTransport(
+    private val connectTimeoutMs: Int = 15_000,
+    private val readTimeoutMs: Int = 30_000,
+) : WebDavTransport {
+    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+        val conn =
+            try {
+                URI.create(request.url).toURL().openConnection() as HttpURLConnection
+            } catch (e: Exception) {
+                throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
+            }
+        try {
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
+            conn.instanceFollowRedirects = false
+            setRequestMethod(conn, request.method)
+            for ((k, v) in request.headers) {
+                conn.setRequestProperty(k, v)
+            }
+            if (request.body != null) {
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(request.body.size)
+                conn.outputStream.use { it.write(request.body) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val respHeaders = LinkedHashMap<String, String>()
+            for ((k, v) in conn.headerFields) {
+                if (k != null && !v.isNullOrEmpty()) {
+                    respHeaders[k] = v.first()
+                }
+            }
+            return WebDavHttpResponse(code, respHeaders, body)
+        } catch (e: WebDavException) {
+            throw e
+        } catch (e: IOException) {
+            throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun setRequestMethod(
+        conn: HttpURLConnection,
+        method: String,
+    ) {
+        try {
+            conn.requestMethod = method
+        } catch (_: java.net.ProtocolException) {
+            // HttpURLConnection rejects non-standard WebDAV verbs like PROPFIND / MKCOL; set via reflection.
+            var cls: Class<*>? = conn.javaClass
+            var set = false
+            while (cls != null && !set) {
+                try {
+                    val field = cls.getDeclaredField("method")
+                    field.isAccessible = true
+                    field.set(conn, method)
+                    set = true
+                } catch (_: NoSuchFieldException) {
+                    cls = cls.superclass
+                }
+            }
+            if (!set) {
+                conn.setRequestProperty("X-HTTP-Method-Override", method)
+            }
+        }
+    }
+}
+
+/**
+ * Stateless WebDAV snapshot sync client supporting:
+ * - HTTPS enforcement (with explicit opt-in for local LAN HTTP)
+ * - Connection & write-access probe (`testConnection`)
+ * - Fetch-merge-put with `ETag` / `If-Match` and HTTP 412 retry loop
+ * - Rolling remote backup snapshots under `<folder>/backups/`
+ */
+class WebDavClient(
+    private val transport: WebDavTransport = HttpUrlConnectionWebDavTransport(),
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    fun resolveFolderUrl(config: WebDavConfig): String {
+        val rawBase = config.serverUrl.trim().trimEnd('/')
+        val uri =
+            try {
+                URI(rawBase)
+            } catch (e: Exception) {
+                throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid server URL", cause = e)
+            }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http") {
+            throw WebDavException(WebDavErrorCode.INVALID_URL, "Server URL must use https:// or http://")
+        }
+        if (scheme == "http" && !config.allowInsecureHttp) {
+            throw WebDavException(
+                WebDavErrorCode.INSECURE_HTTP_NOT_ALLOWED,
+                "HTTPS is required by default; enable local HTTP opt-in to use http://",
+            )
+        }
+        if (uri.host.isNullOrBlank()) {
+            throw WebDavException(WebDavErrorCode.INVALID_URL, "Server URL is missing host")
+        }
+        val cleanPath = config.remotePath.trim().trim('/')
+        return if (cleanPath.isEmpty()) {
+            "$rawBase/"
+        } else {
+            "$rawBase/$cleanPath/"
+        }
+    }
+
+    fun testConnection(config: WebDavConfig) {
+        val folderUrl = resolveFolderUrl(config)
+        ensureCollection(config, folderUrl)
+        val probeUrl = "${folderUrl}$PROBE_FILE_NAME"
+        val putResp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "PUT",
+                    url = probeUrl,
+                    headers = authHeaders(config) + ("Content-Type" to "text/plain; charset=utf-8"),
+                    body = "goke-probe".toByteArray(Charsets.UTF_8),
+                ),
+            )
+        checkWriteStatus(putResp)
+        // Best-effort cleanup of probe file
+        runCatching {
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "DELETE",
+                    url = probeUrl,
+                    headers = authHeaders(config),
+                ),
+            )
+        }
+    }
+
+    fun sync(
+        config: WebDavConfig,
+        localProvider: () -> Pair<Snapshot, List<Record>>,
+        onApplyRemote: (MergeResult) -> Unit,
+        shouldWriteRemoteBackup: Boolean = false,
+        maxConflictRetries: Int = MAX_CONFLICT_RETRIES,
+    ): WebDavSyncOutcome {
+        val folderUrl = resolveFolderUrl(config)
+        ensureCollection(config, folderUrl)
+        val syncFileUrl = "${folderUrl}$SYNC_FILE_NAME"
+
+        var attempt = 0
+        while (true) {
+            attempt++
+            val getResp =
+                transport.execute(
+                    WebDavHttpRequest(
+                        method = "GET",
+                        url = syncFileUrl,
+                        headers = authHeaders(config),
+                    ),
+                )
+            val remoteBundle: ExportBundle?
+            val remoteEtag: String?
+            when (getResp.statusCode) {
+                200 -> {
+                    remoteBundle =
+                        try {
+                            SyncCrypto.decodeBundle(getResp.body, config.passphrase)
+                        } catch (e: SyncCryptoException) {
+                            throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
+                        }
+                    remoteEtag = getResp.header("ETag")
+                }
+
+                404 -> {
+                    remoteBundle = null
+                    remoteEtag = null
+                }
+
+                else -> {
+                    throw mapErrorStatus(getResp.statusCode)
+                }
+            }
+
+            val (localSnapshot, localPurged) = localProvider()
+            val mergeResult = SnapshotMerger.merge(localSnapshot, remoteBundle?.snapshot, localPurged)
+            val now = clock()
+
+            if (!mergeResult.remoteNeedsUpdate) {
+                if (mergeResult.toApplyLocally.isNotEmpty() || mergeResult.discardPristineLocal) {
+                    onApplyRemote(mergeResult)
+                }
+                return WebDavSyncOutcome(
+                    mergeResult = mergeResult,
+                    etag = remoteEtag,
+                    syncedAt = now,
+                    remoteBackupCreated = false,
+                )
+            }
+
+            val outBundle = ExportBundle(exportedAt = now, snapshot = mergeResult.mergedSnapshot)
+            val encodedPayload = SyncCrypto.encodeBundle(outBundle, config.passphrase)
+            val putHeaders = LinkedHashMap<String, String>(authHeaders(config))
+            putHeaders["Content-Type"] = "application/json; charset=utf-8"
+            if (!remoteEtag.isNullOrBlank()) {
+                putHeaders["If-Match"] = remoteEtag
+            } else if (remoteBundle == null) {
+                putHeaders["If-None-Match"] = "*"
+            }
+
+            val putResp =
+                transport.execute(
+                    WebDavHttpRequest(
+                        method = "PUT",
+                        url = syncFileUrl,
+                        headers = putHeaders,
+                        body = encodedPayload,
+                    ),
+                )
+
+            if (putResp.statusCode == 412 || putResp.statusCode == 409) {
+                if (attempt <= maxConflictRetries) {
+                    continue
+                }
+                throw WebDavException(
+                    WebDavErrorCode.CONFLICT_PRECONDITION_FAILED,
+                    "Concurrent remote modification conflict after $maxConflictRetries retries",
+                    statusCode = putResp.statusCode,
+                )
+            }
+            checkWriteStatus(putResp)
+
+            if (mergeResult.toApplyLocally.isNotEmpty() || mergeResult.discardPristineLocal) {
+                onApplyRemote(mergeResult)
+            }
+
+            val backupCreated =
+                if (shouldWriteRemoteBackup && config.remoteBackupKeep > 0) {
+                    runCatching {
+                        writeRollingBackup(config, folderUrl, encodedPayload, now)
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+
+            return WebDavSyncOutcome(
+                mergeResult = mergeResult,
+                etag = putResp.header("ETag") ?: remoteEtag,
+                syncedAt = now,
+                remoteBackupCreated = backupCreated,
+            )
+        }
+    }
+
+    fun listRemoteBackups(config: WebDavConfig): List<RemoteBackupInfo> {
+        val folderUrl = resolveFolderUrl(config)
+        val backupsUrl = "${folderUrl}$BACKUPS_DIR_NAME/"
+        val resp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "PROPFIND",
+                    url = backupsUrl,
+                    headers = authHeaders(config) + ("Depth" to "1"),
+                ),
+            )
+        if (resp.statusCode == 404) return emptyList()
+        if (resp.statusCode !in 200..299) throw mapErrorStatus(resp.statusCode)
+        val xml = resp.body.toString(Charsets.UTF_8)
+        val matches =
+            BACKUP_NAME_REGEX
+                .findAll(xml)
+                .map { it.value }
+                .distinct()
+                .sortedDescending()
+                .toList()
+        return matches.map { name -> RemoteBackupInfo(fileName = name, url = "$backupsUrl$name") }
+    }
+
+    fun fetchRemoteBackup(
+        config: WebDavConfig,
+        fileName: String,
+    ): ExportBundle {
+        require(BACKUP_NAME_REGEX.matches(fileName)) { "Invalid backup file name" }
+        val folderUrl = resolveFolderUrl(config)
+        val url = "${folderUrl}$BACKUPS_DIR_NAME/$fileName"
+        val resp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "GET",
+                    url = url,
+                    headers = authHeaders(config),
+                ),
+            )
+        if (resp.statusCode != 200) throw mapErrorStatus(resp.statusCode)
+        return try {
+            SyncCrypto.decodeBundle(resp.body, config.passphrase)
+        } catch (e: SyncCryptoException) {
+            throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
+        }
+    }
+
+    fun pushSnapshotDirect(
+        config: WebDavConfig,
+        snapshot: Snapshot,
+    ): String? {
+        val folderUrl = resolveFolderUrl(config)
+        ensureCollection(config, folderUrl)
+        val syncFileUrl = "${folderUrl}$SYNC_FILE_NAME"
+        val now = clock()
+        val payload = SyncCrypto.encodeBundle(ExportBundle(exportedAt = now, snapshot = snapshot), config.passphrase)
+        val resp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "PUT",
+                    url = syncFileUrl,
+                    headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                    body = payload,
+                ),
+            )
+        checkWriteStatus(resp)
+        return resp.header("ETag")
+    }
+
+    private fun writeRollingBackup(
+        config: WebDavConfig,
+        folderUrl: String,
+        encodedPayload: ByteArray,
+        nowMillis: Long,
+    ) {
+        val backupsUrl = "${folderUrl}$BACKUPS_DIR_NAME/"
+        ensureCollection(config, backupsUrl)
+        val stamp = BACKUP_STAMP_FMT.format(Instant.ofEpochMilli(nowMillis).atOffset(ZoneOffset.UTC))
+        val fileName = "backup-$stamp.json"
+        val putResp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "PUT",
+                    url = "$backupsUrl$fileName",
+                    headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                    body = encodedPayload,
+                ),
+            )
+        checkWriteStatus(putResp)
+
+        val existing = runCatching { listRemoteBackups(config) }.getOrDefault(emptyList())
+        if (existing.size > config.remoteBackupKeep) {
+            for (stale in existing.drop(config.remoteBackupKeep)) {
+                runCatching {
+                    transport.execute(
+                        WebDavHttpRequest(
+                            method = "DELETE",
+                            url = stale.url,
+                            headers = authHeaders(config),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun ensureCollection(
+        config: WebDavConfig,
+        collectionUrl: String,
+    ) {
+        val propResp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "PROPFIND",
+                    url = collectionUrl,
+                    headers = authHeaders(config) + ("Depth" to "0"),
+                ),
+            )
+        when (propResp.statusCode) {
+            in 200..299 -> {
+                return
+            }
+
+            404 -> {
+                val mkcolResp =
+                    transport.execute(
+                        WebDavHttpRequest(
+                            method = "MKCOL",
+                            url = collectionUrl,
+                            headers = authHeaders(config),
+                        ),
+                    )
+                if (mkcolResp.statusCode !in 200..299 && mkcolResp.statusCode != 405) {
+                    throw mapErrorStatus(mkcolResp.statusCode)
+                }
+            }
+
+            else -> {
+                throw mapErrorStatus(propResp.statusCode)
+            }
+        }
+    }
+
+    private fun authHeaders(config: WebDavConfig): Map<String, String> {
+        if (config.username.isBlank() && config.password.isBlank()) return emptyMap()
+        val token = Base64.getEncoder().encodeToString("${config.username}:${config.password}".toByteArray(Charsets.UTF_8))
+        return mapOf("Authorization" to "Basic $token")
+    }
+
+    private fun checkWriteStatus(resp: WebDavHttpResponse) {
+        if (resp.statusCode !in 200..299) {
+            throw mapErrorStatus(resp.statusCode)
+        }
+    }
+
+    private fun mapErrorStatus(code: Int): WebDavException =
+        when (code) {
+            401 -> WebDavException(WebDavErrorCode.AUTH_FAILED, "WebDAV authentication failed (401)", code)
+            403 -> WebDavException(WebDavErrorCode.FORBIDDEN, "WebDAV access forbidden (403)", code)
+            404 -> WebDavException(WebDavErrorCode.NOT_FOUND, "WebDAV resource not found (404)", code)
+            409, 412 -> WebDavException(WebDavErrorCode.CONFLICT_PRECONDITION_FAILED, "WebDAV precondition conflict ($code)", code)
+            429 -> WebDavException(WebDavErrorCode.RATE_LIMITED, "WebDAV server rate limited (429)", code)
+            in 500..599 -> WebDavException(WebDavErrorCode.SERVER_ERROR, "WebDAV server error ($code)", code)
+            else -> WebDavException(WebDavErrorCode.NETWORK_ERROR, "Unexpected WebDAV HTTP status ($code)", code)
+        }
+
+    companion object {
+        const val SYNC_FILE_NAME = "goke-sync.json"
+        const val BACKUPS_DIR_NAME = "backups"
+        private const val PROBE_FILE_NAME = ".goke-probe"
+        const val MAX_CONFLICT_RETRIES = 3
+        private val BACKUP_STAMP_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+        private val BACKUP_NAME_REGEX = Regex("backup-[0-9]{8}-[0-9]{6}\\.json")
+    }
+}

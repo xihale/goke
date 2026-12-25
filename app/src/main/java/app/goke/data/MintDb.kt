@@ -134,10 +134,30 @@ class MintDb(
             }
     }
 
+    fun loadPurged(): List<Record> {
+        val out = ArrayList<Record>()
+        readableDatabase.rawQuery("SELECT json FROM purged", null).use { c ->
+            while (c.moveToNext()) {
+                runCatching { MintJson.decodeFromString(Record.serializer(), c.getString(0)) }.getOrNull()?.let(out::add)
+            }
+        }
+        return out
+    }
+
+    fun clearPurged(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        writableDatabase.transaction {
+            for (id in ids) {
+                delete("purged", "id = ?", arrayOf(id))
+            }
+        }
+    }
+
     fun clearAll() {
         writableDatabase.transaction {
             delete("records", null, null)
             delete("oplog", null, null)
+            delete("purged", null, null)
         }
     }
 

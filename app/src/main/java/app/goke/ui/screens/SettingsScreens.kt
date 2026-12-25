@@ -940,9 +940,11 @@ fun RemindersScreen(onBack: () -> Unit) {
 private fun CalendarSyncNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val calState by app.calendarSync.state.collectAsStateWithLifecycle()
+    val webDavState by app.webDavSync.state.collectAsStateWithLifecycle()
     val count = calState.prefs.selectedCalendarIds.size
     val status =
         when {
+            webDavState.prefs.enabled && webDavState.prefs.isConfigured -> stringResource(R.string.webdav_status_on)
             !calState.prefs.enabled -> stringResource(R.string.cal_sync_status_off)
             count > 0 -> stringResource(R.string.cal_sync_status_count, count)
             else -> stringResource(R.string.cal_sync_status_on)
