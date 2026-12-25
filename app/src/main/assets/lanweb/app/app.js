@@ -2657,6 +2657,9 @@
       } else {
         renderMainStage();
       }
+      if (state.cancelledModal) {
+        renderCancelledModal();
+      }
       if (state.inspector && !options.preserveInspector) {
         renderInspector();
       }
@@ -2898,6 +2901,7 @@
     state.weekPopoverOpen = false;
     weekPopoverFocus.clearTrigger();
     closeShortcutHelp({ restoreFocus: false });
+    closeCancelledModal({ restoreFocus: false });
     if (preserveWorkbench) {
       if (state.inspector && state.inspector.pendingAction) {
         state.inspector.pendingAction = null;
@@ -3205,23 +3209,37 @@
   }
 
   function openCancelledWeekModal() {
+    closeWeekPopover(false, { restoreFocus: false });
+    cancelledModalFocus.captureTrigger({ itemKind: 'cancelled-week' });
     state.cancelledModal = { mode: 'week' };
     renderCancelledModal();
   }
 
   function openCancelledGhostModal(item) {
     if (!item || !item.course) return;
+    closeWeekPopover(false, { restoreFocus: false });
+    const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
+    cancelledModalFocus.captureTrigger({
+      itemKind: 'course',
+      itemId: item.course.id,
+      day: item.dayOfWeek,
+      start: startP,
+    });
     state.cancelledModal = { mode: 'ghost', courseId: item.course.id, week: item.week };
     renderCancelledModal();
   }
 
-  function closeCancelledModal() {
+  function closeCancelledModal({ restoreFocus = true } = {}) {
+    const wasOpen = Boolean(state.cancelledModal);
     state.cancelledModal = null;
     const modal = document.getElementById('cancelled-recovery-modal');
     if (modal) {
       modal.classList.add('hidden');
       modal.replaceChildren();
     }
+    cancelledModalFocus.syncState();
+    if (wasOpen && restoreFocus) cancelledModalFocus.restoreFocus();
+    else cancelledModalFocus.clearTrigger();
   }
 
   function openSlotPickerModal(dayOfWeek, startPeriod, endPeriod, entries) {
@@ -3366,19 +3384,25 @@
     if (!modal) return;
     const cfg = state.cancelledModal;
     if (!cfg || state.view !== 'timetable') {
-      modal.classList.add('hidden');
-      modal.replaceChildren();
+      if (cfg) {
+        closeCancelledModal({ restoreFocus: false });
+      } else {
+        modal.classList.add('hidden');
+        modal.replaceChildren();
+        cancelledModalFocus.syncState();
+      }
       return;
     }
     const sem = getActiveSemester();
     const cancelledAll = expandCancelledWeekCourses(sem, state.currentWeek);
     if (cfg.mode === 'week') {
       if (cancelledAll.length === 0) {
-        closeCancelledModal();
+        closeCancelledModal({ restoreFocus: true });
         return;
       }
       const list = el('div', { className: 'cancelled-modal-list' });
-      for (const item of cancelledAll) {
+      for (let idx = 0; idx < cancelledAll.length; idx += 1) {
+        const item = cancelledAll[idx];
         const c = item.course;
         const isExam = c.kind === 'EXAM';
         const isShift = isShiftCourse(c);
@@ -3409,9 +3433,10 @@
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
                 text: '恢复上课',
+                dataset: idx === 0 ? { overlayInitial: 'true' } : undefined,
                 onClick: async () => {
                   const ok = await restoreCourseException(item.exception);
-                  if (ok && cancelledAll.length <= 1) closeCancelledModal();
+                  if (ok && cancelledAll.length <= 1) closeCancelledModal({ restoreFocus: true });
                 },
               }),
               el('button', {
@@ -3419,7 +3444,7 @@
                 className: 'btn btn-soft btn-sm',
                 text: '课程详情',
                 onClick: () => {
-                  closeCancelledModal();
+                  closeCancelledModal({ restoreFocus: false });
                   openCourseInspector(c, item.week);
                 },
               }),
@@ -3446,7 +3471,7 @@
                 type: 'button',
                 className: 'icon-btn',
                 'aria-label': '关闭停课列表',
-                onClick: () => closeCancelledModal(),
+                onClick: () => closeCancelledModal({ restoreFocus: true }),
               },
               icon('close', 'ic-18'),
             ),
@@ -3455,12 +3480,13 @@
         ),
       );
       modal.classList.remove('hidden');
+      cancelledModalFocus.syncState();
       return;
     }
 
     const target = cancelledAll.find((it) => it.course.id === cfg.courseId && it.week === cfg.week);
     if (!target) {
-      closeCancelledModal();
+      closeCancelledModal({ restoreFocus: true });
       return;
     }
     const c = target.course;
@@ -3488,7 +3514,7 @@
               type: 'button',
               className: 'icon-btn',
               'aria-label': '关闭恢复弹窗',
-              onClick: () => closeCancelledModal(),
+              onClick: () => closeCancelledModal({ restoreFocus: true }),
             },
             icon('close', 'ic-18'),
           ),
@@ -3500,9 +3526,10 @@
             type: 'button',
             className: 'btn btn-primary btn-sm',
             text: '恢复上课',
+            dataset: { overlayInitial: 'true' },
             onClick: async () => {
               const ok = await restoreCourseException(target.exception);
-              if (ok) closeCancelledModal();
+              if (ok) closeCancelledModal({ restoreFocus: true });
             },
           }),
           el('button', {
@@ -3510,7 +3537,7 @@
             className: 'btn btn-soft btn-sm',
             text: '课程详情',
             onClick: () => {
-              closeCancelledModal();
+              closeCancelledModal({ restoreFocus: false });
               openCourseInspector(c, target.week);
             },
           }),
@@ -3519,7 +3546,7 @@
             className: 'btn btn-soft btn-sm',
             text: '在此节次新建',
             onClick: () => {
-              closeCancelledModal();
+              closeCancelledModal({ restoreFocus: false });
               openCourseInspector(null, target.week, null, {
                 dayOfWeek: target.dayOfWeek,
                 startPeriod: startP,
@@ -3531,6 +3558,7 @@
       ),
     );
     modal.classList.remove('hidden');
+    cancelledModalFocus.syncState();
   }
 
   function switchSemester(semesterId, options = {}) {
@@ -7444,8 +7472,12 @@
         controlId: activeOutside && activeOutside.id ? activeOutside.id : null,
         itemKind: meta.itemKind || null,
         itemId: meta.itemId || null,
-        day: activeOutside && activeOutside.dataset ? activeOutside.dataset.day || null : null,
-        start: activeOutside && activeOutside.dataset ? activeOutside.dataset.start || null : null,
+        day:
+          (activeOutside && activeOutside.dataset && activeOutside.dataset.day) ||
+          (meta.day != null ? String(meta.day) : null),
+        start:
+          (activeOutside && activeOutside.dataset && activeOutside.dataset.start) ||
+          (meta.start != null ? String(meta.start) : null),
         shiftDate: activeOutside && activeOutside.dataset ? activeOutside.dataset.shiftDate || null : null,
         navView:
           activeOutside && activeOutside.closest('#nav-list') && activeOutside.dataset
@@ -7642,6 +7674,40 @@
     getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
   });
 
+  const cancelledModalFocus = createOverlayFocusController({
+    mode: 'modal',
+    getPanel: () => document.getElementById('cancelled-recovery-modal'),
+    getBackgroundContainers: () =>
+      [document.getElementById('app-shell'), document.getElementById('gate-view')].filter(Boolean),
+    isOpen: () => Boolean(state.cancelledModal),
+    getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
+    resolveTrigger: (desc) => {
+      const stage = document.getElementById('main-stage');
+      if (!stage) return null;
+      if (desc && desc.itemKind === 'course' && desc.itemId) {
+        const candidates = Array.from(
+          stage.querySelectorAll('[data-course-id], [data-cancelled-course-id]'),
+        ).filter(
+          (node) =>
+            node.dataset.courseId === desc.itemId ||
+            node.dataset.cancelledCourseId === desc.itemId,
+        );
+        const exact = candidates.find(
+          (node) =>
+            desc.day &&
+            desc.start &&
+            node.dataset.day === desc.day &&
+            node.dataset.start === desc.start,
+        );
+        const match = exact || candidates[0];
+        if (match && isElementFocusable(match)) return match;
+      }
+      const stripBtn = stage.querySelector('.tt-cancelled-strip button');
+      if (isElementFocusable(stripBtn)) return stripBtn;
+      return null;
+    },
+  });
+
   const weekPopoverFocus = createOverlayFocusController({
     mode: 'popover',
     getPanel: () => document.querySelector('#topbar-left .week-jump-popover'),
@@ -7652,6 +7718,10 @@
   });
 
   const inspectorFocus = createInspectorFocusController();
+
+  function isAnyBlockingModalOpen() {
+    return inspectorFocus.isModalOpen() || cancelledModalFocus.isModalOpen();
+  }
 
   // direct grid creation entry uses defaultKind = null so the timetable filter decides the kind
   function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = null, slotDefaults = null, options = {}) {
@@ -10514,7 +10584,7 @@
     const cancelledModal = document.getElementById('cancelled-recovery-modal');
     if (cancelledModal) {
       cancelledModal.addEventListener('click', (e) => {
-        if (e.target === cancelledModal) closeCancelledModal();
+        if (e.target === cancelledModal) closeCancelledModal({ restoreFocus: true });
       });
     }
 
@@ -10606,7 +10676,7 @@
           return;
         }
         if (state.cancelledModal) {
-          closeCancelledModal();
+          closeCancelledModal({ restoreFocus: true });
           return;
         }
         if (state.shortcutHelpOpen) {
@@ -10640,7 +10710,7 @@
           return;
         }
       }
-      if (state.inspector && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if (!cancelledModalFocus.isModalOpen() && state.inspector && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         const panel = document.getElementById('inspector');
         const form = document.getElementById('inspector-form');
         if (panel && !panel.classList.contains('hidden') && form && (panel.contains(target) || !inEditable)) {
@@ -10653,7 +10723,7 @@
         }
         return;
       }
-      if (inspectorFocus.isModalOpen()) return;
+      if (isAnyBlockingModalOpen()) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
         if (!inEditable && state.undoStack.length > 0) {
           e.preventDefault();

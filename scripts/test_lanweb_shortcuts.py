@@ -1100,6 +1100,85 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
         finally:
             context.close()
 
+    def test_cancelled_recovery_modal_blocks_global_shortcuts_and_undo(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            # Cancel course-2 in week 3 so both .tt-cancelled-strip and ghost block exist,
+            # and state.undoStack has an undoable entry.
+            page.click('[data-course-id="course-2"]')
+            page.wait_for_selector("#inspector:not(.hidden)")
+            page.locator(".exception-actions button", has_text="第 3 周停课").click()
+            self._wait_for_push_count(page, 1)
+            page.keyboard.press("Escape")
+            page.locator("#inspector").wait_for(state="hidden")
+            page.wait_for_selector(".tt-cancelled-strip button")
+
+            initial_week = page.locator("#topbar-left .week-label").inner_text().strip()
+
+            def _assert_shortcuts_blocked(open_trigger_selector: str) -> None:
+                trigger = page.locator(open_trigger_selector)
+                trigger.focus()
+                page.keyboard.press("Enter")
+                page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
+
+                for key in (
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "?",
+                    "n",
+                    "/",
+                    "[",
+                    "]",
+                    "Control+z",
+                    "Meta+z",
+                ):
+                    page.keyboard.press(key)
+
+                # Modal stays open, focus remains trapped inside modal, no background navigation or undo occurred
+                self.assertFalse(
+                    page.locator("#cancelled-recovery-modal").evaluate(
+                        "el => el.classList.contains('hidden')"
+                    )
+                )
+                self.assertTrue(
+                    page.evaluate(
+                        "() => Boolean(document.getElementById('cancelled-recovery-modal')?.contains(document.activeElement))"
+                    )
+                )
+                self.assertEqual(
+                    page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
+                    "timetable",
+                )
+                self.assertEqual(
+                    page.locator("#topbar-left .week-label").inner_text().strip(), initial_week
+                )
+                self.assertTrue(
+                    page.locator("#shortcut-help-modal").evaluate(
+                        "el => el.classList.contains('hidden')"
+                    )
+                )
+                self.assertTrue(
+                    page.locator("#inspector").evaluate("el => el.classList.contains('hidden')")
+                )
+                self.assertEqual(len(self.mock_state.pushed_batches), 1)
+
+                # Escape closes modal and restores focus to trigger
+                page.keyboard.press("Escape")
+                page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
+                self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
+
+            # Verify in both week mode and ghost mode
+            _assert_shortcuts_blocked(".tt-cancelled-strip button")
+            _assert_shortcuts_blocked(
+                '.course-block.is-cancelled[data-cancelled-course-id="course-2"]'
+            )
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
 
 if __name__ == "__main__":
     unittest.main()
