@@ -40,7 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,7 +76,7 @@ private fun syncStamp(ms: Long): String = LocalDateTime.ofInstant(Instant.ofEpoc
 /** 「同步设置」：WebDAV 加密云同步与系统日历双向同步统一设置页（从设置主页进入）。 */
 @Composable
 fun CalendarSyncScreen(onBack: () -> Unit) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -92,7 +92,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                         app.webDavSync.syncNow().onSuccess { outcome ->
                             actions.feedback(FeedbackEvent.SUCCESS)
                             actions.toast(
-                                ctx.getString(
+                                resources.getString(
                                     R.string.webdav_sync_done_toast,
                                     outcome.mergeResult.pulledCount,
                                     outcome.mergeResult.pushedCount,
@@ -103,7 +103,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                     if (calState.prefs.enabled) {
                         runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
                             actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                            actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
                         }
                     }
                 }
@@ -127,7 +127,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
 
 @Composable
 private fun WebDavSyncSection() {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -250,7 +250,7 @@ private fun WebDavSyncSection() {
                                             allowInsecureHttp = allowInsecureHttp,
                                         ).onSuccess {
                                             actions.feedback(FeedbackEvent.SUCCESS)
-                                            actions.toast(ctx.getString(R.string.webdav_test_success))
+                                            actions.toast(resources.getString(R.string.webdav_test_success))
                                         }
                                 }
                             },
@@ -280,7 +280,7 @@ private fun WebDavSyncSection() {
                                     app.webDavSync.syncNow().onSuccess { outcome ->
                                         actions.feedback(FeedbackEvent.SUCCESS)
                                         actions.toast(
-                                            ctx.getString(
+                                            resources.getString(
                                                 R.string.webdav_sync_done_toast,
                                                 outcome.mergeResult.pulledCount,
                                                 outcome.mergeResult.pushedCount,
@@ -346,7 +346,7 @@ private fun WebDavSyncSection() {
                                     app.webDavSync.syncNow().onSuccess { outcome ->
                                         actions.feedback(FeedbackEvent.SUCCESS)
                                         actions.toast(
-                                            ctx.getString(
+                                            resources.getString(
                                                 R.string.webdav_sync_done_toast,
                                                 outcome.mergeResult.pulledCount,
                                                 outcome.mergeResult.pushedCount,
@@ -448,7 +448,7 @@ private fun WebDavSyncSection() {
                     onClick = {
                         showDisconnectConfirm = false
                         app.webDavSync.disconnect()
-                        actions.toast(ctx.getString(R.string.webdav_disconnected_toast))
+                        actions.toast(resources.getString(R.string.webdav_disconnected_toast))
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
@@ -476,7 +476,7 @@ private fun WebDavSyncSection() {
                         scope.launch {
                             app.webDavSync.restoreRemoteBackup(target).onSuccess {
                                 actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(ctx.getString(R.string.webdav_backup_restored_toast, target))
+                                actions.toast(resources.getString(R.string.webdav_backup_restored_toast, target))
                             }
                         }
                     },
@@ -495,7 +495,7 @@ private fun WebDavSyncSection() {
 
 @Composable
 private fun SystemCalendarSection() {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -641,7 +641,7 @@ private fun SystemCalendarSection() {
                                     scope.launch {
                                         val n = app.calendarSync.syncNow()
                                         actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                                        actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
                                     }
                                 },
                             ) {
@@ -657,7 +657,7 @@ private fun SystemCalendarSection() {
                                         scope.launch {
                                             if (app.calendarSync.ensureLocalCalendar() != null) {
                                                 actions.feedback(FeedbackEvent.SUCCESS)
-                                                actions.toast(ctx.getString(R.string.cal_sync_local_created))
+                                                actions.toast(resources.getString(R.string.cal_sync_local_created))
                                             }
                                         }
                                     },
@@ -695,7 +695,7 @@ private fun SystemCalendarSection() {
                                     scope.launch {
                                         val n = app.calendarSync.syncNow()
                                         actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                                        actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
                                     }
                                 },
                                 primaryActionEnabled = !state.syncing,
