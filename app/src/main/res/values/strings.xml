@@ -1356,6 +1356,9 @@
     <string name="semester_create_default_name">新学期</string>
     <string name="semester_create_action">创建学期</string>
     <string name="semester_switch_title">切换学期</string>
+    <string name="semester_switch_confirm_title">切换主课表</string>
+    <string name="semester_switch_confirm_msg">将「%1$s」设为主课表？今日视图、小组件与教务同步将跟随主课表。</string>
+    <string name="semester_switch_confirm_action">设为主课表</string>
     <string name="semester_current_tag">当前</string>
     <string name="semester_switched_toast">已切换至「%1$s」</string>
     <string name="semester_delete">删除学期</string>

@@ -117,14 +117,16 @@ sealed interface Route {
 
     @Serializable data object Reliability : Route
 
-    /** uri 为空表示先让用户选择文件。 */
+    /** uri 为空表示先让用户选择文件；[targetSemesterId] 非空时预选目标课表。 */
     @Serializable data class Import(
         val uri: String?,
+        val targetSemesterId: String? = null,
     ) : Route
 
-    /** 从同学分享的课表链接或分享码导入；[initialInput] 非空时自动填入并拉取。 */
+    /** 从同学分享的课表链接或分享码导入；[initialInput] 非空时自动填入并拉取；[targetSemesterId] 非空时预选目标课表。 */
     @Serializable data class ShareImport(
         val initialInput: String? = null,
+        val targetSemesterId: String? = null,
     ) : Route
 
     @Serializable data class CourseEdit(

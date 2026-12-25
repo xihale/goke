@@ -1013,6 +1013,7 @@ private fun readName(
 fun ImportScreen(
     uri: String?,
     onBack: () -> Unit,
+    targetSemesterId: String? = null,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
@@ -1023,22 +1024,34 @@ fun ImportScreen(
     val snap = liveSnapshot()
     val settings = settingsState()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
-    val sem = snap.currentSemester
     val activeSemesters =
         remember(snap.semesters) {
             snap.semesters
                 .filter { it.deletedAt == null }
                 .sortedWith(compareByDescending<Semester> { it.isCurrent }.thenBy { it.isReference }.thenByDescending { it.week1Monday })
         }
+    val sem =
+        targetSemesterId?.let { id -> activeSemesters.firstOrNull { it.id == id } }
+            ?: snap.currentSemester
     var state by remember { mutableStateOf<ImportState>(if (uri == null) ImportState.Pick else ImportState.Loading) }
     var fileName by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(IcsMode.COURSES) }
     var useSuggestedWeek1 by remember { mutableStateOf(false) }
-    var targetMode by remember { mutableStateOf(ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = false)) }
-    var selectedSemesterId by remember { mutableStateOf<String?>(sem?.id ?: activeSemesters.firstOrNull()?.id) }
+    var targetMode by remember {
+        mutableStateOf(
+            ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = false, targetSemesterId = targetSemesterId),
+        )
+    }
+    var selectedSemesterId by remember {
+        mutableStateOf<String?>(
+            activeSemesters.firstOrNull { it.id == targetSemesterId }?.id
+                ?: sem?.id
+                ?: activeSemesters.firstOrNull()?.id,
+        )
+    }
     var replaceImported by remember { mutableStateOf(false) }
     var referenceName by remember { mutableStateOf("") }
-    LaunchedEffect(activeSemesters) {
+    LaunchedEffect(activeSemesters, targetSemesterId) {
         if (activeSemesters.isEmpty()) {
             if (targetMode == ImportTargetMode.EXISTING_SEMESTER) {
                 targetMode = ImportTargetMode.AUTO_PRIMARY
@@ -1046,10 +1059,13 @@ fun ImportScreen(
             selectedSemesterId = null
         } else {
             if (targetMode == ImportTargetMode.AUTO_PRIMARY) {
-                targetMode = ImportTargetMode.EXISTING_SEMESTER
+                targetMode = ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = false, targetSemesterId = targetSemesterId)
             }
             if (selectedSemesterId == null || activeSemesters.none { it.id == selectedSemesterId }) {
-                selectedSemesterId = sem?.id ?: activeSemesters.first().id
+                selectedSemesterId =
+                    activeSemesters.firstOrNull { it.id == targetSemesterId }?.id
+                        ?: sem?.id
+                        ?: activeSemesters.first().id
             }
         }
     }
@@ -1667,6 +1683,7 @@ private data class PlanResult(
 fun ImportShareScreen(
     initialInput: String?,
     onBack: () -> Unit,
+    targetSemesterId: String? = null,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
@@ -1676,13 +1693,15 @@ fun ImportShareScreen(
     val scope = rememberCoroutineScope()
     val snap = liveSnapshot()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
-    val sem = snap.currentSemester
     val activeSemesters =
         remember(snap.semesters) {
             snap.semesters
                 .filter { it.deletedAt == null }
                 .sortedWith(compareByDescending<Semester> { it.isCurrent }.thenBy { it.isReference }.thenByDescending { it.week1Monday })
         }
+    val sem =
+        targetSemesterId?.let { id -> activeSemesters.firstOrNull { it.id == id } }
+            ?: snap.currentSemester
 
     var input by remember { mutableStateOf(initialInput.orEmpty()) }
     var loading by remember { mutableStateOf(false) }
@@ -1691,14 +1710,24 @@ fun ImportShareScreen(
     var parsedImport by remember { mutableStateOf<SharedTimetableImport?>(null) }
     var warnings by remember { mutableStateOf<List<String>>(emptyList()) }
     var applySemesterMeta by remember { mutableStateOf(false) }
-    var targetMode by remember { mutableStateOf(ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true)) }
-    var selectedSemesterId by remember { mutableStateOf<String?>(sem?.id ?: activeSemesters.firstOrNull()?.id) }
+    var targetMode by remember {
+        mutableStateOf(
+            ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true, targetSemesterId = targetSemesterId),
+        )
+    }
+    var selectedSemesterId by remember {
+        mutableStateOf<String?>(
+            activeSemesters.firstOrNull { it.id == targetSemesterId }?.id
+                ?: sem?.id
+                ?: activeSemesters.firstOrNull()?.id,
+        )
+    }
     var replaceImported by remember { mutableStateOf(false) }
     var referenceName by remember { mutableStateOf("") }
     var newSemId by remember { mutableStateOf(Ids.next()) }
     val todayMonday = remember { LocalDate.now().with(DayOfWeek.MONDAY) }
 
-    LaunchedEffect(activeSemesters) {
+    LaunchedEffect(activeSemesters, targetSemesterId) {
         if (activeSemesters.isEmpty()) {
             if (targetMode == ImportTargetMode.EXISTING_SEMESTER) {
                 targetMode = ImportTargetMode.AUTO_PRIMARY
@@ -1706,10 +1735,13 @@ fun ImportShareScreen(
             selectedSemesterId = null
         } else {
             if (targetMode == ImportTargetMode.AUTO_PRIMARY) {
-                targetMode = ImportTargetMode.NEW_REFERENCE
+                targetMode = ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true, targetSemesterId = targetSemesterId)
             }
             if (selectedSemesterId == null || activeSemesters.none { it.id == selectedSemesterId }) {
-                selectedSemesterId = sem?.id ?: activeSemesters.first().id
+                selectedSemesterId =
+                    activeSemesters.firstOrNull { it.id == targetSemesterId }?.id
+                        ?: sem?.id
+                        ?: activeSemesters.first().id
             }
         }
     }
@@ -1757,7 +1789,16 @@ fun ImportShareScreen(
                     parsedImport = value
                     warnings = res.warnings
                     newSemId = Ids.next()
-                    targetMode = ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true)
+                    targetMode =
+                        ImportPlanner.defaultTargetMode(
+                            activeSemesters,
+                            isShareImport = true,
+                            targetSemesterId = targetSemesterId,
+                        )
+                    selectedSemesterId =
+                        activeSemesters.firstOrNull { it.id == targetSemesterId }?.id
+                            ?: sem?.id
+                            ?: activeSemesters.firstOrNull()?.id
                     referenceName =
                         value.displayName.ifBlank {
                             value.semesterName.ifBlank { ctx.getString(R.string.share_import_default_name) }

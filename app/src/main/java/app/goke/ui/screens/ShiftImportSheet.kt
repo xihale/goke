@@ -179,12 +179,18 @@ private fun readClipboardText(ctx: Context): String =
  * 回到课表高亮预览。多人且未匹配时只多一步「你是谁？」。
  */
 @Composable
-fun ShiftImportSheet(onDismiss: () -> Unit) {
+fun ShiftImportSheet(
+    onDismiss: () -> Unit,
+    targetSemesterId: String? = null,
+) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
-    val sem = liveSnapshot().currentSemester
+    val snap = liveSnapshot()
+    val sem =
+        targetSemesterId?.let { id -> snap.semesters.firstOrNull { it.id == id && it.deletedAt == null } }
+            ?: snap.currentSemester
     val settings = settingsState()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
     var parsed by remember { mutableStateOf<ParsedShiftSchedule?>(null) }
