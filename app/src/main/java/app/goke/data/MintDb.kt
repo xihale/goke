@@ -22,7 +22,7 @@ data class OpRow(
  * 本地存储：所有实体存成一张「records」表（JSON + 元数据），与 core 的快照模型一一对应，
  * 另有「oplog」保存每次变更集。见 ADR-0002。
  */
-class MintDb(
+open class MintDb(
     context: Context,
     name: String = "goke.db",
 ) : SQLiteOpenHelper(context, name, null, 2) {
@@ -108,7 +108,7 @@ class MintDb(
         }
     }
 
-    fun ops(limit: Int = 100): List<OpRow> {
+    open fun ops(limit: Int = 100): List<OpRow> {
         val out = ArrayList<OpRow>()
         readableDatabase
             .rawQuery(

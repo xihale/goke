@@ -215,11 +215,10 @@ fun HistoryScreen(onBack: () -> Unit) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // oplog 按需加载：冷启动不再读 100 条大 JSON，进入本页时才读
     androidx.compose.runtime.LaunchedEffect(Unit) { app.repo.ensureHistoryLoaded() }
-    val history by app.repo.history.collectAsStateWithLifecycle()
-    val snapshot by app.repo.snapshot.collectAsStateWithLifecycle()
+    val entries by remember(app.repo) { app.repo.historyEntriesFlow() }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     MintScreen(title = stringResource(R.string.history_title), onBack = onBack) {
-        if (history.isEmpty()) {
+        if (entries.isEmpty()) {
             EmptyState(stringResource(R.string.history_empty), Modifier.padding(top = 48.dp), icon = Icons.Rounded.History)
         } else {
             LazyColumn(
@@ -229,8 +228,9 @@ fun HistoryScreen(onBack: () -> Unit) {
                         .PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                itemsIndexed(history, key = { _, op -> op.id }) { idx, op ->
-                    ExpressiveGroupItem(index = idx, count = history.size) {
+                itemsIndexed(entries, key = { _, entry -> entry.op.id }) { idx, entry ->
+                    val op = entry.op
+                    ExpressiveGroupItem(index = idx, count = entries.size) {
                         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 10.dp)) {
                             Text(op.description.ifBlank { stringResource(R.string.history_unnamed) }, style = MaterialTheme.typography.titleMedium)
                             val src =
@@ -246,8 +246,8 @@ fun HistoryScreen(onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            val canUndo = app.repo.undoable(op, snapshot)
-                            val canRedo = app.repo.redoable(op, snapshot)
+                            val canUndo = entry.canUndo
+                            val canRedo = entry.canRedo
                             if (canUndo || canRedo) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton(onClick = {

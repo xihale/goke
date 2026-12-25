@@ -18,13 +18,28 @@ import app.goke.core.model.Task
 import app.goke.core.model.TaskList
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/** 历史页预计算条目：在后台线程完成 ChangeSet 解析与撤销/重做资格判定。 */
+data class HistoryEntry(
+    val op: OpRow,
+    val canUndo: Boolean,
+    val canRedo: Boolean,
+)
 
 /**
  * 数据仓库：持有内存快照（StateFlow），所有写入都是「变更集」——写库 + 记录历史 + 更新快照，
@@ -44,16 +59,40 @@ class Repository(
     /** 操作历史按需加载：从未打开过历史页就不读 oplog（冷启动路径上省掉 100 条大 JSON 的解析）。 */
     private var historyLoaded = false
 
-    /** 打开历史页（或撤销页）时调用；之后每次提交都会刷新内存中的历史。 */
+    /** 打开历史页（或撤销页）时调用；之后每次提交都会增量刷新内存中的历史。 */
     suspend fun ensureHistoryLoaded() =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!historyLoaded) {
-                    _history.value = db.ops(100)
+                    _history.value = db.ops(HISTORY_LIMIT)
                     historyLoaded = true
                 }
             }
         }
+
+    /**
+     * 在后台调度器预计算历史列表的撤销/重做资格；
+     * 当新的 [Snapshot] 或 [history] 到来时通过 [mapLatest] 取消陈旧计算。
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun historyEntriesFlow(dispatcher: CoroutineDispatcher = Dispatchers.Default): Flow<List<HistoryEntry>> =
+        combine(history, snapshot) { ops, snap -> ops to snap }
+            .mapLatest { (ops, snap) -> computeHistoryEntries(ops, snap) }
+            .flowOn(dispatcher)
+
+    internal suspend fun computeHistoryEntries(
+        ops: List<OpRow>,
+        snapshot: Snapshot,
+    ): List<HistoryEntry> =
+        ops.map { op ->
+            currentCoroutineContext().ensureActive()
+            val cs = parseChangeSet(op)
+            val canUndo = op.undoneAt == null && cs != null && snapshot.canUndo(cs)
+            val canRedo = op.undoneAt != null && cs != null && snapshot.canRedo(cs)
+            HistoryEntry(op = op, canUndo = canUndo, canRedo = canRedo)
+        }
+
+    internal fun isChangeSetCached(opId: String): Boolean = synchronized(changeSetCache) { changeSetCache.containsKey(opId) }
 
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
@@ -144,10 +183,16 @@ class Repository(
                 val upserts = ids.mapNotNull { next.find(it) }
                 val op = if (record && !cs.isEmpty) OpRow(cs.id, now, cs.description, cs.source.name, cs.toJson(), null) else null
                 db.write(upserts, emptyList(), op)
-                if (op != null) db.trimOps()
+                if (op != null) {
+                    db.trimOps()
+                    synchronized(changeSetCache) {
+                        changeSetCache[op.id] = cs
+                    }
+                }
                 _snapshot.value = next
-                // 历史从未被加载过就不再回读 oplog：编辑路径上省掉一次 100 条大 JSON 的查询+解析
-                if (op != null && historyLoaded) _history.value = db.ops(100)
+                if (op != null && historyLoaded) {
+                    _history.value = prependHistory(_history.value, op)
+                }
                 cs
             }
         }
@@ -178,7 +223,9 @@ class Repository(
                 val upserts = touched.filter { it !in deleteIds }.mapNotNull { next.find(it) }
                 db.write(upserts, deletes, null, opId to now)
                 _snapshot.value = next
-                if (historyLoaded) _history.value = db.ops(100)
+                if (historyLoaded) {
+                    _history.value = updateHistoryUndoneAt(_history.value, opId, now)
+                }
                 true
             }
         }
@@ -199,7 +246,9 @@ class Repository(
                         .mapNotNull { next.find(it) }
                 db.write(upserts, emptyList(), null, opId to null)
                 _snapshot.value = next
-                if (historyLoaded) _history.value = db.ops(100)
+                if (historyLoaded) {
+                    _history.value = updateHistoryUndoneAt(_history.value, opId, null)
+                }
                 true
             }
         }
@@ -241,8 +290,39 @@ class Repository(
         }
     }
 
+    private fun prependHistory(
+        current: List<OpRow>,
+        op: OpRow,
+    ): List<OpRow> {
+        val withoutDup = if (current.any { it.id == op.id }) current.filterNot { it.id == op.id } else current
+        return if (withoutDup.isEmpty() || op.createdAt >= withoutDup.first().createdAt) {
+            ArrayList<OpRow>(minOf(withoutDup.size + 1, HISTORY_LIMIT)).apply {
+                add(op)
+                val takeCount = minOf(withoutDup.size, HISTORY_LIMIT - 1)
+                for (i in 0 until takeCount) add(withoutDup[i])
+            }
+        } else {
+            (listOf(op) + withoutDup).sortedByDescending { it.createdAt }.take(HISTORY_LIMIT)
+        }
+    }
+
+    private fun updateHistoryUndoneAt(
+        current: List<OpRow>,
+        opId: String,
+        undoneAt: Long?,
+    ): List<OpRow> {
+        val idx = current.indexOfFirst { it.id == opId }
+        if (idx < 0) return current
+        val target = current[idx]
+        if (target.undoneAt == undoneAt) return current
+        return ArrayList(current).apply {
+            set(idx, target.copy(undoneAt = undoneAt))
+        }
+    }
+
     companion object {
         const val TRASH_DAYS = 30
+        internal const val HISTORY_LIMIT = 100
         private const val CHANGE_SET_CACHE_LIMIT = 128
     }
 }
