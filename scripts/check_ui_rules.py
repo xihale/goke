@@ -29,6 +29,10 @@ RAW_EXCEPTION_PATTERNS = (
     ),
 )
 BANNED_INTERNAL_JARGON_RE = re.compile(r"(半开源|逆向|协议适配器|私有协议)")
+TONAL_FIELD_SEARCH_ARG_RE = re.compile(
+    r"\b(?:placeholder|label)\s*=\s*(?:[A-Za-z0-9_.]+\s*\(\s*)?R\.string\.[A-Za-z0-9_]*search[A-Za-z0-9_]*",
+    re.IGNORECASE,
+)
 
 
 def has_opt_out(lines: list[str], line_no: int, marker: str) -> bool:
@@ -254,6 +258,26 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             for rule_id, pattern, message in primitive_rules:
                 if pattern.search(line) and not has_opt_out(lines, i, KT_OPT_OUT):
                     violations.append((rule_id, rel, i, message))
+
+    # 8b. no-tonal-field-search (all ui/ files excluding FormKit.kt)
+    if path.name != "FormKit.kt":
+        for _name, start, call in iter_calls(text, ("TonalField",)):
+            call_start_line = text[:start].count("\n") + 1
+            code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
+            m_search = TONAL_FIELD_SEARCH_ARG_RE.search(code_call)
+            if m_search:
+                match_line = text[: start + m_search.start()].count("\n") + 1
+                if not has_opt_out(lines, call_start_line, KT_OPT_OUT) and not has_opt_out(
+                    lines, match_line, KT_OPT_OUT
+                ):
+                    violations.append(
+                        (
+                            "no-tonal-field-search",
+                            rel,
+                            call_start_line,
+                            "搜索输入禁止使用 TonalField，请改用 MintSearchBar（确需豁免请加 // ui-lint-ok:）",
+                        )
+                    )
 
     # 9. no-raw-exception-message & 10. no-internal-adapter-jargon
     if path.name != "ErrorMessageMapper.kt":

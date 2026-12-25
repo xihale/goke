@@ -349,10 +349,13 @@ fun CourseSheet(
                                     }
                                 }
                                 if (allCandidates.size > 5) {
-                                    TonalField(
-                                        label = stringResource(R.string.course_todos_bind_search),
+                                    val searchLabel = stringResource(R.string.course_todos_bind_search)
+                                    MintSearchBar(
                                         value = bindQuery,
-                                        onChange = { bindQuery = it },
+                                        onValueChange = { bindQuery = it },
+                                        placeholder = searchLabel,
+                                        contentDescription = searchLabel,
+                                        clearContentDescription = stringResource(R.string.settings_search_clear_cd),
                                         modifier = Modifier.padding(bottom = 8.dp),
                                     )
                                 }

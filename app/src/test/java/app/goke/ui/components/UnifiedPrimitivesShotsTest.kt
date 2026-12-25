@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -115,6 +117,49 @@ class UnifiedPrimitivesShotsTest {
 
         rule.onNodeWithTag("settings_search_clear").performClick()
         assertEquals(1, cleared)
+    }
+
+    @Test
+    fun mintSearchBarDisablesSubmitButtonAndBlocksImeSearchWhenSubmitDisabled() {
+        var submitted = 0
+        val submitEnabled = mutableStateOf(false)
+        rule.setContent {
+            GokeTheme(settings = Settings(darkMode = DarkMode.LIGHT, themeSource = ThemeSource.DYNAMIC)) {
+                var query by remember { mutableStateOf("Robotics") }
+                Surface {
+                    MintSearchBar(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "Search activities",
+                        clearContentDescription = "Clear search",
+                        onSearch = { submitted++ },
+                        submitContentDescription = "Submit search",
+                        submitEnabled = submitEnabled.value,
+                        inputTestTag = "erke_search_input",
+                    )
+                }
+            }
+        }
+
+        rule
+            .onNodeWithContentDescription("Submit search")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .performClick()
+        rule.onNodeWithTag("erke_search_input").performImeAction()
+        rule.waitForIdle()
+        assertEquals(0, submitted)
+
+        submitEnabled.value = true
+        rule.waitForIdle()
+
+        rule
+            .onNodeWithContentDescription("Submit search")
+            .assertIsEnabled()
+            .performClick()
+        rule.onNodeWithTag("erke_search_input").performImeAction()
+        rule.waitForIdle()
+        assertEquals(2, submitted)
     }
 
     @Test
