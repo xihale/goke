@@ -262,9 +262,11 @@ fun SingleCourseEditScreen(
             actions.commit(
                 ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes),
                 desc,
+                onCommitted = after,
             )
+        } else {
+            after()
         }
-        after()
     }
 
     fun requestBack() {
@@ -554,31 +556,29 @@ fun SingleCourseEditScreen(
                 course = target,
             )
 
-            // ── 底部操作：多时段管理（多时段课程可见）与删除课程 ──
+            // ── 底部操作：多时段管理与删除课程 ──
             ExpressiveGroup {
-                if (otherSlotsCount > 0) {
-                    item {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .mintClickable(pressedScale = 0.98f) {
-                                    persist {
-                                        nav.pop()
-                                        nav.push(Route.CourseEdit(id = target.id, focusWeek = null))
-                                    }
-                                }.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.DateRange, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                stringResource(R.string.course_edit_manage_all_slots),
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = scheme.primary,
-                            )
-                        }
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .mintClickable(pressedScale = 0.98f) {
+                                persist {
+                                    nav.pop()
+                                    nav.push(Route.CourseEdit(id = target.id, focusWeek = null))
+                                }
+                            }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.DateRange, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            stringResource(R.string.course_edit_manage_all_slots),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.primary,
+                        )
                     }
                 }
                 item {
