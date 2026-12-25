@@ -130,7 +130,8 @@ class Repository(
                 val now = clock()
                 val next = _snapshot.value.undo(cs, now)
                 val touched = cs.changes.map { it.record.id }.distinct()
-                val deletes = cs.changes.filterIsInstance<Change.Add>().map { it.after.id }
+                val addedChanges = cs.changes.filterIsInstance<Change.Add>()
+                val deletes = addedChanges.map { it.after.id }
                 val deleteIds = deletes.toHashSet()
                 val upserts = touched.filter { it !in deleteIds }.mapNotNull { next.find(it) }
                 db.write(upserts, deletes)
@@ -156,6 +157,41 @@ class Repository(
             lock.withLock {
                 db.write(emptyList(), records.map { it.id })
                 _snapshot.value = _snapshot.value.purgeAll(records)
+            }
+        }
+
+    /** 应用远端合并记录（严格更新或本地缺失，同时间戳时删除胜出），不写入 oplog 撤销历史。 */
+    suspend fun applyRemote(records: Collection<Record>): Int =
+        withContext(Dispatchers.IO) {
+            if (records.isEmpty()) return@withContext 0
+            lock.withLock {
+                val current = _snapshot.value
+                val toWrite =
+                    records.filter { remote ->
+                        val local = current.find(remote.id)
+                        when {
+                            local == null -> true
+                            remote.updatedAt > local.updatedAt -> true
+                            remote.updatedAt == local.updatedAt && remote.deletedAt != null && local.deletedAt == null -> true
+                            else -> false
+                        }
+                    }
+                if (toWrite.isEmpty()) return@withLock 0
+                db.write(toWrite, emptyList())
+                _snapshot.value = current.putAll(toWrite)
+                toWrite.size
+            }
+        }
+
+    /** 清空本地全部记录但不写墓碑（用于全新安装首次从云端拉取时丢弃自动生成的空默认学期）。 */
+    suspend fun discardAllLocal() =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val allIds = _snapshot.value.allRecords().map { it.id }
+                if (allIds.isNotEmpty()) {
+                    db.write(emptyList(), allIds)
+                }
+                _snapshot.value = Snapshot()
             }
         }
 

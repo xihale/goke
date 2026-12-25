@@ -59,6 +59,8 @@ import app.goke.notify.ReminderScheduler
 import app.goke.share.TimetableShareManager
 import app.goke.share.TimetableShareStore
 import app.goke.sync.PeriodicSync
+import app.goke.sync.WebDavSyncManager
+import app.goke.sync.WebDavSyncStore
 import app.goke.ui.campus.clearRepairBitmapCache
 import app.goke.ui.components.clearWallpaperCache
 import app.goke.ui.screens.jxfwTermLabel
@@ -103,6 +105,7 @@ open class GokeApp : Application() {
     lateinit var calendarSync: SystemCalendarSync
         private set
     lateinit var calendarSubscriptions: CalendarSubscriptionManager
+    lateinit var webDavSync: WebDavSyncManager
         private set
     lateinit var jxfw: JxfwAdapter
         private set
@@ -165,6 +168,7 @@ open class GokeApp : Application() {
         advanced = AdvancedController(this)
         calendarSync = SystemCalendarSync(this, repo, settings, CalendarSyncStore(this), scope)
         calendarSubscriptions = CalendarSubscriptionManager(this, CalendarSubscriptionStore(this), scope)
+        webDavSync = WebDavSyncManager(this, repo, WebDavSyncStore(this), secrets, scope)
 
         val campusHost = createCampusHost()
         val adapterFactory = loadCampusAdapterFactory()
@@ -239,6 +243,7 @@ open class GokeApp : Application() {
                     if (active) {
                         calendarSync.requestSync(1200)
                         launch { calendarSubscriptions.refreshAll(dueOnly = true) }
+                        webDavSync.requestDebouncedSync(1500)
                         launch { jxfw.catchUp() }
                         if (settings.value.smsCaptureEnabled) {
                             launch(Dispatchers.IO) {
@@ -266,13 +271,24 @@ open class GokeApp : Application() {
                         PeriodicSync.followCalendar(this@GokeApp, it)
                     }
             }
-            // 本地数据有变化后，稍后触发系统日历对账与勤工俭学本地 → 云端双向同步钩子
+            launch {
+                webDavSync.state
+                    .map { it.prefs.enabled && it.prefs.isConfigured }
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        PeriodicSync.followWebDav(this@GokeApp, enabled)
+                    }
+            }
+            // 本地数据有变化后，稍后触发系统日历对账、WebDAV 防抖同步与勤工俭学本地 → 云端双向同步钩子
             launch {
                 var isInitial = true
                 repo.snapshot.collect { snap ->
                     workStudySync.onLocalSnapshotChanged(snap)
                     if (!isInitial || uiActive.value) {
                         calendarSync.onLocalSnapshotChanged(snap)
+                    }
+                    if (!isInitial && uiActive.value) {
+                        webDavSync.onLocalSnapshotChanged()
                     }
                     isInitial = false
                 }
