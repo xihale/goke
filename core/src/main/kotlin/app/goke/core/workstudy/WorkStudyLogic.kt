@@ -275,6 +275,16 @@ object WorkStudyLogic {
         after: Snapshot,
         courseTitle: String = DEFAULT_COURSE_TITLE,
     ): LocalShiftDelta {
+        if (
+            before === after ||
+            (
+                before.semesters === after.semesters &&
+                    before.courses === after.courses &&
+                    before.exceptions === after.exceptions
+            )
+        ) {
+            return LocalShiftDelta()
+        }
         val beforeLive = before.live()
         val afterLive = after.live()
         val beforeSem = beforeLive.currentSemester ?: return LocalShiftDelta()

@@ -44,8 +44,7 @@ class WorkStudySyncManager(
     private val syncMutex = Mutex()
 
     private var lastObservedSnapshot: Snapshot? = null
-    private val pendingAdded = linkedSetOf<LocalDate>()
-    private val pendingEmptied = linkedSetOf<LocalDate>()
+    private val pendingSnapshotPairs = ArrayDeque<Pair<Snapshot, Snapshot>>()
     private var debounceJob: Job? = null
 
     /** 冷启动读库完成后写入初始基线，避免启动时把历史排班误判为新增变更。 */
@@ -55,32 +54,25 @@ class WorkStudySyncManager(
         }
     }
 
-    /** 响应本地仓库快照更新：仅当排班发生实际增减时，防抖触发本地 → 云端增量同步。 */
+    /** 响应本地仓库快照更新：仅当课表切片可能变更时入队并防抖，在 IO 线程计算排班差异后触发本地 → 云端增量同步。 */
     fun onLocalSnapshotChanged(snapshot: Snapshot) {
-        val prev =
-            synchronized(stateLock) {
-                val p = lastObservedSnapshot
-                if (p == null) {
-                    lastObservedSnapshot = snapshot
-                    return
-                }
-                if (p === snapshot) return
-                lastObservedSnapshot = snapshot
-                p
-            }
-        if (!workStudy.isSupported) return
-        val delta = WorkStudyLogic.diffLocalShiftSnapshots(prev, snapshot, courseTitle())
-        if (delta.isEmpty) return
-
         synchronized(stateLock) {
-            for (d in delta.addedDates) {
-                pendingEmptied.remove(d)
-                pendingAdded.add(d)
+            val prev = lastObservedSnapshot
+            if (prev == null) {
+                lastObservedSnapshot = snapshot
+                return
             }
-            for (d in delta.emptiedDates) {
-                pendingAdded.remove(d)
-                pendingEmptied.add(d)
+            if (prev === snapshot) return
+            lastObservedSnapshot = snapshot
+            if (
+                prev.semesters === snapshot.semesters &&
+                prev.courses === snapshot.courses &&
+                prev.exceptions === snapshot.exceptions
+            ) {
+                return
             }
+            if (!workStudy.isSupported) return
+            pendingSnapshotPairs.addLast(prev to snapshot)
             debounceJob?.cancel()
             debounceJob =
                 scope.launch(ioDispatcher) {
@@ -92,25 +84,36 @@ class WorkStudySyncManager(
 
     /** 立即冲刷待同步的本地增量变更到云端（严格串行、静默容错、仅本地工时 > 云端工时才推送、绝不覆盖远端已有日期）。 */
     suspend fun flushPendingLocalChanges() {
-        val delta =
+        val pairs =
             synchronized(stateLock) {
-                if (pendingAdded.isEmpty() && pendingEmptied.isEmpty()) return
-                val copy =
-                    LocalShiftDelta(
-                        addedDates = pendingAdded.toSet(),
-                        emptiedDates = pendingEmptied.toSet(),
-                    )
-                pendingAdded.clear()
-                pendingEmptied.clear()
+                if (pendingSnapshotPairs.isEmpty()) return
+                val copy = pendingSnapshotPairs.toList()
+                pendingSnapshotPairs.clear()
                 copy
             }
         withContext(ioDispatcher) {
             if (!canSync()) return@withContext
+            val title = courseTitle()
+            val addedDates = linkedSetOf<LocalDate>()
+            val emptiedDates = linkedSetOf<LocalDate>()
+            for ((before, after) in pairs) {
+                val pairDelta = WorkStudyLogic.diffLocalShiftSnapshots(before, after, title)
+                if (pairDelta.isEmpty) continue
+                for (d in pairDelta.addedDates) {
+                    emptiedDates.remove(d)
+                    addedDates.add(d)
+                }
+                for (d in pairDelta.emptiedDates) {
+                    addedDates.remove(d)
+                    emptiedDates.add(d)
+                }
+            }
+            val delta = LocalShiftDelta(addedDates = addedDates, emptiedDates = emptiedDates)
+            if (delta.isEmpty) return@withContext
             workStudy.hydrate()
             syncMutex.withLock {
                 val st = settingsProvider()
                 val today = todayProvider()
-                val title = courseTitle()
                 for (month in delta.affectedMonths.sorted()) {
                     val hasPushableAdded = delta.addedDates.any { YearMonth.from(it) == month && !it.isAfter(today) }
                     if (!hasPushableAdded) continue
