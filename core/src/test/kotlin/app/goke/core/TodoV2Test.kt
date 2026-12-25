@@ -219,4 +219,53 @@ class TodoSearchTest {
         kotlin.test.assertTrue(s.matches(s.parse("买菜"), t, listOf(t.copy(id = "2", title = "买菜")), null))
         kotlin.test.assertTrue(s.matches(s.parse("  "), t, emptyList(), null))
     }
+
+    @kotlin.test.Test
+    fun `workspaceTags collects unique non-empty tags sorted by usage count desc then alphabetically`() {
+        val s = app.goke.core.todo.TodoSearch
+        val tasks =
+            listOf(
+                app.goke.core.model
+                    .Task("1", "t1", tags = listOf(" 高数 ", "期末", "高数")),
+                app.goke.core.model
+                    .Task("2", "t2", tags = listOf("Math", "高数", "   ", "")),
+                app.goke.core.model
+                    .Task("3", "t3", tags = listOf("math", "Alpha")),
+                app.goke.core.model
+                    .Task("4", "t4", tags = listOf("Beta")),
+                app.goke.core.model
+                    .Task("5", "deleted", tags = listOf("高数", "已删"), deletedAt = 100L),
+            )
+        // Counts: Math(2), 高数(2), Alpha(1), Beta(1), 期末(1); "已删" excluded
+        kotlin.test.assertEquals(listOf("Math", "高数", "Alpha", "Beta", "期末"), s.workspaceTags(tasks))
+    }
+
+    @kotlin.test.Test
+    fun `matchesTag trims and ignores case and intersects with list priority and search`() {
+        val s = app.goke.core.todo.TodoSearch
+        val t1 =
+            app.goke.core.model
+                .Task("1", "复习微积分", listId = "l-study", tags = listOf(" Math ", "期末"), priority = 3)
+        val t2 =
+            app.goke.core.model
+                .Task("2", "复习线代", listId = "l-study", tags = listOf("math"), priority = 1)
+        val t3 =
+            app.goke.core.model
+                .Task("3", "买书", listId = "l-life", tags = listOf("MATH"), priority = 3)
+
+        kotlin.test.assertTrue(s.matchesTag(t1, "math"))
+        kotlin.test.assertTrue(s.matchesTag(t1, "  MATH  "))
+        kotlin.test.assertTrue(s.matchesTag(t1, "   "))
+        kotlin.test.assertFalse(s.matchesTag(t2, "期末"))
+
+        val q = s.parse("@期末 复习")
+        val filtered =
+            listOf(t1, t2, t3).filter { task ->
+                task.listId == "l-study" &&
+                    s.matchesTag(task, "math") &&
+                    task.priority == 3 &&
+                    s.matches(q, task, emptyList(), "学习")
+            }
+        kotlin.test.assertEquals(listOf("1"), filtered.map { it.id })
+    }
 }
