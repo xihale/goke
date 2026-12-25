@@ -1,11 +1,8 @@
 package app.goke
 
-import android.app.AlarmManager
 import android.app.Application
-import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
@@ -46,7 +43,7 @@ import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
 import app.goke.jxfw.JxfwGradeCheckWorker
-import app.goke.jxfw.JxfwReceiver
+import app.goke.jxfw.JxfwWeeklySyncWorker
 import app.goke.lanweb.LanWebManager
 import app.goke.mcp.LocalMcpManager
 import app.goke.mcp.McpStore
@@ -76,12 +73,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 应用级容器：数据仓库、设置、密钥、提醒调度、本地 MCP 与高级修改预览控制器。open 仅为测试子类（SmokeTestApp）服务。 */
@@ -360,6 +351,7 @@ open class GokeApp : Application() {
                 .collect { HotWaterArrearsWorker.follow(this@GokeApp, it) }
         }
         PeriodicSync.cancelLegacyCloudSync(this)
+        JxfwWeeklySyncWorker.cancelLegacyAlarm(this)
         updateChecker.clearStalePendingUpdate(cacheDir)
         val sp = getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
         val versionCode = BuildConfig.VERSION_CODE
@@ -510,31 +502,8 @@ open class GokeApp : Application() {
             }
 
             override fun updateWeeklyJxfwAlarm(enabled: Boolean) {
-                val am = getSystemService(AlarmManager::class.java) ?: return
-                if (!enabled) {
-                    PendingIntent
-                        .getBroadcast(
-                            this@GokeApp,
-                            JXFW_ALARM_CODE,
-                            Intent(this@GokeApp, JxfwReceiver::class.java),
-                            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
-                        )?.let {
-                            am.cancel(it)
-                            it.cancel()
-                        }
-                    return
-                }
-                val pi =
-                    PendingIntent.getBroadcast(
-                        this@GokeApp,
-                        JXFW_ALARM_CODE,
-                        Intent(this@GokeApp, JxfwReceiver::class.java),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    ) ?: return
-                val zone = ZoneId.systemDefault()
-                var at = LocalDateTime.of(LocalDate.now(zone).with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)), LocalTime.of(21, 0))
-                if (at.isBefore(LocalDateTime.now(zone))) at = at.plusWeeks(1)
-                am.setInexactRepeating(AlarmManager.RTC_WAKEUP, at.atZone(zone).toInstant().toEpochMilli(), AlarmManager.INTERVAL_DAY * 7, pi)
+                JxfwWeeklySyncWorker.cancelLegacyAlarm(this@GokeApp)
+                JxfwWeeklySyncWorker.follow(this@GokeApp, enabled)
             }
 
             override fun followJxfwGradeCheckWorker(enabled: Boolean) {
@@ -610,7 +579,6 @@ open class GokeApp : Application() {
                 "未找到勤工助学岗位",
                 "未找到勤工俭学项目",
             )
-        private const val JXFW_ALARM_CODE = 7421
         private const val JXFW_NOTIFY_ID = 7422
         internal const val KEY_CHANNELS_VERSION_CODE = "channels_version_code"
         internal const val KEY_SHORTCUTS_VERSION_CODE = "shortcuts_version_code"
