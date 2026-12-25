@@ -476,6 +476,7 @@ internal fun resolveTimetableTopBarLayout(
 fun TimetableScreen() {
     LocalRecompositionCounter.current?.invoke("TimetableScreen")
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -1376,7 +1377,7 @@ fun TimetableScreen() {
             onToggleWeekend = { v ->
                 if (sem.showWeekendOverride != null) {
                     val upd = sem.copy(showWeekendOverride = v)
-                    val desc = ctx.getString(R.string.edit_semester_desc)
+                    val desc = resources.getString(R.string.edit_semester_desc)
                     actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
                 } else {
                     app.settings.update { it.copy(showWeekend = v) }
@@ -1385,7 +1386,7 @@ fun TimetableScreen() {
             onResetWeekendOverride = {
                 if (sem.showWeekendOverride != null) {
                     val upd = sem.copy(showWeekendOverride = null)
-                    val desc = ctx.getString(R.string.timetable_weekend_reset_toast)
+                    val desc = resources.getString(R.string.timetable_weekend_reset_toast)
                     actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
                 }
             },
