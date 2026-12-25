@@ -195,7 +195,9 @@ fun EditTimetableScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            JxfwSyncCard(sem)
+            if (!sem.isReference) {
+                JxfwSyncCard(sem)
+            }
 
             ExpressiveGroup(
                 title = stringResource(R.string.section_semester),
@@ -536,7 +538,7 @@ private fun JxfwSyncCard(sem: Semester) {
                 Text(stringResource(R.string.jxfw_card_bind_action))
             }
         } else {
-            val termText = state.term?.let { jxfwTermLabel(ctx, it) } ?: sem.name
+            val termText = (sem.academicTerm ?: state.term)?.let { jxfwTermLabel(ctx, it) } ?: sem.name
             Text(
                 ctx.getString(R.string.jxfw_card_bound_meta, state.username.orEmpty(), termText),
                 style = MaterialTheme.typography.bodySmall,
@@ -552,7 +554,7 @@ private fun JxfwSyncCard(sem: Semester) {
             val runFullSync: () -> Unit = {
                 scope.launch {
                     try {
-                        app.jxfw.fullSync()
+                        app.jxfw.fullSync(termCode = sem.academicTerm)
                         actions.feedback(FeedbackEvent.SUCCESS)
                         actions.toast(ctx.getString(R.string.jxfw_done_toast))
                     } catch (_: JxfwException) {

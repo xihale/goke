@@ -1145,6 +1145,8 @@ internal class LocalMcpTools(
                             put("week1Monday", s.week1Monday.toString())
                             put("totalWeeks", s.totalWeeks)
                             put("isCurrent", s.isCurrent)
+                            s.academicTerm?.let { put("academicTerm", it) }
+                            if (s.isReference) put("isReference", true)
                             putJsonArray("periods") {
                                 for (p in s.periods) {
                                     add(

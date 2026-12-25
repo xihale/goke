@@ -648,7 +648,7 @@
     <string name="jxfw_sync_week">同步下周</string>
     <string name="jxfw_reset_timetable">重置课表</string>
     <string name="jxfw_reset_timetable_desc">用教务系统覆盖当前学期课表，清除手动修改、删除记录和调停课异常（保留自建课程、日程与待办）</string>
-    <string name="jxfw_reset_timetable_confirm">将从教务系统重新拉取当前学期课表并强制重置：所有已导入课程的手动修改、已删除记录与调停课异常都会被清除。你的自建课程、日程和待办不会被删除，操作后也可在历史中撤销。</string>
+    <string name="jxfw_reset_timetable_confirm">将从教务系统重新拉取当前所选学期课表并强制重置：仅清除该学期已导入课程的手动修改、已删除记录与调停课异常。其他学期课表以及你的自建课程、日程和待办不会被删除，操作后也可在历史中撤销。</string>
     <string name="jxfw_reset_timetable_action">确认重置</string>
     <string name="jxfw_reset_done_toast">已按教务系统重置课表</string>
     <string name="jxfw_auto">每周日晚自动同步</string>
@@ -990,6 +990,7 @@
     <string name="auto_mute_rule_summary">上课期间自动开启勿扰</string>
     <string name="jxfw_term_picker">选择同步学期</string>
     <string name="jxfw_term_current">当前学期</string>
+    <string name="jxfw_term_synced">已同步</string>
     <string name="jxfw_term_first">%1$d–%2$d 学年第一学期</string>
     <string name="jxfw_term_second">%1$d–%2$d 学年第二学期</string>
     <string name="jxfw_keystore_reassurance">学号与密码仅通过 Android Keystore 加密保存在本机，直接连接学校教务系统，不经过任何第三方服务器。</string>

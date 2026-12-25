@@ -60,6 +60,7 @@ import app.goke.share.TimetableShareStore
 import app.goke.sync.PeriodicSync
 import app.goke.ui.campus.clearRepairBitmapCache
 import app.goke.ui.components.clearWallpaperCache
+import app.goke.ui.screens.jxfwTermLabel
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.WidgetKit
 import app.goke.workstudy.WorkStudySyncManager
@@ -444,6 +445,8 @@ open class GokeApp : Application() {
                         week: Int,
                         changes: Int,
                     ): String = getString(R.string.jxfw_result_changed, week, changes)
+
+                    override fun termName(term: String): String = jxfwTermLabel(this@GokeApp, term)
                 }
 
             override val tzcsStrings: TzcsStrings =

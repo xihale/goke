@@ -491,6 +491,13 @@ fun TimetableScreen() {
             viewedSemesterId = null
         }
     }
+    LaunchedEffect(nav.pendingSemesterId, snap.semesters, primarySem?.id) {
+        val targetId = nav.pendingSemesterId ?: return@LaunchedEffect
+        if (snap.semesters.any { it.id == targetId && it.deletedAt == null }) {
+            viewedSemesterId = if (primarySem != null && targetId == primarySem.id) null else targetId
+        }
+        nav.pendingSemesterId = null
+    }
     // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比；
     // 无主学期时预览快照可能自动创建学期，先计算用于兜底
     val fallbackPreviewCs = if (adv.previewOnTimetable) adv.changeSet else null
@@ -592,7 +599,14 @@ fun TimetableScreen() {
 
     // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比（参考课表屏蔽主课表专属覆盖层）
     val previewCs = if (!isViewingReference && adv.previewOnTimetable) adv.changeSet else null
-    val syncDiff = if (isViewingPrimary && previewCs == null) adv.syncDiffPreview else null
+    val syncDiff =
+        if (previewCs == null) {
+            adv.syncDiffPreview?.takeIf { preview ->
+                (preview.semesterId == null && isViewingPrimary) || preview.semesterId == sem.id
+            }
+        } else {
+            null
+        }
     val afterSnap = remember(previewCs, snap) { previewCs?.let { snap.apply(it, 0).live() } }
     var showSyncDiffList by remember { mutableStateOf(false) }
     var highlightDiffTarget by remember { mutableStateOf<Pair<SyncDiffEntry, Long>?>(null) }
@@ -660,7 +674,7 @@ fun TimetableScreen() {
         val targetWeek =
             when {
                 afterSnap != null -> {
-                    (1..sem.totalWeeks).firstOrNull { w -> TimetableDiff.week(snap, afterSnap, w).any { it.kind != CellKind.NORMAL } }
+                    (1..sem.totalWeeks).firstOrNull { w -> TimetableDiff.week(snap, afterSnap, w, semesterId = sem.id).any { it.kind != CellKind.NORMAL } }
                 }
 
                 syncDiff != null -> {
@@ -674,7 +688,7 @@ fun TimetableScreen() {
                             validWeeks.firstOrNull { it >= currentWeek }
                                 ?: validWeeks.firstOrNull()
                                 ?: (1..sem.totalWeeks).firstOrNull { w ->
-                                    TimetableDiff.week(syncDiff.before, syncDiff.after, w).any { it.kind != CellKind.NORMAL }
+                                    TimetableDiff.week(syncDiff.before, syncDiff.after, w, semesterId = sem.id).any { it.kind != CellKind.NORMAL }
                                 }
                         }
                     }
@@ -710,7 +724,7 @@ fun TimetableScreen() {
         var targetWeek = -1
         var targetCell: TimetableCell? = null
         for (w in candidateWeeks) {
-            val weekCells = weekDiffCache.getOrPut(w) { TimetableDiff.week(diffBefore, diffAfter, w) }
+            val weekCells = weekDiffCache.getOrPut(w) { TimetableDiff.week(diffBefore, diffAfter, w, semesterId = sem.id) }
             val matches = weekCells.filter { it.occ.course.id == courseId && it.kind != CellKind.REMOVED }
             if (matches.isNotEmpty()) {
                 targetWeek = w
@@ -1356,7 +1370,7 @@ fun TimetableScreen() {
                         val targetCells =
                             targetWeek
                                 ?.let { w ->
-                                    weekDiffCache.getOrPut(w) { TimetableDiff.week(diff.before, diff.after, w) }
+                                    weekDiffCache.getOrPut(w) { TimetableDiff.week(diff.before, diff.after, w, semesterId = sem.id) }
                                 }.orEmpty()
                         val targetCell =
                             targetCells.firstOrNull {
