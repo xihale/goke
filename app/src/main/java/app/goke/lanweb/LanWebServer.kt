@@ -2,12 +2,19 @@ package app.goke.lanweb
 
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.model.Course
 import app.goke.core.model.Record
+import app.goke.core.model.Recurrence
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.parcel.ParcelPlaceHighlight
+import app.goke.core.recurrence.CourseExpander
 import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
+import app.goke.core.todo.QuickAdd
+import app.goke.core.todo.QuickAddResult
+import app.goke.core.todo.QuickToken
+import app.goke.core.todo.QuickTokenKind
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
@@ -308,6 +315,12 @@ internal class LanWebServer(
                 handlePush(req, output)
             }
 
+            req.method == "POST" && req.path == "/api/v1/tasks/parse" -> {
+                requireAuth(req, output) ?: return
+                onActivity()
+                handleTaskParse(req, output)
+            }
+
             else -> {
                 writeApiError(output, 404, "Not Found", "not_found", "接口不存在")
             }
@@ -560,6 +573,113 @@ internal class LanWebServer(
         writeResponse(output, 200, "OK", extraHeaders = apiHeaders(), contentType = JSON_CONTENT_TYPE, body = jsonBytes)
     }
 
+    private suspend fun handleTaskParse(
+        req: HttpRequest,
+        output: OutputStream,
+    ) {
+        val body =
+            runCatching {
+                MintJson.decodeFromString(TaskParseRequest.serializer(), req.body.toString(Charsets.UTF_8))
+            }.getOrNull()
+        if (body == null) {
+            writeApiError(output, 400, "Bad Request", "bad_request", "请求格式不正确")
+            return
+        }
+
+        repo.ready.first { it }
+        val snapshot = repo.snapshot.value.live()
+        val now = nowProvider()
+        val config = settingsProvider().quickAddConfig
+        val ignored =
+            body.ignoredTokens
+                .mapNotNull { token ->
+                    val kind = QuickTokenKind.entries.firstOrNull { it.name.equals(token.kind.trim(), ignoreCase = true) }
+                    val text = token.text
+                    if (kind != null && text.isNotEmpty()) QuickToken(text, kind) else null
+                }.toSet()
+
+        val rawText = body.text
+        val isMultiline = body.multiline || rawText.contains('\n') || rawText.contains('\r')
+        val items =
+            if (rawText.isBlank()) {
+                emptyList()
+            } else if (isMultiline) {
+                QuickAdd.parseLines(rawText, now, config, ignored).map { batchItem ->
+                    toTaskParseItem(batchItem.result, batchItem.parentIndex, snapshot, now)
+                }
+            } else {
+                listOf(toTaskParseItem(QuickAdd.parse(rawText, now, config, ignored), null, snapshot, now))
+            }
+
+        val resp =
+            TaskParseResponse(
+                mode = if (isMultiline) "multiline" else "single",
+                item = if (!isMultiline) items.firstOrNull() else null,
+                items = items,
+            )
+        val jsonBytes = MintJson.encodeToString(TaskParseResponse.serializer(), resp).toByteArray(Charsets.UTF_8)
+        writeResponse(output, 200, "OK", extraHeaders = apiHeaders(), contentType = JSON_CONTENT_TYPE, body = jsonBytes)
+    }
+
+    private fun toTaskParseItem(
+        parsed: QuickAddResult,
+        parentIndex: Int?,
+        snapshot: Snapshot,
+        now: LocalDateTime,
+    ): TaskParseItem {
+        val matchedList =
+            parsed.listName?.let { name ->
+                snapshot.lists.firstOrNull { it.name == name }
+                    ?: snapshot.lists.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            }
+        val matchedCourse = matchCourseForParse(snapshot, parsed.courseName)
+        val nextClassDue =
+            if (matchedCourse != null) {
+                val sem =
+                    snapshot.semesters.firstOrNull { it.id == matchedCourse.semesterId }
+                        ?: snapshot.currentSemester
+                sem?.let {
+                    CourseExpander.nextOccurrence(it, snapshot.courses, snapshot.exceptions, matchedCourse.id, now)?.start
+                }
+            } else {
+                null
+            }
+        return TaskParseItem(
+            title = parsed.title,
+            due = parsed.due?.format(ISO_LOCAL_DT_FORMAT),
+            dueHasTime = parsed.dueHasTime,
+            priority = parsed.priority,
+            listName = parsed.listName,
+            listId = matchedList?.id,
+            tags = parsed.tags,
+            courseName = parsed.courseName,
+            courseId = matchedCourse?.id,
+            courseDisplayName = matchedCourse?.name,
+            nextClassDue = nextClassDue?.format(ISO_LOCAL_DT_FORMAT),
+            dueBeforeNextClass = matchedCourse != null,
+            remindMinutes = parsed.remindMinutesList.firstOrNull(),
+            remindMinutesList = parsed.remindMinutesList,
+            remindPersistent = parsed.remindPersistent,
+            repeat = parsed.repeat,
+            tokens = parsed.tokens.map { TaskParseToken(text = it.text, kind = it.kind.name) },
+            parentIndex = parentIndex,
+        )
+    }
+
+    private fun matchCourseForParse(
+        snapshot: Snapshot,
+        name: String?,
+    ): Course? =
+        name?.takeIf { it.isNotBlank() }?.let { n ->
+            val semId = snapshot.currentSemester?.id
+            val base = snapshot.courses.filter { !it.isExam }
+            val scoped = if (semId != null) base.filter { it.semesterId == semId }.ifEmpty { base } else base
+            scoped.firstOrNull { it.name.replace(" ", "") == n }
+                ?: scoped.firstOrNull { it.name.contains(n, ignoreCase = true) }
+                ?: snapshot.courses.firstOrNull { it.name.replace(" ", "") == n }
+                ?: snapshot.courses.firstOrNull { it.name.contains(n, ignoreCase = true) }
+        }
+
     private fun buildChange(
         local: Record?,
         incoming: Record,
@@ -760,6 +880,48 @@ internal class LanWebServer(
         val cursor: Long,
     )
 
+    @Serializable
+    private data class TaskParseToken(
+        val text: String,
+        val kind: String,
+    )
+
+    @Serializable
+    private data class TaskParseRequest(
+        val text: String = "",
+        val multiline: Boolean = false,
+        val ignoredTokens: List<TaskParseToken> = emptyList(),
+    )
+
+    @Serializable
+    private data class TaskParseItem(
+        val title: String,
+        val due: String? = null,
+        val dueHasTime: Boolean = false,
+        val priority: Int = 0,
+        val listName: String? = null,
+        val listId: String? = null,
+        val tags: List<String> = emptyList(),
+        val courseName: String? = null,
+        val courseId: String? = null,
+        val courseDisplayName: String? = null,
+        val nextClassDue: String? = null,
+        val dueBeforeNextClass: Boolean = false,
+        val remindMinutes: Int? = null,
+        val remindMinutesList: List<Int> = emptyList(),
+        val remindPersistent: Boolean = false,
+        val repeat: Recurrence? = null,
+        val tokens: List<TaskParseToken> = emptyList(),
+        val parentIndex: Int? = null,
+    )
+
+    @Serializable
+    private data class TaskParseResponse(
+        val mode: String,
+        val item: TaskParseItem? = null,
+        val items: List<TaskParseItem> = emptyList(),
+    )
+
     companion object {
         const val DEFAULT_PORT = 17531
         private const val LAN_USERNAME = "本机 (局域网)"
@@ -776,6 +938,7 @@ internal class LanWebServer(
         private const val MAX_PUSH_BATCH = 1000
         private const val JSON_CONTENT_TYPE = "application/json; charset=utf-8"
         private val HHMM_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        private val ISO_LOCAL_DT_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
         private const val CSP_POLICY =
             "default-src 'self'; script-src 'self'; style-src 'self'; " +
                 "img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"

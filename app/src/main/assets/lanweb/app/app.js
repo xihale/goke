@@ -86,6 +86,13 @@
     attach: 'M16.5 6v11.5a4 4 0 0 1-8 0V5a2.5 2.5 0 0 1 5 0v10.5a1 1 0 0 1-2 0V6H10v9.5a2.5 2.5 0 0 0 5 0V5a4 4 0 0 0-8 0v12.5a5.5 5.5 0 0 0 11 0V6h-1.5Z',
     exam: 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm-7 14H7v-2h5v2Zm5-4H7v-2h10v2Zm0-4H7V7h10v2Z',
     help: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm-1-5h2v2h-2v-2Zm1-9a3 3 0 0 0-3 3h2a1 1 0 1 1 2 0c0 1-1.5 1.25-1.5 3h2c0-1.1 1.5-1.5 1.5-3a3 3 0 0 0-3-3Z',
+    alert: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-2h2v2Zm0-4h-2V7h2v6Z',
+    flag: 'M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6h-5.6Z',
+    calendar: 'M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm0 16H5V10h14v10Zm0-12H5V6h14v2Z',
+    repeat: 'M7 7h10v3l4-4-4-4v3H5v6h2V7Zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4Z',
+    enter: 'M19 7v4H5.83l3.58-3.59L8 6l-6 6 6 6 1.41-1.41L5.83 13H21V7h-2Z',
+    drop: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM4 12a8 8 0 0 1 12.9-6.32L5.68 16.9A7.96 7.96 0 0 1 4 12Zm8 8a7.96 7.96 0 0 1-4.9-1.68L18.32 7.1A8 8 0 0 1 12 20Z',
+    list: 'M3 13h2v-2H3v2Zm0 4h2v-2H3v2Zm0-8h2V7H3v2Zm4 4h14v-2H7v2Zm0 4h14v-2H7v2ZM7 7v2h14V7H7Z',
   };
 
   const SHORTCUT_ITEMS = [
@@ -93,8 +100,9 @@
     ['新建课程 / 待办 / 排班', 'N', 'char'],
     ['搜索任务与快递', '/', 'char'],
     ['切换上一周 / 下一周，或上一月 / 下一月', '[ / ]', 'char'],
+    ['多选任务 / 连选范围', 'Ctrl/Shift + 点击 / ↑↓', 'nav'],
     ['打开 / 关闭快捷键帮助', '?', 'help'],
-    ['关闭浮层或右侧检查器', 'Esc', 'escape'],
+    ['关闭浮层、取消多选或关闭检查器', 'Esc', 'escape'],
   ];
 
   const VIEW_SHORTCUT_MAP = {
@@ -178,6 +186,22 @@
     cancelledModal: null, // null | { mode: 'week' } | { mode: 'ghost', courseId: string, week: number }
     slotPickerModal: null, // null | { dayOfWeek: number, startPeriod: number, endPeriod: number, entries: Array }
     timetableMaxLanes: 3,
+    batchPreview: null, // null | { rawText: string, items: array, options: object, offline: boolean, submitting: boolean }
+
+    // NLP Quick-Add, Overdue Triage & Multi-Select state
+    quickAdd: {
+      text: '',
+      ignoredTokens: [],
+      parsed: null,
+      offline: false,
+      reqSeq: 0,
+      debounceTimer: null,
+    },
+    overdueTriageExpanded: false,
+    selectedTaskIds: new Set(),
+    lastSelectedTaskId: null,
+    bulkPopover: null, // null | 'reschedule' | 'list' | 'priority' | 'delete'
+    visibleTaskIds: [],
 
     // IME & deferred background render state
     isComposing: false,
@@ -3608,6 +3632,11 @@
     }
     state.view = view;
     state.weekPopoverOpen = false;
+    state.bulkPopover = null;
+    if (view !== 'tasks' && view !== 'today') {
+      state.selectedTaskIds.clear();
+      state.lastSelectedTaskId = null;
+    }
     weekPopoverFocus.clearTrigger();
     if (state.slotPickerModal) {
       closeSlotPickerModal({ restoreFocus: false });
@@ -4512,7 +4541,7 @@
   }
 
   /* ==================== View 2: Today Agenda ==================== */
-  function fillTodaySlots(timelineSlot, parcelSlot, todoCountEl, todoListSlot) {
+  function fillTodaySlots(timelineSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot) {
     const today = new Date();
     const todayStr = formatDate(today);
     const nowMin = today.getHours() * 60 + today.getMinutes();
@@ -4713,8 +4742,14 @@
       parcelSlot.appendChild(renderParcelSection(pendingParcels, '待取快递'));
     }
 
+    if (overdueSlot) {
+      renderOverdueTriageSection(overdueSlot);
+    }
+
     todoCountEl.textContent = `${actionableTodos.length} 项`;
     todoListSlot.replaceChildren();
+    state.visibleTaskIds = actionableTodos.map((t) => t.id);
+    pruneSelectedTasks();
     if (actionableTodos.length === 0) {
       todoListSlot.appendChild(
         el(
@@ -4729,12 +4764,14 @@
       for (const task of actionableTodos) tList.appendChild(renderTaskRow(task));
       todoListSlot.appendChild(tList);
     }
+    renderBulkActionBar();
   }
 
   function renderTodayView(stage) {
     const wrap = el('div', { className: 'page-center' });
     const leftCol = el('section', { id: 'today-timeline-slot', className: 'section-block' });
     const parcelSlot = el('div', { id: 'today-parcel-slot' });
+    const overdueSlot = el('div', { id: 'today-overdue-slot' });
     const todoCountEl = el('span', { id: 'today-todo-count', className: 'label-md text-muted tabular' });
     const todoListSlot = el('div', { id: 'today-todo-list-slot' });
 
@@ -4747,15 +4784,16 @@
         el('h2', { className: 'title-md', text: '今日待办' }),
         todoCountEl,
       ),
+      overdueSlot,
       renderQuickAddBar({
-        placeholder: '输入今日待办标题，回车新建…',
+        placeholder: '输入今日待办（支持时间、!高、#清单、@标签、/课程、提醒），回车新建…',
         overrides: () => ({ due: formatDate(new Date()), dueHasTime: false }),
       }),
       todoListSlot,
     );
 
     const rightCol = el('div', { className: 'section-block' }, parcelSlot, todoBlock);
-    fillTodaySlots(leftCol, parcelSlot, todoCountEl, todoListSlot);
+    fillTodaySlots(leftCol, parcelSlot, overdueSlot, todoCountEl, todoListSlot);
 
     wrap.appendChild(el('div', { className: 'today-grid' }, leftCol, rightCol));
     stage.appendChild(wrap);
@@ -4874,70 +4912,1270 @@
     return section;
   }
 
+  /* ==================== NLP Quick-Add, Overdue Triage & Bulk Actions ==================== */
+  const QUICK_ADD_DEBOUNCE_MS = 120;
+  const QUICK_ADD_PARSE_TIMEOUT_MS = 2500;
+  const MAX_PUSH_BATCH = 1000;
+  const DISMISS_AS_LITERAL_KINDS = new Set(['DATE', 'TIME', 'REPEAT']);
+
+  function isTaskOverdue(task, now = new Date()) {
+    if (!task || task.parentId || task.done || task.dropped || isParcelTask(task) || !task.due) return false;
+    const dt = parseLocalDateTime(task.due);
+    if (!dt) return false;
+    if (task.dueHasTime) return dt.getTime() < now.getTime();
+    return formatDate(dt) < formatDate(now);
+  }
+
+  function getOverdueTasks(now = new Date()) {
+    return Array.from(state.tasks.values())
+      .filter((t) => isTaskOverdue(t, now))
+      .sort((a, b) => {
+        const da = parseLocalDateTime(a.due);
+        const db = parseLocalDateTime(b.due);
+        const ta = da ? da.getTime() : 0;
+        const tb = db ? db.getTime() : 0;
+        if (ta !== tb) return ta - tb;
+        return (b.priority || 0) - (a.priority || 0);
+      });
+  }
+
+  function buildRescheduledTask(task, targetDateStr, clearTimeIfPastNow = null) {
+    if (!targetDateStr) {
+      return Object.assign({}, task, {
+        due: null,
+        dueHasTime: false,
+        startDate: null,
+        blockStart: null,
+        dueBeforeNextClass: false,
+      });
+    }
+    const origDt = task.dueHasTime && task.due ? parseLocalDateTime(task.due) : null;
+    let dropPastTime = false;
+    if (origDt && clearTimeIfPastNow) {
+      const candidate = parseLocalDateTime(`${targetDateStr}T${pad2(origDt.getHours())}:${pad2(origDt.getMinutes())}`);
+      if (candidate && candidate.getTime() < clearTimeIfPastNow.getTime()) {
+        dropPastTime = true;
+      }
+    }
+    const hasTime = Boolean(origDt && !dropPastTime);
+    const dueStr = hasTime
+      ? `${targetDateStr}T${pad2(origDt.getHours())}:${pad2(origDt.getMinutes())}`
+      : `${targetDateStr}T23:59`;
+    return Object.assign({}, task, {
+      due: dueStr,
+      dueHasTime: hasTime,
+      startDate: null,
+      blockStart: null,
+      dueBeforeNextClass: false,
+    });
+  }
+
+  async function triageOverdueTasks(tasks, action) {
+    if (!Array.isArray(tasks) || tasks.length === 0) return;
+    const now = new Date();
+    const todayStr = formatDate(now);
+    const tomorrowStr = formatDate(addDays(now, 1));
+    const wireRecords = [];
+    let clearedPastTime = false;
+
+    for (const task of tasks) {
+      let updated = null;
+      if (action === 'today') {
+        const origDt = task.dueHasTime && task.due ? parseLocalDateTime(task.due) : null;
+        if (origDt) {
+          const candidate = parseLocalDateTime(`${todayStr}T${pad2(origDt.getHours())}:${pad2(origDt.getMinutes())}`);
+          if (candidate && candidate.getTime() < now.getTime()) clearedPastTime = true;
+        }
+        updated = buildRescheduledTask(task, todayStr, now);
+      } else if (action === 'tomorrow') {
+        updated = buildRescheduledTask(task, tomorrowStr, null);
+      } else if (action === 'drop') {
+        updated = Object.assign({}, task, {
+          done: true,
+          dropped: true,
+          doneAt: Date.now(),
+        });
+      }
+      if (updated) {
+        wireRecords.push(buildWireRecord('task', 'Task', updated));
+      }
+    }
+    if (wireRecords.length === 0) return;
+    const n = wireRecords.length;
+    let msg = '';
+    if (action === 'today') {
+      msg = clearedPastTime
+        ? `已将 ${n} 项移到今天（已过时间已清除）`
+        : `已将 ${n} 项逾期任务移到今天`;
+    } else if (action === 'tomorrow') {
+      msg = `已将 ${n} 项逾期任务移到明天`;
+    } else {
+      msg = `已将 ${n} 项逾期任务标记为不做了`;
+    }
+    const ok = await pushWireRecords(wireRecords.slice(0, MAX_PUSH_BATCH), msg, {
+      preserveInspector: true,
+      preserveTopbar: true,
+      preserveQuickAdd: true,
+    });
+    if (ok && getOverdueTasks().length === 0) {
+      state.overdueTriageExpanded = false;
+    }
+  }
+
+  function renderOverdueTriageSection(slot) {
+    slot.replaceChildren();
+    const overdue = getOverdueTasks();
+    if (overdue.length === 0) {
+      state.overdueTriageExpanded = false;
+      return;
+    }
+
+    const wrap = el('div', { className: 'overdue-triage-wrap', id: 'overdue-triage-wrap' });
+    const banner = el(
+      'div',
+      { className: 'overdue-banner', role: 'region', 'aria-label': '逾期任务整理' },
+      el(
+        'div',
+        { className: 'overdue-banner-main' },
+        icon('alert', 'ic-18'),
+        el('span', { text: `${overdue.length} 项逾期任务待整理` }),
+      ),
+      el(
+        'div',
+        { className: 'overdue-banner-actions' },
+        el('button', {
+          type: 'button',
+          className: 'overdue-btn-outline',
+          dataset: { overdueAction: 'all-today' },
+          text: '全部移到今天',
+          onClick: () => triageOverdueTasks(overdue, 'today'),
+        }),
+        el('button', {
+          type: 'button',
+          className: 'overdue-btn-outline',
+          dataset: { overdueAction: 'all-tomorrow' },
+          text: '全部移到明天',
+          onClick: () => triageOverdueTasks(overdue, 'tomorrow'),
+        }),
+        el('button', {
+          type: 'button',
+          className: 'overdue-btn-solid',
+          dataset: { overdueAction: 'toggle-panel' },
+          'aria-expanded': state.overdueTriageExpanded ? 'true' : 'false',
+          text: state.overdueTriageExpanded ? '收起整理' : '展开整理',
+          onClick: () => {
+            state.overdueTriageExpanded = !state.overdueTriageExpanded;
+            renderOverdueTriageSection(slot);
+          },
+        }),
+      ),
+    );
+    wrap.appendChild(banner);
+
+    if (state.overdueTriageExpanded) {
+      const list = el('div', { className: 'overdue-triage-list' });
+      for (const task of overdue) {
+        const dueText = formatRelativeDue(task) || '已逾期';
+        list.appendChild(
+          el(
+            'div',
+            { className: 'overdue-triage-row', dataset: { taskId: task.id } },
+            el(
+              'div',
+              { className: 'overdue-triage-info' },
+              task.priority > 0 ? renderPriorityIndicator(task.priority) : null,
+              el('span', { className: 'body-md truncate', text: task.title || '未命名任务' }),
+              el('span', { className: 'overdue-triage-due tabular', text: dueText }),
+            ),
+            el(
+              'div',
+              { className: 'overdue-triage-actions' },
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-pill btn-sm',
+                dataset: { triageItemAction: 'today', taskId: task.id },
+                text: '今天',
+                onClick: () => triageOverdueTasks([task], 'today'),
+              }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-pill btn-sm',
+                dataset: { triageItemAction: 'tomorrow', taskId: task.id },
+                text: '明天',
+                onClick: () => triageOverdueTasks([task], 'tomorrow'),
+              }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-ghost btn-pill btn-sm',
+                dataset: { triageItemAction: 'drop', taskId: task.id },
+                text: '不做了',
+                onClick: () => triageOverdueTasks([task], 'drop'),
+              }),
+            ),
+          ),
+        );
+      }
+
+      const panel = el(
+        'div',
+        { className: 'overdue-triage-panel', id: 'overdue-triage-panel' },
+        list,
+        el(
+          'div',
+          { className: 'overdue-triage-footer' },
+          el('span', { className: 'label-md text-muted', text: '移到今天会自动清除已过的具体时间，所有变更可在手机端一键撤销' }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-ghost btn-pill btn-sm',
+            dataset: { overdueAction: 'all-drop' },
+            text: '全部不做了',
+            onClick: () => triageOverdueTasks(overdue, 'drop'),
+          }),
+        ),
+      );
+      wrap.appendChild(panel);
+    }
+
+    slot.appendChild(wrap);
+  }
+
+  async function parseTasksViaServer(text, { multiline = false, ignoredTokens = [], timeoutMs = QUICK_ADD_PARSE_TIMEOUT_MS } = {}) {
+    if (!state.token || !text || !text.trim()) {
+      return { ok: true, data: { mode: multiline ? 'multiline' : 'single', item: null, items: [] } };
+    }
+    try {
+      const res = await apiFetch(
+        '/api/v1/tasks/parse',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            text,
+            multiline: Boolean(multiline),
+            ignoredTokens: Array.isArray(ignoredTokens) ? ignoredTokens : [],
+          }),
+        },
+        timeoutMs,
+      );
+      if (!res.ok) {
+        return { ok: false, status: res.status };
+      }
+      const data = await res.json();
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: err };
+    }
+  }
+
+  function formatParsedDueChip(parsed) {
+    if (!parsed || !parsed.due) return '';
+    const d = parseLocalDateTime(parsed.due);
+    if (!d) return '';
+    const today = new Date();
+    const diff = diffDays(d, today);
+    const timePart = parsed.dueHasTime ? ` ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '';
+    if (diff === 0) return `今天${timePart}`;
+    if (diff === 1) return `明天${timePart}`;
+    if (diff === 2) return `后天${timePart}`;
+    const dow = DAY_NAMES[isoDayOfWeek(d)] || '';
+    if (diff > 0 && diff <= 6) return `${dow}${timePart}`;
+    return `${d.getMonth() + 1}/${d.getDate()}${timePart}`;
+  }
+
+  function formatRemindChipLabel(parsed) {
+    if (!parsed || !Array.isArray(parsed.remindMinutesList) || parsed.remindMinutesList.length === 0) return '';
+    const parts = parsed.remindMinutesList.map((m) => {
+      if (m === 0) return '准时';
+      if (m >= 1440 && m % 1440 === 0) return `提前${m / 1440}天`;
+      if (m >= 60 && m % 60 === 0) return `提前${m / 60}小时`;
+      return `提前${m}分钟`;
+    });
+    return `${parts.join(' / ')}${parsed.remindPersistent ? '持续提醒' : '提醒'}`;
+  }
+
+  function formatRepeatChipLabel(repeat) {
+    if (!repeat || !repeat.freq) return '';
+    const interval = repeat.interval || 1;
+    const freqMap = { DAILY: '天', WEEKLY: '周', MONTHLY: '月', YEARLY: '年' };
+    const unit = freqMap[repeat.freq] || repeat.freq;
+    const base = interval === 1 ? `每${unit}` : `每${interval}${unit}`;
+    if (repeat.freq === 'WEEKLY' && Array.isArray(repeat.byDays) && repeat.byDays.length > 0) {
+      const days = repeat.byDays.slice().sort((a, b) => a - b).map((d) => (DAY_NAMES[d] || '').replace('周', '')).join('、');
+      return `${base}${days ? `(${days})` : ''}`;
+    }
+    return base;
+  }
+
+  function formatTokenChipDisplay(token, parsed) {
+    const kind = (token.kind || '').toUpperCase();
+    if (kind === 'PRIORITY') {
+      const pMeta = PRIORITY_META[parsed && parsed.priority];
+      return pMeta ? pMeta.label : token.text;
+    }
+    if (kind === 'COURSE' && parsed && parsed.courseDisplayName) {
+      const nextDue = parsed.nextClassDue ? formatRelativeDue({ due: parsed.nextClassDue, dueHasTime: true }) : '';
+      return nextDue ? `/${parsed.courseDisplayName} · ${nextDue}` : `/${parsed.courseDisplayName}`;
+    }
+    if (kind === 'REMIND') {
+      return formatRemindChipLabel(parsed) || token.text;
+    }
+    if (kind === 'REPEAT') {
+      return formatRepeatChipLabel(parsed && parsed.repeat) || token.text;
+    }
+    if (kind === 'DATE' || kind === 'TIME') {
+      return token.text;
+    }
+    return token.text;
+  }
+
+  function removeTokenTextFromInput(raw, tokenText) {
+    if (!raw || !tokenText) return raw;
+    const idx = raw.indexOf(tokenText);
+    if (idx < 0) return raw;
+    const before = raw.slice(0, idx);
+    const after = raw.slice(idx + tokenText.length);
+    return `${before} ${after}`.replace(/\s{2,}/g, ' ').trim();
+  }
+
+  function buildWireRecordsFromParsedItems(items, resolvedOverrides = {}) {
+    const wireRecords = [];
+    const createdListsByName = new Map();
+    const existingLists = Array.from(state.taskLists.values());
+    let nextSort = existingLists.length;
+    const generatedTaskIds = [];
+    const resolvedListIds = [];
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const parentIdx = typeof item.parentIndex === 'number' && item.parentIndex >= 0 && item.parentIndex < i ? item.parentIndex : null;
+      const parentId = parentIdx !== null ? generatedTaskIds[parentIdx] : null;
+
+      let listId = parentIdx !== null ? resolvedListIds[parentIdx] : (resolvedOverrides.listId || null);
+      if (item.listId && state.taskLists.has(item.listId)) {
+        listId = item.listId;
+      } else if (item.listName) {
+        const lower = item.listName.toLowerCase();
+        const existing = existingLists.find((l) => l.name === item.listName) || existingLists.find((l) => (l.name || '').toLowerCase() === lower);
+        if (existing) {
+          listId = existing.id;
+        } else if (createdListsByName.has(lower)) {
+          listId = createdListsByName.get(lower).id;
+        } else {
+          const newList = {
+            id: uuid(),
+            name: item.listName,
+            colorIndex: nextSort % 8,
+            sort: nextSort,
+            updatedAt: 0,
+          };
+          nextSort += 1;
+          createdListsByName.set(lower, newList);
+          wireRecords.push(buildWireRecord('taskList', 'TaskList', newList));
+          listId = newList.id;
+        }
+      }
+
+      const hasCourse = Boolean(item.courseId);
+      let due = hasCourse ? null : (item.due || null);
+      let dueHasTime = hasCourse ? false : Boolean(item.dueHasTime);
+      if (!hasCourse && !due && parentIdx === null && resolvedOverrides.due) {
+        due = resolvedOverrides.due;
+        dueHasTime = Boolean(resolvedOverrides.dueHasTime);
+      }
+
+      const remindList = Array.isArray(item.remindMinutesList) ? item.remindMinutesList.slice() : [];
+      const taskObj = createBlankTask(
+        Object.assign({}, resolvedOverrides, {
+          title: (item.title || '').trim() || '未命名任务',
+          listId,
+          tags: Array.isArray(item.tags) ? item.tags.slice() : [],
+          priority: typeof item.priority === 'number' ? item.priority : 0,
+          due,
+          dueHasTime,
+          courseId: hasCourse ? item.courseId : (resolvedOverrides.courseId || null),
+          dueBeforeNextClass: hasCourse ? Boolean(item.dueBeforeNextClass !== false) : false,
+          parentId,
+          remindMinutes: remindList.length > 0 ? remindList[0] : null,
+          remindMinutesList: remindList,
+          remindPersistent: Boolean(item.remindPersistent && remindList.length > 0),
+          repeat: item.repeat || null,
+          extra: Object.assign({}, resolvedOverrides.extra || {}),
+        }),
+      );
+      generatedTaskIds.push(taskObj.id);
+      resolvedListIds.push(listId);
+      wireRecords.push(buildWireRecord('task', 'Task', taskObj));
+    }
+    return wireRecords;
+  }
+
+  function localFallbackSplitLines(rawText) {
+    const out = [];
+    let lastTop = null;
+    const lines = String(rawText || '').split(/\r?\n/);
+    for (const raw of lines) {
+      if (!raw.trim()) continue;
+      const indented = /^\s+/.test(raw);
+      const dash = /^\s*[-–—*•]\s+/.test(raw);
+      const body = raw.trim().replace(/^(?:[-–—*•]|(?:\d+[.、)）]))\s*/, '').trim();
+      if (!body) continue;
+      const parentIndex = (indented || dash) && lastTop !== null ? lastTop : null;
+      out.push({
+        title: body,
+        due: null,
+        dueHasTime: false,
+        priority: 0,
+        listName: null,
+        listId: null,
+        tags: [],
+        courseName: null,
+        courseId: null,
+        dueBeforeNextClass: false,
+        remindMinutesList: [],
+        remindPersistent: false,
+        repeat: null,
+        tokens: [],
+        parentIndex,
+      });
+      if (parentIndex === null) lastTop = out.length - 1;
+    }
+    return out;
+  }
+
+  function closeBatchPreviewModal() {
+    state.batchPreview = null;
+    const modal = document.getElementById('batch-preview-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+    const input = document.getElementById('quick-add-input');
+    if (input) input.focus();
+  }
+
+  function renderBatchPreviewModal() {
+    const modal = document.getElementById('batch-preview-modal');
+    if (!modal) return;
+    if (!state.batchPreview) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      return;
+    }
+
+    const { items, offline, submitting } = state.batchPreview;
+    const parentCount = items.filter((it) => it.parentIndex === null || it.parentIndex === undefined).length;
+    const subCount = items.length - parentCount;
+
+    const listEl = el('div', { className: 'batch-preview-list' });
+    for (const item of items) {
+      const isSub = typeof item.parentIndex === 'number';
+      const badges = el('div', { className: 'batch-preview-badges' });
+      const dueLabel = formatParsedDueChip(item);
+      if (dueLabel) badges.appendChild(el('span', { className: 'quick-token-chip is-date', text: dueLabel }));
+      if (item.priority > 0 && PRIORITY_META[item.priority]) {
+        badges.appendChild(el('span', { className: 'quick-token-chip is-priority', text: PRIORITY_META[item.priority].label }));
+      }
+      if (item.listName) badges.appendChild(el('span', { className: 'quick-token-chip is-list', text: `#${item.listName}` }));
+      if (Array.isArray(item.tags)) {
+        for (const tag of item.tags) {
+          badges.appendChild(el('span', { className: 'quick-token-chip is-tag', text: `@${tag}` }));
+        }
+      }
+      if (item.courseDisplayName || item.courseName) {
+        badges.appendChild(el('span', { className: 'quick-token-chip is-course', text: `/${item.courseDisplayName || item.courseName}` }));
+      }
+      const remindLabel = formatRemindChipLabel(item);
+      if (remindLabel) badges.appendChild(el('span', { className: 'quick-token-chip is-remind', text: remindLabel }));
+      const repeatLabel = formatRepeatChipLabel(item.repeat);
+      if (repeatLabel) badges.appendChild(el('span', { className: 'quick-token-chip is-repeat', text: repeatLabel }));
+
+      listEl.appendChild(
+        el(
+          'div',
+          { className: `batch-preview-item${isSub ? ' is-subtask' : ''}` },
+          el(
+            'div',
+            { className: 'batch-preview-item-head' },
+            isSub ? el('span', { className: 'batch-preview-subtask-tag', text: '子任务' }) : null,
+            el('span', { className: 'body-md', text: item.title || '未命名任务' }),
+          ),
+          badges.childNodes.length > 0 ? badges : null,
+        ),
+      );
+    }
+
+    const summaryText = subCount > 0
+      ? `共 ${items.length} 项（${parentCount} 条主任务，${subCount} 条子任务）`
+      : `共 ${items.length} 条任务`;
+
+    const card = el(
+      'div',
+      { className: 'modal-card batch-preview-card' },
+      el(
+        'div',
+        { className: 'modal-header' },
+        el('h2', { id: 'batch-preview-title', className: 'title-lg', text: '批量新建预览' }),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            'aria-label': '关闭批量预览',
+            onClick: closeBatchPreviewModal,
+          },
+          icon('close', 'ic-18'),
+        ),
+      ),
+      offline
+        ? el('p', { className: 'label-md text-muted', text: '解析服务暂不可用，已按行拆分并保留原始标题' })
+        : null,
+      listEl,
+      el(
+        'div',
+        { className: 'batch-preview-footer' },
+        el('span', { className: 'label-md text-muted tabular', text: summaryText }),
+        el(
+          'div',
+          { className: 'batch-preview-footer-actions' },
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-pill',
+            text: '取消',
+            disabled: submitting,
+            onClick: closeBatchPreviewModal,
+          }),
+          el('button', {
+            id: 'batch-preview-confirm-btn',
+            type: 'button',
+            className: 'btn btn-primary btn-pill',
+            text: submitting ? '正在创建…' : `确认新建 ${items.length} 项`,
+            disabled: submitting || items.length === 0,
+            onClick: commitBatchPreview,
+          }),
+        ),
+      ),
+    );
+
+    modal.replaceChildren(card);
+    modal.classList.remove('hidden');
+    modal.onclick = (e) => {
+      if (e.target === modal && !state.batchPreview?.submitting) closeBatchPreviewModal();
+    };
+  }
+
+  async function commitBatchPreview() {
+    if (!state.batchPreview || state.batchPreview.submitting) return;
+    const { items, options } = state.batchPreview;
+    if (!items || items.length === 0) {
+      closeBatchPreviewModal();
+      return;
+    }
+    state.batchPreview.submitting = true;
+    renderBatchPreviewModal();
+    try {
+      const resolvedOverrides =
+        typeof options.overrides === 'function' ? options.overrides() : (options.overrides || {});
+      const wireRecords = buildWireRecordsFromParsedItems(items, resolvedOverrides);
+      if (wireRecords.length > MAX_PUSH_BATCH) {
+        toast(`单次最多推送 ${MAX_PUSH_BATCH} 条记录，已自动截断`, true);
+      }
+      const ok = await pushWireRecords(
+        wireRecords.slice(0, MAX_PUSH_BATCH),
+        `已批量新建 ${items.length} 项任务（手机端可一键撤销）`,
+        {
+          preserveInspector: true,
+          preserveTopbar: true,
+          preserveQuickAdd: true,
+        },
+      );
+      if (ok) {
+        state.quickAdd.text = '';
+        state.quickAdd.ignoredTokens = [];
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = false;
+        const input = document.getElementById('quick-add-input');
+        if (input) input.value = '';
+        const chipsSlot = document.getElementById('quick-add-chips');
+        if (chipsSlot) {
+          chipsSlot.replaceChildren();
+          chipsSlot.classList.add('hidden');
+        }
+        const statusSlot = document.getElementById('quick-add-status');
+        if (statusSlot) {
+          statusSlot.replaceChildren();
+          statusSlot.classList.add('hidden');
+        }
+        closeBatchPreviewModal();
+      } else if (state.batchPreview) {
+        state.batchPreview.submitting = false;
+        renderBatchPreviewModal();
+      }
+    } catch (_) {
+      if (state.batchPreview) {
+        state.batchPreview.submitting = false;
+        renderBatchPreviewModal();
+      }
+    }
+  }
+
   function renderQuickAddBar(options = {}) {
-    const placeholder = options.placeholder || '输入待办标题，回车新建…';
+    const placeholder = options.placeholder || '输入待办（支持时间、!高、#清单、@标签、/课程、提醒），回车新建…';
     let submitting = false;
+
+    const chipsSlot = el('div', { id: 'quick-add-chips', className: 'quick-add-chips hidden', 'aria-live': 'polite' });
+    const statusSlot = el('div', { id: 'quick-add-status', className: 'quick-add-status hidden', role: 'status' });
+
+    function updateChipsAndStatus() {
+      chipsSlot.replaceChildren();
+      statusSlot.replaceChildren();
+
+      const parsed = state.quickAdd.parsed;
+      const tokens = parsed && Array.isArray(parsed.tokens) ? parsed.tokens : [];
+      if (tokens.length > 0 && input.value.trim()) {
+        // Deduplicate DATE + TIME into a crisp combined preview when both exist or show each token chip
+        for (const tok of tokens) {
+          const kindLower = String(tok.kind || 'date').toLowerCase();
+          const label = formatTokenChipDisplay(tok, parsed);
+          const chip = el(
+            'span',
+            {
+              className: `quick-token-chip is-${kindLower}`,
+              dataset: { tokenKind: tok.kind, tokenText: tok.text },
+            },
+            kindLower === 'remind' ? icon('bell', 'ic-14') : kindLower === 'repeat' ? icon('repeat', 'ic-14') : null,
+            el('span', { text: label }),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'quick-token-chip-close',
+                'aria-label': `取消识别 ${tok.text}`,
+                title: DISMISS_AS_LITERAL_KINDS.has(tok.kind) ? '点击保留为普通标题文字' : '点击移除此标记',
+                onClick: (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (DISMISS_AS_LITERAL_KINDS.has(tok.kind)) {
+                    const exists = state.quickAdd.ignoredTokens.some((t) => t.text === tok.text && t.kind === tok.kind);
+                    if (!exists) {
+                      state.quickAdd.ignoredTokens.push({ text: tok.text, kind: tok.kind });
+                    }
+                  } else {
+                    input.value = removeTokenTextFromInput(input.value, tok.text);
+                    state.quickAdd.text = input.value;
+                  }
+                  triggerParseNow();
+                  input.focus();
+                },
+              },
+              icon('close', 'ic-14'),
+            ),
+          );
+          chipsSlot.appendChild(chip);
+        }
+        chipsSlot.classList.remove('hidden');
+      } else {
+        chipsSlot.classList.add('hidden');
+      }
+
+      if (state.quickAdd.offline && input.value.trim()) {
+        statusSlot.className = 'quick-add-status is-offline';
+        statusSlot.appendChild(icon('alert', 'ic-14'));
+        statusSlot.appendChild(el('span', { text: '智能解析暂不可用，回车将按纯文本标题新建' }));
+      } else {
+        statusSlot.className = 'quick-add-status hidden';
+      }
+    }
+
+    async function triggerParseNow() {
+      const raw = input.value;
+      state.quickAdd.text = raw;
+      state.quickAdd.ignoredTokens = state.quickAdd.ignoredTokens.filter((t) => raw.includes(t.text));
+      if (!raw.trim()) {
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = false;
+        updateChipsAndStatus();
+        return;
+      }
+      const seq = ++state.quickAdd.reqSeq;
+      const res = await parseTasksViaServer(raw, {
+        multiline: false,
+        ignoredTokens: state.quickAdd.ignoredTokens,
+      });
+      if (seq !== state.quickAdd.reqSeq) return;
+      if (res.ok && res.data && res.data.item) {
+        state.quickAdd.parsed = res.data.item;
+        state.quickAdd.offline = false;
+      } else if (res.ok) {
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = false;
+      } else {
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = true;
+      }
+      updateChipsAndStatus();
+    }
+
+    function scheduleDebouncedParse() {
+      if (state.quickAdd.debounceTimer) {
+        clearTimeout(state.quickAdd.debounceTimer);
+      }
+      const raw = input.value;
+      state.quickAdd.text = raw;
+      state.quickAdd.ignoredTokens = state.quickAdd.ignoredTokens.filter((t) => raw.includes(t.text));
+      enterBtn.disabled = !raw.trim() || submitting;
+      if (!raw.trim()) {
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = false;
+        updateChipsAndStatus();
+        return;
+      }
+      state.quickAdd.debounceTimer = setTimeout(() => {
+        state.quickAdd.debounceTimer = null;
+        triggerParseNow();
+      }, QUICK_ADD_DEBOUNCE_MS);
+    }
+
+    async function submitQuickAdd() {
+      if (submitting) return;
+      const rawText = input.value.trim();
+      if (!rawText) return;
+      if (state.quickAdd.debounceTimer) {
+        clearTimeout(state.quickAdd.debounceTimer);
+        state.quickAdd.debounceTimer = null;
+      }
+      submitting = true;
+      input.disabled = true;
+      enterBtn.disabled = true;
+      rowWrap.classList.add('is-submitting');
+      try {
+        let parsedItem = state.quickAdd.parsed && state.quickAdd.text.trim() === rawText ? state.quickAdd.parsed : null;
+        if (!parsedItem && !state.quickAdd.offline) {
+          const res = await parseTasksViaServer(rawText, {
+            multiline: false,
+            ignoredTokens: state.quickAdd.ignoredTokens,
+            timeoutMs: 1500,
+          });
+          if (res.ok && res.data && res.data.item) {
+            parsedItem = res.data.item;
+            state.quickAdd.offline = false;
+          } else if (!res.ok) {
+            state.quickAdd.offline = true;
+          }
+        }
+        const resolvedOverrides =
+          typeof options.overrides === 'function' ? options.overrides() : (options.overrides || {});
+        const wireRecords = parsedItem
+          ? buildWireRecordsFromParsedItems([parsedItem], resolvedOverrides)
+          : [
+              buildWireRecord(
+                'task',
+                'Task',
+                createBlankTask(
+                  Object.assign({}, resolvedOverrides, {
+                    title: rawText,
+                    extra: Object.assign({}, resolvedOverrides.extra || {}),
+                  }),
+                ),
+              ),
+            ];
+        const createdTitle = parsedItem ? parsedItem.title : rawText;
+        const ok = await pushWireRecords(wireRecords, `已新建「${createdTitle}」`, {
+          preserveInspector: true,
+          preserveTopbar: true,
+          preserveQuickAdd: true,
+        });
+        if (ok) {
+          input.value = '';
+          state.quickAdd.text = '';
+          state.quickAdd.ignoredTokens = [];
+          state.quickAdd.parsed = null;
+          state.quickAdd.offline = false;
+          updateChipsAndStatus();
+        }
+      } finally {
+        submitting = false;
+        input.disabled = false;
+        enterBtn.disabled = !input.value.trim();
+        rowWrap.classList.remove('is-submitting');
+        if (!state.inspector) {
+          const activeQuickAdd = document.getElementById('quick-add-input');
+          if (activeQuickAdd) activeQuickAdd.focus();
+        }
+      }
+    }
+
     const input = el('input', {
       id: 'quick-add-input',
       type: 'text',
       placeholder,
+      value: state.quickAdd.text || '',
+      onInput: () => scheduleDebouncedParse(),
+      onPaste: async (e) => {
+        const clip = e.clipboardData && e.clipboardData.getData('text/plain');
+        if (!clip || !/[\r\n]/.test(clip)) return;
+        const nonBlankLines = clip.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        if (nonBlankLines.length < 2) return;
+        e.preventDefault();
+        const res = await parseTasksViaServer(clip, { multiline: true, timeoutMs: 3000 });
+        let items = [];
+        let offline = false;
+        if (res.ok && res.data && Array.isArray(res.data.items) && res.data.items.length > 0) {
+          items = res.data.items;
+        } else {
+          items = localFallbackSplitLines(clip);
+          offline = !res.ok;
+        }
+        if (items.length > 0) {
+          state.batchPreview = {
+            rawText: clip,
+            items,
+            options,
+            offline,
+            submitting: false,
+          };
+          renderBatchPreviewModal();
+        }
+      },
       onKeydown: async (e) => {
         if (e.key !== 'Enter') return;
         if (e.isComposing || e.keyCode === 229 || state.isComposing) return;
         if (submitting) return;
-        const title = input.value.trim();
-        if (!title) return;
+        if (!input.value.trim()) return;
         e.preventDefault();
-        submitting = true;
-        input.disabled = true;
-        wrap.classList.add('is-submitting');
-        try {
-          const resolvedOverrides =
-            typeof options.overrides === 'function' ? options.overrides() : (options.overrides || {});
-          const taskOverrides = Object.assign({}, resolvedOverrides, {
-            title,
-            extra: Object.assign({}, resolvedOverrides.extra || {}),
-          });
-          const newTask = createBlankTask(taskOverrides);
-          const wire = buildWireRecord('task', 'Task', newTask);
-          const ok = await pushWireRecords([wire], `已新建「${title}」`, {
-            preserveInspector: true,
-            preserveTopbar: true,
-            preserveQuickAdd: true,
-          });
-          if (ok) {
-            input.value = '';
-          }
-        } finally {
-          submitting = false;
-          input.disabled = false;
-          wrap.classList.remove('is-submitting');
-          if (!state.inspector) {
-            const activeQuickAdd = document.getElementById('quick-add-input');
-            if (activeQuickAdd) activeQuickAdd.focus();
-          }
-        }
+        await submitQuickAdd();
       },
     });
-    const wrap = el(
+
+    const enterBtn = el(
+      'button',
+      {
+        id: 'quick-add-submit-btn',
+        type: 'button',
+        className: 'quick-add-enter-btn',
+        disabled: !(state.quickAdd.text || '').trim(),
+        onClick: () => submitQuickAdd(),
+      },
+      el('span', { text: 'Enter' }),
+      icon('enter', 'ic-14'),
+    );
+
+    const rowWrap = el(
       'div',
       { className: 'quick-add' },
       el('label', { className: 'sr-only', for: 'quick-add-input', text: '快速新建待办' }),
       icon('plus', 'ic-18'),
       input,
+      enterBtn,
     );
-    return wrap;
+
+    const card = el('div', { className: 'quick-add-card' }, rowWrap, chipsSlot, statusSlot);
+    updateChipsAndStatus();
+    return card;
+  }
+
+  /* ==================== Multi-Select & Floating Batch Bar ==================== */
+  function pruneSelectedTasks() {
+    for (const id of Array.from(state.selectedTaskIds)) {
+      if (!state.tasks.has(id)) state.selectedTaskIds.delete(id);
+    }
+    if (state.lastSelectedTaskId && !state.tasks.has(state.lastSelectedTaskId)) {
+      state.lastSelectedTaskId = null;
+    }
+    if (state.selectedTaskIds.size === 0) {
+      state.bulkPopover = null;
+    }
+  }
+
+  function clearTaskSelection() {
+    if (state.selectedTaskIds.size === 0 && !state.bulkPopover) return;
+    state.selectedTaskIds.clear();
+    state.lastSelectedTaskId = null;
+    state.bulkPopover = null;
+    syncTaskSelectionDom();
+    renderBulkActionBar();
+  }
+
+  function toggleTaskSelection(taskId) {
+    if (state.selectedTaskIds.has(taskId)) {
+      state.selectedTaskIds.delete(taskId);
+    } else {
+      state.selectedTaskIds.add(taskId);
+    }
+    state.lastSelectedTaskId = taskId;
+    if (state.selectedTaskIds.size === 0) state.bulkPopover = null;
+    syncTaskSelectionDom();
+    renderBulkActionBar();
+  }
+
+  function selectTaskRange(targetTaskId) {
+    const visible = state.visibleTaskIds;
+    if (!Array.isArray(visible) || visible.length === 0) {
+      toggleTaskSelection(targetTaskId);
+      return;
+    }
+    const toIdx = visible.indexOf(targetTaskId);
+    if (toIdx < 0) {
+      toggleTaskSelection(targetTaskId);
+      return;
+    }
+    const fromIdx = state.lastSelectedTaskId ? visible.indexOf(state.lastSelectedTaskId) : toIdx;
+    const start = Math.min(fromIdx >= 0 ? fromIdx : toIdx, toIdx);
+    const end = Math.max(fromIdx >= 0 ? fromIdx : toIdx, toIdx);
+    for (let i = start; i <= end; i += 1) {
+      state.selectedTaskIds.add(visible[i]);
+    }
+    state.lastSelectedTaskId = targetTaskId;
+    syncTaskSelectionDom();
+    renderBulkActionBar();
+  }
+
+  function moveKeyboardRangeSelection(delta) {
+    const visible = state.visibleTaskIds;
+    if (!Array.isArray(visible) || visible.length === 0) return false;
+    let curIdx = state.lastSelectedTaskId ? visible.indexOf(state.lastSelectedTaskId) : -1;
+    if (curIdx < 0) {
+      curIdx = delta > 0 ? 0 : visible.length - 1;
+      state.selectedTaskIds.add(visible[curIdx]);
+      state.lastSelectedTaskId = visible[curIdx];
+    } else {
+      const nextIdx = Math.max(0, Math.min(visible.length - 1, curIdx + delta));
+      state.selectedTaskIds.add(visible[curIdx]);
+      state.selectedTaskIds.add(visible[nextIdx]);
+      state.lastSelectedTaskId = visible[nextIdx];
+    }
+    syncTaskSelectionDom();
+    renderBulkActionBar();
+    return true;
+  }
+
+  function syncTaskSelectionDom() {
+    document.querySelectorAll('.todo-row[data-task-id]').forEach((row) => {
+      const id = row.dataset.taskId;
+      const selected = state.selectedTaskIds.has(id);
+      row.classList.toggle('is-bulk-selected', selected);
+      const cb = row.querySelector('.task-select-check');
+      if (cb) cb.checked = selected;
+    });
+  }
+
+  async function commitBulkAction(action, value = null) {
+    const selectedTasks = Array.from(state.selectedTaskIds)
+      .map((id) => state.tasks.get(id))
+      .filter(Boolean);
+    if (selectedTasks.length === 0) return;
+
+    const now = new Date();
+    const wireRecords = [];
+    let msg = '';
+
+    if (action === 'reschedule') {
+      const todayStr = formatDate(now);
+      const clearIfPast = value === todayStr ? now : null;
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', buildRescheduledTask(task, value, clearIfPast)));
+      }
+      msg = value ? `已改期 ${selectedTasks.length} 项任务` : `已清除 ${selectedTasks.length} 项任务的日期`;
+    } else if (action === 'list') {
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { listId: value || null })));
+      }
+      const listObj = value ? state.taskLists.get(value) : null;
+      msg = listObj
+        ? `已将 ${selectedTasks.length} 项移至「${listObj.name}」`
+        : `已将 ${selectedTasks.length} 项移出清单`;
+    } else if (action === 'priority') {
+      const p = Number(value) || 0;
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { priority: p })));
+      }
+      msg = `已更新 ${selectedTasks.length} 项优先级`;
+    } else if (action === 'complete') {
+      const doneAt = Date.now();
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { done: true, dropped: false, doneAt })));
+      }
+      msg = `已完成 ${selectedTasks.length} 项任务`;
+    } else if (action === 'drop') {
+      const doneAt = Date.now();
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { done: true, dropped: true, doneAt })));
+      }
+      msg = `已将 ${selectedTasks.length} 项标记为不做了`;
+    } else if (action === 'delete') {
+      const deletedAt = Date.now();
+      const seen = new Set();
+      for (const task of selectedTasks) {
+        if (!seen.has(task.id)) {
+          seen.add(task.id);
+          wireRecords.push(buildWireRecord('task', 'Task', task, deletedAt));
+        }
+        for (const sub of collectDescendantTasks(task.id)) {
+          if (!seen.has(sub.id)) {
+            seen.add(sub.id);
+            wireRecords.push(buildWireRecord('task', 'Task', sub, deletedAt));
+          }
+        }
+      }
+      msg = `已删除 ${selectedTasks.length} 项任务（手机端可一键撤销）`;
+    }
+
+    if (wireRecords.length === 0) return;
+    state.bulkPopover = null;
+    const ok = await pushWireRecords(wireRecords.slice(0, MAX_PUSH_BATCH), msg, {
+      preserveInspector: true,
+      preserveTopbar: true,
+      preserveQuickAdd: true,
+    });
+    if (ok) {
+      if (action === 'delete' && state.inspector && state.inspector.kind === 'task' && state.selectedTaskIds.has(state.inspector.id)) {
+        closeInspector(false, true);
+      }
+      state.selectedTaskIds.clear();
+      state.lastSelectedTaskId = null;
+      syncTaskSelectionDom();
+      renderBulkActionBar();
+    }
+  }
+
+  function renderBulkPopover(kind) {
+    const pop = el('div', { className: 'bulk-popover', role: 'menu' });
+    const now = new Date();
+    const todayStr = formatDate(now);
+    const tomorrowStr = formatDate(addDays(now, 1));
+    const daysToNextMon = ((8 - isoDayOfWeek(now)) % 7) || 7;
+    const nextMonStr = formatDate(addDays(now, daysToNextMon));
+
+    if (kind === 'reschedule') {
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkReschedule: 'today' },
+          text: '今天',
+          onClick: () => commitBulkAction('reschedule', todayStr),
+        }),
+      );
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkReschedule: 'tomorrow' },
+          text: '明天',
+          onClick: () => commitBulkAction('reschedule', tomorrowStr),
+        }),
+      );
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkReschedule: 'next-monday' },
+          text: `下周一 (${nextMonStr.slice(5)})`,
+          onClick: () => commitBulkAction('reschedule', nextMonStr),
+        }),
+      );
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkReschedule: 'clear' },
+          text: '清除日期',
+          onClick: () => commitBulkAction('reschedule', null),
+        }),
+      );
+      const dateInput = el('input', {
+        type: 'date',
+        className: 'bulk-date-input',
+        value: todayStr,
+        'aria-label': '选择自定义日期',
+      });
+      pop.appendChild(
+        el(
+          'div',
+          { className: 'bulk-date-row' },
+          dateInput,
+          el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            text: '确定',
+            onClick: () => {
+              if (dateInput.value) commitBulkAction('reschedule', dateInput.value);
+            },
+          }),
+        ),
+      );
+    } else if (kind === 'list') {
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkList: '' },
+          text: '无清单',
+          onClick: () => commitBulkAction('list', null),
+        }),
+      );
+      const lists = Array.from(state.taskLists.values()).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+      for (const l of lists) {
+        pop.appendChild(
+          el('button', {
+            type: 'button',
+            className: 'bulk-popover-item',
+            dataset: { bulkList: l.id },
+            text: l.name,
+            onClick: () => commitBulkAction('list', l.id),
+          }),
+        );
+      }
+    } else if (kind === 'priority') {
+      for (const [val, label] of [
+        [3, '高优先级'],
+        [2, '中优先级'],
+        [1, '低优先级'],
+        [0, '无优先级'],
+      ]) {
+        pop.appendChild(
+          el('button', {
+            type: 'button',
+            className: 'bulk-popover-item',
+            dataset: { bulkPriority: String(val) },
+            text: label,
+            onClick: () => commitBulkAction('priority', val),
+          }),
+        );
+      }
+    } else if (kind === 'delete') {
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item is-danger',
+          dataset: { bulkDeleteConfirm: 'true' },
+          text: `确认删除这 ${state.selectedTaskIds.size} 项`,
+          onClick: () => commitBulkAction('delete'),
+        }),
+      );
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          text: '取消',
+          onClick: () => {
+            state.bulkPopover = null;
+            renderBulkActionBar();
+          },
+        }),
+      );
+    }
+    return pop;
+  }
+
+  function renderBulkActionBar() {
+    const bar = document.getElementById('bulk-action-bar');
+    const stage = document.getElementById('main-stage');
+    if (!bar) return;
+    pruneSelectedTasks();
+    const visible = (state.view === 'tasks' || state.view === 'today') && state.selectedTaskIds.size > 0;
+    if (stage) stage.classList.toggle('has-bulk-bar', visible);
+    if (!visible) {
+      bar.classList.add('hidden');
+      bar.replaceChildren();
+      return;
+    }
+
+    const makeAnchor = (popKind, iconName, label, isDanger = false) => {
+      const active = state.bulkPopover === popKind;
+      return el(
+        'div',
+        { className: 'bulk-bar-anchor' },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `bulk-bar-btn${active ? ' is-active' : ''}${isDanger ? ' is-danger' : ''}`,
+            dataset: { bulkAction: popKind },
+            'aria-expanded': active ? 'true' : 'false',
+            onClick: (e) => {
+              e.stopPropagation();
+              state.bulkPopover = active ? null : popKind;
+              renderBulkActionBar();
+            },
+          },
+          icon(iconName, 'ic-16'),
+          el('span', { text: label }),
+        ),
+        active ? renderBulkPopover(popKind) : null,
+      );
+    };
+
+    bar.replaceChildren(
+      el('span', { id: 'bulk-selected-count', className: 'bulk-bar-count tabular', text: `已选 ${state.selectedTaskIds.size} 项` }),
+      el('span', { className: 'bulk-bar-divider', 'aria-hidden': 'true' }),
+      makeAnchor('reschedule', 'calendar', '改期'),
+      makeAnchor('list', 'list', '清单'),
+      makeAnchor('priority', 'flag', '优先级'),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'bulk-bar-btn',
+          dataset: { bulkAction: 'complete' },
+          onClick: () => commitBulkAction('complete'),
+        },
+        icon('check', 'ic-16'),
+        el('span', { text: '完成' }),
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'bulk-bar-btn',
+          dataset: { bulkAction: 'drop' },
+          onClick: () => commitBulkAction('drop'),
+        },
+        icon('drop', 'ic-16'),
+        el('span', { text: '不做了' }),
+      ),
+      makeAnchor('delete', 'trash', '删除', true),
+      el('span', { className: 'bulk-bar-divider', 'aria-hidden': 'true' }),
+      el(
+        'button',
+        {
+          id: 'bulk-clear-btn',
+          type: 'button',
+          className: 'bulk-bar-close',
+          'aria-label': '取消多选',
+          title: '取消多选 (Esc)',
+          onClick: clearTaskSelection,
+        },
+        icon('close', 'ic-16'),
+      ),
+    );
+    bar.classList.remove('hidden');
   }
 
   function renderTaskRow(task) {
     const isDropped = Boolean(task.dropped);
     const isDone = Boolean(task.done && !isDropped);
-    const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
+    const isInspectorSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
+    const isBulkSelected = state.selectedTaskIds.has(task.id);
+    const overdue = isTaskOverdue(task);
     const course = task.courseId ? state.courses.get(task.courseId) : null;
     const taskList = task.listId ? state.taskLists.get(task.listId) : null;
     const courseWeek = task.extra && task.extra.courseWeek ? task.extra.courseWeek : '';
     const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === task.id);
     const subDone = subtasks.filter((t) => t.done).length;
+
+    const selectCheck = el('input', {
+      type: 'checkbox',
+      className: 'task-select-check',
+      checked: isBulkSelected,
+      'aria-label': `选择任务 ${task.title || ''}`.trim(),
+      onClick: (e) => {
+        e.stopPropagation();
+        if (e.shiftKey) {
+          selectTaskRange(task.id);
+        } else {
+          toggleTaskSelection(task.id);
+        }
+      },
+    });
 
     const checkBtn = el(
       'button',
@@ -4952,6 +6190,8 @@
       },
       isDropped ? icon('close', 'ic-14') : isDone ? icon('check', 'ic-14') : null,
     );
+
+    const leadingGroup = el('span', { className: 'todo-row-leading' }, selectCheck, checkBtn);
 
     const left = el(
       'span',
@@ -5007,18 +6247,37 @@
     }
     const dueStr = formatRelativeDue(task);
     if (dueStr) {
-      right.appendChild(el('span', { className: 'label-md text-muted', text: dueStr }));
+      right.appendChild(
+        el('span', {
+          className: `label-md${overdue ? ' todo-due-overdue' : ' text-muted'}`,
+          text: dueStr,
+        }),
+      );
     }
 
-    return renderInteractiveRow({
-      className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}`,
-      leading: checkBtn,
+    const row = renderInteractiveRow({
+      className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}${isBulkSelected ? ' is-bulk-selected' : ''}`,
+      leading: leadingGroup,
       triggerClassName: 'todo-row-trigger',
       triggerContent: right.childNodes.length > 0 ? [left, right] : [left],
-      isSelected,
+      isSelected: isInspectorSelected,
       fallbackLabel: task.title ? null : '查看任务详情',
-      onActivate: () => openTaskInspector(task),
+      onActivate: (e) => {
+        if (e && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          toggleTaskSelection(task.id);
+          return;
+        }
+        if (e && e.shiftKey) {
+          e.preventDefault();
+          selectTaskRange(task.id);
+          return;
+        }
+        openTaskInspector(task);
+      },
     });
+    row.dataset.taskId = task.id;
+    return row;
   }
 
   function renderExamEventRow(ev) {
@@ -5066,7 +6325,7 @@
     return row;
   }
 
-  function fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot) {
+  function fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot) {
     const q = state.taskSearch.trim().toLowerCase();
     const todayStr = formatDate(new Date());
     if (state.taskListFilter && !state.taskLists.has(state.taskListFilter)) {
@@ -5152,8 +6411,18 @@
       }
     }
 
+    // Overdue triage banner & panel (shown on 'all' and 'today' views when overdue tasks exist)
+    if (overdueSlot) {
+      if ((state.taskFilter === 'all' || state.taskFilter === 'today') && !q) {
+        renderOverdueTriageSection(overdueSlot);
+      } else {
+        overdueSlot.replaceChildren();
+      }
+    }
+
     // Todos section
     let visibleTodoCount = 0;
+    state.visibleTaskIds = [];
     if (todoCountEl && todoListSlot && state.taskFilter !== 'parcel') {
       const visibleTodos = regular
         .filter((t) => {
@@ -5198,6 +6467,8 @@
           : [];
 
       visibleTodoCount = visibleTodos.length + visibleExamEvents.length;
+      state.visibleTaskIds = visibleTodos.map((t) => t.id);
+      pruneSelectedTasks();
       const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length + visibleExamEvents.length;
       todoCountEl.textContent = `${q || state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodoCount : activeCount} 项`;
       todoListSlot.replaceChildren();
@@ -5218,6 +6489,7 @@
         todoListSlot.appendChild(list);
       }
     }
+    renderBulkActionBar();
 
     // Hidden-matches recovery cue when active tab or list filter hides matching search results
     if (searchCueSlot) {
@@ -5263,9 +6535,11 @@
     wrap.appendChild(searchCueSlot);
     wrap.appendChild(parcelSlot);
 
+    let overdueSlot = null;
     let todoCountEl = null;
     let todoListSlot = null;
     if (state.taskFilter !== 'parcel') {
+      overdueSlot = el('div', { id: 'tasks-overdue-slot' });
       todoCountEl = el('span', { id: 'tasks-todo-count', className: 'label-md text-muted tabular' });
       todoListSlot = el('div', { id: 'tasks-todo-list-slot' });
       const activeListOverrides = () =>
@@ -5273,12 +6547,12 @@
       let quickAddBar = null;
       if (state.taskFilter === 'exam') {
         quickAddBar = renderQuickAddBar({
-          placeholder: '输入考试或倒计时标题，回车新建…',
+          placeholder: '输入考试或倒计时（支持时间、!高、#清单、@标签、提醒），回车新建…',
           overrides: () => Object.assign(activeListOverrides(), { extra: { kind: 'EXAM' } }),
         });
       } else if (state.taskFilter === 'today') {
         quickAddBar = renderQuickAddBar({
-          placeholder: '输入今日待办标题，回车新建…',
+          placeholder: '输入今日待办（支持时间、!高、#清单、@标签、/课程、提醒），回车新建…',
           overrides: () => Object.assign(activeListOverrides(), { due: formatDate(new Date()), dueHasTime: false }),
         });
       } else if (state.taskFilter !== 'done' && state.taskFilter !== 'dropped') {
@@ -5295,13 +6569,14 @@
           el('h2', { className: 'title-md', text: state.taskFilter === 'dropped' ? '不做了的任务' : '待办与提醒' }),
           todoCountEl,
         ),
+        overdueSlot,
         quickAddBar,
         todoListSlot,
       );
       wrap.appendChild(todoSec);
     }
 
-    fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot);
+    fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot);
     stage.appendChild(wrap);
   }
 
@@ -5310,19 +6585,21 @@
       const wsSlot = document.getElementById('tasks-ws-slot');
       const searchCueSlot = document.getElementById('tasks-search-cue-slot');
       const parcelSlot = document.getElementById('tasks-parcel-slot');
+      const overdueSlot = document.getElementById('tasks-overdue-slot');
       const todoCountEl = document.getElementById('tasks-todo-count');
       const todoListSlot = document.getElementById('tasks-todo-list-slot');
       if (wsSlot && parcelSlot) {
-        fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot);
+        fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot);
         return;
       }
     } else if (state.view === 'today') {
       const timelineSlot = document.getElementById('today-timeline-slot');
       const parcelSlot = document.getElementById('today-parcel-slot');
+      const overdueSlot = document.getElementById('today-overdue-slot');
       const todoCountEl = document.getElementById('today-todo-count');
       const todoListSlot = document.getElementById('today-todo-list-slot');
       if (timelineSlot && parcelSlot && todoCountEl && todoListSlot) {
-        fillTodaySlots(timelineSlot, parcelSlot, todoCountEl, todoListSlot);
+        fillTodaySlots(timelineSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot);
         return;
       }
     }
@@ -9065,6 +10342,9 @@
     else if (state.view === 'tasks') renderTasksView(stage);
     else if (state.view === 'workstudy') renderWorkStudyView(stage);
     else if (state.view === 'mcp') renderMcpView(stage);
+    if (state.view !== 'tasks' && state.view !== 'today') {
+      renderBulkActionBar();
+    }
     stage.scrollTop = prevTop;
     stage.scrollLeft = prevLeft;
   }
@@ -9265,6 +10545,16 @@
 
     inspectorFocus.bindViewportListener();
 
+    // Close bulk action popover on outside click
+    document.addEventListener('click', (e) => {
+      if (!state.bulkPopover) return;
+      const bar = document.getElementById('bulk-action-bar');
+      if (bar && !bar.contains(e.target)) {
+        state.bulkPopover = null;
+        renderBulkActionBar();
+      }
+    });
+
     // Desktop keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (!state.token) return;
@@ -9281,6 +10571,15 @@
           closeSlotPickerModal({ restoreFocus: true });
           return;
         }
+        if (state.batchPreview) {
+          closeBatchPreviewModal();
+          return;
+        }
+        if (state.bulkPopover) {
+          state.bulkPopover = null;
+          renderBulkActionBar();
+          return;
+        }
         if (state.cancelledModal) {
           closeCancelledModal();
           return;
@@ -9293,8 +10592,28 @@
           closeWeekPopover(true, { restoreFocus: true });
           return;
         }
+        if (state.selectedTaskIds.size > 0 && !state.inspector) {
+          clearTaskSelection();
+          return;
+        }
         if (state.inspector) closeInspector();
         return;
+      }
+      if (state.batchPreview) return;
+      if (
+        !inEditable &&
+        !state.inspector &&
+        (state.view === 'tasks' || state.view === 'today') &&
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === 'ArrowDown' || e.key === 'ArrowUp')
+      ) {
+        if (moveKeyboardRangeSelection(e.key === 'ArrowDown' ? 1 : -1)) {
+          e.preventDefault();
+          return;
+        }
       }
       if (state.inspector && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         const panel = document.getElementById('inspector');
