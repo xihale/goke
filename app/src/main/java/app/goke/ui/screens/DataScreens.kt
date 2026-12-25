@@ -1016,6 +1016,7 @@ fun ImportScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -1093,7 +1094,7 @@ fun ImportScreen(
                                         text = text,
                                         unsupportedMessage = unsupportedMsg,
                                         unsupportedVersionMessage = { version ->
-                                            ctx.getString(R.string.restore_failed_unsupported_version, version)
+                                            resources.getString(R.string.restore_failed_unsupported_version, version)
                                         },
                                     )
                                 }
