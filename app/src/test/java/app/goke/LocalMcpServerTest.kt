@@ -9,6 +9,8 @@ import app.goke.core.campus.WorkStudyBrief
 import app.goke.core.campus.WorkStudyMonthCache
 import app.goke.core.campus.WorkStudyState
 import app.goke.core.campus.WorkStudyTimesheetItem
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.change.Edits
 import app.goke.core.jxfw.EvalItem
 import app.goke.core.jxfw.JxfwGrade
@@ -18,6 +20,7 @@ import app.goke.core.jxfw.JxfwStudyPlan
 import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.model.Course
 import app.goke.core.model.EventKind
+import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.data.DemoData
@@ -1054,6 +1057,59 @@ class LocalMcpServerTest {
         val validStatus = sendRaw(validChunked)
         assertTrue("Expected 200 for valid chunked MCP request but got: $validStatus", validStatus.contains(" 200 "))
     }
+
+    @Test
+    fun listCoursesEmitsAcademicTermAndIsReferenceFlags() =
+        runBlocking {
+            val baseSem = app.repo.snapshot.value.currentSemester!!
+            val termSem =
+                Semester(
+                    id = "sem-term-202601",
+                    name = "2026-2027-1",
+                    week1Monday = baseSem.week1Monday,
+                    totalWeeks = 20,
+                    isCurrent = false,
+                    isReference = false,
+                    academicTerm = "202601",
+                )
+            val refSem =
+                Semester(
+                    id = "sem-ref-partner",
+                    name = "伴侣课表",
+                    week1Monday = baseSem.week1Monday,
+                    totalWeeks = 18,
+                    isCurrent = false,
+                    isReference = true,
+                    academicTerm = "202602",
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = "cs-mcp-semesters",
+                    description = "添加测试学期",
+                    source = Source.MANUAL,
+                    createdAt = 1000L,
+                    changes =
+                        listOf(
+                            Change.Add(termSem),
+                            Change.Add(refSem),
+                        ),
+                ),
+            )
+            val (isErr, res) = callTool("list_courses")
+            assertFalse(isErr)
+            val semesters = res["semesters"]!!.jsonArray.map { it.jsonObject }
+            val defaultObj = semesters.single { it["id"]!!.jsonPrimitive.content == baseSem.id }
+            assertFalse(defaultObj.containsKey("academicTerm"))
+            assertFalse(defaultObj.containsKey("isReference"))
+
+            val termObj = semesters.single { it["id"]!!.jsonPrimitive.content == "sem-term-202601" }
+            assertEquals("202601", termObj["academicTerm"]!!.jsonPrimitive.content)
+            assertFalse(termObj.containsKey("isReference"))
+
+            val refObj = semesters.single { it["id"]!!.jsonPrimitive.content == "sem-ref-partner" }
+            assertEquals("202602", refObj["academicTerm"]!!.jsonPrimitive.content)
+            assertTrue(refObj["isReference"]!!.jsonPrimitive.boolean)
+        }
 
     private fun testEvalItem(
         pdm: String,
