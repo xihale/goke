@@ -178,6 +178,7 @@ data class Event(
     override val deletedAt: Long? = null,
     override val userId: String? = null,
     val remindMinutesList: List<Int> = emptyList(),
+    val important: Boolean = false,
 ) : Record {
     val effectiveRemindMinutes: List<Int>
         get() = Reminders.normalize(remindMinutes, remindMinutesList)

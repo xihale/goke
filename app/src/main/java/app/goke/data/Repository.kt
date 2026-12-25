@@ -233,8 +233,7 @@ class Repository(
     ) = withContext(Dispatchers.IO) {
         lock.withLock {
             beforeReplace?.invoke(_snapshot.value)
-            db.clearAll()
-            db.write(snapshot.allRecords(), emptyList())
+            db.replaceAll(snapshot.allRecords())
             _snapshot.value = snapshot
             _history.value = emptyList()
             synchronized(changeSetCache) { changeSetCache.clear() }

@@ -3,7 +3,10 @@ package app.goke.data
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.export.ExportBundle
+import app.goke.core.model.Event
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
@@ -253,5 +256,166 @@ class AutoBackupAndRestoreTest {
         val unknownState = classifyTextImport("notes.txt", "hello world plain text", "unsupported")
         assertTrue(unknownState is ImportState.Failed)
         assertEquals("unsupported", (unknownState as ImportState.Failed).message)
+
+        val futureJson = """{"app":"goke","version":2,"exportedAt":1,"snapshot":{}}"""
+        val futureState =
+            classifyTextImport(
+                name = "future-backup.json",
+                text = futureJson,
+                unsupportedMessage = "unsupported",
+                unsupportedVersionMessage = { v -> "update-for-v$v" },
+            )
+        assertTrue(futureState is ImportState.Failed)
+        assertEquals("update-for-v2", (futureState as ImportState.Failed).message)
     }
+
+    @Test
+    fun `parseBackupStream maps version 2 backup to UnsupportedVersion with update prompt`() {
+        val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val futureJson = """{"app":"goke","version":2,"exportedAt":1766486400000,"snapshot":{"semesters":[],"courses":[],"exceptions":[],"events":[],"tasks":[],"lists":[]}}"""
+
+        val err =
+            runCatching {
+                parseBackupStream(ByteArrayInputStream(futureJson.toByteArray(Charsets.UTF_8)), maxBytes = 4096)
+            }.exceptionOrNull()
+
+        assertTrue(err is BackupLoadException.UnsupportedVersion)
+        assertEquals(2, (err as BackupLoadException.UnsupportedVersion).version)
+        assertEquals(
+            app.getString(R.string.restore_failed_unsupported_version, 2),
+            backupLoadErrorMessage(app, err),
+        )
+    }
+
+    @Test
+    fun `MintDb replaceAll rolls back records and oplog atomically on write failure`() {
+        val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val db = MintDb(app, "atomic-replace-test-${System.nanoTime()}.db")
+        try {
+            val existingTask = Task("keep-1", "Existing local task", updatedAt = 100L)
+            val existingOp = OpRow("op-1", 100L, "Initial commit", "UI", "{}", null)
+            db.write(upserts = listOf(existingTask), deletes = emptyList(), op = existingOp)
+
+            db.writableDatabase.execSQL(
+                "CREATE TRIGGER fail_bad_record BEFORE INSERT ON records WHEN NEW.id = 'poison-id' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END",
+            )
+
+            val replacement =
+                listOf(
+                    Task("ok-before-fail", "Should roll back", updatedAt = 200L),
+                    Task("poison-id", "Triggers failure", updatedAt = 200L),
+                )
+            val result = runCatching { db.replaceAll(replacement) }
+            assertTrue(result.isFailure)
+
+            val recordsAfterFailure = db.loadRecords()
+            assertEquals(listOf("keep-1"), recordsAfterFailure.map { it.id })
+            val opsAfterFailure = db.ops(10)
+            assertEquals(listOf("op-1"), opsAfterFailure.map { it.id })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `Repository replaceAll preserves in-memory snapshot and history when SQLite replace fails`() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            val db = MintDb(app, "repo-atomic-replace-test-${System.nanoTime()}.db")
+            try {
+                val repo = Repository(db)
+                repo.load()
+
+                val initialTask = Task("stay-1", "Must stay intact")
+                repo.commit(
+                    ChangeSet(
+                        id = "op-keep",
+                        description = "Add initial task",
+                        source = Source.MANUAL,
+                        createdAt = 100L,
+                        changes = listOf(Change.Add(initialTask)),
+                    ),
+                )
+                repo.ensureHistoryLoaded()
+                assertEquals(1, repo.history.value.size)
+                val expectedRecordIds = db.loadRecords().map { it.id }.toSet()
+                assertTrue("stay-1" in expectedRecordIds)
+
+                db.writableDatabase.execSQL(
+                    "CREATE TRIGGER fail_repo_replace BEFORE INSERT ON records WHEN NEW.id = 'fail-id' BEGIN SELECT RAISE(ABORT, 'disk error'); END",
+                )
+
+                val failingSnapshot =
+                    Snapshot(
+                        tasks =
+                            listOf(
+                                Task("first-ok", "First"),
+                                Task("fail-id", "Fails"),
+                            ),
+                    )
+                val res = runCatching { repo.replaceAll(failingSnapshot) }
+                assertTrue(res.isFailure)
+
+                assertNotNull(repo.snapshot.value.find("stay-1"))
+                assertNull(repo.snapshot.value.find("first-ok"))
+                assertEquals(listOf("op-keep"), repo.history.value.map { it.id })
+                assertEquals(expectedRecordIds, db.loadRecords().map { it.id }.toSet())
+                assertEquals(listOf("op-keep"), db.ops(10).map { it.id })
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `iOS Event important flag survives Repository replaceAll SQLite persistence and ExportBundle re-export`() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            val db = MintDb(app, "event-important-parity-${System.nanoTime()}.db")
+            try {
+                val iosJson =
+                    """
+                    {
+                      "app": "goke-ios",
+                      "version": 1,
+                      "exportedAt": 1766486400000,
+                      "snapshot": {
+                        "semesters": [],
+                        "courses": [],
+                        "exceptions": [],
+                        "events": [
+                          {
+                            "id": "ev-imp-1",
+                            "title": "Important keynote",
+                            "start": "2026-09-01T09:00",
+                            "end": "2026-09-01T10:30",
+                            "important": true,
+                            "updatedAt": 1766486400000
+                          }
+                        ],
+                        "tasks": [],
+                        "lists": []
+                      }
+                    }
+                    """.trimIndent()
+                val decoded = ExportBundle.fromJson(iosJson)
+                val repo = Repository(db)
+                repo.load()
+                repo.replaceAll(decoded.snapshot)
+
+                // Reload from SQLite in a fresh Repository instance to confirm persistence
+                val reloadedRepo = Repository(db)
+                reloadedRepo.load()
+                val persistedEvent = reloadedRepo.snapshot.value.find("ev-imp-1") as? Event
+                assertNotNull(persistedEvent)
+                assertTrue(persistedEvent!!.important)
+
+                val reExportedJson = ExportBundle(exportedAt = 1_766_486_500_000L, snapshot = reloadedRepo.snapshot.value).toJson()
+                val reDecoded = ExportBundle.fromJson(reExportedJson)
+                val roundTrippedEvent = reDecoded.snapshot.events.single()
+                assertEquals("ev-imp-1", roundTrippedEvent.id)
+                assertTrue(roundTrippedEvent.important)
+            } finally {
+                db.close()
+            }
+        }
 }
