@@ -1725,7 +1725,7 @@ textarea:focus-visible {
   width: 28px;
   height: 28px;
   border-radius: var(--r-pill);
-  border: 2px solid transparent;
+  border: 2px solid var(--control-border);
   transition: transform 0.15s ease;
 }
 .color-dot:hover { transform: scale(1.1); }
@@ -2844,7 +2844,7 @@ textarea:focus-visible {
   font-family: inherit;
   color: var(--on-surface);
   background: transparent;
-  border: 1px solid transparent;
+  border: 1px solid var(--control-border);
   border-radius: var(--r-xs);
   padding: 2px 6px;
   outline: none;
@@ -3853,5 +3853,28 @@ textarea:focus-visible {
   .wt-tick.is-near,
   .wt-current-dot {
     fill: Highlight;
+  }
+
+  .nav-item.is-active,
+  .seg-option.is-active,
+  .seg-grid-btn.is-active,
+  .chip.is-active,
+  .inline-tab-item.is-active {
+    border: 2px solid Highlight;
+    color: Highlight;
+  }
+
+  .inline-tab-item.is-active::after {
+    display: none;
+  }
+
+  .color-dot {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+  }
+
+  .color-dot.is-active {
+    border: 2px solid Highlight;
+    box-shadow: 0 0 0 2px Canvas inset;
   }
 }

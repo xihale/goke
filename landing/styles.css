@@ -1893,3 +1893,36 @@ code {
     transition-duration: 0.01ms !important;
   }
 }
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .btn {
+    border: 1px solid ButtonText;
+  }
+
+  .btn-primary,
+  .btn.is-copied {
+    border-color: Highlight;
+  }
+
+  .seg-pill,
+  .filter-pills,
+  .mode-switch {
+    border: 1px solid CanvasText;
+  }
+
+  .seg-thumb {
+    display: none;
+  }
+
+  .seg-pill button.is-active,
+  .filter-pills button.is-active,
+  .mode-switch button.is-active {
+    border: 2px solid Highlight;
+    color: Highlight;
+  }
+}
