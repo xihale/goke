@@ -110,6 +110,7 @@ class TimetableShareManager(
         studentIdOverride: String? = null,
         expiresAt: Long,
         serverUrlOverride: String? = null,
+        semesterId: String? = null,
     ): PutShareResponse =
         mutex.withLock {
             val trimmedName = displayName.trim()
@@ -138,7 +139,7 @@ class TimetableShareManager(
             _state.value = snapshotState(busy = true, lastError = null)
             try {
                 val snap = repo.snapshot.value
-                val payload = SharedTimetable.fromSnapshot(snap, trimmedName, expiresAt = expiresAt)
+                val payload = SharedTimetable.fromSnapshot(snap, trimmedName, expiresAt = expiresAt, semesterId = semesterId)
                 val token = store.manageToken()?.takeIf { it.isNotBlank() }
                 val res =
                     TimetableShareClient(normalizedUrl).putShare(

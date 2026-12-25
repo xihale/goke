@@ -614,4 +614,108 @@ class TimetableExportTest {
         assertNull(imported.value)
         assertEquals(listOf("no_courses"), imported.errors)
     }
+
+    @Test
+    fun `exporters serialize explicit non-primary semester and exclude deleted courses and exceptions`() {
+        val primarySem = fallSem.copy(id = "sem-primary", name = "2026秋主课表", isCurrent = true, isReference = false)
+        val refSem =
+            springSem.copy(
+                id = "sem-ref",
+                name = "同学参考课表",
+                isCurrent = false,
+                isReference = true,
+                totalWeeks = 10,
+            )
+        val primaryCourse =
+            Course(
+                id = "c-primary",
+                semesterId = primarySem.id,
+                name = "主学期微积分",
+                teacher = "主老师",
+                room = "主楼101",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2),
+                colorIndex = 0,
+            )
+        val refCourse =
+            Course(
+                id = "c-ref",
+                semesterId = refSem.id,
+                name = "参考课表操作系统",
+                teacher = "参考老师",
+                room = "实验楼404",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2),
+                colorIndex = 2,
+            )
+        val deletedRefCourse =
+            Course(
+                id = "c-ref-del",
+                semesterId = refSem.id,
+                name = "已删除参考课",
+                teacher = "删老师",
+                room = "删楼999",
+                dayOfWeek = 3,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1),
+                colorIndex = 1,
+                deletedAt = 999L,
+            )
+        val activeRefEx =
+            CourseException(
+                id = "ex-ref-active",
+                courseId = refCourse.id,
+                week = 2,
+                type = ExceptionType.RESCHEDULE,
+                newRoom = "新机房505",
+            )
+        val deletedRefEx =
+            CourseException(
+                id = "ex-ref-del",
+                courseId = refCourse.id,
+                week = 1,
+                type = ExceptionType.CANCEL,
+                deletedAt = 999L,
+            )
+        val snap =
+            Snapshot(
+                semesters = listOf(primarySem, refSem),
+                courses = listOf(primaryCourse, refCourse, deletedRefCourse),
+                exceptions = listOf(activeRefEx, deletedRefEx),
+            )
+
+        // 1. SharedTimetable.fromSnapshot with explicit semesterId
+        val refPayload = SharedTimetable.fromSnapshot(snap, displayName = "参考分享", semesterId = refSem.id)
+        assertEquals(SharedTimetablePayload.SCHEMA_V1, refPayload.schema)
+        assertEquals("同学参考课表", refPayload.semester.name)
+        assertEquals(10, refPayload.semester.totalWeeks)
+        assertEquals(listOf("参考课表操作系统"), refPayload.courses.map { it.name })
+        assertEquals(1, refPayload.exceptions.size)
+        assertEquals("新机房505", refPayload.exceptions.single().newRoom)
+
+        // Omitting semesterId falls back to currentSemester
+        val defaultPayload = SharedTimetable.fromSnapshot(snap, displayName = "默认分享")
+        assertEquals("2026秋主课表", defaultPayload.semester.name)
+        assertEquals(listOf("主学期微积分"), defaultPayload.courses.map { it.name })
+
+        // 2. XlsxTimetableWriter.write with explicit semesterId
+        val refXlsx = XlsxTimetableWriter.write(snap, includeTeacher = true, semesterId = refSem.id)
+        val refEntries = readZipEntries(refXlsx)
+        val refStrings = refEntries["xl/sharedStrings.xml"].orEmpty()
+        assertTrue(refStrings.contains("参考课表操作系统"))
+        assertTrue(refStrings.contains("新机房505"))
+        assertFalse(refStrings.contains("主学期微积分"))
+        assertFalse(refStrings.contains("已删除参考课"))
+
+        // 3. Explicit unknown semesterId fails instead of silently exporting currentSemester
+        val unknownErr =
+            runCatching { SharedTimetable.fromSnapshot(snap, displayName = "x", semesterId = "missing-id") }.exceptionOrNull()
+        assertNotNull(unknownErr)
+        assertEquals("semester_not_found", unknownErr.message)
+    }
 }

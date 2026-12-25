@@ -1762,12 +1762,15 @@
     <string name="notif_snooze_scheduled_toast">将在 %1$s 再次提醒</string>
 
     <string name="timetable_export_sheet_title">导出课表</string>
+    <string name="timetable_export_target_semester">目标课表：%1$s</string>
     <string name="timetable_export_quick_share">快速分享</string>
     <string name="timetable_export_xlsx">导出课表（XLSX）</string>
     <string name="timetable_export_ics">导出课表（ICS）</string>
     <string name="timetable_export_json">导出课表（JSON）</string>
     <string name="timetable_export_png">导出本周图片（PNG）</string>
     <string name="timetable_export_no_semester">请先创建或导入学期</string>
+    <string name="share_target_semester">本次分享课表：%1$s</string>
+    <string name="share_overwrite_warning">当前云端链接正在分享「%1$s」，更新后将替换为「%2$s」</string>
     <string name="timetable_pick_week">选择周次</string>
     <string name="timetable_pick_week_subtitle">%1$s · 共 %2$d 周</string>
 

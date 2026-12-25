@@ -50,9 +50,10 @@ object Sharing {
         snap: Snapshot,
         showTeacher: Boolean = true,
         displayName: String? = null,
+        semesterId: String? = null,
     ): File {
         val prefix = sanitizeFilenamePrefix(displayName)
-        val bytes = XlsxTimetableWriter.write(snap, includeTeacher = showTeacher)
+        val bytes = XlsxTimetableWriter.write(snap, includeTeacher = showTeacher, semesterId = semesterId)
         return File(dir(ctx), "$prefix.xlsx").also { it.writeBytes(bytes) }
     }
 
@@ -60,9 +61,10 @@ object Sharing {
         ctx: Context,
         snap: Snapshot,
         displayName: String? = null,
+        semesterId: String? = null,
     ): File {
         val live = snap.live()
-        val sem = live.currentSemester ?: error("no_current_semester")
+        val sem = live.resolveSemester(semesterId) ?: error(if (semesterId != null) "semester_not_found" else "no_current_semester")
         val prefix = sanitizeFilenamePrefix(displayName)
         val content = IcsWriter.writeTimetable(sem, live.courses, live.exceptions)
         return File(dir(ctx), "$prefix.ics").also { it.writeText(content, Charsets.UTF_8) }
@@ -72,10 +74,11 @@ object Sharing {
         ctx: Context,
         snap: Snapshot,
         displayName: String,
+        semesterId: String? = null,
     ): File {
         val prefix = sanitizeFilenamePrefix(displayName)
         val name = displayName.trim()
-        val json = SharedTimetable.fromSnapshot(snap, name).toJson()
+        val json = SharedTimetable.fromSnapshot(snap, name, semesterId = semesterId).toJson()
         return File(dir(ctx), "$prefix.json").also { it.writeText(json, Charsets.UTF_8) }
     }
 
@@ -84,8 +87,9 @@ object Sharing {
         snap: Snapshot,
         st: Settings,
         week: Int,
+        semesterId: String? = null,
     ): File? {
-        val bmp = TimetableImage.render(ctx, snap.live(), st, week) ?: return null
+        val bmp = TimetableImage.render(ctx, snap.live(), st, week, semesterId = semesterId) ?: return null
         return File(dir(ctx), "timetable-week$week.png").also { f ->
             f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
             bmp.recycle()

@@ -21,6 +21,14 @@ data class Snapshot(
             semesters.firstOrNull { it.isCurrent && !it.isReference && it.deletedAt == null }
                 ?: semesters.firstOrNull { !it.isReference && it.deletedAt == null }
 
+    /** 按可选 [semesterId] 解析目标学期；未传时回退至 [currentSemester]，显式传入但不存在或已删除时返回 null。 */
+    fun resolveSemester(semesterId: String? = null): Semester? =
+        if (semesterId != null) {
+            semesters.firstOrNull { it.id == semesterId && it.deletedAt == null }
+        } else {
+            currentSemester
+        }
+
     /** 无墓碑时 [live] 直接返回自身，避免每次调用都复制 6 个列表。按实例缓存（copy 后重算）。 */
     private val hasDeleted: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
         semesters.any { it.deletedAt != null } ||

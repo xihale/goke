@@ -83,7 +83,10 @@ sealed interface Route {
 
     @Serializable data object Data : Route
 
-    @Serializable data object TimetableShare : Route
+    /** 目标课表 ID；为空时默认分享主课表。 */
+    @Serializable data class TimetableShare(
+        val semesterId: String? = null,
+    ) : Route
 
     @Serializable data object CalendarSync : Route
 

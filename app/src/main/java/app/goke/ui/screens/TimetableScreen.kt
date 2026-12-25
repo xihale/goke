@@ -1363,9 +1363,10 @@ fun TimetableScreen() {
             snap = snap,
             st = settings,
             week = pager.currentPage + 1,
+            semesterId = sem.id,
             onQuickShare = {
                 showExportSheet = false
-                nav.push(Route.TimetableShare)
+                nav.push(Route.TimetableShare(semesterId = sem.id))
             },
         )
         TimetableQuickSettingsSheet(
@@ -4546,6 +4547,7 @@ private fun TimetableExportSheet(
     snap: Snapshot,
     st: Settings,
     week: Int,
+    semesterId: String? = null,
     onQuickShare: () -> Unit,
 ) {
     if (!visible) return
@@ -4555,6 +4557,7 @@ private fun TimetableExportSheet(
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
+    val targetSem = remember(snap, semesterId) { snap.live().resolveSemester(semesterId) }
     var busy by remember { mutableStateOf(false) }
 
     fun exportAndShare(
@@ -4562,7 +4565,7 @@ private fun TimetableExportSheet(
         buildFile: suspend () -> java.io.File?,
     ) {
         if (busy) return
-        if (snap.live().currentSemester == null) {
+        if (targetSem == null) {
             actions.toast(ctx.getString(R.string.timetable_export_no_semester))
             return
         }
@@ -4596,8 +4599,16 @@ private fun TimetableExportSheet(
                 stringResource(R.string.timetable_export_sheet_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = if (targetSem != null) 2.dp else 8.dp),
             )
+            targetSem?.let { sem ->
+                Text(
+                    stringResource(R.string.timetable_export_target_semester, sem.name),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             ExpressiveGroup(modifier = Modifier.padding(bottom = 10.dp)) {
                 item {
                     NavRow(
@@ -4622,6 +4633,7 @@ private fun TimetableExportSheet(
                                 snap,
                                 showTeacher = st.showTeacher,
                                 displayName = shareState.displayName.takeIf { it.isNotBlank() },
+                                semesterId = targetSem?.id ?: semesterId,
                             )
                         }
                     }
@@ -4637,6 +4649,7 @@ private fun TimetableExportSheet(
                                 ctx,
                                 snap,
                                 displayName = shareState.displayName.takeIf { it.isNotBlank() },
+                                semesterId = targetSem?.id ?: semesterId,
                             )
                         }
                     }
@@ -4652,6 +4665,7 @@ private fun TimetableExportSheet(
                                 ctx,
                                 snap,
                                 displayName = shareState.displayName,
+                                semesterId = targetSem?.id ?: semesterId,
                             )
                         }
                     }
@@ -4663,7 +4677,13 @@ private fun TimetableExportSheet(
                         enabled = !busy,
                     ) {
                         exportAndShare(Sharing.MIME_PNG) {
-                            Sharing.exportTimetableImage(ctx, snap, st, week)
+                            Sharing.exportTimetableImage(
+                                ctx,
+                                snap,
+                                st,
+                                week,
+                                semesterId = targetSem?.id ?: semesterId,
+                            )
                         }
                     }
                 }
