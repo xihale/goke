@@ -140,7 +140,7 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
-              landing/*|scripts/check_landing_images.py)
+              landing/*|scripts/check_landing_images.py|scripts/validate_altstore.py|.github/workflows/ci.yml)
                 LANDING=true
                 ;;
             esac
@@ -172,7 +172,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Validate landing/altstore.json
-        run: python3 -m json.tool landing/altstore.json >/dev/null
+        run: python3 scripts/validate_altstore.py landing/altstore.json
 
       - name: Validate landing/app.js syntax
         run: node --check landing/app.js
