@@ -384,6 +384,27 @@
     return text ? `切换子任务完成：${text}` : '切换子任务完成';
   }
 
+  function formatTimetableBlockAriaLabel({
+    visibleParts = [],
+    dayLabel = '',
+    periodLabel = '',
+    extraLabels = [],
+  } = {}) {
+    const normalize = (value) => (typeof value === 'string' ? value.trim() : '');
+    const visiblePrefix = (Array.isArray(visibleParts) ? visibleParts : [])
+      .map(normalize)
+      .filter(Boolean)
+      .join(' ');
+    const contextParts = [
+      dayLabel,
+      periodLabel,
+      ...(Array.isArray(extraLabels) ? extraLabels : []),
+    ]
+      .map(normalize)
+      .filter(Boolean);
+    return [visiblePrefix, ...contextParts].filter(Boolean).join(' · ');
+  }
+
   function renderSubtaskToggleButton({ title, done, onClick, dataset }) {
     const isDone = Boolean(done);
     const attrs = {
@@ -4308,18 +4329,16 @@
       const periodLabel = entry.startPeriod === entry.endPeriod ? `第 ${entry.startPeriod} 节` : `第 ${entry.startPeriod}-${entry.endPeriod} 节`;
       const kindLabel = entry.isExam ? '考试' : entry.isShift ? '勤工' : entry.entryType === 'event' ? '日程' : '';
       const overlapLabel = slot.stacked && slot.overlap > 1 ? `另有 ${slot.overlap - 1} 项重叠，点击选择` : '';
-      const ariaLabel = [
+      const persistentLabel =
+        entry.entryType === 'course' && !entry.isExam && !entry.isShift && entry.course?.remindPersistent
+          ? '持续提醒'
+          : '';
+      const ariaLabel = formatTimetableBlockAriaLabel({
+        visibleParts: [entry.title, kindLabel, entry.location, metaTimeText],
         dayLabel,
         periodLabel,
-        entry.customTime ? entry.timeLabel : '',
-        entry.title,
-        kindLabel,
-        entry.location,
-        entry.teacher,
-        overlapLabel,
-      ]
-        .filter(Boolean)
-        .join(' · ');
+        extraLabels: [entry.customTime ? entry.timeLabel : '', persistentLabel, overlapLabel],
+      });
 
       const clusterSelected =
         slot.stacked &&
@@ -4400,7 +4419,13 @@
       );
       const metaLines = el('div', { className: 'course-block-meta' });
       if (roomText) metaLines.appendChild(el('span', { className: 'truncate', text: roomText }));
-      metaLines.appendChild(el('span', { className: 'tabular', text: `${startP}-${endP}节` }));
+      const compactPeriodText = `${startP}-${endP}节`;
+      metaLines.appendChild(el('span', { className: 'tabular', text: compactPeriodText }));
+      const cancelledAriaLabel = formatTimetableBlockAriaLabel({
+        visibleParts: [courseName, '已停课', roomText, compactPeriodText],
+        dayLabel,
+        periodLabel,
+      });
 
       grid.appendChild(
         el(
@@ -4408,7 +4433,7 @@
           {
             type: 'button',
             className: 'course-block is-cancelled',
-            'aria-label': `已停课 · ${dayLabel} · ${periodLabel} · ${courseName}`,
+            'aria-label': cancelledAriaLabel,
             dataset: {
               cancelledCourseId: c.id,
               day: item.dayOfWeek,
