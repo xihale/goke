@@ -88,6 +88,7 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
@@ -227,6 +228,8 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                                     tzcsState.lastErrorKind == TzcsException.Kind.PROTOCOL ||
                                         tzcsState.lastErrorKind == TzcsException.Kind.OTHER,
                                 errorKind = tzcsState.lastErrorKind,
+                                onRetry = onRefresh,
+                                retryEnabled = !tzcsState.busy,
                             )
                         }
                     }
@@ -772,50 +775,41 @@ private fun TzcsErrorBanner(
     isNetworkError: Boolean = false,
     allowCopy: Boolean = false,
     errorKind: TzcsException.Kind? = null,
+    onRetry: (() -> Unit)? = null,
+    retryEnabled: Boolean = true,
 ) {
     val campusHint = stringResource(R.string.tzcs_campus_net_hint)
     val app = LocalApp.current
-    MintCard(color = MintTheme.colors.conflictBg) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (allowCopy) {
-                SelectionContainer {
-                    Text(
-                        message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                val reports by app.errors.reports.collectAsStateWithLifecycle()
-                val extraContext =
-                    remember(errorKind) {
-                        buildMap {
-                            put("source", "Tzcs")
-                            put("stage", "fetch")
-                            errorKind?.name?.let { put("kind", it) }
-                        }
-                    }
-                CopyErrorButton(
-                    errorSummary = message,
-                    reports = reports,
-                    extraContext = extraContext,
-                    reporter = app.errors,
-                )
-            } else {
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            if (isNetworkError && message != campusHint) {
-                Text(
-                    campusHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val reports by app.errors.reports.collectAsStateWithLifecycle()
+    val extraContext =
+        remember(errorKind) {
+            buildMap {
+                put("source", "Tzcs")
+                put("stage", "fetch")
+                errorKind?.name?.let { put("kind", it) }
             }
         }
-    }
+    MintErrorBanner(
+        message = message,
+        subtitle = if (isNetworkError && message != campusHint) campusHint else null,
+        primaryActionLabel = if (onRetry != null) stringResource(R.string.error_banner_retry) else null,
+        onPrimaryAction = onRetry,
+        primaryActionEnabled = retryEnabled,
+        trailingAction =
+            if (allowCopy) {
+                {
+                    CopyErrorButton(
+                        errorSummary = message,
+                        reports = reports,
+                        extraContext = extraContext,
+                        reporter = app.errors,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            } else {
+                null
+            },
+    )
 }
 
 @Composable

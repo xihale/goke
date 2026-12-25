@@ -88,6 +88,7 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -407,15 +408,16 @@ internal fun ExamsContent(
 
             if (!syncError.isNullOrBlank() || syncErrorKind != null) {
                 item(key = "error") {
-                    MintCard(modifier = Modifier.padding(top = 6.dp)) {
-                        JxfwErrorGuidance(
-                            kind = syncErrorKind,
-                            raw = syncError,
-                            onRetry = if (!busy) onSync else null,
-                            retryEnabled = !busy,
-                            onStartCaptcha = onStartCaptcha,
-                        )
-                    }
+                    JxfwErrorBanner(
+                        kind = syncErrorKind,
+                        raw = syncError,
+                        source = "Exams",
+                        modifier = Modifier.padding(top = 6.dp),
+                        onRetry = onSync,
+                        retryEnabled = !busy,
+                        onOpenJxfw = onOpenJxfw,
+                        onStartCaptcha = onStartCaptcha,
+                    )
                 }
             }
 

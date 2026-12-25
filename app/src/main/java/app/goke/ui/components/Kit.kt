@@ -1600,6 +1600,8 @@ fun ConflictCard(
 fun MintErrorBanner(
     message: String,
     modifier: Modifier = Modifier,
+    title: String? = null,
+    subtitle: String? = null,
     primaryActionLabel: String? = null,
     onPrimaryAction: (() -> Unit)? = null,
     primaryActionEnabled: Boolean = true,
@@ -1635,12 +1637,31 @@ fun MintErrorBanner(
                     tint = scheme.onErrorContainer,
                     modifier = Modifier.padding(top = 1.dp).size(18.dp),
                 )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onErrorContainer,
+                Column(
                     modifier = Modifier.weight(1f),
-                )
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (!title.isNullOrBlank()) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onErrorContainer,
+                        )
+                    }
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onErrorContainer,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onErrorContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                }
             }
             if (hasActions) {
                 FlowRow(

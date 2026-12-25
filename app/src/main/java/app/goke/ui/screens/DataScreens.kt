@@ -108,6 +108,7 @@ import app.goke.ui.components.FormSection
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SegmentedPill
@@ -1296,13 +1297,7 @@ fun ImportScreen(
                         }
                         val schedule = parsed
                         if (schedule == null) {
-                            MintCard(color = MaterialTheme.colorScheme.errorContainer) {
-                                Text(
-                                    stringResource(R.string.shift_parse_failed),
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
+                            MintErrorBanner(message = stringResource(R.string.shift_parse_failed))
                         } else {
                             val initialMatch =
                                 remember(schedule, settings.shiftPersonName, shareState.displayName) {
@@ -1586,9 +1581,7 @@ fun ImportScreen(
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     } else {
                         if (p.errors.isNotEmpty()) {
-                            MintCard(color = MaterialTheme.colorScheme.errorContainer) {
-                                p.errors.forEach { Text(it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium) }
-                            }
+                            MintErrorBanner(message = p.errors.joinToString("\n"))
                         }
                         if (p.maxWeek > effectiveSem.totalWeeks) Text(stringResource(R.string.import_weeks_exceed, p.maxWeek, effectiveSem.totalWeeks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         if (p.skipped.isNotEmpty()) Text(stringResource(R.string.import_skipped, p.skipped.size, p.skipped.take(3).joinToString("、")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1835,9 +1828,7 @@ fun ImportShareScreen(
             }
 
             errorMsg?.let { msg ->
-                MintCard(color = MaterialTheme.colorScheme.errorContainer) {
-                    Text(msg, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
-                }
+                MintErrorBanner(message = msg)
             }
 
             val imported = parsedImport

@@ -91,6 +91,7 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SwitchRow
@@ -373,27 +374,11 @@ fun WorkStudyScreen(onBack: () -> Unit) {
             val noticeText = notice
             if (noticeText != null) {
                 item(key = "notice") {
-                    MintCard(color = MaterialTheme.colorScheme.errorContainer) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                noticeText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = { app.workStudyNotice.value = null }) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.close),
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            }
-                        }
-                    }
+                    MintErrorBanner(
+                        message = noticeText,
+                        primaryActionLabel = stringResource(R.string.close),
+                        onPrimaryAction = { app.workStudyNotice.value = null },
+                    )
                 }
             }
 
@@ -1287,20 +1272,13 @@ private fun WorkStudyPushSheet(
             ) {
                 when {
                     wsState.phase == WorkStudyPhase.ERROR -> {
-                        MintCard(color = MaterialTheme.colorScheme.errorContainer) {
-                            Text(
+                        MintErrorBanner(
+                            message =
                                 wsState.message?.takeIf { it.isNotBlank() }
                                     ?: stringResource(R.string.work_study_push_sync_failed),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = onRefresh,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) {
-                            Text(stringResource(R.string.work_study_push_retry))
-                        }
+                            primaryActionLabel = stringResource(R.string.work_study_push_retry),
+                            onPrimaryAction = onRefresh,
+                        )
                     }
 
                     !isRemoteFresh -> {
