@@ -82,7 +82,11 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                 try {
                     app.hotWater.ensureHydrated()
                     val state = app.hotWater.state.value
-                    if (!state.isBound || !hasBlePermission(context)) {
+                    if (
+                        !state.isBound ||
+                        !hasBlePermission(context) ||
+                        (state.phase == HotWaterPhase.ERROR && state.errorCode.requiresAppRecovery())
+                    ) {
                         val launch =
                             Intent(Intent.ACTION_VIEW, DeepLinks.hotWaterUri(), context, MainActivity::class.java)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -197,6 +201,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
             val isWorking = state.isBound && (state.phase == HotWaterPhase.WORKING || state.busy)
             val isOpen = state.isBound && state.phase == HotWaterPhase.VALVE_OPEN
             val isError = state.isBound && state.phase == HotWaterPhase.ERROR
+            val needsAppRecovery = isError && !isWorking && state.errorCode.requiresAppRecovery()
 
             val bgRes =
                 when {
@@ -228,10 +233,31 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
 
             val actionLabel =
                 when {
-                    !state.isBound -> ctx.getString(R.string.widget_hotwater_btn_bind)
-                    isWorking -> ctx.getString(R.string.widget_hotwater_btn_busy)
-                    isOpen -> ctx.getString(R.string.widget_hotwater_btn_close)
-                    else -> ctx.getString(R.string.widget_hotwater_btn_open)
+                    !state.isBound -> {
+                        ctx.getString(R.string.widget_hotwater_btn_bind)
+                    }
+
+                    isWorking -> {
+                        ctx.getString(R.string.widget_hotwater_btn_busy)
+                    }
+
+                    isOpen -> {
+                        ctx.getString(R.string.widget_hotwater_btn_close)
+                    }
+
+                    isError -> {
+                        ctx.getString(
+                            if (needsAppRecovery) {
+                                R.string.widget_hotwater_btn_details
+                            } else {
+                                R.string.widget_hotwater_btn_retry
+                            },
+                        )
+                    }
+
+                    else -> {
+                        ctx.getString(R.string.widget_hotwater_btn_open)
+                    }
                 }
             val roomLabel =
                 if (!state.isBound) {
@@ -287,6 +313,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                             isHuge -> 30f
                             isXLarge -> 26f
                             isLarge -> 20f
+                            actionLabel.length >= 4 -> if (diameter < 66) 10f else 11f
                             diameter < 66 -> 13f
                             else -> 14f
                         }
@@ -384,8 +411,38 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                     Intent(ctx, HotWaterWidgetProvider::class.java).setAction(ACTION_TOGGLE),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
-            rv.setOnClickPendingIntent(R.id.widget_root, if (state.isBound) togglePi else openIntent)
+            rv.setOnClickPendingIntent(R.id.widget_root, if (!state.isBound || needsAppRecovery) openIntent else togglePi)
+            if (isLarge) {
+                if (isCircle || isVerticalRect) {
+                    rv.setOnClickPendingIntent(R.id.hw_room, openIntent)
+                    if (showMeta) {
+                        rv.setOnClickPendingIntent(R.id.hw_meta, openIntent)
+                    }
+                } else {
+                    rv.setOnClickPendingIntent(R.id.hw_info_group, openIntent)
+                }
+            }
             return rv
         }
     }
 }
+
+internal fun HotWaterErrorCode.requiresAppRecovery(): Boolean =
+    when (this) {
+        HotWaterErrorCode.BLUETOOTH_DISABLED,
+        HotWaterErrorCode.INSUFFICIENT_BALANCE,
+        HotWaterErrorCode.AUTH_FAILED,
+        HotWaterErrorCode.DEVICE_DISABLED,
+        HotWaterErrorCode.NO_METER_INFO,
+        HotWaterErrorCode.NO_BLE_PERMISSION,
+        HotWaterErrorCode.NOT_BOUND,
+        HotWaterErrorCode.UNSUPPORTED,
+        HotWaterErrorCode.NONE,
+        -> true
+
+        HotWaterErrorCode.DEVICE_NOT_FOUND,
+        HotWaterErrorCode.NETWORK_ERROR,
+        HotWaterErrorCode.BLE_ERROR,
+        HotWaterErrorCode.BUSY,
+        -> false
+    }

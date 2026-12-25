@@ -1660,6 +1660,8 @@
     <string name="widget_hotwater_btn_open">开水</string>
     <string name="widget_hotwater_btn_close">关水</string>
     <string name="widget_hotwater_btn_busy">处理中</string>
+    <string name="widget_hotwater_btn_details">查看详情</string>
+    <string name="widget_hotwater_btn_retry">重试</string>
     <string name="settings_search_cd">搜索设置</string>
     <string name="settings_search_close_cd">关闭搜索</string>
     <string name="settings_search_hint">搜索设置、功能或关键词</string>
