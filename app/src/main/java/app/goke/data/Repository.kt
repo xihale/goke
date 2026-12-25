@@ -9,6 +9,7 @@ import app.goke.core.change.undo
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
+import app.goke.core.model.FocusSession
 import app.goke.core.model.GdutPeriods
 import app.goke.core.model.Record
 import app.goke.core.model.Semester
@@ -61,6 +62,7 @@ class Repository(
                 val events = ArrayList<Event>()
                 val tasks = ArrayList<Task>()
                 val lists = ArrayList<TaskList>()
+                val focusSessions = ArrayList<FocusSession>()
                 val now = clock()
                 // 30 天前删除的回收站内容顺带清理（物理删除，与旧行为一致）
                 val cutoff = now - TRASH_DAYS * 24L * 3600_000L
@@ -77,10 +79,11 @@ class Repository(
                         is Event -> events.add(r)
                         is Task -> tasks.add(r)
                         is TaskList -> lists.add(r)
+                        is FocusSession -> focusSessions.add(r)
                     }
                 }
                 if (expiredIds.isNotEmpty()) db.write(emptyList(), expiredIds)
-                val snap = Snapshot(semesters, courses, exceptions, events, tasks, lists)
+                val snap = Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions)
                 _snapshot.value = snap
                 _ready.value = true
             }

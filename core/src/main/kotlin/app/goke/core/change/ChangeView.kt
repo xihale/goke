@@ -4,6 +4,7 @@ import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.EntityType
 import app.goke.core.model.Event
+import app.goke.core.model.FocusSession
 import app.goke.core.model.Record
 import app.goke.core.model.Semester
 import app.goke.core.model.Task
@@ -131,6 +132,14 @@ object ChangeViews {
 
             is CourseException -> {
                 listOf(FieldKey.WEEKS to r.week.toString(), FieldKey.NAME to r.type.name)
+            }
+
+            is FocusSession -> {
+                listOf(
+                    FieldKey.ESTIMATE to r.focusedMinutes.toString(),
+                    FieldKey.CATEGORY to r.mode.name,
+                    FieldKey.DONE to r.status.name,
+                )
             }
         }
 }

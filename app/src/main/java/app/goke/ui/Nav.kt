@@ -181,6 +181,14 @@ sealed interface Route {
         val tags: List<String> = emptyList(),
         val pendingListName: String? = null,
     ) : Route
+
+    /** 任务关联专注计时器（番茄钟 / 正计时）。 */
+    @Serializable data class FocusTimer(
+        val taskId: String? = null,
+    ) : Route
+
+    /** 专注统计与时间线。 */
+    @Serializable data object FocusStats : Route
 }
 
 /** 顶层 Tab 的白名单页面键，供匿名页面统计使用，不含任何业务参数。 */
@@ -232,6 +240,8 @@ fun Route.screenKey(): String =
         is Route.ShareImport -> "share_import"
         is Route.CourseEdit -> "course_edit"
         is Route.TodoEdit -> "todo_edit"
+        is Route.FocusTimer -> "focus_timer"
+        Route.FocusStats -> "focus_stats"
     }
 
 /**
@@ -270,6 +280,9 @@ class Nav(
 
     /** 要求课表跳到某一天（冲突面板「去查看」用），课表消费后清空。 */
     var focusDate by mutableStateOf<java.time.LocalDate?>(null)
+
+    /** 要求日历跳到某一天（晚间明日预告通知点击用），日历消费后清空。 */
+    var pendingCalendarDate by mutableStateOf<java.time.LocalDate?>(null)
 
     /** 要求课表打开某门课程的只读详情抽屉（DeepLink.Course 用），课表消费后清空。 */
     var pendingCourseId by mutableStateOf<String?>(null)

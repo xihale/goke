@@ -3,6 +3,7 @@ package app.goke.core.sync
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
+import app.goke.core.model.FocusSession
 import app.goke.core.model.Record
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
@@ -166,6 +167,7 @@ object SnapshotMerger {
             local.events.isEmpty() &&
             local.tasks.isEmpty() &&
             local.lists.isEmpty() &&
+            local.focusSessions.isEmpty() &&
             local.semesters.size <= 1
 
     private fun buildSnapshot(records: Collection<Record>): Snapshot {
@@ -175,6 +177,7 @@ object SnapshotMerger {
         val events = ArrayList<Event>()
         val tasks = ArrayList<Task>()
         val lists = ArrayList<TaskList>()
+        val focusSessions = ArrayList<FocusSession>()
         for (r in records) {
             when (r) {
                 is Semester -> semesters.add(r)
@@ -183,8 +186,9 @@ object SnapshotMerger {
                 is Event -> events.add(r)
                 is Task -> tasks.add(r)
                 is TaskList -> lists.add(r)
+                is FocusSession -> focusSessions.add(r)
             }
         }
-        return Snapshot(semesters, courses, exceptions, events, tasks, lists)
+        return Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions)
     }
 }

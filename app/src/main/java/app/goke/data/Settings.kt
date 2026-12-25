@@ -147,6 +147,11 @@ data class Settings(
     /** 每日摘要的触发时间（24 小时制），默认 7:30。 */
     val digestHour: Int = 7,
     val digestMinute: Int = 30,
+    /** 「明日预告」晚间摘要通知，默认关；时间由 [eveningDigestHour]/[eveningDigestMinute] 决定。 */
+    val eveningDigest: Boolean = false,
+    /** 晚间明日预告的触发时间（24 小时制），默认 21:00。 */
+    val eveningDigestHour: Int = 21,
+    val eveningDigestMinute: Int = 0,
     /** 常驻通知栏的「快速添加待办」入口，默认关。 */
     val quickAddNotif: Boolean = false,
     /** 交换待办滑动方向：左滑完成、右滑改期。 */
@@ -373,6 +378,9 @@ class SettingsStore(
             dailyDigest = sp.getBoolean("dailyDigest", d.dailyDigest),
             digestHour = sp.getInt("digestHour", d.digestHour).coerceIn(0, 23),
             digestMinute = sp.getInt("digestMinute", d.digestMinute).coerceIn(0, 59),
+            eveningDigest = sp.getBoolean("eveningDigest", d.eveningDigest),
+            eveningDigestHour = sp.getInt("eveningDigestHour", d.eveningDigestHour).coerceIn(0, 23),
+            eveningDigestMinute = sp.getInt("eveningDigestMinute", d.eveningDigestMinute).coerceIn(0, 59),
             quickAddNotif = sp.getBoolean("quickAddNotif", d.quickAddNotif),
             swapSwipe = sp.getBoolean("swapSwipe", d.swapSwipe),
             hapticFeedback = sp.getBoolean("hapticFeedback", d.hapticFeedback),
@@ -483,6 +491,9 @@ class SettingsStore(
             putBoolean("dailyDigest", n.dailyDigest)
             putInt("digestHour", n.digestHour)
             putInt("digestMinute", n.digestMinute)
+            putBoolean("eveningDigest", n.eveningDigest)
+            putInt("eveningDigestHour", n.eveningDigestHour)
+            putInt("eveningDigestMinute", n.eveningDigestMinute)
             putBoolean("quickAddNotif", n.quickAddNotif)
             putBoolean("swapSwipe", n.swapSwipe)
             putBoolean("hapticFeedback", n.hapticFeedback)

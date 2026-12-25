@@ -27,6 +27,7 @@ import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
+import app.goke.core.agenda.ExamSchedule
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
@@ -119,6 +120,7 @@ internal object WidgetKit {
         NEXT,
         TODO,
         PARCEL,
+        EXAM,
     }
 
     data class WidgetRefreshPlan(
@@ -458,6 +460,7 @@ internal object WidgetKit {
             if (hasIds(NextWidgetProvider::class.java)) add(WidgetTarget.NEXT)
             if (hasIds(TodoWidgetProvider::class.java)) add(WidgetTarget.TODO)
             if (hasIds(ParcelWidgetProvider::class.java)) add(WidgetTarget.PARCEL)
+            if (hasIds(ExamWidgetProvider::class.java)) add(WidgetTarget.EXAM)
         }
     }
 
@@ -494,20 +497,41 @@ internal object WidgetKit {
             return null
         }
         val intervals: List<Pair<LocalDateTime, LocalDateTime>> =
-            when {
-                WidgetTarget.TODAY in active || WidgetTarget.NEXT in active -> {
-                    timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes))
-                }
+            buildList {
+                when {
+                    WidgetTarget.TODAY in active || WidgetTarget.NEXT in active -> {
+                        addAll(timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)))
+                    }
 
-                WidgetTarget.SCHEDULE in active || WidgetTarget.WEEKLY in active -> {
-                    Agenda
-                        .forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
-                        .filterIsInstance<CourseItem>()
-                        .map { it.occ.start to it.occ.end }
+                    WidgetTarget.SCHEDULE in active || WidgetTarget.WEEKLY in active -> {
+                        addAll(
+                            Agenda
+                                .forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
+                                .filterIsInstance<CourseItem>()
+                                .map { it.occ.start to it.occ.end },
+                        )
+                    }
                 }
-
-                else -> {
-                    emptyList()
+                if (WidgetTarget.EXAM in active) {
+                    val grades =
+                        (ctx.applicationContext as? GokeApp)
+                            ?.jxfw
+                            ?.gradesState
+                            ?.value
+                            ?.grades
+                            .orEmpty()
+                    val exams =
+                        ExamSchedule
+                            .build(
+                                snap = snap,
+                                now = now,
+                                grades = grades,
+                                manualDeferredKeys = st.deferredExamKeys,
+                                dismissedAutoDeferredKeys = st.dismissedAutoDeferredExamKeys,
+                            ).upcoming
+                    for (exam in exams) {
+                        add(exam.start to exam.end)
+                    }
                 }
             }
         val next = nextTickTime(intervals, now)
@@ -572,6 +596,10 @@ internal object WidgetKit {
             feed(st.themeSource.name)
             feed(st.seedColor.toString())
         }
+        feed(st.deferredExamKeys.size.toString())
+        for (key in st.deferredExamKeys.sorted()) feed(key)
+        feed(st.dismissedAutoDeferredExamKeys.size.toString())
+        for (key in st.dismissedAutoDeferredExamKeys.sorted()) feed(key)
         feed(snap.semesters.size.toString())
         for (item in snap.semesters) feed(item.toString())
         feed(snap.courses.size.toString())
@@ -656,6 +684,9 @@ internal object WidgetKit {
                                 prevSettings.paletteStyle != currSettings.paletteStyle
                         )
                 )
+        val deferredExamsChanged =
+            prevSettings.deferredExamKeys != currSettings.deferredExamKeys ||
+                prevSettings.dismissedAutoDeferredExamKeys != currSettings.dismissedAutoDeferredExamKeys
 
         val courseSliceChanged = semestersChanged || coursesChanged || exceptionsChanged
         val courseAppearanceChanged = showTeacherChanged || themeScopeChanged || courseColorChanged
@@ -677,9 +708,17 @@ internal object WidgetKit {
         if (parcelTasksChanged) {
             targets += WidgetTarget.PARCEL
         }
+        if (courseSliceChanged || eventsChanged || nonParcelTasksChanged || deferredExamsChanged || themeScopeChanged) {
+            targets += WidgetTarget.EXAM
+        }
 
         val rescheduleTick =
-            courseSliceChanged || eventsChanged || nonParcelTasksChanged || parcelTasksChanged || defaultBlockChanged
+            courseSliceChanged ||
+                eventsChanged ||
+                nonParcelTasksChanged ||
+                parcelTasksChanged ||
+                defaultBlockChanged ||
+                deferredExamsChanged
 
         return WidgetRefreshPlan(targets = targets, rescheduleTick = rescheduleTick)
     }
@@ -710,6 +749,9 @@ internal object WidgetKit {
         if (WidgetTarget.NEXT in plan.targets) {
             NextWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
+        if (WidgetTarget.EXAM in plan.targets) {
+            ExamWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+        }
         if (plan.rescheduleTick) {
             syncTickAlarm(ctx, snap, st, now)
         }
@@ -737,6 +779,18 @@ internal object WidgetKit {
 
     /** 当前桌面/系统是否处于深色模式（与小组件 XML values-night 解析保持一致）。 */
     fun isSystemDark(ctx: Context): Boolean = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /** 解析小组件常规强调色与紧急（当天/进行中）强调色，遵循系统深浅色与 `themeScopeWidgets`。 */
+    fun widgetAccentColors(
+        ctx: Context,
+        settings: Settings = (ctx.applicationContext as? GokeApp)?.settings?.value ?: Settings(),
+    ): Pair<Int, Int> {
+        if (!settings.themeScopeWidgets) {
+            return ctx.getColor(R.color.widget_accent) to ctx.getColor(R.color.widget_overdue)
+        }
+        val scheme = resolveColorScheme(ctx, settings, isSystemDark(ctx))
+        return scheme.primary.toArgb() to scheme.error.toArgb()
+    }
 
     /**
      * 解析课程/日程色块 (bg, fg)（ARGB Int）：

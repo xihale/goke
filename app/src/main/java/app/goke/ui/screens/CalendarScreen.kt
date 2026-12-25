@@ -224,6 +224,12 @@ fun CalendarScreen() {
         }
     }
 
+    LaunchedEffect(nav.pendingCalendarDate) {
+        val target = nav.pendingCalendarDate ?: return@LaunchedEffect
+        nav.pendingCalendarDate = null
+        goto(target)
+    }
+
     var showPicker by remember { mutableStateOf(false) }
     var quickAddOpen by rememberSaveable { mutableStateOf(false) }
     var quickAddInitialWhen by remember { mutableStateOf<WhenPick?>(null) }

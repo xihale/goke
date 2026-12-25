@@ -213,6 +213,13 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_next_info" />
         </receiver>
 
+        <receiver android:name=".widget.ExamWidgetProvider" android:exported="true" android:label="@string/widget_exam_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_exam_info" />
+        </receiver>
+
         <receiver android:name=".widget.HotWaterWidgetProvider" android:exported="true" android:label="@string/widget_hotwater_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -239,6 +246,11 @@
 
         <service
             android:name=".lanweb.LanWebService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".focus.FocusTimerService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

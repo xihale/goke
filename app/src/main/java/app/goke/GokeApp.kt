@@ -46,6 +46,7 @@ import app.goke.data.ThemeSource
 import app.goke.data.TimetableCardStyle
 import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
+import app.goke.focus.FocusTimerManager
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
@@ -104,6 +105,8 @@ open class GokeApp : Application() {
     lateinit var mcp: LocalMcpManager
         private set
     lateinit var lanWeb: LanWebManager
+        private set
+    lateinit var focusTimer: FocusTimerManager
         private set
     lateinit var calendarSync: SystemCalendarSync
         private set
@@ -202,6 +205,7 @@ open class GokeApp : Application() {
                 shiftCourseTitle = { getString(R.string.shift_course_name) },
                 subscribedEventsProvider = { calendarSubscriptions.enabledOverlayEvents() },
             )
+        focusTimer = FocusTimerManager(context = this, repo = repo, scope = scope)
         workStudySync =
             WorkStudySyncManager(
                 workStudy = workStudy,
@@ -317,6 +321,9 @@ open class GokeApp : Application() {
                             defaultBlockMinutes = st.defaultBlockMinutes,
                             digestHour = st.digestHour,
                             digestMinute = st.digestMinute,
+                            eveningDigest = st.eveningDigest,
+                            eveningDigestHour = st.eveningDigestHour,
+                            eveningDigestMinute = st.eveningDigestMinute,
                             courseRemindMinutes = st.effectiveCourseRemindMinutes,
                             examRemindMinutes = st.effectiveExamRemindMinutes,
                             examRemindPersistent = st.examRemindPersistent,
@@ -335,6 +342,8 @@ open class GokeApp : Application() {
                             seedColor = st.seedColor,
                             paletteStyle = st.paletteStyle,
                             timetableCardStyle = st.timetableCardStyle,
+                            deferredExamKeys = st.deferredExamKeys,
+                            dismissedAutoDeferredExamKeys = st.dismissedAutoDeferredExamKeys,
                         ) to st
                     }.distinctUntilChanged { old, new -> old.first == new.first }
             var prevSnap: Snapshot? = null
@@ -409,6 +418,9 @@ open class GokeApp : Application() {
         val defaultBlockMinutes: Int,
         val digestHour: Int,
         val digestMinute: Int,
+        val eveningDigest: Boolean,
+        val eveningDigestHour: Int,
+        val eveningDigestMinute: Int,
         val courseRemindMinutes: List<Int>,
         val examRemindMinutes: List<Int>,
         val examRemindPersistent: Boolean,
@@ -427,6 +439,8 @@ open class GokeApp : Application() {
         val seedColor: Int,
         val paletteStyle: ThemePaletteStyle,
         val timetableCardStyle: TimetableCardStyle,
+        val deferredExamKeys: Set<String>,
+        val dismissedAutoDeferredExamKeys: Set<String>,
     )
 
     private fun loadCampusAdapterFactory(): CampusAdapterFactory =

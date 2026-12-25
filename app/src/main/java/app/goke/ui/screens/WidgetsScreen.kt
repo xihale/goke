@@ -69,9 +69,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.CourseItem
+import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
@@ -80,6 +82,7 @@ import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
+import app.goke.ui.LocalApp
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
@@ -95,6 +98,7 @@ import app.goke.ui.rememberNowGatedState
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
+import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
 import app.goke.widget.ParcelWidgetProvider
@@ -155,6 +159,12 @@ internal enum class WidgetSpec(
         descRes = R.string.widget_next_desc,
         sizeLabel = "4×1",
         providerClass = NextWidgetProvider::class.java,
+    ),
+    EXAM(
+        labelRes = R.string.widget_exam_name,
+        descRes = R.string.widget_exam_desc,
+        sizeLabel = "4×2",
+        providerClass = ExamWidgetProvider::class.java,
     ),
     HOT_WATER(
         labelRes = R.string.widget_hotwater_name,
@@ -250,11 +260,15 @@ internal fun openWidgetPermissionSettings(ctx: Context) {
 @Composable
 fun WidgetsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val app = LocalApp.current
     val windowInfo = LocalWindowInfo.current
     val snap = liveSnapshot()
     val st = settingsState()
+    val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
     val now by rememberNowGatedState()
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) { app.jxfw.hydrateGrades() }
 
     var counts by remember { mutableStateOf<Map<WidgetSpec, Int>>(emptyMap()) }
     var shortcutPermGranted by remember { mutableStateOf<Boolean?>(null) }
@@ -401,6 +415,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
                     addedCount = counts[spec] ?: 0,
                     snap = snap,
                     st = st,
+                    grades = gradesState.grades,
                     now = now,
                     onPin = { pin(spec) },
                 )
@@ -469,6 +484,7 @@ private fun WidgetItemBlock(
     addedCount: Int,
     snap: Snapshot,
     st: Settings,
+    grades: List<JxfwGrade>,
     now: LocalDateTime,
     onPin: () -> Unit,
 ) {
@@ -551,6 +567,7 @@ private fun WidgetItemBlock(
                 WidgetSpec.TODO -> TodoWidgetPreview(snap, now)
                 WidgetSpec.PARCEL -> ParcelWidgetPreview(snap, now)
                 WidgetSpec.NEXT -> NextWidgetPreview(snap, st, now)
+                WidgetSpec.EXAM -> ExamWidgetPreview(snap, st, grades, now)
                 WidgetSpec.HOT_WATER -> HotWaterWidgetPreview()
             }
         }
@@ -957,6 +974,185 @@ private fun NextWidgetPreview(
             }
         }
         PreviewAddPill()
+    }
+}
+
+@Composable
+private fun ExamWidgetPreview(
+    snap: Snapshot,
+    st: Settings,
+    grades: List<JxfwGrade>,
+    now: LocalDateTime,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val examState =
+        remember(ctx, snap, st.deferredExamKeys, st.dismissedAutoDeferredExamKeys, grades, now) {
+            ExamWidgetProvider.pickState(ctx, snap, st, now, grades)
+        }
+    val next = examState.nextExam
+
+    if (next != null) {
+        val urgent = ExamWidgetProvider.isUrgent(next, now)
+        val tone = if (urgent) scheme.error else scheme.primary
+        val following = examState.upcoming.drop(1).take(2)
+        ExamPreviewCardContent(
+            meta = ExamWidgetProvider.formatWideHeroMeta(ctx, next),
+            title = next.title,
+            countdown = ExamWidgetProvider.countdownLabel(ctx, next, now),
+            totalText = stringResource(R.string.widget_exam_total_upcoming, examState.upcoming.size),
+            tone = tone,
+            following =
+                following.map { entry ->
+                    ExamPreviewRow(
+                        title = entry.title,
+                        sub = ExamWidgetProvider.formatFollowingSub(ctx, entry),
+                        countdown = ExamWidgetProvider.countdownLabel(ctx, entry, now),
+                        tone = if (ExamWidgetProvider.isUrgent(entry, now)) scheme.error else scheme.primary,
+                    )
+                },
+        )
+    } else {
+        val sampleBadge = stringResource(R.string.widgets_sample_exam_badge)
+        val sampleHeroMeta = "$sampleBadge · ${stringResource(R.string.widgets_sample_exam_1_meta)}"
+        ExamPreviewCardContent(
+            meta = sampleHeroMeta,
+            title = stringResource(R.string.widgets_sample_course_1),
+            countdown = stringResource(R.string.exams_countdown_days, 3),
+            totalText = stringResource(R.string.widget_exam_total_upcoming, 4),
+            tone = scheme.primary,
+            following =
+                listOf(
+                    ExamPreviewRow(
+                        title = stringResource(R.string.widgets_sample_exam_2),
+                        sub = stringResource(R.string.widgets_sample_exam_2_meta),
+                        countdown = stringResource(R.string.exams_countdown_days, 6),
+                        tone = scheme.primary,
+                    ),
+                    ExamPreviewRow(
+                        title = stringResource(R.string.widgets_sample_exam_3),
+                        sub = stringResource(R.string.widgets_sample_exam_3_meta),
+                        countdown = stringResource(R.string.exams_countdown_days, 9),
+                        tone = scheme.primary,
+                    ),
+                ),
+        )
+    }
+}
+
+private data class ExamPreviewRow(
+    val title: String,
+    val sub: String,
+    val countdown: String,
+    val tone: Color,
+)
+
+@Composable
+private fun ExamPreviewCardContent(
+    meta: String,
+    title: String,
+    countdown: String,
+    totalText: String,
+    tone: Color,
+    following: List<ExamPreviewRow>,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(tone),
+                    )
+                    Text(
+                        meta,
+                        style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = true),
+                    )
+                }
+                Text(
+                    title,
+                    style = typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = if (following.isEmpty()) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    countdown,
+                    style = typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = tone,
+                    maxLines = 1,
+                )
+                Text(
+                    totalText,
+                    style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (following.isNotEmpty()) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(0.75.dp)
+                        .background(scheme.outlineVariant.copy(alpha = 0.6f)),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                following.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                row.title,
+                                style = typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                row.sub,
+                                style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            row.countdown,
+                            style = typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = row.tone,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

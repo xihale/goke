@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import java.time.LocalDate
 
 /** 从外部（通知、小组件、桌面快捷方式、磁贴、分享菜单、划词）进入应用时要做的事。 */
 sealed interface DeepLink {
@@ -31,6 +32,10 @@ sealed interface DeepLink {
 
     data object Timetable : DeepLink
 
+    data class Calendar(
+        val date: LocalDate? = null,
+    ) : DeepLink
+
     data object Parcel : DeepLink
 
     data object HotWater : DeepLink
@@ -39,9 +44,16 @@ sealed interface DeepLink {
 
     data object Grades : DeepLink
 
+    data object Exams : DeepLink
+
     /** 打开课表分享链接/分享码导入页。 */
     data class ShareImport(
         val input: String,
+    ) : DeepLink
+
+    /** 打开任务专注计时页。 */
+    data class FocusTimer(
+        val taskId: String? = null,
     ) : DeepLink
 }
 
@@ -99,6 +111,15 @@ object DeepLinks {
             .authority("timetable")
             .build()
 
+    fun calendarUri(date: LocalDate? = null): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("calendar")
+            .apply {
+                if (date != null) appendQueryParameter("date", date.toString())
+            }.build()
+
     fun parcelUri(): Uri =
         Uri
             .Builder()
@@ -127,6 +148,22 @@ object DeepLinks {
             .authority("grades")
             .build()
 
+    fun examsUri(): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("exams")
+            .build()
+
+    fun focusTimerUri(taskId: String? = null): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("focus")
+            .apply {
+                if (!taskId.isNullOrBlank()) appendPath(taskId)
+            }.build()
+
     fun parseUri(uri: Uri): DeepLink? {
         if (uri.scheme != SCHEME) return null
         return when (uri.host) {
@@ -154,6 +191,11 @@ object DeepLinks {
                 DeepLink.Timetable
             }
 
+            "calendar" -> {
+                val date = uri.getQueryParameter("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                DeepLink.Calendar(date)
+            }
+
             "parcel" -> {
                 DeepLink.Parcel
             }
@@ -170,6 +212,10 @@ object DeepLinks {
                 DeepLink.Grades
             }
 
+            "exams" -> {
+                DeepLink.Exams
+            }
+
             "share" -> {
                 val input =
                     uri.getQueryParameter("url")?.takeIf { it.isNotBlank() }
@@ -177,6 +223,10 @@ object DeepLinks {
                         ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
                         ?: uri.toString()
                 DeepLink.ShareImport(input)
+            }
+
+            "focus" -> {
+                DeepLink.FocusTimer(uri.lastPathSegment?.takeIf { it.isNotBlank() })
             }
 
             else -> {
