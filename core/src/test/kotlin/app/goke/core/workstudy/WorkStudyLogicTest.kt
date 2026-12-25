@@ -3,12 +3,15 @@ package app.goke.core.workstudy
 import app.goke.core.campus.WorkStudyTimesheetItem
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
+import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.ExceptionType
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
+import app.goke.core.model.Task
+import app.goke.core.model.TaskList
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -334,5 +337,40 @@ class WorkStudyLogicTest {
         assertEquals(false, diff.isMatched)
         assertEquals(22.0, diff.remoteHours, 1e-4)
         assertEquals(26.0, diff.localHours, 1e-4)
+    }
+
+    @Test
+    fun diffLocalShiftSnapshotsReturnsEmptyWhenScheduleSliceReferencesUnchanged() {
+        val shift =
+            Course(
+                id = "c-shift",
+                semesterId = sem.id,
+                name = "图书馆助理",
+                dayOfWeek = 3,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(13),
+                source = Source.IMPORT,
+                kind = EventKind.SHIFT,
+            )
+        val base = Snapshot(semesters = listOf(sem), courses = listOf(shift))
+        val afterNonScheduleEdits =
+            base
+                .put(Task(id = "t1", title = "写作业"))
+                .put(TaskList(id = "l1", name = "学习"))
+                .put(
+                    Event(
+                        id = "e1",
+                        title = "社团例会",
+                        start = LocalDateTime.of(2026, 12, 2, 19, 0),
+                        end = LocalDateTime.of(2026, 12, 2, 20, 0),
+                    ),
+                )
+
+        assertTrue(base.semesters === afterNonScheduleEdits.semesters)
+        assertTrue(base.courses === afterNonScheduleEdits.courses)
+        assertTrue(base.exceptions === afterNonScheduleEdits.exceptions)
+        assertTrue(WorkStudyLogic.diffLocalShiftSnapshots(base, afterNonScheduleEdits).isEmpty)
+        assertTrue(WorkStudyLogic.diffLocalShiftSnapshots(base, base).isEmpty)
     }
 }
