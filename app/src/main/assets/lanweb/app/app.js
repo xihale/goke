@@ -3753,7 +3753,7 @@
             });
           },
           onClose: () => {
-            closeWeekPopover(true);
+            closeWeekPopover(true, { restoreFocus: true });
           },
         });
         weekSwitcher.appendChild(
