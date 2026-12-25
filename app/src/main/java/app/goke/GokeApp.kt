@@ -41,6 +41,9 @@ import app.goke.data.Settings
 import app.goke.data.SettingsStore
 import app.goke.data.Telemetry
 import app.goke.data.TelemetryFilters
+import app.goke.data.ThemePaletteStyle
+import app.goke.data.ThemeSource
+import app.goke.data.TimetableCardStyle
 import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
 import app.goke.hotwater.HotWaterArrearsWorker
@@ -325,7 +328,13 @@ open class GokeApp : Application() {
                             remindTask = st.remindTask,
                             showSmsEnabled = st.showSmsEnabled,
                             showTeacher = st.showTeacher,
+                            showWeekend = st.showWeekend,
+                            weekStartsMonday = st.weekStartsMonday,
                             themeScopeWidgets = st.themeScopeWidgets,
+                            themeSource = st.themeSource,
+                            seedColor = st.seedColor,
+                            paletteStyle = st.paletteStyle,
+                            timetableCardStyle = st.timetableCardStyle,
                         ) to st
                     }.distinctUntilChanged { old, new -> old.first == new.first }
             var prevSnap: Snapshot? = null
@@ -411,7 +420,13 @@ open class GokeApp : Application() {
         val remindTask: Boolean,
         val showSmsEnabled: Boolean,
         val showTeacher: Boolean,
+        val showWeekend: Boolean,
+        val weekStartsMonday: Boolean,
         val themeScopeWidgets: Boolean,
+        val themeSource: ThemeSource,
+        val seedColor: Int,
+        val paletteStyle: ThemePaletteStyle,
+        val timetableCardStyle: TimetableCardStyle,
     )
 
     private fun loadCampusAdapterFactory(): CampusAdapterFactory =

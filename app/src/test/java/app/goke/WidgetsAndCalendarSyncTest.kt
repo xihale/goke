@@ -54,6 +54,7 @@ import app.goke.widget.TodayWidgetService
 import app.goke.widget.TodoWidgetPrefs
 import app.goke.widget.TodoWidgetProvider
 import app.goke.widget.TodoWidgetService
+import app.goke.widget.WeeklyTimetableWidgetProvider
 import app.goke.widget.WidgetKit
 import app.goke.widget.WidgetListKind
 import app.goke.widget.WidgetOverlayActivity
@@ -667,6 +668,7 @@ class WidgetsAndCalendarSyncTest {
                 setOf(
                     TodayWidgetProvider::class.java,
                     ScheduleWidgetProvider::class.java,
+                    WeeklyTimetableWidgetProvider::class.java,
                     TodoWidgetProvider::class.java,
                     ParcelWidgetProvider::class.java,
                     NextWidgetProvider::class.java,

@@ -1713,6 +1713,14 @@
     <string name="widget_hotwater_btn_busy">处理中</string>
     <string name="widget_hotwater_btn_details">查看详情</string>
     <string name="widget_hotwater_btn_retry">重试</string>
+    <string name="widget_weekly_name">本周课表</string>
+    <string name="widget_weekly_desc">桌面周课表网格，支持缩略图、壁纸同步与切换周次</string>
+    <string name="widget_weekly_prev_week">上一周</string>
+    <string name="widget_weekly_next_week">下一周</string>
+    <string name="widget_weekly_reset_week">回到本周</string>
+    <string name="widget_weekly_empty_week">本周暂无课程</string>
+    <string name="widget_weekly_no_semester">导入课表后自动显示</string>
+    <string name="widget_weekly_grid_desc">本周课表网格</string>
     <string name="settings_search_cd">搜索设置</string>
     <string name="settings_search_close_cd">关闭搜索</string>
     <string name="settings_search_hint">搜索设置、功能或关键词</string>
