@@ -394,13 +394,22 @@ internal fun QuickAddSheet(
             }
         val resolvedCourseId = matchCourse(snap, parsed?.courseName)?.id
         val parsedDue = if (wp == null) parsed?.due else null
-        val dateArg = (wp?.date ?: parsedDue?.toLocalDate() ?: if (resolvedCourseId == null) fallbackDate else null)?.toString()
+        val parsedBlockStart = if (wp == null) parsed?.blockStart else null
+        val parsedBlockMinutes = if (wp == null) parsed?.blockMinutes?.takeIf { it > 0 } else null
+        val dateArg =
+            (wp?.date ?: parsedBlockStart?.toLocalDate() ?: parsedDue?.toLocalDate() ?: if (resolvedCourseId == null) fallbackDate else null)
+                ?.toString()
         val startArg =
             (
                 wp?.start?.let { LocalDateTime.of(wp.date, it) }
+                    ?: parsedBlockStart
                     ?: parsedDue?.takeIf { parsed?.dueHasTime == true }
             )?.toString()
-        val endArg = wp?.let { w -> if (w.start != null && w.minutes != null) LocalDateTime.of(w.date, w.start).plusMinutes(w.minutes.toLong()).toString() else null }
+        val endArg =
+            (
+                wp?.let { w -> if (w.start != null && w.minutes != null) LocalDateTime.of(w.date, w.start).plusMinutes(w.minutes.toLong()) else null }
+                    ?: parsedBlockStart?.let { bs -> parsedBlockMinutes?.let { bs.plusMinutes(it.toLong()) } }
+            )?.toString()
         val parsedListName = parsed?.listName?.trim()?.takeIf { it.isNotEmpty() }
         val matchedList = parsedListName?.let { n -> snap.lists.firstOrNull { it.name == n } }
         val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
@@ -691,7 +700,14 @@ internal fun QuickAddComposer(
             }
 
             parsedDue != null -> {
-                ctx.dueLabel(parsedDue, parsed.dueHasTime, today)
+                val bs = parsed.blockStart
+                val bm = parsed.blockMinutes
+                if (bs != null && bm != null && bm > 0) {
+                    val base = ctx.dueLabel(bs.toLocalDate().atStartOfDay(), false, today)
+                    "$base ${bs.toLocalTime().hm()}–${bs.plusMinutes(bm.toLong()).toLocalTime().hm()}"
+                } else {
+                    ctx.dueLabel(parsedDue, parsed.dueHasTime, today)
+                }
             }
 
             effectiveRepeat != null -> {
@@ -1768,8 +1784,10 @@ internal fun buildQuickTasks(
         // 面板覆盖只给第一条顶层任务：日期/时间段、提醒、重复一次带上
         val ov = override?.takeIf { i == 0 && parentIdx == null && course == null }
         val wp = ov?.whenPick
-        var blockStart: LocalDateTime? = null
-        var blockMinutes: Int? = null
+        val parsedBlockStart = if (course == null) p.blockStart else null
+        val parsedBlockMinutes = if (course == null && parsedBlockStart != null) p.blockMinutes?.takeIf { it > 0 } else null
+        var blockStart: LocalDateTime? = if (parsedBlockMinutes != null) parsedBlockStart else null
+        var blockMinutes: Int? = parsedBlockMinutes
         if (wp != null) {
             val schedule = wp.toTaskSchedule()
             blockStart = schedule.blockStart

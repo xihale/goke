@@ -475,7 +475,13 @@ fun TodoEditScreen(
             if (existing != null && existing.due == null && existing.blockStart == null && text == existing.title) {
                 null
             } else {
-                parsed?.due?.let { WhenPick(it.toLocalDate(), if (parsed.dueHasTime) it.toLocalTime() else null) }
+                val bs = parsed?.blockStart
+                val bm = parsed?.blockMinutes?.takeIf { it > 0 }
+                if (bs != null && bm != null) {
+                    WhenPick(bs.toLocalDate(), bs.toLocalTime(), bm)
+                } else {
+                    parsed?.due?.let { WhenPick(it.toLocalDate(), if (parsed.dueHasTime) it.toLocalTime() else null) }
+                }
             }
         }
     val whenPick =
