@@ -1411,6 +1411,13 @@
     return cur;
   }
 
+  function getCourseSemester(courseOrDraft) {
+    if (courseOrDraft && courseOrDraft.semesterId && state.semesters.has(courseOrDraft.semesterId)) {
+      return state.semesters.get(courseOrDraft.semesterId);
+    }
+    return getActiveSemester();
+  }
+
   function getSemesterPeriods(sem) {
     if (sem && Array.isArray(sem.periods) && sem.periods.length > 0) {
       return sem.periods.slice().sort((a, b) => a.index - b.index);
@@ -3008,6 +3015,89 @@
     modal.classList.remove('hidden');
   }
 
+  function switchSemester(semesterId, options = {}) {
+    if (!semesterId || !state.semesters.has(semesterId)) return false;
+    const currentSem = getActiveSemester();
+    if (currentSem && currentSem.id === semesterId) return true;
+
+    const hasCourseInspector = Boolean(state.inspector && state.inspector.kind === 'course');
+    if (hasCourseInspector && !options.force && isInspectorDirty()) {
+      const targetSem = state.semesters.get(semesterId);
+      const semLabel = (targetSem && targetSem.name) || semesterId;
+      requestInspectorAction({
+        label: `切换到「${semLabel}」`,
+        run: () => switchSemester(semesterId, { force: true }),
+      });
+      return false;
+    }
+
+    state.selectedSemesterId = semesterId;
+    state.serverWorkStudy = null;
+    const nextSem = getActiveSemester();
+    if (nextSem) state.currentWeek = computeCurrentWeek(nextSem);
+    state.weekPopoverOpen = false;
+    weekPopoverFocus.clearTrigger();
+    if (hasCourseInspector) {
+      closeInspector(false, true);
+    }
+    renderAll();
+    return true;
+  }
+
+  function setCurrentWeek(targetWeek, options = {}) {
+    const sem = getActiveSemester();
+    const maxW = (sem && sem.totalWeeks) || 20;
+    const nextWeek = Math.min(Math.max(Number(targetWeek) || 1, 1), maxW);
+    const weekChanged = state.currentWeek !== nextWeek;
+    state.currentWeek = nextWeek;
+
+    let contextWeekChanged = false;
+    if (state.view === 'timetable' && state.inspector && state.inspector.kind === 'course') {
+      const inspectorSem = getCourseSemester(state.inspector.draft);
+      const inspectorTotalWeeks = (inspectorSem && inspectorSem.totalWeeks) || 20;
+      const nextContextWeek = Math.min(Math.max(nextWeek, 1), inspectorTotalWeeks);
+      if (state.inspector.contextWeek !== nextContextWeek) {
+        state.inspector.contextWeek = nextContextWeek;
+        state.inspector.showRescheduleForm = false;
+        state.inspector.rescheduleDraft = null;
+        contextWeekChanged = true;
+      }
+    }
+
+    const closePopover = Boolean(options.closePopover);
+    const wasPopoverOpen = state.weekPopoverOpen;
+    if (closePopover) {
+      state.weekPopoverOpen = false;
+    }
+
+    if (options.scrubberLive) {
+      if (typeof options.onWeekLabelUpdate === 'function') {
+        options.onWeekLabelUpdate(nextWeek);
+      }
+      if (weekChanged) renderMainStage();
+      if (contextWeekChanged) renderInspector();
+      if (closePopover) {
+        renderTopbar();
+        weekPopoverFocus.syncState();
+        if (options.restorePopoverFocus) weekPopoverFocus.restoreFocus();
+        else weekPopoverFocus.clearTrigger();
+      }
+      return { weekChanged, contextWeekChanged };
+    }
+
+    if (weekChanged || (closePopover && wasPopoverOpen)) {
+      renderAll({ skipInspectorRender: !contextWeekChanged });
+      if (closePopover && wasPopoverOpen) {
+        weekPopoverFocus.syncState();
+        if (options.restorePopoverFocus) weekPopoverFocus.restoreFocus();
+        else weekPopoverFocus.clearTrigger();
+      }
+    } else if (contextWeekChanged) {
+      renderInspector();
+    }
+    return { weekChanged, contextWeekChanged };
+  }
+
   function renderSemesterControl(sem) {
     const sems = Array.from(state.semesters.values());
     if (sems.length > 1) {
@@ -3017,12 +3107,11 @@
           className: 'semester-select',
           'aria-label': '选择学期',
           onChange: (e) => {
-            state.selectedSemesterId = e.target.value;
-            state.serverWorkStudy = null;
-            const nextSem = getActiveSemester();
-            if (nextSem) state.currentWeek = computeCurrentWeek(nextSem);
-            state.weekPopoverOpen = false;
-            renderAll();
+            const nextSemesterId = e.target.value;
+            const prevSemesterId = state.selectedSemesterId || (sem ? sem.id : '');
+            if (!switchSemester(nextSemesterId)) {
+              e.target.value = prevSemesterId || '';
+            }
           },
         },
         sems.map((s) => el('option', { value: s.id, selected: sem && s.id === sem.id, text: s.name })),
@@ -3112,9 +3201,7 @@
             'aria-label': '上一周',
             onClick: () => {
               if (state.currentWeek > 1) {
-                state.currentWeek -= 1;
-                state.weekPopoverOpen = false;
-                renderAll();
+                setCurrentWeek(state.currentWeek - 1, { closePopover: true });
               }
             },
           },
@@ -3129,9 +3216,7 @@
             'aria-label': '下一周',
             onClick: () => {
               if (state.currentWeek < maxW) {
-                state.currentWeek += 1;
-                state.weekPopoverOpen = false;
-                renderAll();
+                setCurrentWeek(state.currentWeek + 1, { closePopover: true });
               }
             },
           },
@@ -3145,24 +3230,22 @@
           currentWeek: realCurrentWeek,
           totalWeeks: maxW,
           onSelect: (w, meta) => {
-            const changed = state.currentWeek !== w;
-            state.currentWeek = w;
-            weekLabelBtn.textContent = `第 ${w} 周`;
-            headingWeek.textContent = ` · 第 ${w} 周`;
-            if (changed) renderMainStage();
-            if (meta && meta.commit && !meta.wasDrag) {
-              state.weekPopoverOpen = false;
-              renderTopbar();
-              weekPopoverFocus.syncState();
-              weekPopoverFocus.restoreFocus();
-            }
+            const commitClose = Boolean(meta && meta.commit && !meta.wasDrag);
+            setCurrentWeek(w, {
+              scrubberLive: true,
+              closePopover: commitClose,
+              restorePopoverFocus: commitClose,
+              onWeekLabelUpdate: (resolved) => {
+                weekLabelBtn.textContent = `第 ${resolved} 周`;
+                headingWeek.textContent = ` · 第 ${resolved} 周`;
+              },
+            });
           },
           onJumpToCurrent: () => {
-            state.currentWeek = realCurrentWeek;
-            state.weekPopoverOpen = false;
-            renderAll();
-            weekPopoverFocus.syncState();
-            weekPopoverFocus.restoreFocus();
+            setCurrentWeek(realCurrentWeek, {
+              closePopover: true,
+              restorePopoverFocus: true,
+            });
           },
           onClose: () => {
             closeWeekPopover(true);
@@ -3190,9 +3273,7 @@
           type: 'button',
           text: '回到本周',
           onClick: () => {
-            state.currentWeek = computeCurrentWeek(sem);
-            state.weekPopoverOpen = false;
-            renderAll();
+            setCurrentWeek(computeCurrentWeek(sem), { closePopover: true });
           },
         }),
       );
@@ -5406,6 +5487,15 @@
   // direct grid creation entry uses defaultKind = null so the timetable filter decides the kind
   function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = null, slotDefaults = null, options = {}) {
     if (!options.force && state.inspector && state.inspector.kind === 'course' && course && state.inspector.id === course.id) {
+      const sem = getCourseSemester(state.inspector.draft);
+      const totalWeeks = (sem && sem.totalWeeks) || 20;
+      const resolvedWeek = Math.min(Math.max(Number(contextWeek) || state.currentWeek || 1, 1), totalWeeks);
+      if (state.inspector.contextWeek !== resolvedWeek) {
+        state.inspector.contextWeek = resolvedWeek;
+        state.inspector.showRescheduleForm = false;
+        state.inspector.rescheduleDraft = null;
+        renderInspector();
+      }
       return;
     }
     if (!options.force && isInspectorDirty()) {
@@ -5416,7 +5506,7 @@
       return;
     }
     inspectorFocus.captureTrigger({ itemKind: 'course', itemId: course ? course.id : null });
-    const sem = getActiveSemester();
+    const sem = getCourseSemester(course);
     const totalWeeks = (sem && sem.totalWeeks) || 20;
     const resolvedWeek = Math.min(Math.max(Number(contextWeek) || state.currentWeek || 1, 1), totalWeeks);
     const resolvedKind =
@@ -5744,7 +5834,7 @@
     const isNew = !state.inspector.id;
     const d = state.inspector.draft;
     const errors = state.inspector.errors || {};
-    const sem = getActiveSemester();
+    const sem = getCourseSemester(d);
     const totalWeeks = (sem && sem.totalWeeks) || 20;
 
     titleEl.textContent = isNew ? '新建课程 / 排班' : '课程详情 / 快捷编辑';
@@ -7922,9 +8012,7 @@
       } else if (e.key === '[') {
         if (state.view === 'timetable') {
           if (state.currentWeek > 1) {
-            state.currentWeek -= 1;
-            state.weekPopoverOpen = false;
-            renderAll({ skipInspectorRender: true });
+            setCurrentWeek(state.currentWeek - 1, { closePopover: true });
           }
         } else if (state.view === 'workstudy') {
           state.workStudyMonth = shiftYearMonth(state.workStudyMonth, -1);
@@ -7935,9 +8023,7 @@
           const sem = getActiveSemester();
           const maxW = (sem && sem.totalWeeks) || 20;
           if (state.currentWeek < maxW) {
-            state.currentWeek += 1;
-            state.weekPopoverOpen = false;
-            renderAll({ skipInspectorRender: true });
+            setCurrentWeek(state.currentWeek + 1, { closePopover: true });
           }
         } else if (state.view === 'workstudy') {
           state.workStudyMonth = shiftYearMonth(state.workStudyMonth, 1);
