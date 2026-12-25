@@ -566,7 +566,7 @@ fun DataScreen(onBack: () -> Unit) {
                                 trailing = stringResource(R.string.share_experimental_tag),
                                 enabled = !busy,
                             ) {
-                                nav.push(Route.TimetableShare)
+                                nav.push(Route.TimetableShare())
                             }
                         }
                         item {

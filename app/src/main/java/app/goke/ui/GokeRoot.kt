@@ -995,8 +995,8 @@ private fun RouteContent(
             DataScreen(onBack)
         }
 
-        Route.TimetableShare -> {
-            TimetableShareScreen(onBack)
+        is Route.TimetableShare -> {
+            TimetableShareScreen(onBack = onBack, semesterId = route.semesterId)
         }
 
         Route.CalendarSync -> {

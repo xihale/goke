@@ -102,14 +102,17 @@ private fun presetLabel(key: String): String =
 
 /** 「课表快速分享」：生成/更新/删除在线课表分享链接与二维码。 */
 @Composable
-fun TimetableShareScreen(onBack: () -> Unit) {
+fun TimetableShareScreen(
+    onBack: () -> Unit,
+    semesterId: String? = null,
+) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
 
     val snap = liveSnapshot()
-    val sem = snap.currentSemester
+    val sem = snap.resolveSemester(semesterId)
     val state by app.timetableShare.state.collectAsStateWithLifecycle()
     val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
 
@@ -168,6 +171,7 @@ fun TimetableShareScreen(onBack: () -> Unit) {
                     studentIdOverride = manualId,
                     expiresAt = expiresAt,
                     serverUrlOverride = effectiveServerUrl,
+                    semesterId = sem.id,
                 )
                 actions.feedback(FeedbackEvent.SUCCESS)
                 actions.toast(ctx.getString(if (isUpdate) R.string.share_updated_toast else R.string.share_published_toast))
@@ -187,6 +191,26 @@ fun TimetableShareScreen(onBack: () -> Unit) {
                 .padding(top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            sem?.let { targetSem ->
+                MintCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.share_target_semester, targetSem.name),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val activeSemName = state.semesterName?.takeIf { it.isNotBlank() }
+                        if (state.hasActiveShare && activeSemName != null && activeSemName != targetSem.name) {
+                            Text(
+                                stringResource(R.string.share_overwrite_warning, activeSemName, targetSem.name),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
             if (state.hasActiveShare) {
                 val activeUrl = state.shareUrl.orEmpty()
                 MintCard(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)) {
