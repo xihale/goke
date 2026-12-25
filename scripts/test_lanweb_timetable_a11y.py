@@ -25,6 +25,7 @@ def _build_sync_payload(
     include_cancelled: bool = False,
     extra_courses: list[dict] | None = None,
     extra_exceptions: list[dict] | None = None,
+    include_tasks: bool = False,
 ) -> dict:
     # Align semester start to Monday 14 days ago so currentWeek is week 3 and today is highlighted.
     today = datetime.date.today()
@@ -187,6 +188,24 @@ def _build_sync_payload(
                 }
             )
 
+    if include_tasks:
+        records.append(
+            {
+                "id": "task-1",
+                "kind": "Task",
+                "updatedAt": now_ms,
+                "data": {
+                    "_t": "task",
+                    "id": "task-1",
+                    "title": "完成高数作业",
+                    "done": False,
+                    "dropped": False,
+                    "priority": 1,
+                    "updatedAt": now_ms,
+                },
+            }
+        )
+
     return {
         "cursor": 1,
         "more": False,
@@ -298,6 +317,7 @@ class LanWebTimetableA11yTest(unittest.TestCase):
         include_cancelled: bool = False,
         extra_courses: list[dict] | None = None,
         extra_exceptions: list[dict] | None = None,
+        include_tasks: bool = False,
     ) -> tuple:
         _ConfigurableMockHandler.payload_factory = staticmethod(
             lambda: _build_sync_payload(
@@ -306,6 +326,7 @@ class LanWebTimetableA11yTest(unittest.TestCase):
                 include_cancelled=include_cancelled,
                 extra_courses=extra_courses,
                 extra_exceptions=extra_exceptions,
+                include_tasks=include_tasks,
             )
         )
         context = self.browser.new_context(viewport=viewport)
@@ -815,6 +836,109 @@ class LanWebTimetableA11yTest(unittest.TestCase):
                     "() => document.activeElement === document.querySelector('#topbar-left .week-label-btn')"
                 )
             )
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+        finally:
+            context.close()
+
+    def test_focus_rings_and_forced_colors_on_timetable_and_row_trigger(self) -> None:
+        context, page, page_errors, console_errors = self._open_timetable(
+            viewport={"width": 1280, "height": 800},
+            semester_count=1,
+            include_courses=True,
+            include_tasks=True,
+        )
+        try:
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+
+            def inspect_focus(selector: str) -> dict:
+                return page.evaluate(
+                    """(sel) => {
+                        const el = document.querySelector(sel);
+                        if (!el) return { found: false };
+                        const st = getComputedStyle(el);
+                        const probe = document.createElement('span');
+                        probe.style.outline = '2px solid Highlight';
+                        document.body.appendChild(probe);
+                        const highlightColor = getComputedStyle(probe).outlineColor;
+                        probe.remove();
+
+                        let clippedByAncestor = false;
+                        let p = el.parentElement;
+                        while (p && p !== document.documentElement) {
+                            const ps = getComputedStyle(p);
+                            if (
+                                ps.overflowX === 'hidden' ||
+                                ps.overflowY === 'hidden' ||
+                                ps.overflowX === 'clip' ||
+                                ps.overflowY === 'clip'
+                            ) {
+                                clippedByAncestor = true;
+                                break;
+                            }
+                            p = p.parentElement;
+                        }
+                        return {
+                            found: true,
+                            focusVisible: el.matches(':focus-visible'),
+                            outlineStyle: st.outlineStyle,
+                            outlineWidth: st.outlineWidth,
+                            outlineOffset: st.outlineOffset,
+                            outlineColor: st.outlineColor,
+                            highlightColor,
+                            boxShadow: st.boxShadow,
+                            clippedByAncestor,
+                        };
+                    }""",
+                    selector,
+                )
+
+            # Focus .timetable-scroll-wrap via keyboard navigation to activate :focus-visible
+            page.locator('.course-block[data-course-id="c-mon-1"]').focus()
+            page.keyboard.press("Shift+Tab")
+            tt_normal = inspect_focus(".timetable-scroll-wrap")
+            self.assertTrue(tt_normal["found"])
+            self.assertTrue(tt_normal["focusVisible"], tt_normal)
+            self.assertEqual(tt_normal["outlineStyle"], "solid")
+            self.assertEqual(tt_normal["outlineWidth"], "2px")
+            self.assertEqual(tt_normal["outlineOffset"], "2px")
+            self.assertNotEqual(tt_normal["boxShadow"], "none")
+            self.assertGreaterEqual(tt_normal["boxShadow"].count("0px 0px 0px"), 2, tt_normal)
+            self.assertFalse(tt_normal["clippedByAncestor"], tt_normal)
+
+            page.emulate_media(forced_colors="active")
+            tt_forced = inspect_focus(".timetable-scroll-wrap")
+            self.assertTrue(tt_forced["focusVisible"], tt_forced)
+            self.assertEqual(tt_forced["outlineStyle"], "solid")
+            self.assertEqual(tt_forced["outlineWidth"], "2px")
+            self.assertEqual(tt_forced["outlineOffset"], "2px")
+            self.assertEqual(tt_forced["outlineColor"], tt_forced["highlightColor"], tt_forced)
+
+            # Reset forced-colors and switch to Tasks view to inspect .row-trigger
+            page.emulate_media(forced_colors="none")
+            page.locator('.nav-item[data-view="tasks"]').click()
+            page.wait_for_selector(".row-trigger")
+            page.locator(".todo-row .mint-check").first.focus()
+            page.keyboard.press("Tab")
+            row_normal = inspect_focus(".row-trigger")
+            self.assertTrue(row_normal["found"])
+            self.assertTrue(row_normal["focusVisible"], row_normal)
+            self.assertEqual(row_normal["outlineStyle"], "solid")
+            self.assertEqual(row_normal["outlineWidth"], "2px")
+            self.assertEqual(row_normal["outlineOffset"], "2px")
+            self.assertNotEqual(row_normal["boxShadow"], "none")
+            self.assertGreaterEqual(row_normal["boxShadow"].count("0px 0px 0px"), 2, row_normal)
+            self.assertFalse(row_normal["clippedByAncestor"], row_normal)
+
+            page.emulate_media(forced_colors="active")
+            row_forced = inspect_focus(".row-trigger")
+            self.assertTrue(row_forced["focusVisible"], row_forced)
+            self.assertEqual(row_forced["outlineStyle"], "solid")
+            self.assertEqual(row_forced["outlineWidth"], "2px")
+            self.assertEqual(row_forced["outlineOffset"], "2px")
+            self.assertEqual(row_forced["outlineColor"], row_forced["highlightColor"], row_forced)
+
             self.assertEqual(page_errors, [])
             self.assertEqual(console_errors, [])
         finally:

@@ -293,9 +293,13 @@ class LanWebWorkStudyTest(unittest.TestCase):
             wage_input = page.locator(".wage-input")
             wage_input.fill("30")
             wage_input.dispatch_event("change")
-            p1h_btn = page.locator(".ws-controls button.chip")
+            p1h_btn = page.locator(".ws-controls button.inline-tab-item")
+            self.assertEqual(p1h_btn.get_attribute("aria-pressed"), "false")
+            self.assertFalse(p1h_btn.evaluate("el => el.classList.contains('is-active')"))
             p1h_btn.click()
+            p1h_btn = page.locator(".ws-controls button.inline-tab-item")
             self.assertEqual(p1h_btn.get_attribute("aria-pressed"), "true")
+            self.assertTrue(p1h_btn.evaluate("el => el.classList.contains('is-active')"))
             self.assertEqual(self._metrics(page)[1:], ["2.0 h", "¥60.00"])
 
             # Create a new shift in the current month via topbar create button
@@ -311,7 +315,13 @@ class LanWebWorkStudyTest(unittest.TestCase):
             self.assertEqual(self._metrics(page)[1:], ["5.0 h", "¥150.00"])
             self.assertEqual(page.locator(".wage-input").input_value(), "30")
             self.assertEqual(
-                page.locator(".ws-controls button.chip").get_attribute("aria-pressed"), "true"
+                page.locator(".ws-controls button.inline-tab-item").get_attribute("aria-pressed"),
+                "true",
+            )
+            self.assertTrue(
+                page.locator(".ws-controls button.inline-tab-item").evaluate(
+                    "el => el.classList.contains('is-active')"
+                )
             )
 
             # Edit shift-1 end time from 12:00 to 13:00 (+1.0h)
