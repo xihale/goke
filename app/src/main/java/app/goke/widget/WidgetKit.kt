@@ -3,6 +3,7 @@ package app.goke.widget
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -38,10 +39,15 @@ import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
 import app.goke.data.CourseColorMode
 import app.goke.data.Settings
+import app.goke.gokeApp
 import app.goke.notify.ReminderScheduler
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.theme.mintColors
 import app.goke.ui.theme.resolveColorScheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.LocalDate
@@ -62,6 +68,49 @@ internal object WidgetKit {
     const val PROGRESS_MAX = 1000
     internal const val SIG_PREFS_NAME = "goke_widget_state_sig"
     internal const val KEY_STATE_SIGNATURE = "widget_state_sig"
+    internal const val COLD_START_HYDRATION_TIMEOUT_MS = 5_000L
+    internal var coldStartHydrationTimeoutMs: Long = COLD_START_HYDRATION_TIMEOUT_MS
+    internal var onColdStartHydrationFinishedForTest: (() -> Unit)? = null
+
+    /** 等待仓库首启水合完成，受超时约束以避免超过 BroadcastReceiver 10s ANR 上限。 */
+    internal suspend fun awaitRepoReady(app: GokeApp): Boolean {
+        if (app.repo.ready.value) return true
+        return withTimeoutOrNull(coldStartHydrationTimeoutMs) {
+            app.repo.ready.first { it }
+        } == true
+    }
+
+    /**
+     * 在仓库就绪后执行小组件刷新或闹钟同步：
+     * - 温启动（`ready == true`）同步执行，无额外开销；
+     * - 冷启动（`ready == false`）通过 `goAsync()` 保活并受超时保护，确保 `finish()` 在 `finally` 中必被调用。
+     */
+    internal fun runAfterRepoReady(
+        receiver: BroadcastReceiver,
+        context: Context,
+        block: (appCtx: Context, snap: Snapshot, st: Settings) -> Unit,
+    ) {
+        val app = context.gokeApp
+        val appCtx = context.applicationContext ?: context
+        if (app.repo.ready.value) {
+            block(appCtx, app.repo.snapshot.value, app.settings.value)
+            return
+        }
+        val pending = receiver.goAsync()
+        app.scope.launch(Dispatchers.Default) {
+            try {
+                if (awaitRepoReady(app)) {
+                    block(appCtx, app.repo.snapshot.value, app.settings.value)
+                }
+            } finally {
+                try {
+                    pending?.finish()
+                } finally {
+                    onColdStartHydrationFinishedForTest?.invoke()
+                }
+            }
+        }
+    }
 
     enum class WidgetTarget {
         TODAY,
@@ -439,12 +488,11 @@ internal object WidgetKit {
             cancelTickAlarm(ctx)
             return null
         }
+        if (snap == null) {
+            return null
+        }
         val intervals: List<Pair<LocalDateTime, LocalDateTime>> =
             when {
-                snap == null -> {
-                    emptyList()
-                }
-
                 WidgetTarget.TODAY in active || WidgetTarget.NEXT in active -> {
                     timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes))
                 }
