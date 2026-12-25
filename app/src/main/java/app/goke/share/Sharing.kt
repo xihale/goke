@@ -7,6 +7,7 @@ import app.goke.R
 import app.goke.core.export.ExportBundle
 import app.goke.core.export.SharedTimetable
 import app.goke.core.export.XlsxTimetableWriter
+import app.goke.core.importer.CourseCsvImporter
 import app.goke.core.importer.IcsWriter
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
@@ -17,9 +18,12 @@ object Sharing {
     const val MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     const val MIME_ICS = "text/calendar"
     const val MIME_JSON = "application/json"
+    const val MIME_CSV = "text/csv"
     const val MIME_PNG = "image/png"
 
     private fun dir(ctx: Context) = File(ctx.cacheDir, "share").apply { mkdirs() }
+
+    fun exportCourseCsvTemplate(ctx: Context): File = File(dir(ctx), CourseCsvImporter.TEMPLATE_FILENAME).also { it.writeBytes(CourseCsvImporter.templateBytes()) }
 
     internal fun sanitizeFilenamePrefix(displayName: String?): String {
         val cleaned =
