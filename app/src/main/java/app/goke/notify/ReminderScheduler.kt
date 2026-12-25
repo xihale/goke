@@ -563,13 +563,13 @@ class ReminderScheduler(
                                     isShift -> st.remindExam || st.remindCourse
                                     else -> st.remindCourse
                                 }
+                            val customMinutes = c.effectiveRemindMinutes
                             val minutesList =
-                                if (!enabled) {
-                                    emptyList()
-                                } else if (isExam) {
-                                    c.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
-                                } else {
-                                    c.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
+                                when {
+                                    customMinutes.isNotEmpty() -> customMinutes
+                                    !enabled -> emptyList()
+                                    isExam -> st.effectiveExamRemindMinutes
+                                    else -> st.effectiveCourseRemindMinutes
                                 }
                             if (minutesList.isNotEmpty()) {
                                 val loc =

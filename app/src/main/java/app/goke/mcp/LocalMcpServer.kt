@@ -2,18 +2,11 @@ package app.goke.mcp
 
 import app.goke.BuildConfig
 import app.goke.http.BadRequestException
+import app.goke.http.LocalTcpServer
 import app.goke.http.PayloadTooLargeException
 import app.goke.http.readHttpRequest
 import app.goke.http.writeResponse
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -30,11 +23,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.BufferedInputStream
 import java.io.OutputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
-import java.net.SocketException
 import java.security.MessageDigest
 
 /**
@@ -53,60 +42,27 @@ internal class LocalMcpServer(
             ignoreUnknownKeys = true
             encodeDefaults = true
         }
-    private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val connectionSemaphore = Semaphore(MAX_CONCURRENT_CONNECTIONS)
-    private var acceptJob: Job? = null
-
-    @Volatile
-    private var serverSocket: ServerSocket? = null
+    private val tcpServer =
+        LocalTcpServer(
+            host = host,
+            port = port,
+            maxConcurrentConnections = MAX_CONCURRENT_CONNECTIONS,
+            onAcceptError = { e -> android.util.Log.w("LocalMcpServer", "accept loop error", e) },
+            onClient = ::handleClient,
+        )
 
     val boundPort: Int
-        get() = serverSocket?.localPort ?: port
+        get() = tcpServer.boundPort
 
     val isRunning: Boolean
-        get() = serverSocket?.let { !it.isClosed } == true
+        get() = tcpServer.isRunning
 
     fun start() {
-        if (isRunning) return
-        val socket =
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getByName(host), port), 32)
-            }
-        serverSocket = socket
-        acceptJob =
-            serverScope.launch {
-                while (isActive && !socket.isClosed) {
-                    val client =
-                        try {
-                            socket.accept()
-                        } catch (_: SocketException) {
-                            break
-                        } catch (e: Throwable) {
-                            android.util.Log.w("LocalMcpServer", "accept loop error", e)
-                            continue
-                        }
-                    if (!connectionSemaphore.tryAcquire()) {
-                        runCatching { client.close() }
-                        continue
-                    }
-                    launch {
-                        try {
-                            handleClient(client)
-                        } finally {
-                            connectionSemaphore.release()
-                        }
-                    }
-                }
-            }
+        tcpServer.start()
     }
 
     fun stop() {
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        acceptJob?.cancel()
-        acceptJob = null
-        serverScope.cancel()
+        tcpServer.stop()
     }
 
     private suspend fun handleClient(client: Socket) {
@@ -284,7 +240,7 @@ internal class LocalMcpServer(
                     }
                     put(
                         "instructions",
-                        "Goke 本地 MCP 服务：可直接查询与修改手机上的课表、调停课、独立日程、排班、考试、日程时间块、待办、清单、回收站与快递，并支持校园只读刷新、空教室查询、空闲时间段计算与 MCP 资源读取。所有修改均记录在操作历史中，支持撤销与重做。",
+                        "Goke 本地 MCP 服务：可直接查询与修改手机上的课表、调停课、独立日程、排班、考试、日程时间块、待办、清单、回收站与快递，并支持校园只读刷新、空教室查询、空闲时间段计算与 MCP 资源读取。支持撤销最近一次可撤销的修改。",
                     )
                 }
             }

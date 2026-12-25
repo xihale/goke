@@ -189,8 +189,8 @@ object ParcelCapture {
                 return@withContext IngestResult(captured = false, redactedDetected = sawRedacted)
             }
             val persistBlock: suspend () -> Boolean = {
+                app.repo.ready.first { it }
                 mutex.withLock {
-                    app.repo.ready.first { it }
                     var captured = false
                     if (info != null) {
                         val rawSnap = app.repo.snapshot.value
@@ -264,10 +264,12 @@ object ParcelCapture {
      * 兜底扫描最近收件箱短信：解决息屏锁屏隐藏通知内容、Android 15+ 敏感通知脱敏，
      * 或部分系统在息屏/后台延迟/拦截广播时漏读取件短信的问题。
      */
-    suspend fun scanRecentSmsInbox(ctx: Context): Int =
-        scanMutex.withLock {
-            val appCtx = ctx.applicationContext
-            val app = appCtx.gokeApp
+    suspend fun scanRecentSmsInbox(ctx: Context): Int {
+        val appCtx = ctx.applicationContext
+        val app = appCtx.gokeApp
+        if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return 0
+        app.repo.ready.first { it }
+        return scanMutex.withLock {
             if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return@withLock 0
             withWakeLock(appCtx) {
                 withContext(Dispatchers.IO) {
@@ -343,6 +345,7 @@ object ParcelCapture {
                 }
             }
         }
+    }
 
     @Volatile
     private var pendingCatchUpJob: Job? = null
@@ -361,6 +364,7 @@ object ParcelCapture {
         val appCtx = ctx.applicationContext
         val app = appCtx.gokeApp
         if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return null
+        pendingCatchUpJob?.cancel()
         val job =
             app.scope.launch {
                 val first = scanRecentSmsInbox(appCtx)

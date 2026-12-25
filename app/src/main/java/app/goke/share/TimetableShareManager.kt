@@ -2,8 +2,8 @@ package app.goke.share
 
 import app.goke.core.campus.JxfwAdapter
 import app.goke.core.export.SharedTimetable
-import app.goke.data.ErrorReporter
 import app.goke.data.Repository
+import app.goke.data.Telemetry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,7 +38,6 @@ class TimetableShareManager(
     private val store: TimetableShareStore,
     private val jxfw: JxfwAdapter,
     private val defaultServerUrlProvider: () -> String? = { DEFAULT_SERVER_URL },
-    private val errors: ErrorReporter? = null,
 ) {
     companion object {
         const val DEFAULT_SERVER_URL = "https://goke.xeed.ink"
@@ -110,6 +109,7 @@ class TimetableShareManager(
         studentIdOverride: String? = null,
         expiresAt: Long,
         serverUrlOverride: String? = null,
+        semesterId: String? = null,
     ): PutShareResponse =
         mutex.withLock {
             val trimmedName = displayName.trim()
@@ -138,7 +138,7 @@ class TimetableShareManager(
             _state.value = snapshotState(busy = true, lastError = null)
             try {
                 val snap = repo.snapshot.value
-                val payload = SharedTimetable.fromSnapshot(snap, trimmedName, expiresAt = expiresAt)
+                val payload = SharedTimetable.fromSnapshot(snap, trimmedName, expiresAt = expiresAt, semesterId = semesterId)
                 val token = store.manageToken()?.takeIf { it.isNotBlank() }
                 val res =
                     TimetableShareClient(normalizedUrl).putShare(
@@ -172,7 +172,7 @@ class TimetableShareManager(
                 _state.value = snapshotState(busy = false, lastError = e.message)
                 throw e
             } catch (e: Throwable) {
-                errors?.record("TimetableShare.publish", e)
+                Telemetry.captureException("TimetableShare.publish", e)
                 val msg = e.message ?: "发布失败"
                 _state.value = snapshotState(busy = false, lastError = msg)
                 throw ShareException(msg)
@@ -225,7 +225,7 @@ class TimetableShareManager(
                 _state.value = snapshotState(busy = false, lastError = e.message)
                 false
             } catch (e: Throwable) {
-                errors?.record("TimetableShare.status", e)
+                Telemetry.captureException("TimetableShare.status", e)
                 _state.value = snapshotState(busy = false, lastError = e.message)
                 false
             }
@@ -262,7 +262,7 @@ class TimetableShareManager(
                 _state.value = snapshotState(busy = false, lastError = e.message)
                 throw e
             } catch (e: Throwable) {
-                errors?.record("TimetableShare.delete", e)
+                Telemetry.captureException("TimetableShare.delete", e)
                 val msg = e.message ?: "删除失败"
                 _state.value = snapshotState(busy = false, lastError = msg)
                 throw ShareException(msg)

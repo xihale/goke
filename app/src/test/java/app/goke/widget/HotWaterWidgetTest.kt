@@ -1,7 +1,9 @@
 package app.goke.widget
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.RectF
 import android.os.Bundle
 import android.os.Looper
@@ -11,7 +13,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import app.goke.DeepLinks
 import app.goke.GokeApp
+import app.goke.MainActivity
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.campus.HotWaterAdapter
@@ -29,7 +33,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -138,9 +144,247 @@ class HotWaterWidgetTest {
                 errorCode = HotWaterErrorCode.DEVICE_NOT_FOUND,
             )
         val (errRoot, _) = inflate(errState, 240, 72)
-        assertEquals(ctx.getString(R.string.widget_hotwater_btn_open), errRoot.findViewById<TextView>(R.id.hw_action_label).text.toString())
+        assertEquals(ctx.getString(R.string.widget_hotwater_btn_retry), errRoot.findViewById<TextView>(R.id.hw_action_label).text.toString())
         assertEquals(ctx.getString(HotWaterErrorCode.DEVICE_NOT_FOUND.errorStringRes()), errRoot.findViewById<TextView>(R.id.hw_meta).text.toString())
         assertNotNull(Shadows.shadowOf(errRoot.findViewById<View>(R.id.widget_root)).onClickListener)
+    }
+
+    @Test
+    fun errorCodeRecoveryClassificationMatchesExpectedGroups() {
+        val appRecoveryCodes =
+            setOf(
+                HotWaterErrorCode.BLUETOOTH_DISABLED,
+                HotWaterErrorCode.INSUFFICIENT_BALANCE,
+                HotWaterErrorCode.AUTH_FAILED,
+                HotWaterErrorCode.DEVICE_DISABLED,
+                HotWaterErrorCode.NO_METER_INFO,
+                HotWaterErrorCode.NO_BLE_PERMISSION,
+                HotWaterErrorCode.NOT_BOUND,
+                HotWaterErrorCode.UNSUPPORTED,
+                HotWaterErrorCode.NONE,
+            )
+        val transientCodes =
+            setOf(
+                HotWaterErrorCode.DEVICE_NOT_FOUND,
+                HotWaterErrorCode.NETWORK_ERROR,
+                HotWaterErrorCode.BLE_ERROR,
+                HotWaterErrorCode.BUSY,
+            )
+        assertEquals(HotWaterErrorCode.entries.toSet(), appRecoveryCodes + transientCodes)
+        for (code in appRecoveryCodes) {
+            assertTrue("Expected $code to require app recovery", code.requiresAppRecovery())
+        }
+        for (code in transientCodes) {
+            assertFalse("Expected $code to be transient retry", code.requiresAppRecovery())
+        }
+    }
+
+    @Test
+    fun compactAndLargeErrorStatesRenderClearLabelsAndScaleCompactCircleDetails() {
+        val recoveryState =
+            boundIdleState().copy(
+                phase = HotWaterPhase.ERROR,
+                errorCode = HotWaterErrorCode.INSUFFICIENT_BALANCE,
+            )
+        val transientState =
+            boundIdleState().copy(
+                phase = HotWaterPhase.ERROR,
+                errorCode = HotWaterErrorCode.BLE_ERROR,
+            )
+        val detailsLabel = ctx.getString(R.string.widget_hotwater_btn_details)
+        val retryLabel = ctx.getString(R.string.widget_hotwater_btn_retry)
+
+        val sizes =
+            listOf(
+                64 to 64,
+                70 to 70,
+                160 to 160,
+                150 to 64,
+                240 to 72,
+                72 to 120,
+                72 to 192,
+            )
+        for ((w, h) in sizes) {
+            val (recoveryRoot, _) = inflate(recoveryState, w, h)
+            assertEquals(
+                "Expected details label for ${w}x$h",
+                detailsLabel,
+                recoveryRoot.findViewById<TextView>(R.id.hw_action_label).text.toString(),
+            )
+            val (transientRoot, _) = inflate(transientState, w, h)
+            assertEquals(
+                "Expected retry label for ${w}x$h",
+                retryLabel,
+                transientRoot.findViewById<TextView>(R.id.hw_action_label).text.toString(),
+            )
+        }
+
+        val (tinyIdle, _) = inflate(boundIdleState(), 64, 64)
+        val (tinyRecovery, _) = inflate(recoveryState, 64, 64)
+        assertTrue(
+            tinyRecovery.findViewById<TextView>(R.id.hw_action_label).textSize <
+                tinyIdle.findViewById<TextView>(R.id.hw_action_label).textSize,
+        )
+
+        val (compactIdle, _) = inflate(boundIdleState(), 70, 70)
+        val (compactRecovery, _) = inflate(recoveryState, 70, 70)
+        assertTrue(
+            compactRecovery.findViewById<TextView>(R.id.hw_action_label).textSize <
+                compactIdle.findViewById<TextView>(R.id.hw_action_label).textSize,
+        )
+    }
+
+    @Test
+    fun errorWidgetRootRoutesRecoveryToAppAndTransientToToggle() {
+        val app = ctx.gokeApp
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.grantPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
+
+        val recoveryState =
+            boundIdleState().copy(
+                phase = HotWaterPhase.ERROR,
+                errorCode = HotWaterErrorCode.BLUETOOTH_DISABLED,
+            )
+        val (recoveryRoot, _) = inflate(recoveryState, 70, 70)
+        shadowApp.clearBroadcastIntents()
+        shadowApp.clearNextStartedActivities()
+        recoveryRoot.findViewById<View>(R.id.widget_root).performClick()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val launched = shadowApp.nextStartedActivity
+        assertNotNull("Expected app-recovery error click to open MainActivity", launched)
+        assertEquals(MainActivity::class.java.name, launched?.component?.className)
+        assertEquals(DeepLinks.hotWaterUri(), launched?.data)
+        assertNull(shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE })
+
+        val transientState =
+            boundIdleState().copy(
+                phase = HotWaterPhase.ERROR,
+                errorCode = HotWaterErrorCode.NETWORK_ERROR,
+            )
+        val original = app.hotWater
+        val transientFake = HydratingHotWaterAdapter(hydratedState = transientState, gate = CompletableDeferred(Unit))
+        setHotWater(app, transientFake)
+        try {
+            val (transientRoot, _) = inflate(transientState, 70, 70)
+            shadowApp.clearBroadcastIntents()
+            shadowApp.clearNextStartedActivities()
+            transientRoot.findViewById<View>(R.id.widget_root).performClick()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertNull(shadowApp.nextStartedActivity)
+            val toggleIntent = shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE }
+            assertNotNull("Expected transient error click to broadcast ACTION_TOGGLE", toggleIntent)
+            assertEquals(1, transientFake.toggleValveCalls)
+        } finally {
+            setHotWater(app, original)
+        }
+    }
+
+    @Test
+    fun expandedLayoutsExposeAppOpenTapTargetsWhileBound() {
+        val shadowApp = Shadows.shadowOf(ctx.gokeApp)
+
+        fun assertOpensHotWater(view: View) {
+            shadowApp.clearBroadcastIntents()
+            shadowApp.clearNextStartedActivities()
+            view.performClick()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val launched = shadowApp.nextStartedActivity
+            assertNotNull("Expected info tap to launch MainActivity", launched)
+            assertEquals(MainActivity::class.java.name, launched?.component?.className)
+            assertEquals(DeepLinks.hotWaterUri(), launched?.data)
+            assertNull(shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE })
+        }
+
+        val (horizRoot, _) = inflate(boundIdleState(), 240, 72)
+        assertOpensHotWater(horizRoot.findViewById(R.id.hw_info_group))
+        shadowApp.clearBroadcastIntents()
+        shadowApp.clearNextStartedActivities()
+        horizRoot.findViewById<View>(R.id.widget_root).performClick()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(shadowApp.broadcastIntents.firstOrNull { it.action == HotWaterWidgetProvider.ACTION_TOGGLE })
+
+        val (circleRoot, _) = inflate(boundIdleState(), 160, 160)
+        assertOpensHotWater(circleRoot.findViewById(R.id.hw_room))
+        assertOpensHotWater(circleRoot.findViewById(R.id.hw_meta))
+
+        val (verticalRoot, _) = inflate(boundIdleState(), 72, 192)
+        assertOpensHotWater(verticalRoot.findViewById(R.id.hw_room))
+        assertOpensHotWater(verticalRoot.findViewById(R.id.hw_meta))
+
+        val transientHorizState =
+            boundIdleState().copy(
+                phase = HotWaterPhase.ERROR,
+                errorCode = HotWaterErrorCode.DEVICE_NOT_FOUND,
+            )
+        val (transientHorizRoot, _) = inflate(transientHorizState, 240, 72)
+        assertOpensHotWater(transientHorizRoot.findViewById(R.id.hw_info_group))
+    }
+
+    @Test
+    fun onReceiveRoutesStaleAppRecoveryErrorToAppAndRetriesTransientError() {
+        val app = ctx.gokeApp
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.grantPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
+
+        val original = app.hotWater
+        try {
+            val recoveryGate = CompletableDeferred(Unit)
+            val recoveryFake =
+                HydratingHotWaterAdapter(
+                    hydratedState =
+                        boundIdleState().copy(
+                            phase = HotWaterPhase.ERROR,
+                            errorCode = HotWaterErrorCode.INSUFFICIENT_BALANCE,
+                        ),
+                    gate = recoveryGate,
+                )
+            setHotWater(app, recoveryFake)
+            shadowApp.clearNextStartedActivities()
+
+            HotWaterWidgetProvider().onReceive(
+                ctx,
+                Intent(ctx, HotWaterWidgetProvider::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            val launched = shadowApp.nextStartedActivity
+            assertNotNull("Expected stale ACTION_TOGGLE on app-recovery error to open MainActivity", launched)
+            assertEquals(MainActivity::class.java.name, launched?.component?.className)
+            assertEquals(DeepLinks.hotWaterUri(), launched?.data)
+            assertEquals(0, recoveryFake.toggleValveCalls)
+
+            val transientGate = CompletableDeferred(Unit)
+            val transientFake =
+                HydratingHotWaterAdapter(
+                    hydratedState =
+                        boundIdleState().copy(
+                            phase = HotWaterPhase.ERROR,
+                            errorCode = HotWaterErrorCode.DEVICE_NOT_FOUND,
+                        ),
+                    gate = transientGate,
+                )
+            setHotWater(app, transientFake)
+            shadowApp.clearNextStartedActivities()
+
+            HotWaterWidgetProvider().onReceive(
+                ctx,
+                Intent(ctx, HotWaterWidgetProvider::class.java).setAction(HotWaterWidgetProvider.ACTION_TOGGLE),
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertNull(shadowApp.nextStartedActivity)
+            assertEquals(1, transientFake.toggleValveCalls)
+        } finally {
+            setHotWater(app, original)
+        }
     }
 
     @Test
@@ -389,6 +633,8 @@ class HotWaterWidgetTest {
         override val state: StateFlow<HotWaterState> = _state
         var ensureHydratedCalls: Int = 0
             private set
+        var toggleValveCalls: Int = 0
+            private set
 
         override fun hydrate() = Unit
 
@@ -433,6 +679,9 @@ class HotWaterWidgetTest {
             pageIndex: Int,
         ): HotWaterApiResult<HotWaterOrderPage> = HotWaterApiResult.Ok(HotWaterOrderPage(emptyList()))
 
-        override suspend fun toggleValve(): HotWaterOpResult = HotWaterOpResult(ok = false, phase = _state.value.phase)
+        override suspend fun toggleValve(): HotWaterOpResult {
+            toggleValveCalls++
+            return HotWaterOpResult(ok = false, phase = _state.value.phase)
+        }
     }
 }

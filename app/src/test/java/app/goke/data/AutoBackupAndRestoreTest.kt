@@ -3,7 +3,16 @@ package app.goke.data
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.export.ExportBundle
+import app.goke.core.export.SharedTimetable
+import app.goke.core.model.Course
+import app.goke.core.model.CourseException
+import app.goke.core.model.Event
+import app.goke.core.model.ExceptionType
+import app.goke.core.model.GdutPeriods
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
@@ -28,6 +37,9 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.time.Instant
+import java.time.LocalDate
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SmokeTestApp::class, sdk = [35])
@@ -253,5 +265,280 @@ class AutoBackupAndRestoreTest {
         val unknownState = classifyTextImport("notes.txt", "hello world plain text", "unsupported")
         assertTrue(unknownState is ImportState.Failed)
         assertEquals("unsupported", (unknownState as ImportState.Failed).message)
+
+        val futureJson = """{"app":"goke","version":2,"exportedAt":1,"snapshot":{}}"""
+        val futureState =
+            classifyTextImport(
+                name = "future-backup.json",
+                text = futureJson,
+                unsupportedMessage = "unsupported",
+                unsupportedVersionMessage = { v -> "update-for-v$v" },
+            )
+        assertTrue(futureState is ImportState.Failed)
+        assertEquals("update-for-v2", (futureState as ImportState.Failed).message)
+    }
+
+    @Test
+    fun `parseBackupStream maps version 2 backup to UnsupportedVersion with update prompt`() {
+        val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val futureJson = """{"app":"goke","version":2,"exportedAt":1766486400000,"snapshot":{"semesters":[],"courses":[],"exceptions":[],"events":[],"tasks":[],"lists":[]}}"""
+
+        val err =
+            runCatching {
+                parseBackupStream(ByteArrayInputStream(futureJson.toByteArray(Charsets.UTF_8)), maxBytes = 4096)
+            }.exceptionOrNull()
+
+        assertTrue(err is BackupLoadException.UnsupportedVersion)
+        assertEquals(2, (err as BackupLoadException.UnsupportedVersion).version)
+        assertEquals(
+            app.getString(R.string.restore_failed_unsupported_version, 2),
+            backupLoadErrorMessage(app, err),
+        )
+    }
+
+    @Test
+    fun `MintDb replaceAll rolls back records atomically on write failure`() {
+        val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val db = MintDb(app, "atomic-replace-test-${System.nanoTime()}.db")
+        try {
+            val existingTask = Task("keep-1", "Existing local task", updatedAt = 100L)
+            db.write(upserts = listOf(existingTask), deletes = emptyList())
+
+            db.writableDatabase.execSQL(
+                "CREATE TRIGGER fail_bad_record BEFORE INSERT ON records WHEN NEW.id = 'poison-id' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END",
+            )
+
+            val replacement =
+                listOf(
+                    Task("ok-before-fail", "Should roll back", updatedAt = 200L),
+                    Task("poison-id", "Triggers failure", updatedAt = 200L),
+                )
+            val result = runCatching { db.replaceAll(replacement) }
+            assertTrue(result.isFailure)
+
+            val recordsAfterFailure = db.loadRecords()
+            assertEquals(listOf("keep-1"), recordsAfterFailure.map { it.id })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `Repository replaceAll preserves in-memory snapshot and lastUndoable when SQLite replace fails`() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            val db = MintDb(app, "repo-atomic-replace-test-${System.nanoTime()}.db")
+            try {
+                val repo = Repository(db)
+                repo.load()
+
+                val initialTask = Task("stay-1", "Must stay intact")
+                repo.commit(
+                    ChangeSet(
+                        id = "op-keep",
+                        description = "Add initial task",
+                        source = Source.MANUAL,
+                        createdAt = 100L,
+                        changes = listOf(Change.Add(initialTask)),
+                    ),
+                )
+                assertEquals("op-keep", repo.lastUndoable?.id)
+                val expectedRecordIds = db.loadRecords().map { it.id }.toSet()
+                assertTrue("stay-1" in expectedRecordIds)
+
+                db.writableDatabase.execSQL(
+                    "CREATE TRIGGER fail_repo_replace BEFORE INSERT ON records WHEN NEW.id = 'fail-id' BEGIN SELECT RAISE(ABORT, 'disk error'); END",
+                )
+
+                val failingSnapshot =
+                    Snapshot(
+                        tasks =
+                            listOf(
+                                Task("first-ok", "First"),
+                                Task("fail-id", "Fails"),
+                            ),
+                    )
+                val res = runCatching { repo.replaceAll(failingSnapshot) }
+                assertTrue(res.isFailure)
+
+                assertNotNull(repo.snapshot.value.find("stay-1"))
+                assertNull(repo.snapshot.value.find("first-ok"))
+                assertEquals("op-keep", repo.lastUndoable?.id)
+                assertEquals(expectedRecordIds, db.loadRecords().map { it.id }.toSet())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `iOS Event important flag survives Repository replaceAll SQLite persistence and ExportBundle re-export`() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            val db = MintDb(app, "event-important-parity-${System.nanoTime()}.db")
+            try {
+                val iosJson =
+                    """
+                    {
+                      "app": "goke-ios",
+                      "version": 1,
+                      "exportedAt": 1766486400000,
+                      "snapshot": {
+                        "semesters": [],
+                        "courses": [],
+                        "exceptions": [],
+                        "events": [
+                          {
+                            "id": "ev-imp-1",
+                            "title": "Important keynote",
+                            "start": "2026-09-01T09:00",
+                            "end": "2026-09-01T10:30",
+                            "important": true,
+                            "updatedAt": 1766486400000
+                          }
+                        ],
+                        "tasks": [],
+                        "lists": []
+                      }
+                    }
+                    """.trimIndent()
+                val decoded = ExportBundle.fromJson(iosJson)
+                val repo = Repository(db)
+                repo.load()
+                repo.replaceAll(decoded.snapshot)
+
+                // Reload from SQLite in a fresh Repository instance to confirm persistence
+                val reloadedRepo = Repository(db)
+                reloadedRepo.load()
+                val persistedEvent = reloadedRepo.snapshot.value.find("ev-imp-1") as? Event
+                assertNotNull(persistedEvent)
+                assertTrue(persistedEvent!!.important)
+
+                val reExportedJson = ExportBundle(exportedAt = 1_766_486_500_000L, snapshot = reloadedRepo.snapshot.value).toJson()
+                val reDecoded = ExportBundle.fromJson(reExportedJson)
+                val roundTrippedEvent = reDecoded.snapshot.events.single()
+                assertEquals("ev-imp-1", roundTrippedEvent.id)
+                assertTrue(roundTrippedEvent.important)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `backup filename timestamps format deterministically and follow runtime default timezone`() {
+        val dir = Files.createTempDirectory("goke-backup-stamp-test").toFile()
+        val previousTz = TimeZone.getDefault()
+        try {
+            val fixedEpochMs = Instant.parse("2026-03-15T08:09:05.123Z").toEpochMilli()
+            val snap = Snapshot(tasks = listOf(Task("t-stamp", "Stamp test")))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            assertEquals("20260315-0809", AutoBackup.formatAutoBackupStamp(fixedEpochMs))
+            val utcManual = AutoBackup.saveManualBackupToDir(dir, snap, keep = 5, now = fixedEpochMs).getOrThrow()
+            assertEquals("goke-manual-20260315-080905.json", utcManual.name)
+            val utcPreRestore = AutoBackup.savePreRestoreSnapshotToDir(dir, snap, keep = 5, now = fixedEpochMs).getOrThrow()
+            assertEquals("pre-restore-20260315-080905.json", utcPreRestore.name)
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"))
+            assertEquals("20260315-1609", AutoBackup.formatAutoBackupStamp(fixedEpochMs))
+            val shanghaiManual = AutoBackup.saveManualBackupToDir(dir, snap, keep = 5, now = fixedEpochMs).getOrThrow()
+            assertEquals("goke-manual-20260315-160905.json", shanghaiManual.name)
+            val shanghaiPreRestore = AutoBackup.savePreRestoreSnapshotToDir(dir, snap, keep = 5, now = fixedEpochMs).getOrThrow()
+            assertEquals("pre-restore-20260315-160905.json", shanghaiPreRestore.name)
+        } finally {
+            TimeZone.setDefault(previousTz)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `classifyTextImport detects Android and iOS goke timetable v1 JSON and preserves legacy backup`() {
+        val sem =
+            Semester(
+                id = "sem-1",
+                name = "2026秋",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                periods = GdutPeriods.default,
+                isCurrent = true,
+            )
+        val course =
+            Course(
+                id = "c1",
+                semesterId = sem.id,
+                name = "高等数学",
+                teacher = "张老师",
+                room = "教1-101",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2, 3),
+                colorIndex = 0,
+            )
+        val ex =
+            CourseException(
+                id = "ex1",
+                courseId = course.id,
+                week = 2,
+                type = ExceptionType.CANCEL,
+            )
+        val androidJson = SharedTimetable.fromSnapshot(Snapshot(semesters = listOf(sem), courses = listOf(course), exceptions = listOf(ex)), "我的课表", updatedAt = 1000L).toJson()
+        val androidState = classifyTextImport("我的课表.json", androidJson, "unsupported")
+        assertTrue(androidState is ImportState.Ready)
+        val readyAndroid = androidState as ImportState.Ready
+        assertEquals(ImportState.Kind.TIMETABLE_JSON, readyAndroid.kind)
+        assertNotNull(readyAndroid.sharedTimetable)
+        assertEquals(1, readyAndroid.sharedTimetable?.courses?.size)
+        assertEquals(1, readyAndroid.sharedTimetable?.exceptions?.size)
+
+        // iOS JSONEncoder omits nil optionals (code, expiresAt, startTime, endTime) and sorts keys
+        val iosJson =
+            """
+            {"courses":[{"colorIndex":1,"dayOfWeek":2,"endPeriod":4,"kind":"NORMAL","name":"操作系统","note":"","room":"教2-201","startPeriod":3,"teacher":"李老师","weeks":[1,2,3]}],"exceptions":[],"name":"iOS导出课表","schema":"goke.timetable.v1","semester":{"name":"2026秋","periods":[{"end":"09:15","index":1,"start":"08:30"}],"totalWeeks":18,"week1Monday":"2026-09-07"},"updatedAt":1700000000000}
+            """.trimIndent()
+        val iosState = classifyTextImport("Goke_2026_timetable.json", iosJson, "unsupported")
+        assertTrue(iosState is ImportState.Ready)
+        val readyIos = iosState as ImportState.Ready
+        assertEquals(ImportState.Kind.TIMETABLE_JSON, readyIos.kind)
+        assertEquals(
+            "操作系统",
+            readyIos.sharedTimetable
+                ?.courses
+                ?.single()
+                ?.name,
+        )
+
+        // Legacy mintcal-web JSON still classifies as BACKUP_JSON
+        val legacyWebJson = """{"app":"mintcal-web","exportedAt":1700000000000,"records":[]}"""
+        val legacyState = classifyTextImport("mintcal.json", legacyWebJson, "unsupported")
+        assertTrue(legacyState is ImportState.Ready)
+        assertEquals(ImportState.Kind.BACKUP_JSON, (legacyState as ImportState.Ready).kind)
+    }
+
+    @Test
+    fun `classifyTextImport rejects unsupported timetable schema version and malformed JSON cleanly`() {
+        val v2Json =
+            """
+            {"schema":"goke.timetable.v2","name":"Future","updatedAt":1,"semester":{"name":"2027","week1Monday":"2027-03-01","totalWeeks":16,"periods":[]},"courses":[],"exceptions":[]}
+            """.trimIndent()
+        val v2State = classifyTextImport("future.json", v2Json, "unsupported")
+        assertTrue(v2State is ImportState.Failed)
+        assertEquals("unsupported", (v2State as ImportState.Failed).message)
+
+        val malformedState = classifyTextImport("broken.json", "{not valid json", "unsupported")
+        assertTrue(malformedState is ImportState.Failed)
+        assertEquals("unsupported", (malformedState as ImportState.Failed).message)
+
+        val randomJsonState = classifyTextImport("random.json", """{"hello":"world"}""", "unsupported")
+        assertTrue(randomJsonState is ImportState.Failed)
+        assertEquals("unsupported", (randomJsonState as ImportState.Failed).message)
+
+        // Empty course list with v1 schema is classified as TIMETABLE_JSON; toImport yields empty courses
+        val emptyCoursesJson =
+            """
+            {"schema":"goke.timetable.v1","name":"空课表","updatedAt":1,"semester":{"name":"2026秋","week1Monday":"2026-09-07","totalWeeks":18,"periods":[]},"courses":[],"exceptions":[]}
+            """.trimIndent()
+        val emptyState = classifyTextImport("empty.json", emptyCoursesJson, "unsupported")
+        assertTrue(emptyState is ImportState.Ready)
+        assertEquals(ImportState.Kind.TIMETABLE_JSON, (emptyState as ImportState.Ready).kind)
     }
 }

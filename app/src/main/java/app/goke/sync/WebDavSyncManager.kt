@@ -10,7 +10,6 @@ import app.goke.core.sync.WebDavConfig
 import app.goke.core.sync.WebDavErrorCode
 import app.goke.core.sync.WebDavException
 import app.goke.core.sync.WebDavSyncOutcome
-import app.goke.data.ErrorReporter
 import app.goke.data.Repository
 import app.goke.data.WebDavCredentialVault
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +51,6 @@ class WebDavSyncManager(
     private val vault: WebDavCredentialVault,
     private val scope: CoroutineScope,
     private val client: WebDavClient = WebDavClient(),
-    private val errors: ErrorReporter? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow(WebDavSyncState(prefs = store.load()))
@@ -211,7 +209,6 @@ class WebDavSyncManager(
                     Result.success(outcome)
                 } catch (e: Exception) {
                     val msg = localizedError(e)
-                    errors?.record("WebDavSync", e)
                     _state.update { it.copy(syncing = false, lastError = msg) }
                     Result.failure(IllegalStateException(msg, e))
                 }
@@ -266,7 +263,6 @@ class WebDavSyncManager(
                     Result.success(Unit)
                 } catch (e: Exception) {
                     val msg = localizedError(e)
-                    errors?.record("WebDavSync.Restore", e)
                     _state.update { it.copy(syncing = false, lastError = msg) }
                     Result.failure(IllegalStateException(msg, e))
                 }

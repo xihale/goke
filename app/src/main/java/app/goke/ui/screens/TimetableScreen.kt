@@ -58,7 +58,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -184,13 +183,14 @@ import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.CourseProgressAxis
 import app.goke.ui.components.CourseSheet
-import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.ReschedulePrefill
@@ -199,6 +199,7 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.TaskRow
 import app.goke.ui.components.TimetableDiffSheet
 import app.goke.ui.components.TimetableWallpaperLayer
+import app.goke.ui.components.TonalIconBadge
 import app.goke.ui.components.WeekScrubberBar
 import app.goke.ui.components.courseMutedBg
 import app.goke.ui.components.courseProgressBackground
@@ -215,6 +216,8 @@ import app.goke.ui.components.verticalInset
 import app.goke.ui.dueLabel
 import app.goke.ui.formatRooms
 import app.goke.ui.hm
+import app.goke.ui.icons.CalendarMonth
+import app.goke.ui.icons.CalendarToday
 import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.ExpandMore
@@ -476,6 +479,7 @@ internal fun resolveTimetableTopBarLayout(
 fun TimetableScreen() {
     LocalRecompositionCounter.current?.invoke("TimetableScreen")
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -492,6 +496,13 @@ fun TimetableScreen() {
         if (snap.semesters.none { it.id == currentViewed && it.deletedAt == null }) {
             viewedSemesterId = null
         }
+    }
+    LaunchedEffect(nav.pendingSemesterId, snap.semesters, primarySem?.id) {
+        val targetId = nav.pendingSemesterId ?: return@LaunchedEffect
+        if (snap.semesters.any { it.id == targetId && it.deletedAt == null }) {
+            viewedSemesterId = if (primarySem != null && targetId == primarySem.id) null else targetId
+        }
+        nav.pendingSemesterId = null
     }
     // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比；
     // 无主学期时预览快照可能自动创建学期，先计算用于兜底
@@ -510,15 +521,11 @@ fun TimetableScreen() {
                     Text(stringResource(R.string.tab_timetable), style = MaterialTheme.typography.titleLarge)
                 }
             }
-            EmptyState(
-                title = stringResource(R.string.timetable_empty_title),
-                icon = Icons.Rounded.CalendarViewWeek,
-                actionLabel = stringResource(R.string.timetable_import_jxfw),
-                onAction = { nav.push(Route.Jxfw()) },
-                secondaryLabel = stringResource(R.string.timetable_create_semester),
-                onSecondary = { nav.push(Route.EditTimetable()) },
-                tertiaryLabel = stringResource(R.string.import_file),
-                onTertiary = { nav.push(Route.Import(null)) },
+            TimetableEmptyImportHub(
+                onImportJxfw = { nav.push(Route.Jxfw()) },
+                onImportShare = { nav.push(Route.ShareImport()) },
+                onImportFile = { nav.push(Route.Import(null)) },
+                onCreateSemester = { nav.push(Route.EditTimetable()) },
             )
         }
         return
@@ -604,7 +611,14 @@ fun TimetableScreen() {
 
     // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比（参考课表屏蔽主课表专属覆盖层）
     val previewCs = if (!isViewingReference && adv.previewOnTimetable) adv.changeSet else null
-    val syncDiff = if (isViewingPrimary && previewCs == null) adv.syncDiffPreview else null
+    val syncDiff =
+        if (previewCs == null) {
+            adv.syncDiffPreview?.takeIf { preview ->
+                (preview.semesterId == null && isViewingPrimary) || preview.semesterId == sem.id
+            }
+        } else {
+            null
+        }
     val afterSnap = remember(previewCs, snap) { previewCs?.let { snap.apply(it, 0).live() } }
     var showSyncDiffList by remember { mutableStateOf(false) }
     var highlightDiffTarget by remember { mutableStateOf<Pair<SyncDiffEntry, Long>?>(null) }
@@ -707,7 +721,7 @@ fun TimetableScreen() {
         val targetWeek =
             when {
                 afterSnap != null -> {
-                    (1..sem.totalWeeks).firstOrNull { w -> TimetableDiff.week(snap, afterSnap, w).any { it.kind != CellKind.NORMAL } }
+                    (1..sem.totalWeeks).firstOrNull { w -> TimetableDiff.week(snap, afterSnap, w, semesterId = sem.id).any { it.kind != CellKind.NORMAL } }
                 }
 
                 syncDiff != null -> {
@@ -721,7 +735,7 @@ fun TimetableScreen() {
                             validWeeks.firstOrNull { it >= currentWeek }
                                 ?: validWeeks.firstOrNull()
                                 ?: (1..sem.totalWeeks).firstOrNull { w ->
-                                    TimetableDiff.week(syncDiff.before, syncDiff.after, w).any { it.kind != CellKind.NORMAL }
+                                    TimetableDiff.week(syncDiff.before, syncDiff.after, w, semesterId = sem.id).any { it.kind != CellKind.NORMAL }
                                 }
                         }
                     }
@@ -757,7 +771,7 @@ fun TimetableScreen() {
         var targetWeek = -1
         var targetCell: TimetableCell? = null
         for (w in candidateWeeks) {
-            val weekCells = weekDiffCache.getOrPut(w) { TimetableDiff.week(diffBefore, diffAfter, w) }
+            val weekCells = weekDiffCache.getOrPut(w) { TimetableDiff.week(diffBefore, diffAfter, w, semesterId = sem.id) }
             val matches = weekCells.filter { it.occ.course.id == courseId && it.kind != CellKind.REMOVED }
             if (matches.isNotEmpty()) {
                 targetWeek = w
@@ -1057,7 +1071,7 @@ fun TimetableScreen() {
             ) {
                 EmptyTimetableBanner(
                     onImportJxfw = { nav.push(Route.Jxfw()) },
-                    onImportFile = { nav.push(Route.Import(null)) },
+                    onOpenImportHub = { showImportSheet = true },
                     onDismiss = { emptyBannerDismissed = true },
                 )
             }
@@ -1169,6 +1183,7 @@ fun TimetableScreen() {
                             }
                         }
                     }
+                val effectiveShowWeekend = sem.showWeekendOverride ?: settings.showWeekend
                 Box(Modifier.clipToBounds()) {
                     WeekGrid(
                         sem,
@@ -1189,7 +1204,7 @@ fun TimetableScreen() {
                                 val off = (pager.currentPage - page) + pager.currentPageOffsetFraction
                                 translationX = off * 12.dp.toPx()
                             },
-                        showWeekend = settings.showWeekend,
+                        showWeekend = effectiveShowWeekend,
                         periods = periods,
                         cardStyle = settings.timetableCardStyle,
                         otherWeekCourses = otherWeekCourses,
@@ -1345,33 +1360,50 @@ fun TimetableScreen() {
             },
             onImportFile = {
                 showImportSheet = false
-                nav.push(Route.Import(null))
+                nav.push(Route.Import(null, targetSemesterId = sem.id))
             },
             onImportShare = {
                 showImportSheet = false
-                nav.push(Route.ShareImport())
+                nav.push(Route.ShareImport(targetSemesterId = sem.id))
             },
             onImportShift = {
                 showImportSheet = false
                 showShiftImport = true
             },
         )
-        if (showShiftImport) ShiftImportSheet(onDismiss = { showShiftImport = false })
+        if (showShiftImport) ShiftImportSheet(onDismiss = { showShiftImport = false }, targetSemesterId = sem.id)
         TimetableExportSheet(
             visible = showExportSheet,
             onDismiss = { showExportSheet = false },
             snap = snap,
             st = settings,
             week = pager.currentPage + 1,
+            semesterId = sem.id,
             onQuickShare = {
                 showExportSheet = false
-                nav.push(Route.TimetableShare)
+                nav.push(Route.TimetableShare(semesterId = sem.id))
             },
         )
         TimetableQuickSettingsSheet(
             visible = showQuickSettingsSheet,
             settings = settings,
-            onToggleWeekend = { v -> app.settings.update { it.copy(showWeekend = v) } },
+            weekendOverride = sem.showWeekendOverride,
+            onToggleWeekend = { v ->
+                if (sem.showWeekendOverride != null) {
+                    val upd = sem.copy(showWeekendOverride = v)
+                    val desc = resources.getString(R.string.edit_semester_desc)
+                    actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
+                } else {
+                    app.settings.update { it.copy(showWeekend = v) }
+                }
+            },
+            onResetWeekendOverride = {
+                if (sem.showWeekendOverride != null) {
+                    val upd = sem.copy(showWeekendOverride = null)
+                    val desc = resources.getString(R.string.timetable_weekend_reset_toast)
+                    actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
+                }
+            },
             onToggleTeacher = { v -> app.settings.update { it.copy(showTeacher = v) } },
             onToggleWeekStartsMonday = { v -> app.settings.update { it.copy(weekStartsMonday = v) } },
             onOpenStyle = {
@@ -1476,7 +1508,7 @@ fun TimetableScreen() {
                         val targetCells =
                             targetWeek
                                 ?.let { w ->
-                                    weekDiffCache.getOrPut(w) { TimetableDiff.week(diff.before, diff.after, w) }
+                                    weekDiffCache.getOrPut(w) { TimetableDiff.week(diff.before, diff.after, w, semesterId = sem.id) }
                                 }.orEmpty()
                         val targetCell =
                             targetCells.firstOrNull {
@@ -1527,9 +1559,162 @@ fun TimetableScreen() {
 }
 
 @Composable
+private fun TimetableEmptyImportHub(
+    onImportJxfw: () -> Unit,
+    onImportShare: () -> Unit,
+    onImportFile: () -> Unit,
+    onCreateSemester: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = NavClearance + 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        TonalIconBadge(
+            icon = Icons.Rounded.CalendarMonth,
+            containerColor = scheme.primaryContainer,
+            contentColor = scheme.onPrimaryContainer,
+            size = 48.dp,
+            iconSize = 24.dp,
+            shape = RoundedCornerShape(14.dp),
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            stringResource(R.string.timetable_import_hub_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(R.string.timetable_import_hub_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        TimetableImportHubChannels(
+            onImportJxfw = onImportJxfw,
+            onImportShare = onImportShare,
+            onImportFile = onImportFile,
+            onCreateSemester = onCreateSemester,
+            onImportShift = null,
+        )
+    }
+}
+
+@Composable
+private fun TimetableImportHubChannels(
+    onImportJxfw: () -> Unit,
+    onImportShare: () -> Unit,
+    onImportFile: () -> Unit,
+    onCreateSemester: (() -> Unit)?,
+    onImportShift: (() -> Unit)?,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        ExpressiveHeroCard(
+            containerColor = scheme.primary,
+            onClick = onImportJxfw,
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                TonalIconBadge(
+                    icon = Icons.Rounded.School,
+                    containerColor = scheme.onPrimary.copy(alpha = 0.16f),
+                    contentColor = scheme.onPrimary,
+                    size = 40.dp,
+                    iconSize = 22.dp,
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.import_jw),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onPrimary,
+                    )
+                    Text(
+                        stringResource(R.string.timetable_import_hub_jxfw_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onPrimary.copy(alpha = 0.88f),
+                    )
+                }
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = scheme.onPrimary.copy(alpha = 0.9f),
+                )
+            }
+        }
+
+        ExpressiveGroup {
+            item {
+                NavRow(
+                    title = stringResource(R.string.timetable_import_share),
+                    subtitle = stringResource(R.string.timetable_import_hub_share_desc),
+                    icon = Icons.Rounded.Link,
+                    iconContainerColor = scheme.primaryContainer,
+                    iconTint = scheme.onPrimaryContainer,
+                    onClick = onImportShare,
+                )
+            }
+            item {
+                NavRow(
+                    title = stringResource(R.string.timetable_import_file),
+                    subtitle = stringResource(R.string.timetable_import_hub_file_desc),
+                    icon = Icons.Rounded.UploadFile,
+                    iconContainerColor = scheme.primaryContainer,
+                    iconTint = scheme.onPrimaryContainer,
+                    onClick = onImportFile,
+                )
+            }
+            if (onCreateSemester != null) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_import_hub_manual_title),
+                        subtitle = stringResource(R.string.timetable_import_hub_manual_desc),
+                        icon = Icons.Rounded.CalendarToday,
+                        iconContainerColor = scheme.primaryContainer,
+                        iconTint = scheme.onPrimaryContainer,
+                        onClick = onCreateSemester,
+                    )
+                }
+            }
+            if (onImportShift != null) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_import_shift),
+                        subtitle = stringResource(R.string.timetable_import_hub_shift_desc),
+                        icon = Icons.Rounded.Schedule,
+                        iconContainerColor = scheme.primaryContainer,
+                        iconTint = scheme.onPrimaryContainer,
+                        onClick = onImportShift,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyTimetableBanner(
     onImportJxfw: () -> Unit,
-    onImportFile: () -> Unit,
+    onOpenImportHub: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     MintCard(
@@ -1555,8 +1740,8 @@ private fun EmptyTimetableBanner(
             Button(onClick = onImportJxfw, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.timetable_import_jxfw))
             }
-            FilledTonalButton(onClick = onImportFile, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.import_file))
+            FilledTonalButton(onClick = onOpenImportHub, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.timetable_import_more_channels))
             }
         }
     }
@@ -4093,17 +4278,6 @@ private fun CourseBlock(
                     )
                 }
             }
-            if (allowDrag && colWidthPx > 0f && stepRowPx > 0f && !isRemoved && !dragActive) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 2.dp)
-                        .width(14.dp)
-                        .height(2.dp)
-                        .clip(CircleShape)
-                        .background(textFg.copy(alpha = 0.28f)),
-                )
-            }
         }
         if (todoCount > 0) {
             CourseStickyNoteTab(
@@ -4416,10 +4590,12 @@ private fun StepperCircleButton(
 }
 
 @Composable
-private fun TimetableQuickSettingsSheet(
+internal fun TimetableQuickSettingsSheet(
     visible: Boolean,
     settings: Settings,
+    weekendOverride: Boolean? = null,
     onToggleWeekend: (Boolean) -> Unit,
+    onResetWeekendOverride: () -> Unit = {},
     onToggleTeacher: (Boolean) -> Unit,
     onToggleWeekStartsMonday: (Boolean) -> Unit,
     onOpenStyle: () -> Unit,
@@ -4428,6 +4604,8 @@ private fun TimetableQuickSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
+    val hasWeekendOverride = weekendOverride != null
+    val effectiveShowWeekend = weekendOverride ?: settings.showWeekend
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier
@@ -4445,9 +4623,47 @@ private fun TimetableQuickSettingsSheet(
                 item {
                     SwitchRow(
                         title = stringResource(R.string.timetable_show_weekend),
-                        checked = settings.showWeekend,
+                        subtitle =
+                            if (hasWeekendOverride) {
+                                stringResource(R.string.timetable_weekend_override_active_hint)
+                            } else {
+                                null
+                            },
+                        checked = effectiveShowWeekend,
                         onChange = onToggleWeekend,
                     )
+                }
+                if (hasWeekendOverride) {
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onResetWeekendOverride)
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.timetable_weekend_reset_to_global),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text =
+                                    stringResource(
+                                        if (settings.showWeekend) {
+                                            R.string.timetable_weekend_global_on
+                                        } else {
+                                            R.string.timetable_weekend_global_off
+                                        },
+                                    ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 item {
                     SwitchRow(
@@ -4507,33 +4723,19 @@ private fun TimetableImportSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 stringResource(R.string.timetable_import_sheet_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 8.dp),
             )
-            NavRow(
-                title = stringResource(R.string.import_jw),
-                icon = Icons.Rounded.School,
-                onClick = onImportJxfw,
-            )
-            NavRow(
-                title = stringResource(R.string.timetable_import_file),
-                icon = Icons.Rounded.UploadFile,
-                onClick = onImportFile,
-            )
-            NavRow(
-                title = stringResource(R.string.timetable_import_share),
-                icon = Icons.Rounded.Share,
-                onClick = onImportShare,
-            )
-            NavRow(
-                title = stringResource(R.string.timetable_import_shift),
-                icon = Icons.Rounded.Schedule,
-                onClick = onImportShift,
+            TimetableImportHubChannels(
+                onImportJxfw = onImportJxfw,
+                onImportShare = onImportShare,
+                onImportFile = onImportFile,
+                onCreateSemester = null,
+                onImportShift = onImportShift,
             )
         }
     }
@@ -4546,6 +4748,7 @@ private fun TimetableExportSheet(
     snap: Snapshot,
     st: Settings,
     week: Int,
+    semesterId: String? = null,
     onQuickShare: () -> Unit,
 ) {
     if (!visible) return
@@ -4555,6 +4758,7 @@ private fun TimetableExportSheet(
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
+    val targetSem = remember(snap, semesterId) { snap.live().resolveSemester(semesterId) }
     var busy by remember { mutableStateOf(false) }
 
     fun exportAndShare(
@@ -4562,7 +4766,7 @@ private fun TimetableExportSheet(
         buildFile: suspend () -> java.io.File?,
     ) {
         if (busy) return
-        if (snap.live().currentSemester == null) {
+        if (targetSem == null) {
             actions.toast(ctx.getString(R.string.timetable_export_no_semester))
             return
         }
@@ -4596,8 +4800,16 @@ private fun TimetableExportSheet(
                 stringResource(R.string.timetable_export_sheet_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = if (targetSem != null) 2.dp else 8.dp),
             )
+            targetSem?.let { sem ->
+                Text(
+                    stringResource(R.string.timetable_export_target_semester, sem.name),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             ExpressiveGroup(modifier = Modifier.padding(bottom = 10.dp)) {
                 item {
                     NavRow(
@@ -4622,6 +4834,7 @@ private fun TimetableExportSheet(
                                 snap,
                                 showTeacher = st.showTeacher,
                                 displayName = shareState.displayName.takeIf { it.isNotBlank() },
+                                semesterId = targetSem?.id ?: semesterId,
                             )
                         }
                     }
@@ -4637,6 +4850,7 @@ private fun TimetableExportSheet(
                                 ctx,
                                 snap,
                                 displayName = shareState.displayName.takeIf { it.isNotBlank() },
+                                semesterId = targetSem?.id ?: semesterId,
                             )
                         }
                     }
@@ -4652,6 +4866,7 @@ private fun TimetableExportSheet(
                                 ctx,
                                 snap,
                                 displayName = shareState.displayName,
+                                semesterId = targetSem?.id ?: semesterId,
                             )
                         }
                     }
@@ -4663,7 +4878,13 @@ private fun TimetableExportSheet(
                         enabled = !busy,
                     ) {
                         exportAndShare(Sharing.MIME_PNG) {
-                            Sharing.exportTimetableImage(ctx, snap, st, week)
+                            Sharing.exportTimetableImage(
+                                ctx,
+                                snap,
+                                st,
+                                week,
+                                semesterId = targetSem?.id ?: semesterId,
+                            )
                         }
                     }
                 }

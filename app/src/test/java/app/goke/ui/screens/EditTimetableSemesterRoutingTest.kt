@@ -237,10 +237,12 @@ class EditTimetableSemesterRoutingTest {
             }
         }
 
-        // 展示参考课表徽标与该课表课程，不展示主课表课程
+        // 展示参考课表徽标与该课表课程，不展示主课表课程、教务同步卡和全局切换学期入口
         rule.onNodeWithText(ctx.getString(R.string.timetable_badge_reference)).assertIsDisplayed()
         rule.onNodeWithText("线性代数").assertIsDisplayed()
         rule.onAllNodesWithText("高等数学").assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.jxfw_card_title)).assertCountEquals(0)
+        rule.onAllNodesWithText(ctx.getString(R.string.semester_switch_title)).assertCountEquals(0)
 
         // 点击节次时间 -> 透传 Route.Periods(semesterId = ref.id)
         rule.onNodeWithText(ctx.getString(R.string.semester_schedule_label)).performClick()
@@ -251,6 +253,174 @@ class EditTimetableSemesterRoutingTest {
         rule.onNodeWithText(ctx.getString(R.string.new_course)).performClick()
         rule.waitForIdle()
         assertEquals(Route.CourseEdit(id = null, semesterId = ref.id), nav.topEntry?.route)
+
+        // 点击导入课表文件 -> 透传 Route.Import(null, targetSemesterId = ref.id)
+        rule.onNodeWithText(ctx.getString(R.string.import_timetable_file)).performClick()
+        rule.waitForIdle()
+        assertEquals(Route.Import(uri = null, targetSemesterId = ref.id), nav.topEntry?.route)
+    }
+
+    @Test
+    fun `EditTimetableScreen 编辑往期非主课表隐藏教务同步卡与全局切换并透传 targetSemesterId`() {
+        val primary =
+            Semester(
+                id = "sem-sec-primary",
+                name = "2026 春主课表",
+                week1Monday = LocalDate.of(2026, 3, 2),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val secondary =
+            Semester(
+                id = "sem-sec-archive",
+                name = "2025 秋往期课表",
+                week1Monday = LocalDate.of(2025, 9, 1),
+                totalWeeks = 18,
+                isCurrent = false,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary, secondary)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    EditTimetableScreen(onBack = {}, semesterId = secondary.id)
+                }
+            }
+        }
+
+        rule.onNodeWithText(ctx.getString(R.string.timetable_badge_archive)).assertIsDisplayed()
+        // 非主课表（非参考课表）仍展示绑定自身学期的教务同步卡片，但隐藏全局学期切换入口。
+        rule.onNodeWithText(ctx.getString(R.string.jxfw_card_title)).assertIsDisplayed()
+        rule.onAllNodesWithText(ctx.getString(R.string.semester_switch_title)).assertCountEquals(0)
+
+        rule.onNodeWithText(ctx.getString(R.string.import_timetable_file)).performClick()
+        rule.waitForIdle()
+        assertEquals(Route.Import(uri = null, targetSemesterId = secondary.id), nav.topEntry?.route)
+    }
+
+    @Test
+    fun `EditTimetableScreen 切换主课表需二次确认且确认后更新当前编辑目标`() {
+        val primary =
+            Semester(
+                id = "sem-sw-confirm-primary",
+                name = "2026 春主课表",
+                week1Monday = LocalDate.of(2026, 3, 2),
+                totalWeeks = 18,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val secondary =
+            Semester(
+                id = "sem-sw-confirm-secondary",
+                name = "2026 秋备用课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                isCurrent = false,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        val ref =
+            Semester(
+                id = "sem-sw-confirm-ref",
+                name = "室友参考课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 16,
+                isCurrent = false,
+                isReference = true,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary, secondary, ref)
+
+        val nav = Nav(initialTab = Tab.TIMETABLE)
+        val actions = testActions(nav)
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    EditTimetableScreen(onBack = {}, semesterId = primary.id)
+                }
+            }
+        }
+
+        // 主课表应保留教务同步卡与切换学期入口
+        rule.onNodeWithText(ctx.getString(R.string.jxfw_card_title)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.semester_switch_title)).assertIsDisplayed()
+
+        // 打开切换弹窗并点击参考课表 -> 不应弹出确认框也不应修改 isCurrent
+        rule.onNodeWithText(ctx.getString(R.string.semester_switch_title)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ref.name).performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(ctx.getString(R.string.semester_switch_confirm_title)).assertCountEquals(0)
+        assertEquals(
+            primary.id,
+            app.repo.snapshot.value
+                .live()
+                .currentSemester
+                ?.id,
+        )
+
+        // 点击备用个人学期 -> 弹出确认框，取消后不修改 isCurrent
+        rule.onNodeWithText(secondary.name).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.semester_switch_confirm_title)).assertIsDisplayed()
+        assertEquals(
+            primary.id,
+            app.repo.snapshot.value
+                .live()
+                .currentSemester
+                ?.id,
+        )
+        rule.onNodeWithText(ctx.getString(R.string.cancel)).performClick()
+        rule.waitForIdle()
+        assertEquals(
+            primary.id,
+            app.repo.snapshot.value
+                .live()
+                .currentSemester
+                ?.id,
+        )
+
+        // 再次选择并确认 -> 修改 isCurrent 且编辑页切到新主课表，不再钉死在旧学期
+        rule.onNodeWithText(ctx.getString(R.string.semester_switch_title)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(secondary.name).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.semester_switch_confirm_action)).performClick()
+        rule.waitForIdle()
+
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .currentSemester
+                ?.id == secondary.id
+        }
+        assertEquals(
+            secondary.id,
+            app.repo.snapshot.value
+                .live()
+                .currentSemester
+                ?.id,
+        )
+        rule.onNodeWithText(ctx.getString(R.string.semester_schedule_label)).performClick()
+        rule.waitForIdle()
+        assertEquals(Route.Periods(semesterId = secondary.id), nav.topEntry?.route)
     }
 
     @Test

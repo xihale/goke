@@ -1,0 +1,464 @@
+package app.goke.calendar
+
+import android.content.Context
+import app.goke.R
+import app.goke.core.model.Event
+import app.goke.core.subscription.CalendarSubscription
+import app.goke.core.subscription.IcsSubscriptionParser
+import app.goke.core.subscription.SubscribedEvent
+import app.goke.core.subscription.SubscriptionRefreshInterval
+import app.goke.core.subscription.SubscriptionUrlValidator
+import app.goke.core.subscription.UrlInvalidReason
+import app.goke.core.subscription.UrlValidationResult
+import app.goke.core.util.IdGenerator
+import app.goke.core.util.Ids
+import app.goke.sync.PeriodicSync
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
+
+data class CalendarSubscriptionsState(
+    val subscriptions: List<CalendarSubscription> = emptyList(),
+    val eventsBySubscription: Map<String, List<Event>> = emptyMap(),
+    val refreshingIds: Set<String> = emptySet(),
+    val isRefreshingAll: Boolean = false,
+) {
+    /** 当前已启用订阅的全部只读叠加日程。 */
+    val enabledOverlayEvents: List<SubscribedEvent>
+        get() =
+            subscriptions
+                .filter { it.enabled }
+                .flatMap { sub ->
+                    eventsBySubscription[sub.id].orEmpty().map { ev ->
+                        SubscribedEvent(
+                            subscriptionId = sub.id,
+                            subscriptionTitle = sub.title,
+                            event = ev.copy(colorIndex = sub.colorIndex),
+                        )
+                    }
+                }
+
+    val hasAutomaticSchedule: Boolean
+        get() = subscriptions.any { it.enabled && it.refreshInterval.isAutomatic }
+}
+
+data class SubscriptionRefreshSummary(
+    val refreshedCount: Int,
+    val notModifiedCount: Int,
+    val failedCount: Int,
+)
+
+/**
+ * 远程 ICS URL 日历订阅管理器：
+ * - 完全独立于系统日历权限与 `Snapshot.events`；
+ * - 支持增删改、启停可见性、按需/定时条件请求刷新（ETag / Last-Modified / 304）；
+ * - 刷新失败时保留本地缓存日程并记录非阻塞错误信息。
+ */
+class CalendarSubscriptionManager(
+    private val context: Context?,
+    private val store: CalendarSubscriptionStore,
+    private val scope: CoroutineScope,
+    private val client: IcsFeedClient = HttpIcsFeedClient(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val zoneProvider: () -> ZoneId = ZoneId::systemDefault,
+    private val ids: IdGenerator = Ids,
+    private val onScheduleChanged: (Boolean) -> Unit = { enabled ->
+        context?.let { PeriodicSync.followSubscriptions(it, enabled) }
+    },
+) {
+    private val mutex = Mutex()
+    private val _state = MutableStateFlow(CalendarSubscriptionsState())
+    val state: StateFlow<CalendarSubscriptionsState> = _state.asStateFlow()
+
+    @Volatile
+    private var loaded = false
+
+    init {
+        scope.launch(ioDispatcher) {
+            ensureLoaded()
+        }
+    }
+
+    suspend fun ensureLoaded() {
+        if (loaded) return
+        mutex.withLock {
+            if (loaded) return
+            val payload = withContext(ioDispatcher) { store.load() }
+            _state.value =
+                CalendarSubscriptionsState(
+                    subscriptions = payload.subscriptions,
+                    eventsBySubscription = payload.eventsBySubscription,
+                )
+            loaded = true
+            onScheduleChanged(_state.value.hasAutomaticSchedule)
+        }
+    }
+
+    fun enabledOverlayEvents(): List<SubscribedEvent> = _state.value.enabledOverlayEvents
+
+    fun findSubscribedEvent(eventId: String): SubscribedEvent? {
+        val current = _state.value
+        for (sub in current.subscriptions) {
+            val match = current.eventsBySubscription[sub.id]?.firstOrNull { it.id == eventId }
+            if (match != null) {
+                return SubscribedEvent(
+                    subscriptionId = sub.id,
+                    subscriptionTitle = sub.title,
+                    event = match.copy(colorIndex = sub.colorIndex),
+                )
+            }
+        }
+        return null
+    }
+
+    suspend fun addSubscription(
+        rawUrl: String,
+        title: String,
+        colorIndex: Int,
+        refreshInterval: SubscriptionRefreshInterval,
+        allowInsecureHttp: Boolean,
+    ): Result<CalendarSubscription> {
+        ensureLoaded()
+        val validation = SubscriptionUrlValidator.validate(rawUrl, allowInsecureHttp = allowInsecureHttp)
+        val valid =
+            when (validation) {
+                is UrlValidationResult.Valid -> validation
+                is UrlValidationResult.Invalid -> return Result.failure(IllegalArgumentException(validationMessage(validation.reason)))
+            }
+        val cleanTitle = title.trim().ifEmpty { valid.suggestedTitle }
+        val newSub =
+            CalendarSubscription(
+                id = ids.next(),
+                url = valid.normalizedUrl,
+                title = cleanTitle,
+                colorIndex = ((colorIndex % 8) + 8) % 8,
+                enabled = true,
+                refreshInterval = refreshInterval,
+                allowInsecureHttp = valid.isInsecureHttp,
+            )
+        val customTitleProvided = title.trim().isNotEmpty()
+        mutex.withLock {
+            val nextSubs = _state.value.subscriptions + newSub
+            persistLocked(nextSubs, _state.value.eventsBySubscription)
+        }
+        val refreshed = refreshOneInternal(newSub.id, adoptFeedTitleIfEmpty = !customTitleProvided)
+        return Result.success(refreshed ?: newSub)
+    }
+
+    suspend fun updateSubscription(
+        id: String,
+        rawUrl: String,
+        title: String,
+        colorIndex: Int,
+        refreshInterval: SubscriptionRefreshInterval,
+        allowInsecureHttp: Boolean,
+    ): Result<CalendarSubscription> {
+        ensureLoaded()
+        val validation = SubscriptionUrlValidator.validate(rawUrl, allowInsecureHttp = allowInsecureHttp)
+        val valid =
+            when (validation) {
+                is UrlValidationResult.Valid -> validation
+                is UrlValidationResult.Invalid -> return Result.failure(IllegalArgumentException(validationMessage(validation.reason)))
+            }
+        var urlChanged = false
+        var updated: CalendarSubscription? = null
+        mutex.withLock {
+            val cur = _state.value
+            val existing = cur.subscriptions.firstOrNull { it.id == id } ?: return Result.failure(NoSuchElementException("not_found"))
+            urlChanged = existing.url != valid.normalizedUrl
+            val safeColor = ((colorIndex % 8) + 8) % 8
+            val nextSub =
+                existing.copy(
+                    url = valid.normalizedUrl,
+                    title = title.trim().ifEmpty { valid.suggestedTitle },
+                    colorIndex = safeColor,
+                    refreshInterval = refreshInterval,
+                    allowInsecureHttp = valid.isInsecureHttp,
+                    etag = if (urlChanged) null else existing.etag,
+                    lastModified = if (urlChanged) null else existing.lastModified,
+                    lastError = if (urlChanged) null else existing.lastError,
+                )
+            val nextSubs = cur.subscriptions.map { if (it.id == id) nextSub else it }
+            val nextEvents =
+                cur.eventsBySubscription.toMutableMap().apply {
+                    this[id]?.let { list -> this[id] = list.map { it.copy(colorIndex = safeColor) } }
+                }
+            persistLocked(nextSubs, nextEvents)
+            updated = nextSub
+        }
+        if (urlChanged) {
+            refreshOneInternal(id, adoptFeedTitleIfEmpty = false)
+        }
+        return Result.success(_state.value.subscriptions.firstOrNull { it.id == id } ?: updated!!)
+    }
+
+    suspend fun toggleEnabled(
+        id: String,
+        enabled: Boolean,
+    ) {
+        ensureLoaded()
+        mutex.withLock {
+            val cur = _state.value
+            val nextSubs = cur.subscriptions.map { if (it.id == id) it.copy(enabled = enabled) else it }
+            persistLocked(nextSubs, cur.eventsBySubscription)
+        }
+    }
+
+    suspend fun deleteSubscription(id: String) {
+        ensureLoaded()
+        mutex.withLock {
+            val cur = _state.value
+            val nextSubs = cur.subscriptions.filterNot { it.id == id }
+            val nextEvents = cur.eventsBySubscription - id
+            persistLocked(nextSubs, nextEvents)
+        }
+    }
+
+    suspend fun refreshOne(id: String): CalendarSubscription? {
+        ensureLoaded()
+        return refreshOneInternal(id, adoptFeedTitleIfEmpty = false)
+    }
+
+    suspend fun refreshAll(dueOnly: Boolean = false): SubscriptionRefreshSummary {
+        ensureLoaded()
+        val now = clock()
+        val targets =
+            _state.value.subscriptions.filter { sub ->
+                if (dueOnly) sub.isDue(now) else sub.enabled
+            }
+        if (targets.isEmpty()) return SubscriptionRefreshSummary(0, 0, 0)
+        _state.update { it.copy(isRefreshingAll = true) }
+        var refreshed = 0
+        var notModified = 0
+        var failed = 0
+        try {
+            for (sub in targets) {
+                when (refreshOneWithOutcome(sub.id, adoptFeedTitleIfEmpty = false)) {
+                    RefreshOutcome.UPDATED -> refreshed++
+                    RefreshOutcome.NOT_MODIFIED -> notModified++
+                    RefreshOutcome.FAILED -> failed++
+                    RefreshOutcome.MISSING -> Unit
+                }
+            }
+        } finally {
+            _state.update { it.copy(isRefreshingAll = false) }
+        }
+        return SubscriptionRefreshSummary(refreshed, notModified, failed)
+    }
+
+    private enum class RefreshOutcome { UPDATED, NOT_MODIFIED, FAILED, MISSING }
+
+    private suspend fun refreshOneInternal(
+        id: String,
+        adoptFeedTitleIfEmpty: Boolean,
+    ): CalendarSubscription? {
+        refreshOneWithOutcome(id, adoptFeedTitleIfEmpty)
+        return _state.value.subscriptions.firstOrNull { it.id == id }
+    }
+
+    private suspend fun refreshOneWithOutcome(
+        id: String,
+        adoptFeedTitleIfEmpty: Boolean,
+    ): RefreshOutcome {
+        val target = _state.value.subscriptions.firstOrNull { it.id == id } ?: return RefreshOutcome.MISSING
+        _state.update { it.copy(refreshingIds = it.refreshingIds + id) }
+        return try {
+            val fetchRes =
+                withContext(ioDispatcher) {
+                    client.fetch(
+                        url = target.url,
+                        etag = target.etag,
+                        lastModified = target.lastModified,
+                        allowInsecureHttp = target.allowInsecureHttp,
+                    )
+                }
+            val now = clock()
+            when (fetchRes) {
+                is IcsFetchResult.NotModified -> {
+                    mutex.withLock {
+                        val cur = _state.value
+                        val nextSubs =
+                            cur.subscriptions.map { sub ->
+                                if (sub.id == id) {
+                                    sub.copy(
+                                        etag = fetchRes.etag ?: sub.etag,
+                                        lastModified = fetchRes.lastModified ?: sub.lastModified,
+                                        lastCheckedAt = now,
+                                        lastSyncedAt = sub.lastSyncedAt ?: now,
+                                        lastError = null,
+                                    )
+                                } else {
+                                    sub
+                                }
+                            }
+                        persistLocked(nextSubs, cur.eventsBySubscription)
+                    }
+                    RefreshOutcome.NOT_MODIFIED
+                }
+
+                is IcsFetchResult.Success -> {
+                    val parsed =
+                        IcsSubscriptionParser.parseFeed(
+                            subscriptionId = target.id,
+                            colorIndex = target.colorIndex,
+                            icsText = fetchRes.body,
+                            nowMillis = now,
+                            targetZone = zoneProvider(),
+                        )
+                    val feed = parsed.value
+                    if (feed == null) {
+                        recordError(id, now, invalidIcsMessage())
+                        RefreshOutcome.FAILED
+                    } else {
+                        mutex.withLock {
+                            val cur = _state.value
+                            val nextSubs =
+                                cur.subscriptions.map { sub ->
+                                    if (sub.id == id) {
+                                        val nextTitle =
+                                            if (adoptFeedTitleIfEmpty && !feed.calendarName.isNullOrBlank()) {
+                                                feed.calendarName!!
+                                            } else {
+                                                sub.title
+                                            }
+                                        sub.copy(
+                                            title = nextTitle,
+                                            etag = fetchRes.etag,
+                                            lastModified = fetchRes.lastModified,
+                                            lastCheckedAt = now,
+                                            lastSyncedAt = now,
+                                            eventCount = feed.events.size,
+                                            lastError = null,
+                                        )
+                                    } else {
+                                        sub
+                                    }
+                                }
+                            val nextEvents =
+                                cur.eventsBySubscription.toMutableMap().apply {
+                                    put(id, feed.events)
+                                }
+                            persistLocked(nextSubs, nextEvents)
+                        }
+                        RefreshOutcome.UPDATED
+                    }
+                }
+
+                is IcsFetchResult.Error -> {
+                    recordError(id, now, fetchErrorMessage(fetchRes))
+                    RefreshOutcome.FAILED
+                }
+            }
+        } finally {
+            _state.update { it.copy(refreshingIds = it.refreshingIds - id) }
+        }
+    }
+
+    private suspend fun recordError(
+        id: String,
+        now: Long,
+        message: String,
+    ) {
+        mutex.withLock {
+            val cur = _state.value
+            val nextSubs =
+                cur.subscriptions.map { sub ->
+                    if (sub.id == id) {
+                        sub.copy(
+                            lastCheckedAt = now,
+                            lastError = message,
+                        )
+                    } else {
+                        sub
+                    }
+                }
+            // 保留原有缓存日程，不因单次拉取失败清空
+            persistLocked(nextSubs, cur.eventsBySubscription)
+        }
+    }
+
+    private suspend fun persistLocked(
+        subscriptions: List<CalendarSubscription>,
+        eventsBySubscription: Map<String, List<Event>>,
+    ) {
+        val next =
+            _state.value.copy(
+                subscriptions = subscriptions,
+                eventsBySubscription = eventsBySubscription,
+            )
+        _state.value = next
+        withContext(ioDispatcher) {
+            store.save(
+                CalendarSubscriptionStorePayload(
+                    subscriptions = subscriptions,
+                    eventsBySubscription = eventsBySubscription,
+                ),
+            )
+        }
+        onScheduleChanged(next.hasAutomaticSchedule)
+    }
+
+    private fun validationMessage(reason: UrlInvalidReason): String =
+        when (reason) {
+            UrlInvalidReason.EMPTY -> {
+                str(R.string.cal_sub_err_url_empty, "请输入日历订阅链接")
+            }
+
+            UrlInvalidReason.UNSUPPORTED_SCHEME -> {
+                str(R.string.cal_sub_err_url_scheme, "仅支持 https:// 或 webcal:// 链接")
+            }
+
+            UrlInvalidReason.MALFORMED -> {
+                str(R.string.cal_sub_err_url_invalid, "日历链接格式不正确")
+            }
+
+            UrlInvalidReason.INSECURE_HTTP_REQUIRES_CONFIRMATION -> {
+                str(R.string.cal_sub_err_http_confirm, "明文 http:// 链接需要确认后才能添加")
+            }
+        }
+
+    private fun invalidIcsMessage(): String = str(R.string.cal_sub_err_invalid_ics, "返回的不是有效的 ICS 日历文件")
+
+    private fun fetchErrorMessage(err: IcsFetchResult.Error): String =
+        when (err.code) {
+            IcsFetchErrorCode.TIMEOUT -> {
+                str(R.string.cal_sub_err_timeout, "请求超时，请检查网络后重试")
+            }
+
+            IcsFetchErrorCode.TOO_LARGE -> {
+                str(R.string.cal_sub_err_too_large, "日历文件超过 5 MB 大小限制")
+            }
+
+            IcsFetchErrorCode.INSECURE_REDIRECT -> {
+                str(R.string.cal_sub_err_insecure_redirect, "订阅链接跳转到了不安全的 HTTP 地址")
+            }
+
+            IcsFetchErrorCode.TOO_MANY_REDIRECTS -> {
+                str(R.string.cal_sub_err_too_many_redirects, "重定向次数过多")
+            }
+
+            IcsFetchErrorCode.HTTP_STATUS -> {
+                context?.getString(R.string.cal_sub_err_http_status, err.detail.orEmpty())
+                    ?: "服务器返回错误（${err.detail.orEmpty()}）"
+            }
+
+            IcsFetchErrorCode.NETWORK -> {
+                str(R.string.cal_sub_err_network, "无法连接订阅服务器，已保留上次缓存")
+            }
+        }
+
+    private fun str(
+        resId: Int,
+        fallback: String,
+    ): String = context?.getString(resId) ?: fallback
+}

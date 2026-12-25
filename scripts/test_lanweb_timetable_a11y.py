@@ -19,7 +19,14 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 LANWEB_APP_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "lanweb" / "app"
 
 
-def _build_sync_payload(semester_count: int = 1, include_courses: bool = True) -> dict:
+def _build_sync_payload(
+    semester_count: int = 1,
+    include_courses: bool = True,
+    include_cancelled: bool = False,
+    extra_courses: list[dict] | None = None,
+    extra_exceptions: list[dict] | None = None,
+    include_tasks: bool = False,
+) -> dict:
     # Align semester start to Monday 14 days ago so currentWeek is week 3 and today is highlighted.
     today = datetime.date.today()
     monday_this_week = today - datetime.timedelta(days=today.weekday())
@@ -129,6 +136,48 @@ def _build_sync_payload(semester_count: int = 1, include_courses: bool = True) -
                 "kind": "SHIFT",
             },
         ]
+        if include_cancelled:
+            courses.append(
+                {
+                    "id": "c-thu-3",
+                    "name": "操作系统",
+                    "teacher": "赵老师",
+                    "room": "教4-108",
+                    "dayOfWeek": 4,
+                    "startPeriod": 3,
+                    "endPeriod": 4,
+                    "weeks": [1, 2, 3, 4, 5],
+                    "semesterId": "sem-1",
+                    "colorIndex": 3,
+                    "kind": "NORMAL",
+                }
+            )
+            records.append(
+                {
+                    "id": "ex-thu-3-w1",
+                    "kind": "CourseException",
+                    "updatedAt": now_ms,
+                    "data": {
+                        "_t": "courseException",
+                        "id": "ex-thu-3-w1",
+                        "courseId": "c-thu-3",
+                        "week": 1,
+                        "type": "CANCEL",
+                    },
+                }
+            )
+        if extra_courses:
+            courses.extend(extra_courses)
+        if extra_exceptions:
+            for ex in extra_exceptions:
+                records.append(
+                    {
+                        "id": ex["id"],
+                        "kind": "CourseException",
+                        "updatedAt": now_ms,
+                        "data": {"_t": "courseException", **ex},
+                    }
+                )
         for course in courses:
             records.append(
                 {
@@ -138,6 +187,24 @@ def _build_sync_payload(semester_count: int = 1, include_courses: bool = True) -
                     "data": {"_t": "course", **course},
                 }
             )
+
+    if include_tasks:
+        records.append(
+            {
+                "id": "task-1",
+                "kind": "Task",
+                "updatedAt": now_ms,
+                "data": {
+                    "_t": "task",
+                    "id": "task-1",
+                    "title": "完成高数作业",
+                    "done": False,
+                    "dropped": False,
+                    "priority": 1,
+                    "updatedAt": now_ms,
+                },
+            }
+        )
 
     return {
         "cursor": 1,
@@ -247,9 +314,20 @@ class LanWebTimetableA11yTest(unittest.TestCase):
         viewport: dict[str, int],
         semester_count: int = 1,
         include_courses: bool = True,
+        include_cancelled: bool = False,
+        extra_courses: list[dict] | None = None,
+        extra_exceptions: list[dict] | None = None,
+        include_tasks: bool = False,
     ) -> tuple:
         _ConfigurableMockHandler.payload_factory = staticmethod(
-            lambda: _build_sync_payload(semester_count, include_courses)
+            lambda: _build_sync_payload(
+                semester_count,
+                include_courses,
+                include_cancelled=include_cancelled,
+                extra_courses=extra_courses,
+                extra_exceptions=extra_exceptions,
+                include_tasks=include_tasks,
+            )
         )
         context = self.browser.new_context(viewport=viewport)
         context.add_init_script("sessionStorage.setItem('goke_lan_token', 'test-token');")
@@ -352,6 +430,7 @@ class LanWebTimetableA11yTest(unittest.TestCase):
             viewport={"width": 1280, "height": 800},
             semester_count=1,
             include_courses=True,
+            include_cancelled=True,
         )
         try:
             self.assertEqual(page_errors, [])
@@ -360,31 +439,56 @@ class LanWebTimetableA11yTest(unittest.TestCase):
             # Verify today column highlight is rendered
             self.assertEqual(page.locator(".tt-grid .tt-today-col").count(), 1)
 
-            # Verify DOM order: all .course-block elements precede all .tt-empty-slot elements
+            # Verify DOM order: all .course-block elements (regular and cancelled) precede all .tt-empty-slot elements
             grid_buttons = page.evaluate(
-                """() => Array.from(document.querySelectorAll('.tt-grid > button')).map((btn) => ({
-                    isCourse: btn.classList.contains('course-block'),
-                    isEmpty: btn.classList.contains('tt-empty-slot'),
-                    day: Number(btn.dataset.day),
-                    start: Number(btn.dataset.start),
-                    span: Number(btn.dataset.span),
-                    tabindex: btn.getAttribute('tabindex'),
-                    ariaLabel: btn.getAttribute('aria-label') || '',
-                    courseId: btn.dataset.courseId || '',
-                }))"""
+                """() => {
+                    const getVisibleText = (root) => {
+                        const chunks = [];
+                        const walk = (node) => {
+                            if (node.nodeType === Node.TEXT_NODE) {
+                                const t = node.textContent.trim();
+                                if (t) chunks.push(t);
+                                return;
+                            }
+                            if (node.nodeType !== Node.ELEMENT_NODE) return;
+                            if (node.getAttribute('aria-hidden') === 'true') return;
+                            if (node.classList.contains('sr-only')) return;
+                            const style = getComputedStyle(node);
+                            if (style.display === 'none' || style.visibility === 'hidden') return;
+                            for (const child of node.childNodes) walk(child);
+                        };
+                        walk(root);
+                        return chunks.join(' ').replace(/\\s+/g, ' ').trim();
+                    };
+                    return Array.from(document.querySelectorAll('.tt-grid > button')).map((btn) => ({
+                        isCourse: btn.classList.contains('course-block'),
+                        isCancelled: btn.classList.contains('is-cancelled'),
+                        isEmpty: btn.classList.contains('tt-empty-slot'),
+                        day: Number(btn.dataset.day),
+                        start: Number(btn.dataset.start),
+                        span: Number(btn.dataset.span),
+                        tabindex: btn.getAttribute('tabindex'),
+                        ariaLabel: btn.getAttribute('aria-label') || '',
+                        visibleText: getVisibleText(btn),
+                        courseId: btn.dataset.courseId || btn.dataset.cancelledCourseId || '',
+                    }));
+                }"""
             )
             course_buttons = [b for b in grid_buttons if b["isCourse"]]
+            regular_course_buttons = [b for b in course_buttons if not b["isCancelled"]]
+            cancelled_course_buttons = [b for b in course_buttons if b["isCancelled"]]
             empty_buttons = [b for b in grid_buttons if b["isEmpty"]]
-            self.assertEqual(len(course_buttons), 5)
-            # 84 total slots minus 5 two-period courses (10 occupied slots) = 74 empty slots
-            self.assertEqual(len(empty_buttons), 74)
+            self.assertEqual(len(regular_course_buttons), 5)
+            self.assertEqual(len(cancelled_course_buttons), 1)
+            # 84 total slots minus 6 two-period blocks (12 occupied slots) = 72 empty slots
+            self.assertEqual(len(empty_buttons), 72)
 
             first_empty_idx = next(i for i, b in enumerate(grid_buttons) if b["isEmpty"])
             last_course_idx = max(i for i, b in enumerate(grid_buttons) if b["isCourse"])
             self.assertLess(last_course_idx, first_empty_idx)
 
-            # Verify chronological order of courses: (dayOfWeek asc, startPeriod asc)
-            course_order = [(b["day"], b["start"], b["courseId"]) for b in course_buttons]
+            # Verify chronological order of regular courses: (dayOfWeek asc, startPeriod asc)
+            course_order = [(b["day"], b["start"], b["courseId"]) for b in regular_course_buttons]
             self.assertEqual(
                 course_order,
                 [
@@ -396,13 +500,33 @@ class LanWebTimetableA11yTest(unittest.TestCase):
                 ],
             )
 
-            # Verify descriptive aria-labels on course blocks
-            self.assertIn("周一", course_buttons[0]["ariaLabel"])
-            self.assertIn("第 1-2 节", course_buttons[0]["ariaLabel"])
-            self.assertIn("高等数学", course_buttons[0]["ariaLabel"])
-            self.assertIn("张老师", course_buttons[0]["ariaLabel"])
-            self.assertIn("周三", course_buttons[3]["ariaLabel"])
-            self.assertIn("考试", course_buttons[3]["ariaLabel"])
+            # Verify WCAG 2.2 SC 2.5.3 Label in Name: every regular and cancelled card's aria-label
+            # starts with its exact normalized visible text and has no empty/trailing separators.
+            for btn in course_buttons:
+                self.assertTrue(btn["visibleText"], btn)
+                self.assertTrue(
+                    btn["ariaLabel"].startswith(btn["visibleText"]),
+                    f"aria-label {btn['ariaLabel']!r} must start with visible text {btn['visibleText']!r}",
+                )
+                self.assertNotIn("· ·", btn["ariaLabel"])
+                self.assertFalse(btn["ariaLabel"].endswith("·"), btn["ariaLabel"])
+
+            # Verify descriptive aria-labels on regular course blocks
+            self.assertIn("周一", regular_course_buttons[0]["ariaLabel"])
+            self.assertIn("第 1-2 节", regular_course_buttons[0]["ariaLabel"])
+            self.assertIn("高等数学", regular_course_buttons[0]["ariaLabel"])
+            self.assertIn("张老师", regular_course_buttons[0]["ariaLabel"])
+            self.assertIn("周三", regular_course_buttons[3]["ariaLabel"])
+            self.assertIn("考试", regular_course_buttons[3]["ariaLabel"])
+
+            # Verify descriptive aria-label on cancelled ghost card retains room, weekday, and period
+            cancelled_label = cancelled_course_buttons[0]["ariaLabel"]
+            self.assertIn("操作系统", cancelled_label)
+            self.assertIn("已停课", cancelled_label)
+            self.assertIn("教4-108", cancelled_label)
+            self.assertIn("3-4节", cancelled_label)
+            self.assertIn("周四", cancelled_label)
+            self.assertIn("第 3-4 节", cancelled_label)
 
             # Verify visual CSS Grid positioning still reflects day/period coordinates
             mon_p1_box = page.locator('.course-block[data-course-id="c-mon-1"]').bounding_box()
@@ -413,6 +537,129 @@ class LanWebTimetableA11yTest(unittest.TestCase):
             self.assertIsNotNone(wed_p1_box)
             self.assertLess(mon_p1_box["y"], mon_p3_box["y"])
             self.assertLess(mon_p1_box["x"], wed_p1_box["x"])
+        finally:
+            context.close()
+
+    def test_timetable_block_aria_label_edge_cases(self) -> None:
+        extra_courses = [
+            {
+                "id": "c-edge-single-persistent",
+                "name": "形势与政策",
+                "teacher": "",
+                "room": "",
+                "dayOfWeek": 6,
+                "startPeriod": 9,
+                "endPeriod": 9,
+                "weeks": [1, 2, 3, 4, 5],
+                "semesterId": "sem-1",
+                "colorIndex": 6,
+                "kind": "NORMAL",
+                "remindPersistent": True,
+            },
+            {
+                "id": "c-edge-custom-time",
+                "name": "创新实验",
+                "teacher": "周老师",
+                "room": "工1-301",
+                "dayOfWeek": 6,
+                "startPeriod": 10,
+                "endPeriod": 11,
+                "startTime": "19:00",
+                "endTime": "21:00",
+                "weeks": [1, 2, 3, 4, 5],
+                "semesterId": "sem-1",
+                "colorIndex": 7,
+                "kind": "NORMAL",
+            },
+            {
+                "id": "c-edge-cancelled-noroom",
+                "name": "大学体育",
+                "teacher": "孙老师",
+                "room": "",
+                "dayOfWeek": 7,
+                "startPeriod": 5,
+                "endPeriod": 5,
+                "weeks": [1, 2, 3, 4, 5],
+                "semesterId": "sem-1",
+                "colorIndex": 2,
+                "kind": "NORMAL",
+            },
+        ]
+        extra_exceptions = [
+            {
+                "id": "ex-sun-5-w1",
+                "courseId": "c-edge-cancelled-noroom",
+                "week": 1,
+                "type": "CANCEL",
+            }
+        ]
+        context, page, page_errors, console_errors = self._open_timetable(
+            viewport={"width": 1280, "height": 800},
+            semester_count=1,
+            include_courses=True,
+            extra_courses=extra_courses,
+            extra_exceptions=extra_exceptions,
+        )
+        try:
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+
+            cards = page.evaluate(
+                """() => {
+                    const getVisibleText = (root) => {
+                        const chunks = [];
+                        const walk = (node) => {
+                            if (node.nodeType === Node.TEXT_NODE) {
+                                const t = node.textContent.trim();
+                                if (t) chunks.push(t);
+                                return;
+                            }
+                            if (node.nodeType !== Node.ELEMENT_NODE) return;
+                            if (node.getAttribute('aria-hidden') === 'true') return;
+                            if (node.classList.contains('sr-only')) return;
+                            const style = getComputedStyle(node);
+                            if (style.display === 'none' || style.visibility === 'hidden') return;
+                            for (const child of node.childNodes) walk(child);
+                        };
+                        walk(root);
+                        return chunks.join(' ').replace(/\\s+/g, ' ').trim();
+                    };
+                    const out = {};
+                    for (const btn of document.querySelectorAll('.tt-grid > button.course-block')) {
+                        const id = btn.dataset.courseId || btn.dataset.cancelledCourseId || '';
+                        out[id] = {
+                            ariaLabel: btn.getAttribute('aria-label') || '',
+                            visibleText: getVisibleText(btn),
+                        };
+                    }
+                    return out;
+                }"""
+            )
+
+            # Single-period, missing room & teacher, persistent reminder cue preserved after visible prefix
+            single = cards["c-edge-single-persistent"]
+            self.assertTrue(single["ariaLabel"].startswith(single["visibleText"]), single)
+            self.assertEqual(single["ariaLabel"], "形势与政策 9-9节 · 周六 · 第 9 节 · 持续提醒")
+
+            # Custom time range appears once (not duplicated in context)
+            custom = cards["c-edge-custom-time"]
+            self.assertTrue(custom["ariaLabel"].startswith(custom["visibleText"]), custom)
+            self.assertEqual(custom["ariaLabel"].count("19:00-21:00"), 1, custom)
+            self.assertEqual(
+                custom["ariaLabel"],
+                "创新实验 工1-301 19:00-21:00 · 周老师 · 周六 · 第 10-11 节",
+            )
+
+            # Cancelled ghost card without room & single-period has no duplicate or trailing separators
+            cancelled_noroom = cards["c-edge-cancelled-noroom"]
+            self.assertTrue(
+                cancelled_noroom["ariaLabel"].startswith(cancelled_noroom["visibleText"]),
+                cancelled_noroom,
+            )
+            self.assertEqual(
+                cancelled_noroom["ariaLabel"],
+                "大学体育 已停课 5-5节 · 周日 · 第 5 节",
+            )
         finally:
             context.close()
 
@@ -531,6 +778,167 @@ class LanWebTimetableA11yTest(unittest.TestCase):
             page.wait_for_selector("#inspector:not(.hidden)")
             self.assertEqual(page.locator("#inspector-course-day").input_value(), "4")
             self.assertEqual(page.locator("#inspector-course-start-period").input_value(), "3")
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+        finally:
+            context.close()
+
+    def test_week_scrubber_close_restores_focus_on_enter_escape_and_not_outside_click(
+        self,
+    ) -> None:
+        context, page, page_errors, console_errors = self._open_timetable(
+            viewport={"width": 1280, "height": 800},
+            semester_count=1,
+            include_courses=True,
+        )
+        try:
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+
+            week_btn = page.locator("#topbar-left .week-label-btn")
+            popover = page.locator("#topbar-left .week-jump-popover")
+            scrubber = page.locator("#topbar-left .week-scrubber-track")
+
+            for close_key in ("Enter", "Escape"):
+                with self.subTest(close_key=close_key):
+                    week_btn.click()
+                    popover.wait_for(state="visible")
+                    self.assertEqual(week_btn.get_attribute("aria-expanded"), "true")
+
+                    scrubber.focus()
+                    self.assertTrue(
+                        page.evaluate(
+                            "() => document.activeElement === document.querySelector('#topbar-left .week-scrubber-track')"
+                        )
+                    )
+
+                    if close_key == "Enter":
+                        page.keyboard.press("ArrowRight")
+
+                    page.keyboard.press(close_key)
+                    self.assertEqual(popover.count(), 0)
+                    self.assertEqual(week_btn.get_attribute("aria-expanded"), "false")
+                    self.assertTrue(
+                        page.evaluate(
+                            "() => document.activeElement === document.querySelector('#topbar-left .week-label-btn')"
+                        )
+                    )
+
+            # Clicking outside .week-switcher closes the popover without moving focus back to .week-label-btn
+            week_btn.click()
+            popover.wait_for(state="visible")
+            scrubber.focus()
+            page.locator("#timetable-heading").click()
+            self.assertEqual(popover.count(), 0)
+            self.assertEqual(week_btn.get_attribute("aria-expanded"), "false")
+            self.assertFalse(
+                page.evaluate(
+                    "() => document.activeElement === document.querySelector('#topbar-left .week-label-btn')"
+                )
+            )
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+        finally:
+            context.close()
+
+    def test_focus_rings_and_forced_colors_on_timetable_and_row_trigger(self) -> None:
+        context, page, page_errors, console_errors = self._open_timetable(
+            viewport={"width": 1280, "height": 800},
+            semester_count=1,
+            include_courses=True,
+            include_tasks=True,
+        )
+        try:
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+
+            def inspect_focus(selector: str) -> dict:
+                return page.evaluate(
+                    """(sel) => {
+                        const el = document.querySelector(sel);
+                        if (!el) return { found: false };
+                        const st = getComputedStyle(el);
+                        const probe = document.createElement('span');
+                        probe.style.outline = '2px solid Highlight';
+                        document.body.appendChild(probe);
+                        const highlightColor = getComputedStyle(probe).outlineColor;
+                        probe.remove();
+
+                        let clippedByAncestor = false;
+                        let p = el.parentElement;
+                        while (p && p !== document.documentElement) {
+                            const ps = getComputedStyle(p);
+                            if (
+                                ps.overflowX === 'hidden' ||
+                                ps.overflowY === 'hidden' ||
+                                ps.overflowX === 'clip' ||
+                                ps.overflowY === 'clip'
+                            ) {
+                                clippedByAncestor = true;
+                                break;
+                            }
+                            p = p.parentElement;
+                        }
+                        return {
+                            found: true,
+                            focusVisible: el.matches(':focus-visible'),
+                            outlineStyle: st.outlineStyle,
+                            outlineWidth: st.outlineWidth,
+                            outlineOffset: st.outlineOffset,
+                            outlineColor: st.outlineColor,
+                            highlightColor,
+                            boxShadow: st.boxShadow,
+                            clippedByAncestor,
+                        };
+                    }""",
+                    selector,
+                )
+
+            # Focus .timetable-scroll-wrap via keyboard navigation to activate :focus-visible
+            page.locator('.course-block[data-course-id="c-mon-1"]').focus()
+            page.keyboard.press("Shift+Tab")
+            tt_normal = inspect_focus(".timetable-scroll-wrap")
+            self.assertTrue(tt_normal["found"])
+            self.assertTrue(tt_normal["focusVisible"], tt_normal)
+            self.assertEqual(tt_normal["outlineStyle"], "solid")
+            self.assertEqual(tt_normal["outlineWidth"], "2px")
+            self.assertEqual(tt_normal["outlineOffset"], "2px")
+            self.assertNotEqual(tt_normal["boxShadow"], "none")
+            self.assertGreaterEqual(tt_normal["boxShadow"].count("0px 0px 0px"), 2, tt_normal)
+            self.assertFalse(tt_normal["clippedByAncestor"], tt_normal)
+
+            page.emulate_media(forced_colors="active")
+            tt_forced = inspect_focus(".timetable-scroll-wrap")
+            self.assertTrue(tt_forced["focusVisible"], tt_forced)
+            self.assertEqual(tt_forced["outlineStyle"], "solid")
+            self.assertEqual(tt_forced["outlineWidth"], "2px")
+            self.assertEqual(tt_forced["outlineOffset"], "2px")
+            self.assertEqual(tt_forced["outlineColor"], tt_forced["highlightColor"], tt_forced)
+
+            # Reset forced-colors and switch to Tasks view to inspect .row-trigger
+            page.emulate_media(forced_colors="none")
+            page.locator('.nav-item[data-view="tasks"]').click()
+            page.wait_for_selector(".row-trigger")
+            page.locator(".todo-row .mint-check").first.focus()
+            page.keyboard.press("Tab")
+            row_normal = inspect_focus(".row-trigger")
+            self.assertTrue(row_normal["found"])
+            self.assertTrue(row_normal["focusVisible"], row_normal)
+            self.assertEqual(row_normal["outlineStyle"], "solid")
+            self.assertEqual(row_normal["outlineWidth"], "2px")
+            self.assertEqual(row_normal["outlineOffset"], "2px")
+            self.assertNotEqual(row_normal["boxShadow"], "none")
+            self.assertGreaterEqual(row_normal["boxShadow"].count("0px 0px 0px"), 2, row_normal)
+            self.assertFalse(row_normal["clippedByAncestor"], row_normal)
+
+            page.emulate_media(forced_colors="active")
+            row_forced = inspect_focus(".row-trigger")
+            self.assertTrue(row_forced["focusVisible"], row_forced)
+            self.assertEqual(row_forced["outlineStyle"], "solid")
+            self.assertEqual(row_forced["outlineWidth"], "2px")
+            self.assertEqual(row_forced["outlineOffset"], "2px")
+            self.assertEqual(row_forced["outlineColor"], row_forced["highlightColor"], row_forced)
+
             self.assertEqual(page_errors, [])
             self.assertEqual(console_errors, [])
         finally:

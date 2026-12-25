@@ -1,0 +1,688 @@
+package app.goke.ui.screens
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.goke.R
+import app.goke.core.importer.Palette
+import app.goke.core.subscription.CalendarSubscription
+import app.goke.core.subscription.SubscriptionRefreshInterval
+import app.goke.core.subscription.SubscriptionUrlValidator
+import app.goke.core.subscription.UrlInvalidReason
+import app.goke.core.subscription.UrlValidationResult
+import app.goke.ui.FeedbackEvent
+import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
+import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintCheck
+import app.goke.ui.components.TonalField
+import app.goke.ui.components.mintClickable
+import app.goke.ui.icons.Sync
+import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.launch
+
+/**
+ * 独立的「日历 URL 订阅」设置区块（与系统日历权限解耦）：
+ * - 顶部区块标题 +「添加订阅」主色胶囊按钮；
+ * - 分组圆角卡片展示各订阅源（色点、名称、刷新频率/上次同步时间/日程数或错误重试、可见开关）；
+ * - 卡片底栏提供「刷新订阅」胶囊按钮与「只读时间轴叠加」说明。
+ */
+@Composable
+internal fun CalendarSubscriptionSection() {
+    val ctx = LocalContext.current
+    val app = LocalApp.current
+    val actions = LocalActions.current
+    val scope = rememberCoroutineScope()
+    val state by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
+
+    var showAddSheet by remember { mutableStateOf(false) }
+    var editingSub by remember { mutableStateOf<CalendarSubscription?>(null) }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.cal_sub_section),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = { showAddSheet = true },
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.cal_sub_add_url),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            tonalElevation = 1.dp,
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                if (state.subscriptions.isEmpty()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cal_sub_empty_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.cal_sub_empty_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    state.subscriptions.forEachIndexed { index, sub ->
+                        if (index > 0) {
+                            Spacer(Modifier.height(2.dp))
+                        }
+                        SubscriptionFeedRow(
+                            sub = sub,
+                            isRefreshing = sub.id in state.refreshingIds,
+                            onClick = { editingSub = sub },
+                            onToggle = { enabled ->
+                                scope.launch {
+                                    app.calendarSubscriptions.toggleEnabled(sub.id, enabled)
+                                }
+                            },
+                            onRetry = {
+                                scope.launch {
+                                    app.calendarSubscriptions.refreshOne(sub.id)
+                                }
+                            },
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val hasEnabled = state.subscriptions.any { it.enabled }
+                    FilledTonalButton(
+                        enabled = !state.isRefreshingAll && hasEnabled,
+                        onClick = {
+                            scope.launch {
+                                val res = app.calendarSubscriptions.refreshAll(dueOnly = false)
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                                val msg =
+                                    if (res.failedCount > 0) {
+                                        ctx.getString(R.string.cal_sub_refreshed_with_err_toast, res.refreshedCount, res.failedCount)
+                                    } else {
+                                        ctx.getString(R.string.cal_sub_refreshed_toast, res.refreshedCount, res.notModifiedCount)
+                                    }
+                                actions.toast(msg)
+                            }
+                        },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 36.dp),
+                    ) {
+                        if (state.isRefreshingAll) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.cal_sub_refresh_feeds),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.cal_sub_readonly_overlay),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddSheet) {
+        SubscriptionEditorSheet(
+            initial = null,
+            nextColorIndex = state.subscriptions.size % Palette.SIZE,
+            onDismiss = { showAddSheet = false },
+            onSaved = { showAddSheet = false },
+        )
+    }
+
+    editingSub?.let { sub ->
+        SubscriptionEditorSheet(
+            initial = sub,
+            nextColorIndex = sub.colorIndex,
+            onDismiss = { editingSub = null },
+            onSaved = { editingSub = null },
+        )
+    }
+}
+
+@Composable
+private fun SubscriptionFeedRow(
+    sub: CalendarSubscription,
+    isRefreshing: Boolean,
+    onClick: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val colors = MintTheme.colors
+    val dotColor = if (sub.enabled) colors.fg(sub.colorIndex) else MaterialTheme.colorScheme.outline
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .mintClickable(role = Role.Button) { onClick() }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = sub.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = formatSubscriptionSubtitle(ctx, sub),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isRefreshing) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+            Switch( // ui-lint-ok: 拆分点击行，外层点击编辑订阅，开关独立切换启用状态
+                checked = sub.enabled,
+                onCheckedChange = onToggle,
+            )
+        }
+        val errText = sub.lastError
+        if (!errText.isNullOrBlank()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = errText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = !isRefreshing,
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 32.dp),
+                ) {
+                    Text(stringResource(R.string.error_banner_retry), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubscriptionEditorSheet(
+    initial: CalendarSubscription?,
+    nextColorIndex: Int,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val app = LocalApp.current
+    val actions = LocalActions.current
+    val scope = rememberCoroutineScope()
+    val colors = MintTheme.colors
+
+    var url by remember(initial?.id) { mutableStateOf(initial?.url.orEmpty()) }
+    var title by remember(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
+    var colorIndex by remember(initial?.id) { mutableIntStateOf(initial?.colorIndex ?: nextColorIndex) }
+    var interval by remember(initial?.id) { mutableStateOf(initial?.refreshInterval ?: SubscriptionRefreshInterval.HOURS_12) }
+    var allowInsecureHttp by remember(initial?.id) { mutableStateOf(initial?.allowInsecureHttp ?: false) }
+    var saving by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val isHttpUrl = remember(url) { url.trim().startsWith("http://", ignoreCase = true) }
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = stringResource(if (initial == null) R.string.cal_sub_sheet_add_title else R.string.cal_sub_sheet_edit_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            TonalField(
+                label = stringResource(R.string.cal_sub_field_url),
+                value = url,
+                onChange = {
+                    if (!saving) {
+                        url = it
+                        validationError = null
+                        if (!it.trim().startsWith("http://", ignoreCase = true)) {
+                            allowInsecureHttp = false
+                        }
+                    }
+                },
+                placeholder = stringResource(R.string.cal_sub_field_url_hint),
+                singleLine = true,
+                isError = validationError != null,
+                supporting = validationError,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (isHttpUrl) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cal_sub_http_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .mintClickable(role = Role.Checkbox) {
+                                    allowInsecureHttp = !allowInsecureHttp
+                                    validationError = null
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MintCheck(
+                                checked = allowInsecureHttp,
+                                onChange = {
+                                    allowInsecureHttp = it
+                                    validationError = null
+                                },
+                                size = 18.dp,
+                            )
+                            Text(
+                                text = stringResource(R.string.cal_sub_http_confirm_checkbox),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+            }
+
+            TonalField(
+                label = stringResource(R.string.cal_sub_field_title),
+                value = title,
+                onChange = { if (!saving) title = it },
+                placeholder = stringResource(R.string.cal_sub_field_title_hint),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.cal_sub_field_color),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    for (idx in 0 until Palette.SIZE) {
+                        val selected = idx == colorIndex
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(colors.fg(idx))
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                ).mintClickable(role = Role.RadioButton) { colorIndex = idx },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.cal_sub_field_interval),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (opt in SubscriptionRefreshInterval.entries) {
+                        FilterChip(
+                            selected = interval == opt,
+                            onClick = { interval = opt },
+                            enabled = !saving,
+                            label = { Text(intervalLabel(ctx, opt)) },
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (initial != null) {
+                    TextButton(
+                        enabled = !saving,
+                        onClick = { showDeleteConfirm = true },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cal_sub_unsubscribe),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    FilledTonalButton(
+                        enabled = !saving,
+                        onClick = {
+                            scope.launch {
+                                saving = true
+                                app.calendarSubscriptions.refreshOne(initial.id)
+                                saving = false
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                                onSaved()
+                            }
+                        },
+                    ) {
+                        Text(stringResource(R.string.cal_sub_refresh_now))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Button(
+                    enabled = !saving,
+                    onClick = {
+                        when (val res = SubscriptionUrlValidator.validate(url, allowInsecureHttp = allowInsecureHttp)) {
+                            is UrlValidationResult.Invalid -> {
+                                validationError =
+                                    when (res.reason) {
+                                        UrlInvalidReason.EMPTY -> {
+                                            ctx.getString(R.string.cal_sub_err_url_empty)
+                                        }
+
+                                        UrlInvalidReason.UNSUPPORTED_SCHEME -> {
+                                            ctx.getString(R.string.cal_sub_err_url_scheme)
+                                        }
+
+                                        UrlInvalidReason.MALFORMED -> {
+                                            ctx.getString(R.string.cal_sub_err_url_invalid)
+                                        }
+
+                                        UrlInvalidReason.INSECURE_HTTP_REQUIRES_CONFIRMATION -> {
+                                            ctx.getString(R.string.cal_sub_err_http_confirm)
+                                        }
+                                    }
+                            }
+
+                            is UrlValidationResult.Valid -> {
+                                scope.launch {
+                                    saving = true
+                                    val result =
+                                        if (initial == null) {
+                                            app.calendarSubscriptions.addSubscription(
+                                                rawUrl = url,
+                                                title = title,
+                                                colorIndex = colorIndex,
+                                                refreshInterval = interval,
+                                                allowInsecureHttp = allowInsecureHttp,
+                                            )
+                                        } else {
+                                            app.calendarSubscriptions.updateSubscription(
+                                                id = initial.id,
+                                                rawUrl = url,
+                                                title = title,
+                                                colorIndex = colorIndex,
+                                                refreshInterval = interval,
+                                                allowInsecureHttp = allowInsecureHttp,
+                                            )
+                                        }
+                                    saving = false
+                                    result
+                                        .onSuccess {
+                                            actions.feedback(FeedbackEvent.SUCCESS)
+                                            actions.toast(
+                                                ctx.getString(
+                                                    if (initial == null) R.string.cal_sub_added_toast else R.string.cal_sub_saved_toast,
+                                                ),
+                                            )
+                                            onSaved()
+                                        }.onFailure {
+                                            validationError = ctx.getString(R.string.cal_sub_err_url_invalid)
+                                        }
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    if (saving) {
+                        CircularProgressIndicator(
+                            Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm && initial != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(stringResource(R.string.cal_sub_unsubscribe)) },
+            text = { Text(stringResource(R.string.cal_sub_unsubscribe_confirm, initial.title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        scope.launch {
+                            app.calendarSubscriptions.deleteSubscription(initial.id)
+                            actions.feedback(FeedbackEvent.DELETE)
+                            actions.toast(ctx.getString(R.string.cal_sub_deleted_toast))
+                            onSaved()
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.cal_sub_unsubscribe), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+private fun intervalLabel(
+    ctx: Context,
+    interval: SubscriptionRefreshInterval,
+): String =
+    when (interval) {
+        SubscriptionRefreshInterval.HOURS_6 -> ctx.getString(R.string.cal_sub_interval_6h)
+        SubscriptionRefreshInterval.HOURS_12 -> ctx.getString(R.string.cal_sub_interval_12h)
+        SubscriptionRefreshInterval.HOURS_24 -> ctx.getString(R.string.cal_sub_interval_24h)
+        SubscriptionRefreshInterval.MANUAL -> ctx.getString(R.string.cal_sub_interval_manual)
+    }
+
+private fun formatSubscriptionSubtitle(
+    ctx: Context,
+    sub: CalendarSubscription,
+): String {
+    val freqText = intervalLabel(ctx, sub.refreshInterval)
+    val syncText =
+        sub.lastCheckedAt?.let { ts ->
+            val deltaMin = ((System.currentTimeMillis() - ts) / 60_000L).coerceAtLeast(0L)
+            when {
+                deltaMin < 1L -> ctx.getString(R.string.cal_sub_synced_just_now)
+                deltaMin < 60L -> ctx.getString(R.string.cal_sub_synced_min_ago, deltaMin.toInt())
+                deltaMin < 24L * 60L -> ctx.getString(R.string.cal_sub_synced_hour_ago, (deltaMin / 60L).toInt())
+                else -> ctx.getString(R.string.cal_sub_synced_day_ago, (deltaMin / (24L * 60L)).toInt())
+            }
+        } ?: ctx.getString(R.string.cal_sub_not_synced)
+    val tailText =
+        if (!sub.enabled) {
+            ctx.getString(R.string.cal_sub_hidden)
+        } else {
+            ctx.getString(R.string.cal_sub_events_count, sub.eventCount)
+        }
+    return "$freqText · $syncText · $tailText"
+}

@@ -36,17 +36,23 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
+        val ids = appWidgetIds.copyOf()
+        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
+            updateWidgets(appCtx, manager, ids, snap, st)
+        }
+    }
+
+    private fun updateWidgets(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        snap: Snapshot,
+        st: Settings,
+    ) {
         val now = LocalDateTime.now()
         val miniRows =
             lazy(LazyThreadSafetyMode.NONE) {
-                if (snap != null) {
-                    buildRows(snap, st, now, seatSuffix = context.getString(R.string.widget_exam_seat_suffix))
-                } else {
-                    emptyList()
-                }
+                buildRows(snap, st, now, seatSuffix = context.getString(R.string.widget_exam_seat_suffix))
             }
         for (id in appWidgetIds) {
             manager.updateAppWidget(

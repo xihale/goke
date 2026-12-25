@@ -3,7 +3,6 @@ package app.goke.data
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.apply
-import app.goke.core.change.canRedo
 import app.goke.core.change.canUndo
 import app.goke.core.change.record
 import app.goke.core.change.undo
@@ -27,8 +26,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * 数据仓库：持有内存快照（StateFlow），所有写入都是「变更集」——写库 + 记录历史 + 更新快照，
- * 因此撤销、预览、导入、AI 修改走同一条路径。
+ * 数据仓库：持有内存快照（StateFlow），所有写入都是「变更集」——写库 + 更新快照，
+ * 仅在内存中保留最近一次可撤销变更集（[lastUndoable]）供单步撤销。
  */
 class Repository(
     private val db: MintDb,
@@ -38,22 +37,10 @@ class Repository(
     private val _snapshot = MutableStateFlow(Snapshot())
     val snapshot: StateFlow<Snapshot> = _snapshot.asStateFlow()
 
-    private val _history = MutableStateFlow<List<OpRow>>(emptyList())
-    val history: StateFlow<List<OpRow>> = _history.asStateFlow()
-
-    /** 操作历史按需加载：从未打开过历史页就不读 oplog（冷启动路径上省掉 100 条大 JSON 的解析）。 */
-    private var historyLoaded = false
-
-    /** 打开历史页（或撤销页）时调用；之后每次提交都会刷新内存中的历史。 */
-    suspend fun ensureHistoryLoaded() =
-        withContext(Dispatchers.IO) {
-            lock.withLock {
-                if (!historyLoaded) {
-                    _history.value = db.ops(100)
-                    historyLoaded = true
-                }
-            }
-        }
+    /** 内存中保留的最近一次可撤销变更集；撤销成功或替换全部数据后清空。 */
+    @Volatile
+    var lastUndoable: ChangeSet? = null
+        private set
 
     private val _ready = MutableStateFlow(false)
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
@@ -68,26 +55,12 @@ class Repository(
 
     private val lock = Mutex()
 
-    /** 缓存已解析的变更集，避免历史页重组时反复 JSON 反序列化；按 LRU 限制上限。 */
-    private val changeSetCache =
-        object : LinkedHashMap<String, ChangeSet>(32, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ChangeSet>?): Boolean = size > CHANGE_SET_CACHE_LIMIT
-        }
-
-    private fun parseChangeSet(op: OpRow): ChangeSet? {
-        synchronized(changeSetCache) {
-            changeSetCache[op.id]?.let { return it }
-        }
-        val parsed = runCatching { ChangeSet.fromJson(op.json) }.getOrNull() ?: return null
-        synchronized(changeSetCache) {
-            changeSetCache[op.id] = parsed
-        }
-        return parsed
-    }
+    internal var loadCount = 0
 
     suspend fun load() =
         withContext(Dispatchers.IO) {
             lock.withLock {
+                loadCount += 1
                 val records = db.loadRecords()
                 // 一次性分组构建快照（旧实现逐条 put()：每条都全表线性查重 + 整表复制，O(N²)）
                 val semesters = ArrayList<Semester>()
@@ -115,10 +88,8 @@ class Repository(
                     }
                 }
                 if (expiredIds.isNotEmpty()) db.write(emptyList(), expiredIds)
-                var snap = Snapshot(semesters, courses, exceptions, events, tasks, lists)
-                snap = withDefaultSemester(snap, now)
+                val snap = Snapshot(semesters, courses, exceptions, events, tasks, lists)
                 _snapshot.value = snap
-                // 历史不在这里读：ensureHistoryLoaded() 由历史页首次进入时触发
                 _ready.value = true
             }
         }
@@ -139,7 +110,7 @@ class Repository(
             lock.withLock { _snapshot.value = withDefaultSemester(_snapshot.value, clock()) }
         }
 
-    /** 应用变更集。[record] 为 false 时不进入历史（例如恢复备份）。 */
+    /** 应用变更集。[record] 为 false 时不更新 [lastUndoable]（例如恢复备份）。 */
     suspend fun commit(
         cs: ChangeSet,
         record: Boolean = true,
@@ -150,33 +121,19 @@ class Repository(
                 val next = _snapshot.value.apply(cs, now)
                 val ids = cs.changes.map { it.record.id }.distinct()
                 val upserts = ids.mapNotNull { next.find(it) }
-                val op = if (record && !cs.isEmpty) OpRow(cs.id, now, cs.description, cs.source.name, cs.toJson(), null) else null
-                db.write(upserts, emptyList(), op)
-                if (op != null) db.trimOps()
+                db.write(upserts, emptyList())
                 _snapshot.value = next
-                // 历史从未被加载过就不再回读 oplog：编辑路径上省掉一次 100 条大 JSON 的查询+解析
-                if (op != null && historyLoaded) _history.value = db.ops(100)
+                if (record && !cs.isEmpty) lastUndoable = cs
                 cs
             }
         }
 
-    /** 某次操作当前能否撤销 / 重做（状态比对，见 [canUndo]、[canRedo]）。 */
-    fun undoable(
-        op: OpRow,
-        snapshot: Snapshot = _snapshot.value,
-    ): Boolean = op.undoneAt == null && parseChangeSet(op)?.let { snapshot.canUndo(it) } == true
-
-    fun redoable(
-        op: OpRow,
-        snapshot: Snapshot = _snapshot.value,
-    ): Boolean = op.undoneAt != null && parseChangeSet(op)?.let { snapshot.canRedo(it) } == true
-
-    /** 撤销某次操作。若之后的操作改动了同样的内容则返回 false，不做任何事。可连续撤销多步。 */
-    suspend fun undo(opId: String): Boolean =
+    /** 撤销最近一次可撤销变更集（若指定 [csId] 则仅在匹配时撤销）。若后续修改改动了相同内容则返回 false。 */
+    suspend fun undo(csId: String? = null): Boolean =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val op = db.opById(opId)?.takeIf { it.undoneAt == null } ?: return@withLock false
-                val cs = parseChangeSet(op) ?: return@withLock false
+                val cs = lastUndoable ?: return@withLock false
+                if (csId != null && cs.id != csId) return@withLock false
                 if (!_snapshot.value.canUndo(cs)) return@withLock false
                 val now = clock()
                 val next = _snapshot.value.undo(cs, now)
@@ -186,41 +143,21 @@ class Repository(
                 val deleteIds = deletes.toHashSet()
                 val upserts = touched.filter { it !in deleteIds }.mapNotNull { next.find(it) }
                 val tombstones = if (trackPurges) addedChanges.map { it.after.withMeta(now, now) } else emptyList()
-                db.write(upserts, deletes, null, opId to now, purged = tombstones)
+                db.write(upserts, deletes, purged = tombstones)
                 _snapshot.value = next
-                if (historyLoaded) _history.value = db.ops(100)
+                lastUndoable = null
                 true
             }
         }
 
-    /** 重做一个已撤销的操作；当前内容已和撤销后不同则返回 false。 */
-    suspend fun redo(opId: String): Boolean =
+    suspend fun restoreFromTrash(records: Collection<Record>) =
         withContext(Dispatchers.IO) {
-            lock.withLock {
-                val op = db.opById(opId)?.takeIf { it.undoneAt != null } ?: return@withLock false
-                val cs = parseChangeSet(op) ?: return@withLock false
-                if (!_snapshot.value.canRedo(cs)) return@withLock false
-                val now = clock()
-                val next = _snapshot.value.apply(cs, now)
-                val upserts =
-                    cs.changes
-                        .map { it.record.id }
-                        .distinct()
-                        .mapNotNull { next.find(it) }
-                db.write(upserts, emptyList(), null, opId to null)
-                _snapshot.value = next
-                if (historyLoaded) _history.value = db.ops(100)
-                true
-            }
-        }
-
-    suspend fun restoreFromTrash(r: Record) =
-        withContext(Dispatchers.IO) {
+            if (records.isEmpty()) return@withContext
             lock.withLock {
                 val now = clock()
-                val restored = r.withMeta(now, null)
-                db.write(listOf(restored), emptyList())
-                _snapshot.value = _snapshot.value.put(restored)
+                val restored = records.map { it.withMeta(now, null) }
+                db.write(restored, emptyList())
+                _snapshot.value = _snapshot.value.putAll(restored)
             }
         }
 
@@ -286,7 +223,7 @@ class Repository(
         }
 
     /**
-     * 用备份整体替换数据（会清空历史）。
+     * 用备份整体替换数据（会清空内存撤销缓存）。
      * 若提供 [beforeReplace]，将在加锁后、清空数据库前执行（例如写入恢复前安全快照）；
      * 该回调抛出异常时会中止替换，避免在未备份的情况下清空现有数据。
      */
@@ -296,16 +233,13 @@ class Repository(
     ) = withContext(Dispatchers.IO) {
         lock.withLock {
             beforeReplace?.invoke(_snapshot.value)
-            db.clearAll()
-            db.write(snapshot.allRecords(), emptyList())
+            db.replaceAll(snapshot.allRecords())
             _snapshot.value = snapshot
-            _history.value = emptyList()
-            synchronized(changeSetCache) { changeSetCache.clear() }
+            lastUndoable = null
         }
     }
 
     companion object {
         const val TRASH_DAYS = 30
-        private const val CHANGE_SET_CACHE_LIMIT = 128
     }
 }

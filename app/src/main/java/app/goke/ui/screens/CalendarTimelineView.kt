@@ -5,7 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -98,9 +97,11 @@ import app.goke.core.change.Edits
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.ui.Actions
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.Nav
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.mintClickable
@@ -161,6 +162,7 @@ internal fun CalendarTimelineView(
     today: LocalDate,
     nowState: State<LocalDateTime>,
     snap: Snapshot,
+    subscribedEvents: List<SubscribedEvent> = emptyList(),
     defaultBlockMinutes: Int,
     actions: Actions,
     nav: Nav,
@@ -206,8 +208,8 @@ internal fun CalendarTimelineView(
             (0 until dayCount).map { currentPageStart.plusDays(it.toLong()) }
         }
     val currentAgendaMap =
-        remember(snap, currentDates, defaultBlockMinutes) {
-            Agenda.range(snap, currentDates.first(), currentDates.last(), defaultBlockMinutes)
+        remember(snap, subscribedEvents, currentDates, defaultBlockMinutes) {
+            Agenda.range(snap, currentDates.first(), currentDates.last(), defaultBlockMinutes, subscribedEvents = subscribedEvents)
         }
     val currentLayouts =
         remember(currentDates, currentAgendaMap) {
@@ -449,7 +451,10 @@ internal fun CalendarTimelineView(
                 )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
 
             // 4. Scrollable 24-hour vertical timeline
             Box(
@@ -474,8 +479,8 @@ internal fun CalendarTimelineView(
                             (0 until dayCount).map { pageStart.plusDays(it.toLong()) }
                         }
                     val pageAgenda =
-                        remember(snap, pageDates, defaultBlockMinutes) {
-                            Agenda.range(snap, pageDates.first(), pageDates.last(), defaultBlockMinutes)
+                        remember(snap, subscribedEvents, pageDates, defaultBlockMinutes) {
+                            Agenda.range(snap, pageDates.first(), pageDates.last(), defaultBlockMinutes, subscribedEvents = subscribedEvents)
                         }
                     val pageLayouts =
                         remember(pageDates, pageAgenda) {
@@ -876,7 +881,7 @@ internal fun CalendarTimelineView(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
-                shadowElevation = 6.dp,
+                shadowElevation = 6.dp, // ui-lint-ok: 拖拽浮层幽灵卡保留 6dp 阴影以区分底层时间轴
                 modifier = Modifier.offset { ghostOffset }.widthIn(min = 140.dp, max = 220.dp),
             ) {
                 Row(
@@ -908,7 +913,11 @@ internal fun CalendarTimelineView(
         overflowAllDayDate?.let { date ->
             val items =
                 currentLayouts.firstOrNull { it.date == date }?.allDayItems
-                    ?: TimelineLayout.layoutDay(date, Agenda.range(snap, date, date, defaultBlockMinutes)[date].orEmpty()).allDayItems
+                    ?: TimelineLayout
+                        .layoutDay(
+                            date,
+                            Agenda.range(snap, date, date, defaultBlockMinutes, subscribedEvents = subscribedEvents)[date].orEmpty(),
+                        ).allDayItems
             MintBottomSheet(onDismissRequest = { overflowAllDayDate = null }) {
                 Column(
                     modifier =
@@ -1006,33 +1015,19 @@ internal fun CalendarTimelineView(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(DurationPresets) { preset ->
-                            val selected = preset == currentDur
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MintTheme.card,
-                                border =
-                                    if (selected) {
-                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                                    } else {
-                                        null
-                                    },
-                                modifier =
-                                    Modifier.mintClickable(role = Role.Button, pressedScale = 0.96f) {
-                                        commitResizeTask(latest, preset)
-                                        activeBlockTask = null
-                                    },
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.timeline_block_minutes, preset),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                )
-                            }
+                    val durationOptions =
+                        DurationPresets.map { preset ->
+                            preset to stringResource(R.string.timeline_block_minutes, preset)
                         }
-                    }
+                    InlineTabStrip(
+                        options = durationOptions,
+                        selected = currentDur,
+                        onSelect = { preset ->
+                            commitResizeTask(latest, preset)
+                            activeBlockTask = null
+                        },
+                        contentPadding = PaddingValues(0.dp),
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1097,17 +1092,19 @@ private fun TimelineHeaderBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier =
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onGotoToday),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
                         Modifier
                             .heightIn(min = 32.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onGotoToday),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -1115,6 +1112,8 @@ private fun TimelineHeaderBar(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -1545,7 +1544,7 @@ private fun UnscheduledTodoDrawer(
                 exit = fadeOut(MintTheme.spec()) + shrinkVertically(),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Filter chips: Today / Inbox / All + quick-create trigger
+                    // Filter tabs: Today / Inbox / All + quick-create trigger
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1557,36 +1556,27 @@ private fun UnscheduledTodoDrawer(
                                 UnscheduledFilter.INBOX to stringResource(R.string.timeline_filter_inbox),
                                 UnscheduledFilter.ALL to stringResource(R.string.timeline_filter_all),
                             )
-                        filters.forEach { (f, label) ->
-                            val selected = f == filter
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier =
-                                    Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .mintClickable(role = Role.Button, pressedScale = 0.96f) { onFilterChange(f) },
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onQuickAdd),
+                        InlineTabStrip(
+                            options = filters,
+                            selected = filter,
+                            onSelect = onFilterChange,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(0.dp),
+                        )
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onQuickAdd),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 32.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -1601,6 +1591,8 @@ private fun UnscheduledTodoDrawer(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
@@ -1657,12 +1649,12 @@ private fun UnscheduledTodoDrawer(
 
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                    border =
-                                        BorderStroke(
-                                            width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                        ),
+                                    color =
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
                                     modifier =
                                         Modifier
                                             .widthIn(min = 132.dp, max = 200.dp)
@@ -1702,7 +1694,12 @@ private fun UnscheduledTodoDrawer(
                                         Text(
                                             text = stringResource(R.string.timeline_block_minutes, dur),
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color =
+                                                if (isSelected) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )

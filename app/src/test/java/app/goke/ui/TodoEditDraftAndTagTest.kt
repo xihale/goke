@@ -228,12 +228,7 @@ class TodoEditDraftAndTagTest {
         // Single Undo reverts BOTH NewList and the task
         val undone =
             runBlocking {
-                app.repo.ensureHistoryLoaded()
-                val opId =
-                    app.repo.history.value
-                        .first()
-                        .id
-                app.repo.undo(opId)
+                app.repo.undo()
             }
         assertTrue("Expected single ChangeSet undo to succeed", undone)
         val afterUndo = app.repo.snapshot.value

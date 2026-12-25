@@ -36,7 +36,10 @@ import app.goke.core.model.Task
 import app.goke.core.show.ShowParser
 import app.goke.data.Settings
 import app.goke.widget.WidgetOverlayActivity
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -66,8 +69,10 @@ class NotifyFixesTest {
 
     @Before
     fun setUp() {
+        ParcelCapture.cancelPendingCatchUpForTest()
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
         }
         app
             .getSharedPreferences("mute", Context.MODE_PRIVATE)
@@ -81,6 +86,12 @@ class NotifyFixesTest {
             .commit()
         CountingNotificationManagerShadow.reset()
         CountingPendingIntentShadow.reset()
+    }
+
+    @After
+    fun tearDown() {
+        ParcelCapture.cancelPendingCatchUpForTest()
+        app.scope.coroutineContext.cancelChildren()
     }
 
     @Test
@@ -783,7 +794,7 @@ class NotifyFixesTest {
             }
         ShadowContentResolver.registerProviderInternal("sms", provider)
 
-        val captured1 = runBlocking { ParcelCapture.scanRecentSmsInbox(app) }
+        val captured1 = runBlocking { withTimeout(5_000L) { ParcelCapture.scanRecentSmsInbox(app) } }
         assertEquals(1, captured1)
         val created =
             app.repo.snapshot.value.tasks
@@ -800,7 +811,7 @@ class NotifyFixesTest {
             .clear()
             .commit()
 
-        val captured2 = runBlocking { ParcelCapture.scanRecentSmsInbox(app) }
+        val captured2 = runBlocking { withTimeout(5_000L) { ParcelCapture.scanRecentSmsInbox(app) } }
         assertEquals(0, captured2)
         val allMatches =
             app.repo.snapshot.value.tasks
@@ -1126,7 +1137,7 @@ class NotifyFixesTest {
 
             val unlockWrapper =
                 receiversWithPerm.firstOrNull { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }
-            assertNotNull("Direct build with READ_SMS should register ACTION_USER_PRESENT", unlockWrapper)
+            assertNotNull("Build with READ_SMS should register ACTION_USER_PRESENT", unlockWrapper)
 
             // Wait for initial onListenerConnected scan to finish, then reset counter
             awaitMainCondition { queryCount.get() >= 1 }
@@ -1693,57 +1704,136 @@ class NotifyFixesTest {
     }
 
     @Test
-    fun shouldDismissOnVolumeChangeMatchesVolumeUpRules() {
+    fun shouldDismissOnVolumeChangeMatchesVolumeDownRules() {
         assertTrue(
-            ReminderAlertService.shouldDismissOnVolumeChange(
-                streamType = AudioManager.STREAM_ALARM,
-                newVolume = 5,
-                prevVolume = 4,
-                maxVolume = 7,
-                audioPlaying = true,
-            ),
-        )
-        assertTrue(
-            ReminderAlertService.shouldDismissOnVolumeChange(
-                streamType = AudioManager.STREAM_ALARM,
-                newVolume = 7,
-                prevVolume = 7,
-                maxVolume = 7,
-                audioPlaying = true,
-            ),
-        )
-        assertFalse(
             ReminderAlertService.shouldDismissOnVolumeChange(
                 streamType = AudioManager.STREAM_ALARM,
                 newVolume = 3,
                 prevVolume = 4,
-                maxVolume = 7,
+                minVolume = 1,
+                audioPlaying = true,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_ALARM,
+                newVolume = 1,
+                prevVolume = 1,
+                minVolume = 1,
                 audioPlaying = true,
             ),
         )
         assertFalse(
             ReminderAlertService.shouldDismissOnVolumeChange(
-                streamType = AudioManager.STREAM_MUSIC,
+                streamType = AudioManager.STREAM_ALARM,
                 newVolume = 5,
                 prevVolume = 4,
-                maxVolume = 15,
+                minVolume = 1,
+                audioPlaying = true,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_MUSIC,
+                newVolume = 4,
+                prevVolume = 5,
+                minVolume = 0,
                 audioPlaying = true,
             ),
         )
         assertTrue(
             ReminderAlertService.shouldDismissOnVolumeChange(
                 streamType = AudioManager.STREAM_RING,
-                newVolume = 3,
-                prevVolume = 2,
-                maxVolume = 7,
+                newVolume = 2,
+                prevVolume = 3,
+                minVolume = 0,
                 audioPlaying = false,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_RING,
+                newVolume = 3,
+                prevVolume = 4,
+                minVolume = 0,
+                audioPlaying = true,
+            ),
+        )
+        assertTrue(
+            ReminderAlertService.shouldDismissOnVolumeChange(
+                streamType = AudioManager.STREAM_NOTIFICATION,
+                newVolume = 3,
+                prevVolume = 4,
+                minVolume = 0,
+                audioPlaying = true,
             ),
         )
     }
 
     @Test
-    fun volumeUpBroadcastDismissesActiveReminderAlertAndIgnoresVolumeDown() {
+    fun volumeDismissWatcherDetectsContentObserverDecreaseAndRestoresVolume() {
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
+        var triggerCount = 0
+        val watcher =
+            VolumeDismissWatcher(
+                context = app,
+                isAudioPlaying = { true },
+                onVolumeDown = {
+                    triggerCount++
+                    true
+                },
+            )
+        watcher.start()
+
+        // 模拟部分 ROM 拦截 VOLUME_CHANGED_ACTION，仅通过 ContentObserver 检测到音量下降并自动还原
+        am.setStreamVolume(AudioManager.STREAM_ALARM, 4, 0)
+        watcher.checkObservedVolumes()
+        assertEquals(1, triggerCount)
+        assertEquals(5, am.getStreamVolume(AudioManager.STREAM_ALARM))
+
+        // 音量未变化（例如亮度等其他设置触发 onChange）不应误触发
+        watcher.checkObservedVolumes()
+        assertEquals(1, triggerCount)
+
+        // 广播缺少 EXTRA_PREV_VOLUME_STREAM_VALUE 时回退到缓存快照并还原音量
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 3),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertEquals(2, triggerCount)
+        assertEquals(5, am.getStreamVolume(AudioManager.STREAM_ALARM))
+
+        // 音量上升不触发
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 6),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertEquals(2, triggerCount)
+
+        watcher.stop()
+    }
+
+    @Test
+    fun isDismissKeyCodeAcceptsVolumeDownAndMediaPauseKeys() {
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_VOLUME_DOWN))
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_STOP))
+        assertTrue(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_HEADSETHOOK))
+        assertFalse(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_VOLUME_UP))
+        assertFalse(Notifications.isDismissKeyCode(android.view.KeyEvent.KEYCODE_BACK))
+    }
+
+    @Test
+    fun volumeDownBroadcastDismissesActiveReminderAlertAndIgnoresVolumeUp() {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         Notifications.ensureChannels(app)
         val serviceIntent =
@@ -1755,7 +1845,17 @@ class NotifyFixesTest {
         val controller = Robolectric.buildService(ReminderAlertService::class.java, serviceIntent).create().startCommand(0, 0)
         assertEquals(888, ReminderAlertService.activeNotifId)
 
-        // 音量减不关闭提醒
+        // 音量加不关闭提醒
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
+                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 5)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 6),
+        )
+        shadowOf(app.mainLooper).idle()
+        assertEquals(888, ReminderAlertService.activeNotifId)
+
+        // 音量减快速关闭提醒、清除通知并还原音量
         app.sendBroadcast(
             Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
                 .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
@@ -1763,18 +1863,9 @@ class NotifyFixesTest {
                 .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 4),
         )
         shadowOf(app.mainLooper).idle()
-        assertEquals(888, ReminderAlertService.activeNotifId)
-
-        // 音量加快速关闭提醒并清除通知
-        app.sendBroadcast(
-            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
-                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_ALARM)
-                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 4)
-                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 5),
-        )
-        shadowOf(app.mainLooper).idle()
         assertEquals(0, ReminderAlertService.activeNotifId)
         assertNull(shadowOf(nm).getNotification(888))
+        assertEquals(5, am.getStreamVolume(AudioManager.STREAM_ALARM))
         controller.destroy()
     }
 
@@ -2010,7 +2101,7 @@ class NotifyFixesTest {
     }
 
     @Test
-    fun volumeUpBroadcastDismissesCourseExamAndDigestRemindersAndKeepsOtherChannels() {
+    fun volumeDownBroadcastDismissesCourseExamAndDigestRemindersAndKeepsOtherChannels() {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         Notifications.ensureChannels(app)
@@ -2053,20 +2144,7 @@ class NotifyFixesTest {
         assertNotNull(shadowOf(nm).getNotification(9102))
         assertNotNull(shadowOf(nm).getNotification(9103))
 
-        // 音量减不关闭提醒
-        app.sendBroadcast(
-            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
-                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
-                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 5)
-                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 4),
-        )
-        shadowOf(app.mainLooper).idle()
-        assertNotNull(shadowOf(nm).getNotification(9100))
-        assertNotNull(shadowOf(nm).getNotification(9101))
-        assertNotNull(shadowOf(nm).getNotification(9102))
-        assertNotNull(shadowOf(nm).getNotification(9103))
-
-        // 音量加关闭所有活跃提醒，但保留其他渠道通知
+        // 音量加不关闭提醒
         app.sendBroadcast(
             Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
                 .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
@@ -2074,12 +2152,25 @@ class NotifyFixesTest {
                 .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 5),
         )
         shadowOf(app.mainLooper).idle()
+        assertNotNull(shadowOf(nm).getNotification(9100))
+        assertNotNull(shadowOf(nm).getNotification(9101))
+        assertNotNull(shadowOf(nm).getNotification(9102))
+        assertNotNull(shadowOf(nm).getNotification(9103))
+
+        // 音量减关闭所有活跃提醒，但保留其他渠道通知
+        app.sendBroadcast(
+            Intent(ReminderAlertService.ACTION_VOLUME_CHANGED)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
+                .putExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, 5)
+                .putExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, 4),
+        )
+        shadowOf(app.mainLooper).idle()
         assertNull(shadowOf(nm).getNotification(9101))
         assertNull(shadowOf(nm).getNotification(9102))
         assertNull(shadowOf(nm).getNotification(9103))
         assertNotNull(shadowOf(nm).getNotification(9100))
 
-        // 无活跃提醒时返回 false，避免吞掉正常音量加按键
+        // 无活跃提醒时返回 false，避免吞掉正常音量减按键
         assertFalse(Notifications.dismissActiveReminders(app))
         Notifications.resetVolumeDismissForTest(app)
     }
@@ -2106,5 +2197,191 @@ class NotifyFixesTest {
         assertTrue(Notifications.dismissActiveReminders(app))
         assertNull(shadowOf(nm).getNotification(9201))
         assertFalse(Notifications.dismissActiveReminders(app))
+    }
+
+    @Test
+    fun customPerCourseReminderOffsetsFireWhenGlobalTogglesAreOff() {
+        val now =
+            LocalDateTime
+                .now()
+                .withHour(8)
+                .withMinute(0)
+                .withSecond(0)
+                .withNano(0)
+        val sem = app.repo.snapshot.value.currentSemester!!
+        val monday = now.toLocalDate().with(DayOfWeek.MONDAY)
+        val sem2 = sem.copy(week1Monday = monday)
+        val normalCustom =
+            Course(
+                id = "c-custom-normal",
+                semesterId = sem.id,
+                name = "数据结构",
+                room = "教1-101",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1),
+                remindMinutes = 0,
+                remindMinutesList = listOf(10),
+                remindPersistent = true,
+            )
+        val examCustom =
+            Course(
+                id = "c-custom-exam",
+                semesterId = sem.id,
+                name = "编译原理",
+                room = "教2-202",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1),
+                kind = EventKind.EXAM,
+                remindMinutesList = listOf(45),
+                remindPersistent = true,
+            )
+        val shiftCustom =
+            Course(
+                id = "c-custom-shift",
+                semesterId = sem.id,
+                name = "图书馆值班",
+                room = "图书馆二楼",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1),
+                kind = EventKind.SHIFT,
+                remindMinutesList = listOf(20),
+                remindPersistent = true,
+            )
+        runBlocking {
+            app.repo.commit(
+                Edits.saveAll(
+                    app.repo.snapshot.value,
+                    listOf(sem2, normalCustom, examCustom, shiftCustom),
+                    "seed custom per-course reminders",
+                    1L,
+                ),
+            )
+        }
+
+        val snap = app.repo.snapshot.value
+        val st =
+            app.settings.value.copy(
+                remindCourse = false,
+                remindExam = false,
+                examRemindPersistent = false,
+            )
+        val reminders = ReminderScheduler.compute(app, snap, st, now)
+        val period5Start = sem2.periods.first { it.index == 5 }.start
+        val courseStart = now.toLocalDate().atTime(period5Start)
+
+        val normalReminders = reminders.filter { it.courseId == normalCustom.id }
+        assertEquals(
+            listOf(courseStart.minusMinutes(10), courseStart),
+            normalReminders.map { it.triggerAt },
+        )
+        assertTrue(normalReminders.all { it.persistent })
+        assertTrue(normalReminders.none { it.important })
+
+        val examReminders = reminders.filter { it.courseId == examCustom.id }
+        assertEquals(listOf(courseStart.minusMinutes(45)), examReminders.map { it.triggerAt })
+        assertTrue(examReminders.all { it.persistent })
+        assertTrue(examReminders.all { it.important })
+
+        val shiftReminders = reminders.filter { it.courseId == shiftCustom.id }
+        assertEquals(listOf(courseStart.minusMinutes(20)), shiftReminders.map { it.triggerAt })
+        assertTrue(shiftReminders.all { it.persistent })
+        assertTrue(shiftReminders.all { it.important })
+    }
+
+    @Test
+    fun coursesWithoutCustomOffsetsFollowGlobalReminderTogglesAndDefaults() {
+        val now =
+            LocalDateTime
+                .now()
+                .withHour(8)
+                .withMinute(0)
+                .withSecond(0)
+                .withNano(0)
+        val sem = app.repo.snapshot.value.currentSemester!!
+        val monday = now.toLocalDate().with(DayOfWeek.MONDAY)
+        val sem2 = sem.copy(week1Monday = monday)
+        val normalDefault =
+            Course(
+                id = "c-default-normal",
+                semesterId = sem.id,
+                name = "高等数学",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1),
+            )
+        val examDefault =
+            Course(
+                id = "c-default-exam",
+                semesterId = sem.id,
+                name = "线性代数",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1),
+                kind = EventKind.EXAM,
+            )
+        val shiftDefault =
+            Course(
+                id = "c-default-shift",
+                semesterId = sem.id,
+                name = "实验室值班",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1),
+                kind = EventKind.SHIFT,
+            )
+        runBlocking {
+            app.repo.commit(
+                Edits.saveAll(
+                    app.repo.snapshot.value,
+                    listOf(sem2, normalDefault, examDefault, shiftDefault),
+                    "seed default courses",
+                    1L,
+                ),
+            )
+        }
+
+        val snap = app.repo.snapshot.value
+        val allOff =
+            app.settings.value.copy(
+                remindCourse = false,
+                remindExam = false,
+            )
+        val offReminders = ReminderScheduler.compute(app, snap, allOff, now)
+        assertTrue(offReminders.none { it.courseId == normalDefault.id })
+        assertTrue(offReminders.none { it.courseId == examDefault.id })
+        assertTrue(offReminders.none { it.courseId == shiftDefault.id })
+
+        val allOn =
+            app.settings.value.copy(
+                remindCourse = true,
+                courseRemindMinutesList = listOf(15, 30),
+                remindExam = true,
+                examRemindMinutesList = listOf(60),
+            )
+        val onReminders = ReminderScheduler.compute(app, snap, allOn, now)
+        val period5Start = sem2.periods.first { it.index == 5 }.start
+        val courseStart = now.toLocalDate().atTime(period5Start)
+
+        assertEquals(
+            listOf(courseStart.minusMinutes(30), courseStart.minusMinutes(15)),
+            onReminders.filter { it.courseId == normalDefault.id }.map { it.triggerAt },
+        )
+        assertEquals(
+            listOf(courseStart.minusMinutes(60)),
+            onReminders.filter { it.courseId == examDefault.id }.map { it.triggerAt },
+        )
+        assertEquals(
+            listOf(courseStart.minusMinutes(30), courseStart.minusMinutes(15)),
+            onReminders.filter { it.courseId == shiftDefault.id }.map { it.triggerAt },
+        )
     }
 }

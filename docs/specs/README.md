@@ -11,3 +11,4 @@
 | S014 | [014-parcel-rule-engine.md](014-parcel-rule-engine.md) | 快递通知识别规则引擎、模板 DSL、内置种子与用户自定义/噪声词 |
 | S015 | [015-mcp.md](015-mcp.md) | 服务端云端 MCP 接口（`POST /mcp`，11 个工具，LWW 写回同步） |
 | S016 | [016-local-mcp.md](016-local-mcp.md) | App 本地 MCP 服务（本机/局域网 HTTP，14 个工具，独占 QuickJS 高级修改与撤销） |
+| S017 | [017-saas-telemetry.md](017-saas-telemetry.md) | 报错/一键报障/DAU 迁至 PostHog Cloud（EU），移除 store 渠道适配与隐私政策更新 |

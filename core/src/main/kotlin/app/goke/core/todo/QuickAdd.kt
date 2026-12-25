@@ -50,6 +50,10 @@ data class QuickAddResult(
     val remindPersistent: Boolean = false,
     /** 由快速输入解析出的重复规则；null 表示非重复任务。 */
     val repeat: Recurrence? = null,
+    /** 由快速输入时间段解析出的日历时间块开始时间；单时刻或无时间输入时为 null。 */
+    val blockStart: LocalDateTime? = null,
+    /** 由快速输入时间段解析出的日历时间块持续分钟数（正整数）；单时刻或无时间输入时为 null。 */
+    val blockMinutes: Int? = null,
 )
 
 enum class QuickTokenKind { DATE, TIME, PRIORITY, LIST, TAG, COURSE, REMIND, REPEAT }
@@ -168,7 +172,7 @@ object QuickAdd {
     private val MONTH_END_DATE_REGEX = Regex("(这|本)?月底")
     private val CN_MONTH_DAY_REGEX = Regex("(\\d{1,2})月(\\d{1,2})[日号]?")
     private val ISO_DATE_REGEX = Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})")
-    private val SLASH_OR_DASH_DATE_REGEX = Regex("(\\d{1,2})[/-](\\d{1,2})")
+    private val SLASH_OR_DASH_DATE_REGEX = Regex("(?<![0-9:：])(\\d{1,2})[/-](\\d{1,2})(?![0-9:：])")
     private val DAY_OF_MONTH_REGEX = Regex("(\\d{1,2})\\s*号")
 
     // Time regexes
@@ -176,6 +180,7 @@ object QuickAdd {
         Regex("$PERIOD?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*$PERIOD?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)")
     private val STD_TIME_REGEX =
         Regex("$PERIOD?\\s*$HOUR_PART\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:$MIN_PART\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)")
+    private val TIME_RANGE_SEP_REGEX = Regex("\\s*[-–~～至到]\\s*")
 
     // Whitespace & multi-line list marker regexes
     private val WHITESPACE_REGEX = Regex("\\s+")
@@ -306,6 +311,26 @@ object QuickAdd {
         }
         if (h == 24) h = 0
         return h.takeIf { it in 0..23 }
+    }
+
+    private fun parseStdTime(
+        period: String,
+        hourStr: String,
+        min1: String,
+        min2: String,
+        impliedPm: Boolean,
+    ): LocalTime? {
+        val hour = cnNumber(hourStr)?.let { adjustHour(period, it, impliedPm) } ?: return null
+        val minStr = min1.ifEmpty { min2 }
+        val mm =
+            when (minStr) {
+                "半", "两刻", "二刻" -> 30
+                "一刻" -> 15
+                "三刻" -> 45
+                "" -> 0
+                else -> cnNumber(minStr)?.takeIf { it in 0..59 }
+            } ?: return null
+        return LocalTime.of(hour, mm)
     }
 
     fun parse(
@@ -609,9 +634,55 @@ object QuickAdd {
                 from = m.range.last + 1
             }
         }
-        // 时间：先解析「差X分Y点」，再解析标准中/混合时间
+        // 时间：先解析起止时间段，再解析「差X分Y点」，最后解析标准单时刻
         var parsedExplicitTime = false
+        var parsedBlockMinutes: Int? = null
         run {
+            var from = 0
+            while (from < scan.length) {
+                val startMatch = STD_TIME_REGEX.find(scan, from) ?: break
+                val sepMatch = TIME_RANGE_SEP_REGEX.matchAt(scan, startMatch.range.last + 1)
+                val endMatch = sepMatch?.let { STD_TIME_REGEX.matchAt(scan, it.range.last + 1) }
+                if (endMatch != null) {
+                    val startPeriod = startMatch.groupValues[1]
+                    val startTime =
+                        parseStdTime(
+                            period = startPeriod,
+                            hourStr = startMatch.groupValues[2],
+                            min1 = startMatch.groupValues[3],
+                            min2 = startMatch.groupValues[4],
+                            impliedPm = impliedPm,
+                        )
+                    val endPeriod = endMatch.groupValues[1].ifEmpty { startPeriod }
+                    val endTime =
+                        parseStdTime(
+                            period = endPeriod,
+                            hourStr = endMatch.groupValues[2],
+                            min1 = endMatch.groupValues[3],
+                            min2 = endMatch.groupValues[4],
+                            impliedPm = impliedPm,
+                        )
+                    if (startTime != null && endTime != null) {
+                        val startTotal = startTime.hour * 60 + startTime.minute
+                        val endTotal = endTime.hour * 60 + endTime.minute
+                        val dur = endTotal - startTotal
+                        if (dur > 0) {
+                            val fullRange = startMatch.range.first..endMatch.range.last
+                            if (consumeToken(fullRange, QuickTokenKind.TIME)) {
+                                time = startTime
+                                parsedBlockMinutes = dur
+                                parsedExplicitTime = true
+                                break
+                            }
+                            from = fullRange.last + 1
+                            continue
+                        }
+                    }
+                }
+                from = startMatch.range.last + 1
+            }
+        }
+        if (!parsedExplicitTime) {
             var from = 0
             while (true) {
                 val m = SUB_TIME_REGEX.find(scan, from) ?: break
@@ -637,20 +708,17 @@ object QuickAdd {
             var from = 0
             while (true) {
                 val m = STD_TIME_REGEX.find(scan, from) ?: break
-                val period = m.groupValues[1]
-                val hour = cnNumber(m.groupValues[2])?.let { adjustHour(period, it, impliedPm) }
-                val minStr = m.groupValues[3].ifEmpty { m.groupValues[4] }
-                val mm =
-                    when (minStr) {
-                        "半", "两刻", "二刻" -> 30
-                        "一刻" -> 15
-                        "三刻" -> 45
-                        "" -> 0
-                        else -> cnNumber(minStr)?.takeIf { it in 0..59 }
-                    }
-                if (hour != null && mm != null) {
+                val parsedTime =
+                    parseStdTime(
+                        period = m.groupValues[1],
+                        hourStr = m.groupValues[2],
+                        min1 = m.groupValues[3],
+                        min2 = m.groupValues[4],
+                        impliedPm = impliedPm,
+                    )
+                if (parsedTime != null) {
                     if (consumeToken(m.range, QuickTokenKind.TIME)) {
-                        time = LocalTime.of(hour, mm)
+                        time = parsedTime
                         break
                     }
                 }
@@ -659,6 +727,8 @@ object QuickAdd {
         }
         val hasTime = time != null
         var due: LocalDateTime? = null
+        var blockStart: LocalDateTime? = null
+        var blockMinutes: Int? = null
         val parsedRepeat = repeat
         if (date != null || time != null || parsedRepeat != null) {
             val baseTime = time ?: LocalTime.MIDNIGHT
@@ -686,7 +756,15 @@ object QuickAdd {
                         }
                     }
                 }
-            due = LocalDateTime.of(d, baseTime)
+            val dur = parsedBlockMinutes
+            if (time != null && dur != null && dur > 0) {
+                val startDt = LocalDateTime.of(d, time)
+                blockStart = startDt
+                blockMinutes = dur
+                due = startDt.plusMinutes(dur.toLong())
+            } else {
+                due = LocalDateTime.of(d, baseTime)
+            }
         }
         val finalRemind = Reminders.normalize(null, remindOffsets)
         val finalPersistent = remindPersistent && finalRemind.isNotEmpty()
@@ -703,6 +781,8 @@ object QuickAdd {
             remindMinutesList = finalRemind,
             remindPersistent = finalPersistent,
             repeat = parsedRepeat,
+            blockStart = blockStart,
+            blockMinutes = blockMinutes,
         )
     }
 

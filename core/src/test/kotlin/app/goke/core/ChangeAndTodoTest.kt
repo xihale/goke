@@ -30,6 +30,7 @@ import app.goke.core.model.Task
 import app.goke.core.model.TaskList
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.QuickAdd
+import app.goke.core.todo.QuickToken
 import app.goke.core.todo.QuickTokenKind
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
@@ -279,6 +280,95 @@ class ChangeAndTodoTest {
         // 清单名后面的中文标点不算进名字
         assertEquals("课程", QuickAdd.parse("#课程，复习", now).listName)
         assertEquals("复习", QuickAdd.parse("#课程，复习", now).title)
+    }
+
+    @Test fun `quick add parses time ranges into calendar blocks`() {
+        // now is 2026-10-23 (Friday) 10:00
+        val r24 = QuickAdd.parse("明天 14:00-16:00 组会 #科研", now)
+        assertEquals("组会", r24.title)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 14, 0), r24.blockStart)
+        assertEquals(120, r24.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 16, 0), r24.due)
+        assertTrue(r24.dueHasTime)
+        assertEquals("科研", r24.listName)
+        assertTrue(r24.tokens.contains(QuickToken("14:00-16:00", QuickTokenKind.TIME)))
+
+        // Period inheritance: end inherits start period 「下午」
+        val cnPeriod = QuickAdd.parse("明天 下午2点-4点 写实验报告", now)
+        assertEquals("写实验报告", cnPeriod.title)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 14, 0), cnPeriod.blockStart)
+        assertEquals(120, cnPeriod.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 16, 0), cnPeriod.due)
+        assertTrue(cnPeriod.dueHasTime)
+        assertTrue(cnPeriod.tokens.contains(QuickToken("下午2点-4点", QuickTokenKind.TIME)))
+
+        // Tilde, fullwidth tilde, 至, 到 separators and half-hour / cross-period ranges
+        val tilde = QuickAdd.parse("明天 9:30~11:00 自习", now)
+        assertEquals("自习", tilde.title)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 9, 30), tilde.blockStart)
+        assertEquals(90, tilde.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 11, 0), tilde.due)
+
+        val fullTilde = QuickAdd.parse("明天 9:30～11:00 自习", now)
+        assertEquals("自习", fullTilde.title)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 9, 30), fullTilde.blockStart)
+        assertEquals(90, fullTilde.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 11, 0), fullTilde.due)
+
+        val cnDao = QuickAdd.parse("明天 下午2点半到4点半 讨论", now)
+        assertEquals("讨论", cnDao.title)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 14, 30), cnDao.blockStart)
+        assertEquals(120, cnDao.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 16, 30), cnDao.due)
+
+        val cnZhi = QuickAdd.parse("明天 上午10点至下午2点 实验室", now)
+        assertEquals("实验室", cnZhi.title)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 10, 0), cnZhi.blockStart)
+        assertEquals(240, cnZhi.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 14, 0), cnZhi.due)
+
+        val impliedPmRange = QuickAdd.parse("明晚 7点-9点 复习", now)
+        assertEquals("复习", impliedPmRange.title)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 19, 0), impliedPmRange.blockStart)
+        assertEquals(120, impliedPmRange.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 21, 0), impliedPmRange.due)
+
+        // Reversed or equal ranges must never produce non-positive blockMinutes
+        val reversed = QuickAdd.parse("明天 16:00-14:00 开会", now)
+        assertNull(reversed.blockStart)
+        assertNull(reversed.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 16, 0), reversed.due)
+        assertTrue(reversed.dueHasTime)
+
+        val equal = QuickAdd.parse("明天 14:00-14:00 开会", now)
+        assertNull(equal.blockStart)
+        assertNull(equal.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 14, 0), equal.due)
+        assertTrue(equal.dueHasTime)
+
+        // Single-time input leaves blockStart/blockMinutes null
+        val single = QuickAdd.parse("明天 14:00 开会", now)
+        assertEquals("开会", single.title)
+        assertNull(single.blockStart)
+        assertNull(single.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 14, 0), single.due)
+        assertTrue(single.dueHasTime)
+
+        // Date hyphen like 10-24 is parsed as a date, not a time range;
+        // conversely 05-10 inside 9:05-10:30 is not falsely parsed as May 10.
+        val dateHyphen = QuickAdd.parse("10-24 交报告", now)
+        assertEquals("交报告", dateHyphen.title)
+        assertEquals(LocalDate.of(2026, 10, 24), dateHyphen.due!!.toLocalDate())
+        assertFalse(dateHyphen.dueHasTime)
+        assertNull(dateHyphen.blockStart)
+        assertNull(dateHyphen.blockMinutes)
+
+        val dateLikeTimeRange = QuickAdd.parse("明天 9:05-10:30 晨会", now)
+        assertEquals("晨会", dateLikeTimeRange.title)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 9, 5), dateLikeTimeRange.blockStart)
+        assertEquals(85, dateLikeTimeRange.blockMinutes)
+        assertEquals(LocalDateTime.of(2026, 10, 24, 10, 30), dateLikeTimeRange.due)
+        assertTrue(dateLikeTimeRange.dueHasTime)
     }
 
     @Test fun `smart lists and recurring completion`() {

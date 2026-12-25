@@ -86,6 +86,13 @@
     attach: 'M16.5 6v11.5a4 4 0 0 1-8 0V5a2.5 2.5 0 0 1 5 0v10.5a1 1 0 0 1-2 0V6H10v9.5a2.5 2.5 0 0 0 5 0V5a4 4 0 0 0-8 0v12.5a5.5 5.5 0 0 0 11 0V6h-1.5Z',
     exam: 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm-7 14H7v-2h5v2Zm5-4H7v-2h10v2Zm0-4H7V7h10v2Z',
     help: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm-1-5h2v2h-2v-2Zm1-9a3 3 0 0 0-3 3h2a1 1 0 1 1 2 0c0 1-1.5 1.25-1.5 3h2c0-1.1 1.5-1.5 1.5-3a3 3 0 0 0-3-3Z',
+    alert: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-2h2v2Zm0-4h-2V7h2v6Z',
+    flag: 'M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6h-5.6Z',
+    calendar: 'M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm0 16H5V10h14v10Zm0-12H5V6h14v2Z',
+    repeat: 'M7 7h10v3l4-4-4-4v3H5v6h2V7Zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4Z',
+    enter: 'M19 7v4H5.83l3.58-3.59L8 6l-6 6 6 6 1.41-1.41L5.83 13H21V7h-2Z',
+    drop: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM4 12a8 8 0 0 1 12.9-6.32L5.68 16.9A7.96 7.96 0 0 1 4 12Zm8 8a7.96 7.96 0 0 1-4.9-1.68L18.32 7.1A8 8 0 0 1 12 20Z',
+    list: 'M3 13h2v-2H3v2Zm0 4h2v-2H3v2Zm0-8h2V7H3v2Zm4 4h14v-2H7v2Zm0 4h14v-2H7v2ZM7 7v2h14V7H7Z',
   };
 
   const SHORTCUT_ITEMS = [
@@ -93,8 +100,9 @@
     ['新建课程 / 待办 / 排班', 'N', 'char'],
     ['搜索任务与快递', '/', 'char'],
     ['切换上一周 / 下一周，或上一月 / 下一月', '[ / ]', 'char'],
+    ['多选任务 / 连选范围', 'Ctrl/Shift + 点击 / ↑↓', 'nav'],
     ['打开 / 关闭快捷键帮助', '?', 'help'],
-    ['关闭浮层或右侧检查器', 'Esc', 'escape'],
+    ['关闭浮层、取消多选或关闭检查器', 'Esc', 'escape'],
   ];
 
   const VIEW_SHORTCUT_MAP = {
@@ -154,7 +162,10 @@
     tasks: new Map(),
     taskLists: new Map(),
     parcelHighlights: {},
+    parcelHighlightsRev: '',
     serverWorkStudy: null,
+    workStudyRev: '',
+    subscribedEvents: [],
     wsWageTouched: savedHourlyWage !== null,
     wsOnePeriodOneHourTouched: savedOnePeriodOneHour !== null,
 
@@ -172,10 +183,28 @@
     onePeriodOneHour: savedOnePeriodOneHour !== null ? savedOnePeriodOneHour : false,
 
     // Inspector & Overlay state
-    inspector: null, // null | { kind: 'course'|'task', id: string|null, draft: object, baseline: string, remoteBaseline: string|null, pendingAction: object|null, remoteNotice: string|null, subtaskDraftText: string, confirmDelete?: boolean }
+    inspector: null, // null | { kind: 'course'|'task'|'event', id: string|null, draft: object, baseline: string, remoteBaseline: string|null, pendingAction: object|null, remoteNotice: string|null, subtaskDraftText: string, confirmDelete?: boolean }
     weekPopoverOpen: false,
     shortcutHelpOpen: false,
     cancelledModal: null, // null | { mode: 'week' } | { mode: 'ghost', courseId: string, week: number }
+    slotPickerModal: null, // null | { dayOfWeek: number, startPeriod: number, endPeriod: number, entries: Array }
+    timetableMaxLanes: 3,
+    batchPreview: null, // null | { rawText: string, items: array, options: object, offline: boolean, submitting: boolean }
+
+    // NLP Quick-Add, Overdue Triage & Multi-Select state
+    quickAdd: {
+      text: '',
+      ignoredTokens: [],
+      parsed: null,
+      offline: false,
+      reqSeq: 0,
+      debounceTimer: null,
+    },
+    overdueTriageExpanded: false,
+    selectedTaskIds: new Set(),
+    lastSelectedTaskId: null,
+    bulkPopover: null, // null | 'reschedule' | 'list' | 'priority' | 'delete'
+    visibleTaskIds: [],
 
     // IME & deferred background render state
     isComposing: false,
@@ -356,6 +385,27 @@
   function formatSubtaskToggleLabel(title) {
     const text = typeof title === 'string' ? title.trim() : '';
     return text ? `切换子任务完成：${text}` : '切换子任务完成';
+  }
+
+  function formatTimetableBlockAriaLabel({
+    visibleParts = [],
+    dayLabel = '',
+    periodLabel = '',
+    extraLabels = [],
+  } = {}) {
+    const normalize = (value) => (typeof value === 'string' ? value.trim() : '');
+    const visiblePrefix = (Array.isArray(visibleParts) ? visibleParts : [])
+      .map(normalize)
+      .filter(Boolean)
+      .join(' ');
+    const contextParts = [
+      dayLabel,
+      periodLabel,
+      ...(Array.isArray(extraLabels) ? extraLabels : []),
+    ]
+      .map(normalize)
+      .filter(Boolean);
+    return [visiblePrefix, ...contextParts].filter(Boolean).join(' · ');
   }
 
   function renderSubtaskToggleButton({ title, done, onClick, dataset }) {
@@ -1600,6 +1650,346 @@
     };
   }
 
+  /* ==================== Synced Events Expansion & Overlap Clustering ==================== */
+  function startOfLocalDay(d) {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+
+  function daysInMonth(year, monthIndex0) {
+    return new Date(year, monthIndex0 + 1, 0).getDate();
+  }
+
+  function expandEventRecurrenceDates(rule, anchorDate, fromDate, toDate) {
+    if (!rule || !rule.freq) return [anchorDate];
+    const MAX_ITER = 6000;
+    const interval = Math.max(1, Number(rule.interval) || 1);
+    const anchor = startOfLocalDay(anchorDate);
+    const from = startOfLocalDay(fromDate);
+    const to = startOfLocalDay(toDate);
+    const until = rule.until ? parseLocalDate(rule.until) : null;
+    const limit = until && until < to ? until : to;
+    if (limit < from || limit < anchor) return [];
+
+    const exSet = new Set(Array.isArray(rule.exDates) ? rule.exDates.map(String) : []);
+    const maxCount = rule.count != null ? Number(rule.count) : null;
+    const canFastForward = maxCount === null && from > anchor;
+    const result = [];
+    let produced = 0;
+
+    const accept = (d) => {
+      if (d < anchor) return true;
+      if (until && d > until) return false;
+      if (maxCount !== null && produced >= maxCount) return false;
+      produced += 1;
+      const ds = formatDate(d);
+      if (!exSet.has(ds) && d >= from && d <= to) {
+        result.push(d);
+      }
+      return d <= limit;
+    };
+
+    let iter = 0;
+    const freq = String(rule.freq).toUpperCase();
+    if (freq === 'DAILY') {
+      let k = canFastForward ? Math.max(0, Math.floor(diffDays(from, anchor) / interval)) : 0;
+      while (iter++ < MAX_ITER) {
+        const d = addDays(anchor, k * interval);
+        if (!accept(d)) break;
+        k += 1;
+      }
+    } else if (freq === 'WEEKLY') {
+      const days =
+        Array.isArray(rule.byDays) && rule.byDays.length > 0
+          ? Array.from(new Set(rule.byDays.map(Number))).filter((n) => n >= 1 && n <= 7).sort((a, b) => a - b)
+          : [isoDayOfWeek(anchor)];
+      const firstWeekMon = addDays(anchor, -(isoDayOfWeek(anchor) - 1));
+      const fromWeekMon = addDays(from, -(isoDayOfWeek(from) - 1));
+      let k = canFastForward ? Math.max(0, Math.floor(diffDays(fromWeekMon, firstWeekMon) / (7 * interval))) : 0;
+      outerWeekly: while (iter++ < MAX_ITER) {
+        const ws = addDays(firstWeekMon, k * interval * 7);
+        for (const dow of days) {
+          const d = addDays(ws, dow - 1);
+          if (d < anchor) continue;
+          if (!accept(d)) break outerWeekly;
+        }
+        k += 1;
+      }
+    } else if (freq === 'MONTHLY') {
+      const days =
+        Array.isArray(rule.byDays) && rule.byDays.length > 0
+          ? Array.from(new Set(rule.byDays.map(Number))).filter((n) => n >= 1 && n <= 31).sort((a, b) => a - b)
+          : [anchor.getDate()];
+      const monthDiff = (from.getFullYear() - anchor.getFullYear()) * 12 + (from.getMonth() - anchor.getMonth());
+      let k = canFastForward ? Math.max(0, Math.floor(monthDiff / interval)) : 0;
+      outerMonthly: while (iter++ < MAX_ITER) {
+        const m = new Date(anchor.getFullYear(), anchor.getMonth() + k * interval, 1);
+        if (m > limit) break;
+        const maxDay = daysInMonth(m.getFullYear(), m.getMonth());
+        for (const dayNum of days) {
+          if (dayNum > maxDay) continue;
+          if (!accept(new Date(m.getFullYear(), m.getMonth(), dayNum))) break outerMonthly;
+        }
+        k += 1;
+      }
+    } else if (freq === 'YEARLY') {
+      const months =
+        Array.isArray(rule.byMonths) && rule.byMonths.length > 0
+          ? Array.from(new Set(rule.byMonths.map(Number))).filter((n) => n >= 1 && n <= 12).sort((a, b) => a - b)
+          : [anchor.getMonth() + 1];
+      const days =
+        Array.isArray(rule.byDays) && rule.byDays.length > 0
+          ? Array.from(new Set(rule.byDays.map(Number))).filter((n) => n >= 1 && n <= 31).sort((a, b) => a - b)
+          : [anchor.getDate()];
+      let k = canFastForward ? Math.max(0, Math.floor((from.getFullYear() - anchor.getFullYear()) / interval)) : 0;
+      outerYearly: while (iter++ < MAX_ITER) {
+        const yr = anchor.getFullYear() + k * interval;
+        const yStart = new Date(yr, 0, 1);
+        if (yStart > limit) break;
+        for (const mo of months) {
+          const md = new Date(yr, mo - 1, 1);
+          if (md > limit) break;
+          const maxDay = daysInMonth(yr, mo - 1);
+          for (const dayNum of days) {
+            if (dayNum > maxDay) continue;
+            if (!accept(new Date(yr, mo - 1, dayNum))) break outerYearly;
+          }
+        }
+        k += 1;
+      }
+    } else {
+      return [anchor];
+    }
+    return result;
+  }
+
+  function expandEventsForRange(fromDate, toDate) {
+    const from = startOfLocalDay(fromDate);
+    const to = startOfLocalDay(toDate);
+    const fromStr = formatDate(from);
+    const toStr = formatDate(to);
+    const results = [];
+
+    for (const ev of state.events.values()) {
+      if (!ev || ev.deletedAt != null) continue;
+      const baseStart = parseLocalDateTime(ev.start);
+      if (!baseStart) continue;
+      const parsedEnd = parseLocalDateTime(ev.end);
+      const baseEnd = parsedEnd && parsedEnd >= baseStart ? parsedEnd : baseStart;
+      const durationMs = Math.max(0, baseEnd.getTime() - baseStart.getTime());
+
+      let starts;
+      if (ev.recurrence && ev.recurrence.freq) {
+        const backDays = Math.floor(durationMs / 86400000) + 1;
+        const dates = expandEventRecurrenceDates(ev.recurrence, baseStart, addDays(from, -backDays), to);
+        starts = dates.map(
+          (d) =>
+            new Date(
+              d.getFullYear(),
+              d.getMonth(),
+              d.getDate(),
+              baseStart.getHours(),
+              baseStart.getMinutes(),
+              baseStart.getSeconds(),
+            ),
+        );
+      } else {
+        starts = [baseStart];
+      }
+
+      for (const s of starts) {
+        const e = new Date(s.getTime() + durationMs);
+        const sDateStr = formatDate(s);
+        const eDateStr = formatDate(e);
+        if (eDateStr < fromStr || sDateStr > toStr) continue;
+        // Non-allDay event ending at 00:00 does not occupy the next day
+        if (
+          !ev.allDay &&
+          eDateStr === fromStr &&
+          e.getHours() === 0 &&
+          e.getMinutes() === 0 &&
+          e.getSeconds() === 0 &&
+          sDateStr !== fromStr
+        ) {
+          continue;
+        }
+        results.push({ event: ev, start: s, end: e });
+      }
+    }
+
+    results.sort((a, b) => a.start.getTime() - b.start.getTime() || String(a.event.title || '').localeCompare(String(b.event.title || '')));
+    return results;
+  }
+
+  function isEventAllDayOrLong(ev, occStart, occEnd) {
+    if (ev && ev.allDay) return true;
+    const durationMin = Math.round(Math.max(0, occEnd.getTime() - occStart.getTime()) / 60000);
+    if (durationMin > 180) return true;
+    const sStr = formatDate(occStart);
+    const eStr = formatDate(occEnd);
+    if (sStr !== eStr) {
+      const endsAtNextMidnight =
+        diffDays(occEnd, occStart) === 1 && occEnd.getHours() === 0 && occEnd.getMinutes() === 0 && occEnd.getSeconds() === 0;
+      if (!endsAtNextMidnight) return true;
+    }
+    return false;
+  }
+
+  function matchesEventTimetableFilter(ev) {
+    if (state.timetableFilter === 'all') return true;
+    const kind = (ev && ev.kind) || 'NORMAL';
+    if (state.timetableFilter === 'NORMAL') return kind === 'NORMAL' || kind === 'COUNTDOWN';
+    return kind === state.timetableFilter;
+  }
+
+  function mapTimedEventToPeriods(startMin, endMin, periods) {
+    const list = (periods && periods.length > 0 ? periods : GDUT_PERIODS).slice(0, 12);
+    if (list.length === 0) return null;
+    const parsed = list.map((p, idx) => ({
+      index: p.index || idx + 1,
+      startMin: parseMinutes(p.start) ?? 0,
+      endMin: parseMinutes(p.end) ?? 0,
+    }));
+    const firstStart = parsed[0].startMin;
+    const lastEnd = parsed[parsed.length - 1].endMin;
+    const effectiveEnd = Math.max(startMin + 1, endMin);
+    if (effectiveEnd <= firstStart || startMin >= lastEnd) {
+      return null;
+    }
+    const overlapping = parsed.filter((p) => p.endMin > startMin && p.startMin < effectiveEnd);
+    if (overlapping.length === 0) {
+      return null;
+    }
+    const startPeriod = Math.min(Math.max(overlapping[0].index, 1), 12);
+    const endPeriod = Math.min(Math.max(overlapping[overlapping.length - 1].index, startPeriod), 12);
+    return { startPeriod, endPeriod };
+  }
+
+  function computeTimetableMaxLanes() {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    if (w >= 1100) return 3;
+    if (w >= 820) return 2;
+    return 1;
+  }
+
+  function layoutTimetableEntries(entries, maxLanes) {
+    const MAX_STACK_BACK_LAYERS = 2;
+    const slots = entries.map(() => ({
+      lane: 0,
+      lanes: 1,
+      stacked: false,
+      hidden: false,
+      overlap: 1,
+      clusterEntries: null,
+    }));
+    const peeks = [];
+
+    for (let day = 1; day <= 7; day += 1) {
+      const dayItems = [];
+      for (let i = 0; i < entries.length; i += 1) {
+        if (entries[i].dayOfWeek === day) dayItems.push({ i, entry: entries[i] });
+      }
+      dayItems.sort(
+        (a, b) =>
+          a.entry.startPeriod - b.entry.startPeriod ||
+          a.entry.endPeriod - b.entry.endPeriod ||
+          a.entry.sortStartMin - b.entry.sortStartMin ||
+          String(a.entry.title || '').localeCompare(String(b.entry.title || '')),
+      );
+
+      let cluster = [];
+      let clusterEnd = 0;
+
+      const flush = () => {
+        if (cluster.length > 1) {
+          // Mirror Android TimetableScreen.kt: courses first, earlier start, longer end
+          const ordered = cluster.slice().sort((a, b) => {
+            const ea = entries[a];
+            const eb = entries[b];
+            if (ea.isCourse !== eb.isCourse) return ea.isCourse ? -1 : 1;
+            if (ea.startPeriod !== eb.startPeriod) return ea.startPeriod - eb.startPeriod;
+            if (ea.endPeriod !== eb.endPeriod) return eb.endPeriod - ea.endPeriod;
+            if (ea.sortStartMin !== eb.sortStartMin) return ea.sortStartMin - eb.sortStartMin;
+            return String(ea.title || '').localeCompare(String(eb.title || ''));
+          });
+
+          if (ordered.length <= maxLanes) {
+            ordered.forEach((idx, lane) => {
+              slots[idx] = {
+                lane,
+                lanes: ordered.length,
+                stacked: false,
+                hidden: false,
+                overlap: ordered.length,
+                clusterEntries: null,
+              };
+            });
+          } else {
+            const clusterEntries = ordered
+              .map((idx) => entries[idx])
+              .sort((a, b) => a.sortStartMin - b.sortStartMin || a.startPeriod - b.startPeriod || String(a.title || '').localeCompare(String(b.title || '')));
+            ordered.forEach((idx, pos) => {
+              slots[idx] = {
+                lane: 0,
+                lanes: 1,
+                stacked: true,
+                hidden: pos > 0,
+                overlap: ordered.length,
+                clusterEntries: pos === 0 ? clusterEntries : null,
+              };
+            });
+
+            const backOrdered = ordered
+              .slice(1)
+              .sort((a, b) => entries[a].startPeriod - entries[b].startPeriod || entries[a].endPeriod - entries[b].endPeriod);
+            const layerEnds = Array(MAX_STACK_BACK_LAYERS).fill(0);
+            for (const itemIdx of backOrdered) {
+              const b = entries[itemIdx];
+              const layer = layerEnds.findIndex((endP) => endP < b.startPeriod);
+              const assignedLayer = layer >= 0 ? layer : Math.min(peeks.length, MAX_STACK_BACK_LAYERS - 1);
+              if (layer >= 0 || peeks.filter((p) => p.frontIdx === ordered[0]).length < MAX_STACK_BACK_LAYERS) {
+                if (layer >= 0) layerEnds[layer] = Math.max(layerEnds[layer], b.endPeriod);
+                peeks.push({
+                  frontIdx: ordered[0],
+                  dayOfWeek: b.dayOfWeek,
+                  startPeriod: b.startPeriod,
+                  endPeriod: b.endPeriod,
+                  span: b.span,
+                  colorIdx: b.colorIdx,
+                  depth: assignedLayer + 1,
+                });
+              }
+            }
+          }
+        }
+        cluster = [];
+      };
+
+      for (const { i, entry } of dayItems) {
+        if (cluster.length > 0 && entry.startPeriod > clusterEnd) {
+          flush();
+        }
+        clusterEnd = cluster.length === 0 ? entry.endPeriod : Math.max(clusterEnd, entry.endPeriod);
+        cluster.push(i);
+      }
+      if (cluster.length > 0) flush();
+    }
+
+    return { slots, peeks };
+  }
+
+  function formatEventCountdown(ev) {
+    const startDt = parseLocalDateTime(ev.start);
+    if (!startDt) return '';
+    const today = new Date();
+    const diff = diffDays(startDt, today);
+    const timePart = ev.allDay ? '' : ` ${pad2(startDt.getHours())}:${pad2(startDt.getMinutes())}`;
+    if (diff === 0) return `今天${timePart}`;
+    if (diff === 1) return `明天${timePart}`;
+    if (diff > 1) return `还有 ${diff} 天`;
+    if (diff === -1) return '昨天';
+    return '已结束';
+  }
+
   function isParcelTask(task) {
     return task.source === 'PARCEL' || Boolean(task.extra && (task.extra.code || task.extra.pickupCode));
   }
@@ -2037,8 +2427,11 @@
 
   function hasParcelHighlightsDiff(current, incoming) {
     if (!incoming || typeof incoming !== 'object') return false;
-    for (const [k, v] of Object.entries(incoming)) {
-      if (current[k] !== v) return true;
+    const cur = current && typeof current === 'object' ? current : {};
+    const incKeys = Object.keys(incoming);
+    if (Object.keys(cur).length !== incKeys.length) return true;
+    for (const k of incKeys) {
+      if (cur[k] !== incoming[k]) return true;
     }
     return false;
   }
@@ -2049,7 +2442,7 @@
   }
 
   function applyBackgroundSyncRender(syncSummary) {
-    const { changedKinds, changedRecords, parcelHighlightsChanged, workStudyChanged } = syncSummary;
+    const { changedKinds, changedRecords, parcelHighlightsChanged, workStudyChanged, subscribedEventsChanged } = syncSummary;
     const topbarEl = document.querySelector('.topbar');
     const mainStageEl = document.getElementById('main-stage');
     const activeEl = document.activeElement;
@@ -2072,7 +2465,8 @@
     const needsMainStage =
       changedRecords.size > 0 ||
       (parcelHighlightsChanged && (state.view === 'tasks' || state.view === 'today')) ||
-      (workStudyChanged && (state.view === 'workstudy' || state.view === 'tasks'));
+      (workStudyChanged && (state.view === 'workstudy' || state.view === 'tasks')) ||
+      (subscribedEventsChanged && state.view === 'today');
 
     if (needsMainStage) {
       const quickAddEl = document.getElementById('quick-add-input');
@@ -2115,20 +2509,32 @@
         state.tasks.clear();
         state.taskLists.clear();
         state.parcelHighlights = {};
+        state.parcelHighlightsRev = '';
         state.serverWorkStudy = null;
+        state.workStudyRev = '';
+        state.subscribedEvents = [];
       }
       let hasDataChanged = false;
       const changedKinds = new Set();
       const changedRecords = new Map();
       let parcelHighlightsChanged = false;
       let workStudyChanged = false;
+      let subscribedEventsChanged = false;
 
       let more = true;
       let guard = 0;
       while (more && guard < 40) {
         guard += 1;
-        const passiveQuery = passive ? '&passive=1' : '';
-        const res = await apiFetch(`/api/v1/sync/pull?since=${state.cursor}&limit=500${passiveQuery}`);
+        const params = new URLSearchParams({
+          since: String(state.cursor),
+          limit: '500',
+        });
+        if (passive) params.set('passive', '1');
+        if (state.cursor > 0) {
+          if (state.parcelHighlightsRev) params.set('parcelHighlightsRev', state.parcelHighlightsRev);
+          if (state.workStudyRev) params.set('workStudyRev', state.workStudyRev);
+        }
+        const res = await apiFetch(`/api/v1/sync/pull?${params.toString()}`);
         if (!res.ok) throw new Error(`同步失败 (${res.status})`);
         const payload = await res.json();
         const records = payload.records || [];
@@ -2145,9 +2551,15 @@
         if (typeof payload.cursor === 'number') {
           state.cursor = payload.cursor;
         }
+        if (typeof payload.parcelHighlightsRev === 'string') {
+          state.parcelHighlightsRev = payload.parcelHighlightsRev;
+        }
+        if (typeof payload.workStudyRev === 'string') {
+          state.workStudyRev = payload.workStudyRev;
+        }
         if (payload.parcelHighlights && typeof payload.parcelHighlights === 'object') {
           if (hasParcelHighlightsDiff(state.parcelHighlights, payload.parcelHighlights)) {
-            state.parcelHighlights = Object.assign({}, state.parcelHighlights, payload.parcelHighlights);
+            state.parcelHighlights = Object.assign({}, payload.parcelHighlights);
             parcelHighlightsChanged = true;
             hasDataChanged = true;
           }
@@ -2163,6 +2575,15 @@
           }
           if (!state.wsOnePeriodOneHourTouched && typeof payload.workStudy.onePeriodOneHour === 'boolean') {
             state.onePeriodOneHour = payload.workStudy.onePeriodOneHour;
+          }
+        }
+        if (Array.isArray(payload.subscribedEvents)) {
+          const prevJson = JSON.stringify(state.subscribedEvents || []);
+          const nextJson = JSON.stringify(payload.subscribedEvents);
+          if (prevJson !== nextJson) {
+            state.subscribedEvents = payload.subscribedEvents;
+            subscribedEventsChanged = true;
+            hasDataChanged = true;
           }
         }
         more = Boolean(payload.more);
@@ -2200,6 +2621,7 @@
           changedRecords,
           parcelHighlightsChanged,
           workStudyChanged,
+          subscribedEventsChanged,
         });
       }
       return true;
@@ -2240,13 +2662,36 @@
       if (rejected.length > 0) {
         for (const r of rejected) applyWireRecord(r);
         toast(options.conflictToast || '存在更新冲突，已从手机端刷新最新数据', true);
+        if (typeof options.onConflict === 'function') {
+          options.onConflict(rejected);
+        }
         await pullSync(false);
         return false;
+      }
+      const committedRecords = Array.isArray(data.records) ? data.records : [];
+      const committedById = new Map();
+      for (const rec of committedRecords) {
+        if (rec && rec.id) committedById.set(rec.id, rec);
       }
       let touchedSemester = false;
       let touchedWorkStudy = false;
       for (const w of wireRecords) {
-        const applied = applyWireRecord(w);
+        const committed = committedById.get(w.id);
+        if (committed) {
+          if (typeof committed.updatedAt === 'number') {
+            w.updatedAt = committed.updatedAt;
+          }
+          if (Object.prototype.hasOwnProperty.call(committed, 'deletedAt')) {
+            w.deletedAt = committed.deletedAt;
+          }
+          if (committed.data && typeof committed.data === 'object') {
+            w.data = committed.data;
+          }
+          if (typeof committed.seq === 'number') {
+            w.seq = committed.seq;
+          }
+        }
+        const applied = applyWireRecord(committed || w);
         if (applied) {
           if (applied.kind === 'semester') touchedSemester = true;
           if (applied.kind === 'course' || applied.kind === 'courseexception' || applied.kind === 'semester') {
@@ -2256,6 +2701,7 @@
       }
       if (touchedWorkStudy) {
         state.serverWorkStudy = null;
+        state.workStudyRev = '';
       }
       state.lastSyncAt = new Date();
       setConnectionState('online');
@@ -2269,6 +2715,9 @@
         refreshMainStagePreservingQuickAdd();
       } else {
         renderMainStage();
+      }
+      if (state.cancelledModal) {
+        renderCancelledModal();
       }
       if (state.inspector && !options.preserveInspector) {
         renderInspector();
@@ -2341,18 +2790,34 @@
       idx = state.undoStack.findIndex((item) => item.id === entryId);
       if (idx === -1) return;
     }
-    const [entry] = state.undoStack.splice(idx, 1);
-    if (entry.toastHandle) entry.toastHandle.dismiss();
+    const entry = state.undoStack[idx];
+    const removeEntry = () => {
+      const currentIdx = state.undoStack.findIndex((item) => item.id === entry.id);
+      if (currentIdx !== -1) {
+        state.undoStack.splice(currentIdx, 1);
+      }
+      if (entry.toastHandle) {
+        entry.toastHandle.dismiss();
+        entry.toastHandle = null;
+      }
+    };
 
     state.undoInFlight = true;
+    let conflicted = false;
     try {
       const now = Date.now();
       const wireRecords = entry.items.map((item) =>
         buildWireRecord(item.typeTag, item.kindName, item.record, item.tombstone ? now : null),
       );
-      await pushWireRecords(wireRecords, entry.undoMessage, {
+      const ok = await pushWireRecords(wireRecords, entry.undoMessage, {
         conflictToast: '手机端已有较新修改，无法撤销，已刷新最新数据',
+        onConflict: () => {
+          conflicted = true;
+        },
       });
+      if (ok || conflicted) {
+        removeEntry();
+      }
     } finally {
       state.undoInFlight = false;
     }
@@ -2511,6 +2976,7 @@
     state.weekPopoverOpen = false;
     weekPopoverFocus.clearTrigger();
     closeShortcutHelp({ restoreFocus: false });
+    closeCancelledModal({ restoreFocus: false });
     if (preserveWorkbench) {
       if (state.inspector && state.inspector.pendingAction) {
         state.inspector.pendingAction = null;
@@ -2722,6 +3188,9 @@
     if (kind === 'course') {
       return view === 'timetable' || view === 'today' || view === 'workstudy';
     }
+    if (kind === 'event') {
+      return view === 'timetable' || view === 'today' || view === 'tasks';
+    }
     if (kind === 'task') {
       return view === 'tasks' || view === 'today';
     }
@@ -2739,6 +3208,7 @@
 
   function openShortcutHelp() {
     closeWeekPopover(false, { restoreFocus: false });
+    closeCancelledModal({ restoreFocus: false });
     shortcutHelpFocus.captureTrigger();
     state.shortcutHelpOpen = true;
     renderShortcutHelp();
@@ -2815,23 +3285,167 @@
   }
 
   function openCancelledWeekModal() {
+    closeWeekPopover(false, { restoreFocus: false });
+    closeShortcutHelp({ restoreFocus: false });
+    cancelledModalFocus.captureTrigger({ itemKind: 'cancelled-week' });
     state.cancelledModal = { mode: 'week' };
     renderCancelledModal();
   }
 
   function openCancelledGhostModal(item) {
     if (!item || !item.course) return;
+    closeWeekPopover(false, { restoreFocus: false });
+    closeShortcutHelp({ restoreFocus: false });
+    const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
+    cancelledModalFocus.captureTrigger({
+      itemKind: 'course',
+      itemId: item.course.id,
+      day: item.dayOfWeek,
+      start: startP,
+    });
     state.cancelledModal = { mode: 'ghost', courseId: item.course.id, week: item.week };
     renderCancelledModal();
   }
 
-  function closeCancelledModal() {
+  function closeCancelledModal({ restoreFocus = true } = {}) {
+    const wasOpen = Boolean(state.cancelledModal);
     state.cancelledModal = null;
     const modal = document.getElementById('cancelled-recovery-modal');
     if (modal) {
       modal.classList.add('hidden');
       modal.replaceChildren();
     }
+    cancelledModalFocus.syncState();
+    if (wasOpen && restoreFocus) cancelledModalFocus.restoreFocus();
+    else cancelledModalFocus.clearTrigger();
+  }
+
+  function openSlotPickerModal(dayOfWeek, startPeriod, endPeriod, entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+    slotPickerFocus.captureTrigger();
+    state.slotPickerModal = {
+      dayOfWeek,
+      startPeriod,
+      endPeriod,
+      entries,
+    };
+    renderSlotPickerModal();
+    slotPickerFocus.focusInitial();
+  }
+
+  function closeSlotPickerModal({ restoreFocus = true } = {}) {
+    const wasOpen = Boolean(state.slotPickerModal);
+    state.slotPickerModal = null;
+    const modal = document.getElementById('slot-picker-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+    slotPickerFocus.syncState();
+    if (wasOpen && restoreFocus) slotPickerFocus.restoreFocus();
+    else slotPickerFocus.clearTrigger();
+  }
+
+  function renderSlotPickerModal() {
+    const modal = document.getElementById('slot-picker-modal');
+    if (!modal) return;
+    const cfg = state.slotPickerModal;
+    if (!cfg || state.view !== 'timetable' || !Array.isArray(cfg.entries) || cfg.entries.length === 0) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      slotPickerFocus.syncState();
+      return;
+    }
+
+    const dayLabel = DAY_NAMES[cfg.dayOfWeek] || '';
+    const periodLabel = cfg.startPeriod === cfg.endPeriod ? `第 ${cfg.startPeriod} 节` : `第 ${cfg.startPeriod}-${cfg.endPeriod} 节`;
+    const list = el('div', { className: 'slot-picker-list' });
+
+    cfg.entries.forEach((entry, idx) => {
+      const topRow = el(
+        'div',
+        { className: 'course-block-top' },
+        el('span', { className: 'title-sm truncate', text: entry.title }),
+      );
+      if (entry.isExam) {
+        topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
+      } else if (entry.isShift) {
+        topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
+      } else if (entry.entryType === 'event') {
+        topRow.appendChild(
+          el('span', {
+            className: 'badge badge--sm badge--surface',
+            text: entry.event && entry.event.source === 'IMPORT' ? '校园活动' : '日程',
+          }),
+        );
+      }
+
+      const subParts = [entry.timeLabel, entry.location, entry.teacher].filter(Boolean);
+      const itemBtn = el(
+        'button',
+        {
+          type: 'button',
+          className: 'slot-picker-item',
+          dataset: {
+            slotEntryType: entry.entryType,
+            slotEntryId: entry.id,
+            overlayInitial: idx === 0 ? 'true' : null,
+          },
+          onClick: () => {
+            closeSlotPickerModal({ restoreFocus: false });
+            if (entry.entryType === 'course') {
+              openCourseInspector(entry.course, entry.occ.originalWeek);
+            } else if (entry.entryType === 'event') {
+              openEventInspector(entry.event);
+            }
+          },
+        },
+        el('span', {
+          className: `slot-picker-bar${entry.isExam ? ' is-exam' : ''}`,
+          dataset: { color: entry.colorIdx },
+          'aria-hidden': 'true',
+        }),
+        el(
+          'div',
+          { className: 'slot-picker-body' },
+          topRow,
+          subParts.length > 0
+            ? el('span', { className: 'label-md text-muted tabular truncate', text: subParts.join(' · ') })
+            : null,
+        ),
+      );
+      list.appendChild(itemBtn);
+    });
+
+    modal.replaceChildren(
+      el(
+        'section',
+        { className: 'slot-picker-modal surface-card' },
+        el(
+          'div',
+          { className: 'section-head' },
+          el(
+            'div',
+            null,
+            el('h2', { id: 'slot-picker-title', className: 'title-md', text: `${dayLabel} ${periodLabel} · ${cfg.entries.length} 项重叠` }),
+            el('span', { className: 'label-md text-muted', text: '选择要查看或编辑的课程与日程' }),
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'icon-btn',
+              'aria-label': '关闭重叠选择列表',
+              onClick: () => closeSlotPickerModal({ restoreFocus: true }),
+            },
+            icon('close', 'ic-18'),
+          ),
+        ),
+        list,
+      ),
+    );
+    modal.classList.remove('hidden');
+    slotPickerFocus.syncState();
   }
 
   function formatCancelledSlotText(item) {
@@ -2848,26 +3462,36 @@
     if (!modal) return;
     const cfg = state.cancelledModal;
     if (!cfg || state.view !== 'timetable') {
-      modal.classList.add('hidden');
-      modal.replaceChildren();
+      if (cfg && state.view !== 'timetable') {
+        closeCancelledModal({ restoreFocus: false });
+        return;
+      }
+      if (cfg) {
+        closeCancelledModal({ restoreFocus: false });
+      } else {
+        modal.classList.add('hidden');
+        modal.replaceChildren();
+        cancelledModalFocus.syncState();
+      }
       return;
     }
     const sem = getActiveSemester();
     const cancelledAll = expandCancelledWeekCourses(sem, state.currentWeek);
     if (cfg.mode === 'week') {
       if (cancelledAll.length === 0) {
-        closeCancelledModal();
+        closeCancelledModal({ restoreFocus: true });
         return;
       }
       const list = el('div', { className: 'cancelled-modal-list' });
-      for (const item of cancelledAll) {
+      for (let idx = 0; idx < cancelledAll.length; idx += 1) {
+        const item = cancelledAll[idx];
         const c = item.course;
         const isExam = c.kind === 'EXAM';
         const isShift = isShiftCourse(c);
         const titleRow = el(
           'div',
           { className: 'course-block-top' },
-          el('span', { className: 'title-sm', text: c.name || '未命名课程' }),
+          el('span', { className: 'label-lg', text: c.name || '未命名课程' }),
         );
         if (isExam) {
           titleRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
@@ -2891,9 +3515,10 @@
                 type: 'button',
                 className: 'btn btn-primary btn-sm',
                 text: '恢复上课',
+                dataset: idx === 0 ? { overlayInitial: 'true' } : undefined,
                 onClick: async () => {
                   const ok = await restoreCourseException(item.exception);
-                  if (ok && cancelledAll.length <= 1) closeCancelledModal();
+                  if (ok && cancelledAll.length <= 1) closeCancelledModal({ restoreFocus: true });
                 },
               }),
               el('button', {
@@ -2901,8 +3526,12 @@
                 className: 'btn btn-soft btn-sm',
                 text: '课程详情',
                 onClick: () => {
-                  closeCancelledModal();
+                  closeCancelledModal({ restoreFocus: false });
                   openCourseInspector(c, item.week);
+                  const inspectorPanel = document.getElementById('inspector');
+                  if (state.inspector && inspectorPanel && !inspectorPanel.contains(document.activeElement)) {
+                    inspectorFocus.focusInitial();
+                  }
                 },
               }),
             ),
@@ -2928,7 +3557,7 @@
                 type: 'button',
                 className: 'icon-btn',
                 'aria-label': '关闭停课列表',
-                onClick: () => closeCancelledModal(),
+                onClick: () => closeCancelledModal({ restoreFocus: true }),
               },
               icon('close', 'ic-18'),
             ),
@@ -2937,12 +3566,13 @@
         ),
       );
       modal.classList.remove('hidden');
+      cancelledModalFocus.syncState();
       return;
     }
 
     const target = cancelledAll.find((it) => it.course.id === cfg.courseId && it.week === cfg.week);
     if (!target) {
-      closeCancelledModal();
+      closeCancelledModal({ restoreFocus: true });
       return;
     }
     const c = target.course;
@@ -2970,7 +3600,7 @@
               type: 'button',
               className: 'icon-btn',
               'aria-label': '关闭恢复弹窗',
-              onClick: () => closeCancelledModal(),
+              onClick: () => closeCancelledModal({ restoreFocus: true }),
             },
             icon('close', 'ic-18'),
           ),
@@ -2982,9 +3612,10 @@
             type: 'button',
             className: 'btn btn-primary btn-sm',
             text: '恢复上课',
+            dataset: { overlayInitial: 'true' },
             onClick: async () => {
               const ok = await restoreCourseException(target.exception);
-              if (ok) closeCancelledModal();
+              if (ok) closeCancelledModal({ restoreFocus: true });
             },
           }),
           el('button', {
@@ -2992,8 +3623,12 @@
             className: 'btn btn-soft btn-sm',
             text: '课程详情',
             onClick: () => {
-              closeCancelledModal();
+              closeCancelledModal({ restoreFocus: false });
               openCourseInspector(c, target.week);
+              const inspectorPanel = document.getElementById('inspector');
+              if (state.inspector && inspectorPanel && !inspectorPanel.contains(document.activeElement)) {
+                inspectorFocus.focusInitial();
+              }
             },
           }),
           el('button', {
@@ -3001,18 +3636,23 @@
             className: 'btn btn-soft btn-sm',
             text: '在此节次新建',
             onClick: () => {
-              closeCancelledModal();
+              closeCancelledModal({ restoreFocus: false });
               openCourseInspector(null, target.week, null, {
                 dayOfWeek: target.dayOfWeek,
                 startPeriod: startP,
                 endPeriod: endP,
               });
+              const inspectorPanel = document.getElementById('inspector');
+              if (state.inspector && inspectorPanel && !inspectorPanel.contains(document.activeElement)) {
+                inspectorFocus.focusInitial();
+              }
             },
           }),
         ),
       ),
     );
     modal.classList.remove('hidden');
+    cancelledModalFocus.syncState();
   }
 
   function switchSemester(semesterId, options = {}) {
@@ -3135,7 +3775,15 @@
     }
     state.view = view;
     state.weekPopoverOpen = false;
+    state.bulkPopover = null;
+    if (view !== 'tasks' && view !== 'today') {
+      state.selectedTaskIds.clear();
+      state.lastSelectedTaskId = null;
+    }
     weekPopoverFocus.clearTrigger();
+    if (state.slotPickerModal) {
+      closeSlotPickerModal({ restoreFocus: false });
+    }
     document.querySelectorAll('#nav-list .nav-item').forEach((btn) => {
       const active = btn.dataset.view === view;
       btn.classList.toggle('is-active', active);
@@ -3248,7 +3896,7 @@
             });
           },
           onClose: () => {
-            closeWeekPopover(true);
+            closeWeekPopover(true, { restoreFocus: true });
           },
         });
         weekSwitcher.appendChild(
@@ -3489,8 +4137,104 @@
       const targetStr = formatDate(targetDt);
       const dayIdx = weekDates.findIndex((dt) => formatDate(dt) === targetStr) + 1;
       if (dayIdx >= 1 && dayIdx <= 7) {
-        flexByDay[dayIdx].push({ task, parcel, exam });
+        flexByDay[dayIdx].push({ type: 'task', task, parcel, exam });
       }
+    }
+
+    // Expand synced events for the visible week
+    const weekEventOccs = expandEventsForRange(weekDates[0], weekDates[6]).filter((occ) =>
+      matchesEventTimetableFilter(occ.event),
+    );
+    const timedEventEntries = [];
+    for (const occ of weekEventOccs) {
+      const ev = occ.event;
+      const allDayOrLong = isEventAllDayOrLong(ev, occ.start, occ.end);
+      const colorIdx = ((ev.colorIndex != null ? ev.colorIndex : 4) % 8 + 8) % 8;
+      const isExam = ev.kind === 'EXAM';
+      const isShift = ev.kind === 'SHIFT';
+
+      if (allDayOrLong) {
+        const startStr = formatDate(occ.start);
+        const endsAtMidnight =
+          !ev.allDay &&
+          occ.end.getHours() === 0 &&
+          occ.end.getMinutes() === 0 &&
+          occ.end.getSeconds() === 0 &&
+          formatDate(occ.end) !== startStr;
+        const effectiveEnd = endsAtMidnight ? addDays(occ.end, -1) : occ.end;
+        const endStr = formatDate(effectiveEnd);
+        for (let d = 1; d <= 7; d += 1) {
+          const ds = formatDate(weekDates[d - 1]);
+          if (ds >= startStr && ds <= endStr) {
+            flexByDay[d].push({
+              type: 'event',
+              event: ev,
+              occ,
+              colorIdx,
+              isExam,
+              timePrefix: '',
+            });
+          }
+        }
+        continue;
+      }
+
+      const occDateStr = formatDate(occ.start);
+      const dayIdx = weekDates.findIndex((dt) => formatDate(dt) === occDateStr) + 1;
+      if (dayIdx < 1 || dayIdx > 7) continue;
+
+      const startMin = occ.start.getHours() * 60 + occ.start.getMinutes();
+      const rawEndMin =
+        formatDate(occ.end) === occDateStr
+          ? occ.end.getHours() * 60 + occ.end.getMinutes()
+          : 24 * 60;
+      const endMin = Math.max(startMin, rawEndMin);
+      const startTimeStr = `${pad2(occ.start.getHours())}:${pad2(occ.start.getMinutes())}`;
+      const endTimeStr = `${pad2(occ.end.getHours())}:${pad2(occ.end.getMinutes())}`;
+      const timeLabel = endMin > startMin ? `${startTimeStr}-${endTimeStr}` : startTimeStr;
+      const mapped = mapTimedEventToPeriods(startMin, endMin, periods);
+
+      if (!mapped) {
+        // Out-of-hours timed event: fall back to all-day strip with explicit HH:mm label
+        flexByDay[dayIdx].push({
+          type: 'event',
+          event: ev,
+          occ,
+          colorIdx,
+          isExam,
+          timePrefix: timeLabel,
+        });
+        continue;
+      }
+
+      const span = Math.max(1, mapped.endPeriod - mapped.startPeriod + 1);
+      const isPast = occDateStr < todayStr || (occDateStr === todayStr && endMin <= nowMin);
+      const isSelected = Boolean(state.inspector && state.inspector.kind === 'event' && state.inspector.id === ev.id);
+
+      timedEventEntries.push({
+        entryType: 'event',
+        isCourse: false,
+        id: ev.id,
+        event: ev,
+        occ,
+        dayOfWeek: dayIdx,
+        startPeriod: mapped.startPeriod,
+        endPeriod: mapped.endPeriod,
+        span,
+        sortStartMin: startMin,
+        sortEndMin: endMin,
+        title: ev.title || '未命名日程',
+        location: formatRoomCompact(ev.location || ''),
+        teacher: ev.category || '',
+        timeLabel,
+        customTime: true,
+        colorIdx,
+        isExam,
+        isShift,
+        isPast,
+        isSelected,
+        persistent: false,
+      });
     }
 
     const hasFlex = flexByDay.some((arr) => arr.length > 0);
@@ -3499,24 +4243,49 @@
       allDayRow.appendChild(el('div', { className: 'tt-allday-label', text: '全天' }));
       for (let d = 1; d <= 7; d += 1) {
         const col = el('div', { className: 'tt-allday-col' });
-        for (const item of flexByDay[d].slice(0, 3)) {
-          const meta = item.parcel ? getParcelMeta(item.task) : null;
-          const lbl = item.parcel
-            ? `${meta.place}${meta.code ? ` · ${meta.code}` : ''}`
-            : item.task.title;
-          col.appendChild(
-            el(
-              'button',
-              {
-                className: `badge badge--interactive badge--flex-item${item.exam ? ' badge--danger' : item.parcel ? ' badge--primary' : ''}`,
-                type: 'button',
-                dataset: { taskId: item.task.id },
-                onClick: () => openTaskInspector(item.task),
-              },
-              icon(item.parcel ? 'parcel' : 'exam', 'ic-14'),
-              el('span', { className: 'truncate', text: lbl }),
-            ),
-          );
+        for (const item of flexByDay[d].slice(0, 4)) {
+          if (item.type === 'event') {
+            const ev = item.event;
+            const evTitle = ev.title || '未命名日程';
+            const lbl = item.timePrefix ? `${item.timePrefix} ${evTitle}` : evTitle;
+            const isSelected = Boolean(state.inspector && state.inspector.kind === 'event' && state.inspector.id === ev.id);
+            col.appendChild(
+              el(
+                'button',
+                {
+                  className: `badge badge--interactive badge--flex-item${item.isExam ? ' badge--danger' : ''}${isSelected ? ' is-selected' : ''}`,
+                  type: 'button',
+                  title: lbl,
+                  'aria-label': `${DAY_NAMES[d]} · ${item.timePrefix ? item.timePrefix : '全天'} · ${evTitle}`,
+                  dataset: {
+                    eventId: ev.id,
+                    color: item.isExam ? null : item.colorIdx,
+                  },
+                  onClick: () => openEventInspector(ev),
+                },
+                item.isExam ? icon('exam', 'ic-14') : null,
+                el('span', { className: 'truncate', text: lbl }),
+              ),
+            );
+          } else {
+            const meta = item.parcel ? getParcelMeta(item.task) : null;
+            const lbl = item.parcel
+              ? `${meta.place}${meta.code ? ` · ${meta.code}` : ''}`
+              : item.task.title;
+            col.appendChild(
+              el(
+                'button',
+                {
+                  className: `badge badge--interactive badge--flex-item${item.exam ? ' badge--danger' : item.parcel ? ' badge--primary' : ''}`,
+                  type: 'button',
+                  dataset: { taskId: item.task.id },
+                  onClick: () => openTaskInspector(item.task),
+                },
+                icon(item.parcel ? 'parcel' : 'exam', 'ic-14'),
+                el('span', { className: 'truncate', text: lbl }),
+              ),
+            );
+          }
         }
         allDayRow.appendChild(col);
       }
@@ -3570,97 +4339,177 @@
       grid.appendChild(el('div', { className: 'tt-today-col', dataset: { day: todayColDay } }));
     }
 
-    const occs = expandWeekCourses(sem, state.currentWeek)
+    const courseEntries = expandWeekCourses(sem, state.currentWeek)
       .filter((occ) => matchesTimetableFilter(occ.course))
-      .sort((a, b) => {
-        const dayDiff = (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
-        if (dayDiff !== 0) return dayDiff;
-        const startDiff = (a.startPeriod || 1) - (b.startPeriod || 1);
-        if (startDiff !== 0) return startDiff;
-        const endDiff = (a.endPeriod || a.startPeriod || 1) - (b.endPeriod || b.startPeriod || 1);
-        if (endDiff !== 0) return endDiff;
-        return String((a.course && a.course.name) || '').localeCompare(String((b.course && b.course.name) || ''));
+      .map((occ) => {
+        const c = occ.course;
+        const startP = Math.min(Math.max(occ.startPeriod || 1, 1), 12);
+        const endP = Math.min(Math.max(occ.endPeriod || startP, startP), 12);
+        const span = Math.max(1, endP - startP + 1);
+        const range = courseTimeRange(occ, periods);
+        const occDate = weekDates[occ.dayOfWeek - 1];
+        const occDateStr = formatDate(occDate);
+        const startMin = parseMinutes(range.start) || 0;
+        const endMin = parseMinutes(range.end) || 0;
+        const isPast = occDateStr < todayStr || (occDateStr === todayStr && endMin <= nowMin);
+        const isSelected = Boolean(state.inspector && state.inspector.kind === 'course' && state.inspector.id === c.id);
+        const colorIdx = ((c.colorIndex || 0) % 8 + 8) % 8;
+        return {
+          entryType: 'course',
+          isCourse: true,
+          id: c.id,
+          course: c,
+          occ,
+          dayOfWeek: occ.dayOfWeek,
+          startPeriod: startP,
+          endPeriod: endP,
+          span,
+          sortStartMin: startMin,
+          sortEndMin: endMin,
+          title: c.name || '未命名课程',
+          location: formatRoomCompact(occ.room),
+          teacher: c.teacher || '',
+          timeLabel: range.custom ? `${range.start}-${range.end}` : `${startP}-${endP}节`,
+          customTime: range.custom,
+          colorIdx,
+          isExam: c.kind === 'EXAM',
+          isShift: isShiftCourse(c),
+          isPast,
+          isSelected,
+          persistent: Boolean(c.remindPersistent),
+        };
       });
 
+    const gridEntries = courseEntries.concat(timedEventEntries).sort((a, b) => {
+      const dayDiff = (a.dayOfWeek || 0) - (b.dayOfWeek || 0);
+      if (dayDiff !== 0) return dayDiff;
+      const startDiff = (a.startPeriod || 1) - (b.startPeriod || 1);
+      if (startDiff !== 0) return startDiff;
+      const endDiff = (a.endPeriod || a.startPeriod || 1) - (b.endPeriod || b.startPeriod || 1);
+      if (endDiff !== 0) return endDiff;
+      return String(a.title || '').localeCompare(String(b.title || ''));
+    });
+
     const occupiedSlots = new Set();
-    for (const occ of occs) {
-      const startP = Math.min(Math.max(occ.startPeriod || 1, 1), 12);
-      const endP = Math.min(Math.max(occ.endPeriod || startP, startP), 12);
-      for (let p = startP; p <= endP; p += 1) {
-        occupiedSlots.add(`${occ.dayOfWeek}-${p}`);
+    for (const entry of gridEntries) {
+      for (let p = entry.startPeriod; p <= entry.endPeriod; p += 1) {
+        occupiedSlots.add(`${entry.dayOfWeek}-${p}`);
       }
     }
 
-    for (const occ of occs) {
-      const c = occ.course;
-      const startP = Math.min(Math.max(occ.startPeriod || 1, 1), 12);
-      const endP = Math.min(Math.max(occ.endPeriod || startP, startP), 12);
-      const span = Math.max(1, endP - startP + 1);
-      const range = courseTimeRange(occ, periods);
-      const occDate = weekDates[occ.dayOfWeek - 1];
-      const occDateStr = formatDate(occDate);
-      const endMin = parseMinutes(range.end) || 0;
-      const isPast = occDateStr < todayStr || (occDateStr === todayStr && endMin <= nowMin);
-      const isSelected = state.inspector && state.inspector.kind === 'course' && state.inspector.id === c.id;
-      const colorIdx = ((c.colorIndex || 0) % 8 + 8) % 8;
-      const isExam = c.kind === 'EXAM';
-      const isShift = isShiftCourse(c);
-      const courseName = c.name || '未命名课程';
+    const maxLanes = computeTimetableMaxLanes();
+    state.timetableMaxLanes = maxLanes;
+    const { slots: entrySlots, peeks } = layoutTimetableEntries(gridEntries, maxLanes);
+
+    for (const peek of peeks) {
+      grid.appendChild(
+        el('div', {
+          className: 'tt-stack-peek',
+          'aria-hidden': 'true',
+          dataset: {
+            day: peek.dayOfWeek,
+            start: peek.startPeriod,
+            span: peek.span,
+            color: peek.colorIdx,
+            peekDepth: peek.depth,
+          },
+        }),
+      );
+    }
+
+    gridEntries.forEach((entry, idx) => {
+      const slot = entrySlots[idx];
+      if (slot.hidden) return;
 
       const topRow = el(
         'div',
         { className: 'course-block-top' },
-        el('span', { className: 'course-block-name', text: courseName }),
+        el('span', { className: 'course-block-name', text: entry.title }),
       );
-      if (isExam) {
+      if (slot.stacked && slot.overlap > 1) {
+        topRow.appendChild(
+          el('span', {
+            className: 'badge badge--sm badge--overlap',
+            dataset: { overlapBadge: 'true' },
+            text: `+${slot.overlap - 1}`,
+          }),
+        );
+      } else if (entry.isExam) {
         topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
-      } else if (isShift) {
+      } else if (entry.isShift) {
         topRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
-      } else if (c.remindPersistent) {
+      } else if (entry.persistent) {
         topRow.appendChild(icon('bell', 'ic-14', '持续提醒'));
       }
 
       const metaLines = el('div', { className: 'course-block-meta' });
-      const roomText = formatRoomCompact(occ.room);
-      if (roomText) metaLines.appendChild(el('span', { className: 'truncate', text: roomText }));
-      const timeLabel = range.custom ? `${range.start}-${range.end}` : `${startP}-${endP}节`;
-      metaLines.appendChild(el('span', { className: 'tabular', text: c.teacher ? `${timeLabel} · ${c.teacher}` : timeLabel }));
+      if (entry.location) metaLines.appendChild(el('span', { className: 'truncate', text: entry.location }));
+      const metaTimeText = entry.teacher ? `${entry.timeLabel} · ${entry.teacher}` : entry.timeLabel;
+      metaLines.appendChild(el('span', { className: 'tabular truncate', text: metaTimeText }));
 
-      const dayLabel = DAY_NAMES[occ.dayOfWeek] || '';
-      const periodLabel = startP === endP ? `第 ${startP} 节` : `第 ${startP}-${endP} 节`;
-      const kindLabel = isExam ? '考试' : isShift ? '勤工' : '';
-      const courseAriaLabel = [
+      const dayLabel = DAY_NAMES[entry.dayOfWeek] || '';
+      const periodLabel = entry.startPeriod === entry.endPeriod ? `第 ${entry.startPeriod} 节` : `第 ${entry.startPeriod}-${entry.endPeriod} 节`;
+      const kindLabel = entry.isExam ? '考试' : entry.isShift ? '勤工' : entry.entryType === 'event' ? '日程' : '';
+      const overlapLabel = slot.stacked && slot.overlap > 1 ? `另有 ${slot.overlap - 1} 项重叠，点击选择` : '';
+      const persistentLabel =
+        entry.entryType === 'course' && !entry.isExam && !entry.isShift && entry.course?.remindPersistent
+          ? '持续提醒'
+          : '';
+      const ariaLabel = formatTimetableBlockAriaLabel({
+        visibleParts: [entry.title, kindLabel, entry.location, metaTimeText],
         dayLabel,
         periodLabel,
-        range.custom ? `${range.start}-${range.end}` : '',
-        courseName,
-        kindLabel,
-        roomText,
-        c.teacher || '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
+        extraLabels: [persistentLabel, overlapLabel],
+      });
+
+      const clusterSelected =
+        slot.stacked &&
+        Array.isArray(slot.clusterEntries) &&
+        slot.clusterEntries.some((ce) => ce.isSelected);
+      const isSelected = entry.isSelected || clusterSelected;
+
+      const blockDataset = {
+        day: entry.dayOfWeek,
+        start: entry.startPeriod,
+        span: entry.span,
+        color: entry.colorIdx,
+      };
+      if (entry.entryType === 'course') blockDataset.courseId = entry.id;
+      else blockDataset.eventId = entry.id;
+      if (slot.lanes > 1) {
+        blockDataset.lanes = slot.lanes;
+        blockDataset.lane = slot.lane;
+      }
+      if (slot.stacked && slot.overlap > 1) {
+        blockDataset.stacked = 'true';
+        blockDataset.overlapCount = slot.overlap;
+        blockDataset.clusterIds = (slot.clusterEntries || []).map((ce) => ce.id).join(',');
+      }
 
       const block = el(
         'button',
         {
           type: 'button',
-          className: `course-block${isPast ? ' is-past' : ''}${isSelected ? ' is-selected' : ''}${isExam ? ' is-exam' : ''}`,
-          'aria-label': courseAriaLabel,
-          dataset: {
-            courseId: c.id,
-            day: occ.dayOfWeek,
-            start: startP,
-            span,
-            color: colorIdx,
+          className: `course-block${entry.isPast ? ' is-past' : ''}${isSelected ? ' is-selected' : ''}${entry.isExam ? ' is-exam' : ''}${slot.stacked ? ' is-stacked' : ''}${entry.entryType === 'event' ? ' is-event' : ''}`,
+          'aria-label': ariaLabel,
+          dataset: blockDataset,
+          onClick: () => {
+            if (slot.stacked && Array.isArray(slot.clusterEntries) && slot.clusterEntries.length > 1) {
+              const minStart = Math.min(...slot.clusterEntries.map((ce) => ce.startPeriod));
+              const maxEnd = Math.max(...slot.clusterEntries.map((ce) => ce.endPeriod));
+              openSlotPickerModal(entry.dayOfWeek, minStart, maxEnd, slot.clusterEntries);
+            } else if (entry.entryType === 'course') {
+              openCourseInspector(entry.course, entry.occ.originalWeek);
+            } else {
+              openEventInspector(entry.event);
+            }
           },
-          onClick: () => openCourseInspector(c, occ.originalWeek),
         },
         topRow,
         metaLines,
       );
       grid.appendChild(block);
-    }
+    });
 
     const cancelledGhosts = cancelledAll.filter((item) => {
       if (!matchesTimetableFilter(item.course)) return false;
@@ -3692,7 +4541,13 @@
       );
       const metaLines = el('div', { className: 'course-block-meta' });
       if (roomText) metaLines.appendChild(el('span', { className: 'truncate', text: roomText }));
-      metaLines.appendChild(el('span', { className: 'tabular', text: `${startP}-${endP}节` }));
+      const compactPeriodText = `${startP}-${endP}节`;
+      metaLines.appendChild(el('span', { className: 'tabular', text: compactPeriodText }));
+      const cancelledAriaLabel = formatTimetableBlockAriaLabel({
+        visibleParts: [courseName, '已停课', roomText, compactPeriodText],
+        dayLabel,
+        periodLabel,
+      });
 
       grid.appendChild(
         el(
@@ -3700,7 +4555,7 @@
           {
             type: 'button',
             className: 'course-block is-cancelled',
-            'aria-label': `已停课 · ${dayLabel} · ${periodLabel} · ${courseName}`,
+            'aria-label': cancelledAriaLabel,
             dataset: {
               cancelledCourseId: c.id,
               day: item.dayOfWeek,
@@ -3813,7 +4668,7 @@
     );
     stage.appendChild(scrollWrap);
 
-    if (occs.length === 0) {
+    if (gridEntries.length === 0) {
       stage.appendChild(
         el(
           'div',
@@ -3833,7 +4688,7 @@
   }
 
   /* ==================== View 2: Today Agenda ==================== */
-  function fillTodaySlots(timelineSlot, parcelSlot, todoCountEl, todoListSlot) {
+  function fillTodaySlots(timelineSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot) {
     const today = new Date();
     const todayStr = formatDate(today);
     const nowMin = today.getHours() * 60 + today.getMinutes();
@@ -3842,7 +4697,8 @@
     const wk = sem ? computeCurrentWeek(sem) : 1;
     const dow = isoDayOfWeek(today);
 
-    // Left column: Chronological timeline (courses + timed tasks)
+    // Left column: All-day/long synced events + chronological timeline (courses + timed events + timed tasks)
+    const todayAllDayEvents = [];
     const timelineItems = [];
     if (sem) {
       for (const occ of expandWeekCourses(sem, wk)) {
@@ -3858,9 +4714,53 @@
           color: ((occ.course.colorIndex || 0) % 8 + 8) % 8,
           isExam: occ.course.kind === 'EXAM',
           isShift: isShiftCourse(occ.course),
+          isSelected: Boolean(state.inspector && state.inspector.kind === 'course' && state.inspector.id === occ.course.id),
           persistent: Boolean(occ.course.remindPersistent),
           dataset: { courseId: occ.course.id },
           onClick: () => openCourseInspector(occ.course, occ.originalWeek),
+        });
+      }
+    }
+
+    for (const occ of expandEventsForRange(today, today)) {
+      const ev = occ.event;
+      const colorIdx = ((ev.colorIndex != null ? ev.colorIndex : 4) % 8 + 8) % 8;
+      const isExam = ev.kind === 'EXAM';
+      const isShift = ev.kind === 'SHIFT';
+      const isSelected = Boolean(state.inspector && state.inspector.kind === 'event' && state.inspector.id === ev.id);
+      if (isEventAllDayOrLong(ev, occ.start, occ.end)) {
+        todayAllDayEvents.push({
+          event: ev,
+          title: ev.title || '未命名日程',
+          location: formatRoomCompact(ev.location || ''),
+          color: colorIdx,
+          isExam,
+          isSelected,
+        });
+      } else {
+        const startMin = occ.start.getHours() * 60 + occ.start.getMinutes();
+        const endMin =
+          formatDate(occ.end) === todayStr
+            ? occ.end.getHours() * 60 + occ.end.getMinutes()
+            : 24 * 60;
+        const startStr = `${pad2(occ.start.getHours())}:${pad2(occ.start.getMinutes())}`;
+        const endStr = endMin > startMin ? `${pad2(occ.end.getHours())}:${pad2(occ.end.getMinutes())}` : '';
+        timelineItems.push({
+          sortMin: startMin,
+          endMin: Math.max(startMin, endMin),
+          start: startStr,
+          end: endStr,
+          title: ev.title || '未命名日程',
+          subtitle: [formatRoomCompact(ev.location || ''), ev.category || ev.note || (ev.source === 'IMPORT' ? '校园活动' : '')]
+            .filter(Boolean)
+            .join(' · '),
+          color: colorIdx,
+          isExam,
+          isShift,
+          isSelected,
+          persistent: false,
+          dataset: { eventId: ev.id },
+          onClick: () => openEventInspector(ev),
         });
       }
     }
@@ -3882,23 +4782,69 @@
         color: 1,
         isExam: isExamTask(task),
         isShift: false,
+        isSelected: Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id),
         persistent: Boolean(task.remindPersistent),
         dataset: { taskId: task.id },
         onClick: () => openTaskInspector(task),
       });
     }
+
+    for (const subEv of state.subscribedEvents || []) {
+      if (!subEv || subEv.date !== todayStr) continue;
+      const isAllDay = Boolean(subEv.allDay);
+      const startMin = isAllDay ? -1 : parseMinutes(subEv.startTime) || 0;
+      const endMin = isAllDay ? 0 : parseMinutes(subEv.endTime) || startMin + 60;
+      const subMeta = [subEv.subscriptionTitle, subEv.location].filter(Boolean).join(' · ');
+      timelineItems.push({
+        sortMin: startMin,
+        endMin,
+        start: isAllDay ? '全天' : subEv.startTime || '',
+        end: isAllDay ? '' : subEv.endTime || '',
+        title: subEv.title || '(无标题)',
+        subtitle: subMeta,
+        color: (((subEv.colorIndex || 0) % 8) + 8) % 8,
+        isExam: false,
+        isShift: false,
+        isSubscribed: true,
+        persistent: false,
+        dataset: { subscribedEventId: subEv.id },
+        onClick: () => openSubscribedEventInspector(subEv),
+      });
+    }
     timelineItems.sort((a, b) => a.sortMin - b.sortMin);
 
+    const totalTodayItems = todayAllDayEvents.length + timelineItems.length;
     timelineSlot.replaceChildren(
       el(
         'div',
         { className: 'section-head' },
         el('h2', { className: 'title-md', text: '今日时间轴' }),
-        el('span', { className: 'label-md text-muted tabular', text: `${timelineItems.length} 项` }),
+        el('span', { className: 'label-md text-muted tabular', text: `${totalTodayItems} 项` }),
       ),
     );
 
-    if (timelineItems.length === 0) {
+    if (todayAllDayEvents.length > 0) {
+      const strip = el('div', { className: 'today-allday-strip', 'aria-label': '今日全天日程' });
+      for (const item of todayAllDayEvents) {
+        const chip = el(
+          'button',
+          {
+            type: 'button',
+            className: `today-allday-chip${item.isExam ? ' is-exam' : ''}${item.isSelected ? ' is-selected' : ''}`,
+            dataset: { eventId: item.event.id, color: item.color },
+            'aria-label': `全天日程 · ${item.title}${item.location ? ` · ${item.location}` : ''}`,
+            onClick: () => openEventInspector(item.event),
+          },
+          el('span', { className: 'badge badge--sm badge--surface', text: item.isExam ? '考试' : '全天' }),
+          el('span', { className: 'truncate', text: item.title }),
+          item.location ? el('span', { className: 'label-md text-muted truncate', text: item.location }) : null,
+        );
+        strip.appendChild(chip);
+      }
+      timelineSlot.appendChild(strip);
+    }
+
+    if (totalTodayItems === 0) {
       timelineSlot.appendChild(
         el(
           'div',
@@ -3907,7 +4853,7 @@
           el('div', { className: 'title-md', text: '今日暂无安排' }),
         ),
       );
-    } else {
+    } else if (timelineItems.length > 0) {
       const list = el('div', { className: 'timeline-list' });
       for (const item of timelineItems) {
         const isPast = item.endMin > 0 && item.endMin <= nowMin;
@@ -3918,6 +4864,7 @@
         );
         if (item.isExam) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
         else if (item.isShift) head.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-primary', text: '勤工' }));
+        else if (item.isSubscribed) head.appendChild(el('span', { className: 'badge badge--sm badge--tag', text: '只读' }));
         else if (item.persistent) head.appendChild(icon('bell', 'ic-14', '持续提醒'));
 
         list.appendChild(
@@ -3925,7 +4872,7 @@
             'button',
             {
               type: 'button',
-              className: `timeline-item${isPast ? ' is-past' : ''}`,
+              className: `timeline-item${isPast ? ' is-past' : ''}${item.isSelected ? ' is-selected' : ''}`,
               dataset: item.dataset,
               onClick: item.onClick,
             },
@@ -3966,8 +4913,14 @@
       parcelSlot.appendChild(renderParcelSection(pendingParcels, '待取快递'));
     }
 
+    if (overdueSlot) {
+      renderOverdueTriageSection(overdueSlot);
+    }
+
     todoCountEl.textContent = `${actionableTodos.length} 项`;
     todoListSlot.replaceChildren();
+    state.visibleTaskIds = actionableTodos.map((t) => t.id);
+    pruneSelectedTasks();
     if (actionableTodos.length === 0) {
       todoListSlot.appendChild(
         el(
@@ -3982,12 +4935,14 @@
       for (const task of actionableTodos) tList.appendChild(renderTaskRow(task));
       todoListSlot.appendChild(tList);
     }
+    renderBulkActionBar();
   }
 
   function renderTodayView(stage) {
     const wrap = el('div', { className: 'page-center' });
     const leftCol = el('section', { id: 'today-timeline-slot', className: 'section-block' });
     const parcelSlot = el('div', { id: 'today-parcel-slot' });
+    const overdueSlot = el('div', { id: 'today-overdue-slot' });
     const todoCountEl = el('span', { id: 'today-todo-count', className: 'label-md text-muted tabular' });
     const todoListSlot = el('div', { id: 'today-todo-list-slot' });
 
@@ -4000,15 +4955,16 @@
         el('h2', { className: 'title-md', text: '今日待办' }),
         todoCountEl,
       ),
+      overdueSlot,
       renderQuickAddBar({
-        placeholder: '输入今日待办标题，回车新建…',
+        placeholder: '输入今日待办（支持时间、!高、#清单、@标签、/课程、提醒），回车新建…',
         overrides: () => ({ due: formatDate(new Date()), dueHasTime: false }),
       }),
       todoListSlot,
     );
 
     const rightCol = el('div', { className: 'section-block' }, parcelSlot, todoBlock);
-    fillTodaySlots(leftCol, parcelSlot, todoCountEl, todoListSlot);
+    fillTodaySlots(leftCol, parcelSlot, overdueSlot, todoCountEl, todoListSlot);
 
     wrap.appendChild(el('div', { className: 'today-grid' }, leftCol, rightCol));
     stage.appendChild(wrap);
@@ -4127,70 +5083,1270 @@
     return section;
   }
 
+  /* ==================== NLP Quick-Add, Overdue Triage & Bulk Actions ==================== */
+  const QUICK_ADD_DEBOUNCE_MS = 120;
+  const QUICK_ADD_PARSE_TIMEOUT_MS = 2500;
+  const MAX_PUSH_BATCH = 1000;
+  const DISMISS_AS_LITERAL_KINDS = new Set(['DATE', 'TIME', 'REPEAT']);
+
+  function isTaskOverdue(task, now = new Date()) {
+    if (!task || task.parentId || task.done || task.dropped || isParcelTask(task) || !task.due) return false;
+    const dt = parseLocalDateTime(task.due);
+    if (!dt) return false;
+    if (task.dueHasTime) return dt.getTime() < now.getTime();
+    return formatDate(dt) < formatDate(now);
+  }
+
+  function getOverdueTasks(now = new Date()) {
+    return Array.from(state.tasks.values())
+      .filter((t) => isTaskOverdue(t, now))
+      .sort((a, b) => {
+        const da = parseLocalDateTime(a.due);
+        const db = parseLocalDateTime(b.due);
+        const ta = da ? da.getTime() : 0;
+        const tb = db ? db.getTime() : 0;
+        if (ta !== tb) return ta - tb;
+        return (b.priority || 0) - (a.priority || 0);
+      });
+  }
+
+  function buildRescheduledTask(task, targetDateStr, clearTimeIfPastNow = null) {
+    if (!targetDateStr) {
+      return Object.assign({}, task, {
+        due: null,
+        dueHasTime: false,
+        startDate: null,
+        blockStart: null,
+        dueBeforeNextClass: false,
+      });
+    }
+    const origDt = task.dueHasTime && task.due ? parseLocalDateTime(task.due) : null;
+    let dropPastTime = false;
+    if (origDt && clearTimeIfPastNow) {
+      const candidate = parseLocalDateTime(`${targetDateStr}T${pad2(origDt.getHours())}:${pad2(origDt.getMinutes())}`);
+      if (candidate && candidate.getTime() < clearTimeIfPastNow.getTime()) {
+        dropPastTime = true;
+      }
+    }
+    const hasTime = Boolean(origDt && !dropPastTime);
+    const dueStr = hasTime
+      ? `${targetDateStr}T${pad2(origDt.getHours())}:${pad2(origDt.getMinutes())}`
+      : `${targetDateStr}T23:59`;
+    return Object.assign({}, task, {
+      due: dueStr,
+      dueHasTime: hasTime,
+      startDate: null,
+      blockStart: null,
+      dueBeforeNextClass: false,
+    });
+  }
+
+  async function triageOverdueTasks(tasks, action) {
+    if (!Array.isArray(tasks) || tasks.length === 0) return;
+    const now = new Date();
+    const todayStr = formatDate(now);
+    const tomorrowStr = formatDate(addDays(now, 1));
+    const wireRecords = [];
+    let clearedPastTime = false;
+
+    for (const task of tasks) {
+      let updated = null;
+      if (action === 'today') {
+        const origDt = task.dueHasTime && task.due ? parseLocalDateTime(task.due) : null;
+        if (origDt) {
+          const candidate = parseLocalDateTime(`${todayStr}T${pad2(origDt.getHours())}:${pad2(origDt.getMinutes())}`);
+          if (candidate && candidate.getTime() < now.getTime()) clearedPastTime = true;
+        }
+        updated = buildRescheduledTask(task, todayStr, now);
+      } else if (action === 'tomorrow') {
+        updated = buildRescheduledTask(task, tomorrowStr, null);
+      } else if (action === 'drop') {
+        updated = Object.assign({}, task, {
+          done: true,
+          dropped: true,
+          doneAt: Date.now(),
+        });
+      }
+      if (updated) {
+        wireRecords.push(buildWireRecord('task', 'Task', updated));
+      }
+    }
+    if (wireRecords.length === 0) return;
+    const n = wireRecords.length;
+    let msg = '';
+    if (action === 'today') {
+      msg = clearedPastTime
+        ? `已将 ${n} 项移到今天（已过时间已清除）`
+        : `已将 ${n} 项逾期任务移到今天`;
+    } else if (action === 'tomorrow') {
+      msg = `已将 ${n} 项逾期任务移到明天`;
+    } else {
+      msg = `已将 ${n} 项逾期任务标记为不做了`;
+    }
+    const ok = await pushWireRecords(wireRecords.slice(0, MAX_PUSH_BATCH), msg, {
+      preserveInspector: true,
+      preserveTopbar: true,
+      preserveQuickAdd: true,
+    });
+    if (ok && getOverdueTasks().length === 0) {
+      state.overdueTriageExpanded = false;
+    }
+  }
+
+  function renderOverdueTriageSection(slot) {
+    slot.replaceChildren();
+    const overdue = getOverdueTasks();
+    if (overdue.length === 0) {
+      state.overdueTriageExpanded = false;
+      return;
+    }
+
+    const wrap = el('div', { className: 'overdue-triage-wrap', id: 'overdue-triage-wrap' });
+    const banner = el(
+      'div',
+      { className: 'overdue-banner', role: 'region', 'aria-label': '逾期任务整理' },
+      el(
+        'div',
+        { className: 'overdue-banner-main' },
+        icon('alert', 'ic-18'),
+        el('span', { text: `${overdue.length} 项逾期任务待整理` }),
+      ),
+      el(
+        'div',
+        { className: 'overdue-banner-actions' },
+        el('button', {
+          type: 'button',
+          className: 'overdue-btn-outline',
+          dataset: { overdueAction: 'all-today' },
+          text: '全部移到今天',
+          onClick: () => triageOverdueTasks(overdue, 'today'),
+        }),
+        el('button', {
+          type: 'button',
+          className: 'overdue-btn-outline',
+          dataset: { overdueAction: 'all-tomorrow' },
+          text: '全部移到明天',
+          onClick: () => triageOverdueTasks(overdue, 'tomorrow'),
+        }),
+        el('button', {
+          type: 'button',
+          className: 'overdue-btn-solid',
+          dataset: { overdueAction: 'toggle-panel' },
+          'aria-expanded': state.overdueTriageExpanded ? 'true' : 'false',
+          text: state.overdueTriageExpanded ? '收起整理' : '展开整理',
+          onClick: () => {
+            state.overdueTriageExpanded = !state.overdueTriageExpanded;
+            renderOverdueTriageSection(slot);
+          },
+        }),
+      ),
+    );
+    wrap.appendChild(banner);
+
+    if (state.overdueTriageExpanded) {
+      const list = el('div', { className: 'overdue-triage-list' });
+      for (const task of overdue) {
+        const dueText = formatRelativeDue(task) || '已逾期';
+        list.appendChild(
+          el(
+            'div',
+            { className: 'overdue-triage-row', dataset: { taskId: task.id } },
+            el(
+              'div',
+              { className: 'overdue-triage-info' },
+              task.priority > 0 ? renderPriorityIndicator(task.priority) : null,
+              el('span', { className: 'body-md truncate', text: task.title || '未命名任务' }),
+              el('span', { className: 'overdue-triage-due tabular', text: dueText }),
+            ),
+            el(
+              'div',
+              { className: 'overdue-triage-actions' },
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-pill btn-sm',
+                dataset: { triageItemAction: 'today', taskId: task.id },
+                text: '今天',
+                onClick: () => triageOverdueTasks([task], 'today'),
+              }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-soft btn-pill btn-sm',
+                dataset: { triageItemAction: 'tomorrow', taskId: task.id },
+                text: '明天',
+                onClick: () => triageOverdueTasks([task], 'tomorrow'),
+              }),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-ghost btn-pill btn-sm',
+                dataset: { triageItemAction: 'drop', taskId: task.id },
+                text: '不做了',
+                onClick: () => triageOverdueTasks([task], 'drop'),
+              }),
+            ),
+          ),
+        );
+      }
+
+      const panel = el(
+        'div',
+        { className: 'overdue-triage-panel', id: 'overdue-triage-panel' },
+        list,
+        el(
+          'div',
+          { className: 'overdue-triage-footer' },
+          el('span', { className: 'label-md text-muted', text: '移到今天会自动清除已过的具体时间，所有变更可在手机端一键撤销' }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-ghost btn-pill btn-sm',
+            dataset: { overdueAction: 'all-drop' },
+            text: '全部不做了',
+            onClick: () => triageOverdueTasks(overdue, 'drop'),
+          }),
+        ),
+      );
+      wrap.appendChild(panel);
+    }
+
+    slot.appendChild(wrap);
+  }
+
+  async function parseTasksViaServer(text, { multiline = false, ignoredTokens = [], timeoutMs = QUICK_ADD_PARSE_TIMEOUT_MS } = {}) {
+    if (!state.token || !text || !text.trim()) {
+      return { ok: true, data: { mode: multiline ? 'multiline' : 'single', item: null, items: [] } };
+    }
+    try {
+      const res = await apiFetch(
+        '/api/v1/tasks/parse',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            text,
+            multiline: Boolean(multiline),
+            ignoredTokens: Array.isArray(ignoredTokens) ? ignoredTokens : [],
+          }),
+        },
+        timeoutMs,
+      );
+      if (!res.ok) {
+        return { ok: false, status: res.status };
+      }
+      const data = await res.json();
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: err };
+    }
+  }
+
+  function formatParsedDueChip(parsed) {
+    if (!parsed || !parsed.due) return '';
+    const d = parseLocalDateTime(parsed.due);
+    if (!d) return '';
+    const today = new Date();
+    const diff = diffDays(d, today);
+    const timePart = parsed.dueHasTime ? ` ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '';
+    if (diff === 0) return `今天${timePart}`;
+    if (diff === 1) return `明天${timePart}`;
+    if (diff === 2) return `后天${timePart}`;
+    const dow = DAY_NAMES[isoDayOfWeek(d)] || '';
+    if (diff > 0 && diff <= 6) return `${dow}${timePart}`;
+    return `${d.getMonth() + 1}/${d.getDate()}${timePart}`;
+  }
+
+  function formatRemindChipLabel(parsed) {
+    if (!parsed || !Array.isArray(parsed.remindMinutesList) || parsed.remindMinutesList.length === 0) return '';
+    const parts = parsed.remindMinutesList.map((m) => {
+      if (m === 0) return '准时';
+      if (m >= 1440 && m % 1440 === 0) return `提前${m / 1440}天`;
+      if (m >= 60 && m % 60 === 0) return `提前${m / 60}小时`;
+      return `提前${m}分钟`;
+    });
+    return `${parts.join(' / ')}${parsed.remindPersistent ? '持续提醒' : '提醒'}`;
+  }
+
+  function formatRepeatChipLabel(repeat) {
+    if (!repeat || !repeat.freq) return '';
+    const interval = repeat.interval || 1;
+    const freqMap = { DAILY: '天', WEEKLY: '周', MONTHLY: '月', YEARLY: '年' };
+    const unit = freqMap[repeat.freq] || repeat.freq;
+    const base = interval === 1 ? `每${unit}` : `每${interval}${unit}`;
+    if (repeat.freq === 'WEEKLY' && Array.isArray(repeat.byDays) && repeat.byDays.length > 0) {
+      const days = repeat.byDays.slice().sort((a, b) => a - b).map((d) => (DAY_NAMES[d] || '').replace('周', '')).join('、');
+      return `${base}${days ? `(${days})` : ''}`;
+    }
+    return base;
+  }
+
+  function formatTokenChipDisplay(token, parsed) {
+    const kind = (token.kind || '').toUpperCase();
+    if (kind === 'PRIORITY') {
+      const pMeta = PRIORITY_META[parsed && parsed.priority];
+      return pMeta ? pMeta.label : token.text;
+    }
+    if (kind === 'COURSE' && parsed && parsed.courseDisplayName) {
+      const nextDue = parsed.nextClassDue ? formatRelativeDue({ due: parsed.nextClassDue, dueHasTime: true }) : '';
+      return nextDue ? `/${parsed.courseDisplayName} · ${nextDue}` : `/${parsed.courseDisplayName}`;
+    }
+    if (kind === 'REMIND') {
+      return formatRemindChipLabel(parsed) || token.text;
+    }
+    if (kind === 'REPEAT') {
+      return formatRepeatChipLabel(parsed && parsed.repeat) || token.text;
+    }
+    if (kind === 'DATE' || kind === 'TIME') {
+      return token.text;
+    }
+    return token.text;
+  }
+
+  function removeTokenTextFromInput(raw, tokenText) {
+    if (!raw || !tokenText) return raw;
+    const idx = raw.indexOf(tokenText);
+    if (idx < 0) return raw;
+    const before = raw.slice(0, idx);
+    const after = raw.slice(idx + tokenText.length);
+    return `${before} ${after}`.replace(/\s{2,}/g, ' ').trim();
+  }
+
+  function buildWireRecordsFromParsedItems(items, resolvedOverrides = {}) {
+    const wireRecords = [];
+    const createdListsByName = new Map();
+    const existingLists = Array.from(state.taskLists.values());
+    let nextSort = existingLists.length;
+    const generatedTaskIds = [];
+    const resolvedListIds = [];
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const parentIdx = typeof item.parentIndex === 'number' && item.parentIndex >= 0 && item.parentIndex < i ? item.parentIndex : null;
+      const parentId = parentIdx !== null ? generatedTaskIds[parentIdx] : null;
+
+      let listId = parentIdx !== null ? resolvedListIds[parentIdx] : (resolvedOverrides.listId || null);
+      if (item.listId && state.taskLists.has(item.listId)) {
+        listId = item.listId;
+      } else if (item.listName) {
+        const lower = item.listName.toLowerCase();
+        const existing = existingLists.find((l) => l.name === item.listName) || existingLists.find((l) => (l.name || '').toLowerCase() === lower);
+        if (existing) {
+          listId = existing.id;
+        } else if (createdListsByName.has(lower)) {
+          listId = createdListsByName.get(lower).id;
+        } else {
+          const newList = {
+            id: uuid(),
+            name: item.listName,
+            colorIndex: nextSort % 8,
+            sort: nextSort,
+            updatedAt: 0,
+          };
+          nextSort += 1;
+          createdListsByName.set(lower, newList);
+          wireRecords.push(buildWireRecord('taskList', 'TaskList', newList));
+          listId = newList.id;
+        }
+      }
+
+      const hasCourse = Boolean(item.courseId);
+      let due = hasCourse ? null : (item.due || null);
+      let dueHasTime = hasCourse ? false : Boolean(item.dueHasTime);
+      if (!hasCourse && !due && parentIdx === null && resolvedOverrides.due) {
+        due = resolvedOverrides.due;
+        dueHasTime = Boolean(resolvedOverrides.dueHasTime);
+      }
+
+      const remindList = Array.isArray(item.remindMinutesList) ? item.remindMinutesList.slice() : [];
+      const taskObj = createBlankTask(
+        Object.assign({}, resolvedOverrides, {
+          title: (item.title || '').trim() || '未命名任务',
+          listId,
+          tags: Array.isArray(item.tags) ? item.tags.slice() : [],
+          priority: typeof item.priority === 'number' ? item.priority : 0,
+          due,
+          dueHasTime,
+          courseId: hasCourse ? item.courseId : (resolvedOverrides.courseId || null),
+          dueBeforeNextClass: hasCourse ? Boolean(item.dueBeforeNextClass !== false) : false,
+          parentId,
+          remindMinutes: remindList.length > 0 ? remindList[0] : null,
+          remindMinutesList: remindList,
+          remindPersistent: Boolean(item.remindPersistent && remindList.length > 0),
+          repeat: item.repeat || null,
+          extra: Object.assign({}, resolvedOverrides.extra || {}),
+        }),
+      );
+      generatedTaskIds.push(taskObj.id);
+      resolvedListIds.push(listId);
+      wireRecords.push(buildWireRecord('task', 'Task', taskObj));
+    }
+    return wireRecords;
+  }
+
+  function localFallbackSplitLines(rawText) {
+    const out = [];
+    let lastTop = null;
+    const lines = String(rawText || '').split(/\r?\n/);
+    for (const raw of lines) {
+      if (!raw.trim()) continue;
+      const indented = /^\s+/.test(raw);
+      const dash = /^\s*[-–—*•]\s+/.test(raw);
+      const body = raw.trim().replace(/^(?:[-–—*•]|(?:\d+[.、)）]))\s*/, '').trim();
+      if (!body) continue;
+      const parentIndex = (indented || dash) && lastTop !== null ? lastTop : null;
+      out.push({
+        title: body,
+        due: null,
+        dueHasTime: false,
+        priority: 0,
+        listName: null,
+        listId: null,
+        tags: [],
+        courseName: null,
+        courseId: null,
+        dueBeforeNextClass: false,
+        remindMinutesList: [],
+        remindPersistent: false,
+        repeat: null,
+        tokens: [],
+        parentIndex,
+      });
+      if (parentIndex === null) lastTop = out.length - 1;
+    }
+    return out;
+  }
+
+  function closeBatchPreviewModal() {
+    state.batchPreview = null;
+    const modal = document.getElementById('batch-preview-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+    const input = document.getElementById('quick-add-input');
+    if (input) input.focus();
+  }
+
+  function renderBatchPreviewModal() {
+    const modal = document.getElementById('batch-preview-modal');
+    if (!modal) return;
+    if (!state.batchPreview) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      return;
+    }
+
+    const { items, offline, submitting } = state.batchPreview;
+    const parentCount = items.filter((it) => it.parentIndex === null || it.parentIndex === undefined).length;
+    const subCount = items.length - parentCount;
+
+    const listEl = el('div', { className: 'batch-preview-list' });
+    for (const item of items) {
+      const isSub = typeof item.parentIndex === 'number';
+      const badges = el('div', { className: 'batch-preview-badges' });
+      const dueLabel = formatParsedDueChip(item);
+      if (dueLabel) badges.appendChild(el('span', { className: 'quick-token-chip is-date', text: dueLabel }));
+      if (item.priority > 0 && PRIORITY_META[item.priority]) {
+        badges.appendChild(el('span', { className: 'quick-token-chip is-priority', text: PRIORITY_META[item.priority].label }));
+      }
+      if (item.listName) badges.appendChild(el('span', { className: 'quick-token-chip is-list', text: `#${item.listName}` }));
+      if (Array.isArray(item.tags)) {
+        for (const tag of item.tags) {
+          badges.appendChild(el('span', { className: 'quick-token-chip is-tag', text: `@${tag}` }));
+        }
+      }
+      if (item.courseDisplayName || item.courseName) {
+        badges.appendChild(el('span', { className: 'quick-token-chip is-course', text: `/${item.courseDisplayName || item.courseName}` }));
+      }
+      const remindLabel = formatRemindChipLabel(item);
+      if (remindLabel) badges.appendChild(el('span', { className: 'quick-token-chip is-remind', text: remindLabel }));
+      const repeatLabel = formatRepeatChipLabel(item.repeat);
+      if (repeatLabel) badges.appendChild(el('span', { className: 'quick-token-chip is-repeat', text: repeatLabel }));
+
+      listEl.appendChild(
+        el(
+          'div',
+          { className: `batch-preview-item${isSub ? ' is-subtask' : ''}` },
+          el(
+            'div',
+            { className: 'batch-preview-item-head' },
+            isSub ? el('span', { className: 'batch-preview-subtask-tag', text: '子任务' }) : null,
+            el('span', { className: 'body-md', text: item.title || '未命名任务' }),
+          ),
+          badges.childNodes.length > 0 ? badges : null,
+        ),
+      );
+    }
+
+    const summaryText = subCount > 0
+      ? `共 ${items.length} 项（${parentCount} 条主任务，${subCount} 条子任务）`
+      : `共 ${items.length} 条任务`;
+
+    const card = el(
+      'div',
+      { className: 'modal-card batch-preview-card' },
+      el(
+        'div',
+        { className: 'modal-header' },
+        el('h2', { id: 'batch-preview-title', className: 'title-lg', text: '批量新建预览' }),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            'aria-label': '关闭批量预览',
+            onClick: closeBatchPreviewModal,
+          },
+          icon('close', 'ic-18'),
+        ),
+      ),
+      offline
+        ? el('p', { className: 'label-md text-muted', text: '解析服务暂不可用，已按行拆分并保留原始标题' })
+        : null,
+      listEl,
+      el(
+        'div',
+        { className: 'batch-preview-footer' },
+        el('span', { className: 'label-md text-muted tabular', text: summaryText }),
+        el(
+          'div',
+          { className: 'batch-preview-footer-actions' },
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-pill',
+            text: '取消',
+            disabled: submitting,
+            onClick: closeBatchPreviewModal,
+          }),
+          el('button', {
+            id: 'batch-preview-confirm-btn',
+            type: 'button',
+            className: 'btn btn-primary btn-pill',
+            text: submitting ? '正在创建…' : `确认新建 ${items.length} 项`,
+            disabled: submitting || items.length === 0,
+            onClick: commitBatchPreview,
+          }),
+        ),
+      ),
+    );
+
+    modal.replaceChildren(card);
+    modal.classList.remove('hidden');
+    modal.onclick = (e) => {
+      if (e.target === modal && !state.batchPreview?.submitting) closeBatchPreviewModal();
+    };
+  }
+
+  async function commitBatchPreview() {
+    if (!state.batchPreview || state.batchPreview.submitting) return;
+    const { items, options } = state.batchPreview;
+    if (!items || items.length === 0) {
+      closeBatchPreviewModal();
+      return;
+    }
+    state.batchPreview.submitting = true;
+    renderBatchPreviewModal();
+    try {
+      const resolvedOverrides =
+        typeof options.overrides === 'function' ? options.overrides() : (options.overrides || {});
+      const wireRecords = buildWireRecordsFromParsedItems(items, resolvedOverrides);
+      if (wireRecords.length > MAX_PUSH_BATCH) {
+        toast(`单次最多推送 ${MAX_PUSH_BATCH} 条记录，已自动截断`, true);
+      }
+      const ok = await pushWireRecords(
+        wireRecords.slice(0, MAX_PUSH_BATCH),
+        `已批量新建 ${items.length} 项任务（手机端可一键撤销）`,
+        {
+          preserveInspector: true,
+          preserveTopbar: true,
+          preserveQuickAdd: true,
+        },
+      );
+      if (ok) {
+        state.quickAdd.text = '';
+        state.quickAdd.ignoredTokens = [];
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = false;
+        const input = document.getElementById('quick-add-input');
+        if (input) input.value = '';
+        const chipsSlot = document.getElementById('quick-add-chips');
+        if (chipsSlot) {
+          chipsSlot.replaceChildren();
+          chipsSlot.classList.add('hidden');
+        }
+        const statusSlot = document.getElementById('quick-add-status');
+        if (statusSlot) {
+          statusSlot.replaceChildren();
+          statusSlot.classList.add('hidden');
+        }
+        closeBatchPreviewModal();
+      } else if (state.batchPreview) {
+        state.batchPreview.submitting = false;
+        renderBatchPreviewModal();
+      }
+    } catch (_) {
+      if (state.batchPreview) {
+        state.batchPreview.submitting = false;
+        renderBatchPreviewModal();
+      }
+    }
+  }
+
   function renderQuickAddBar(options = {}) {
-    const placeholder = options.placeholder || '输入待办标题，回车新建…';
+    const placeholder = options.placeholder || '输入待办（支持时间、!高、#清单、@标签、/课程、提醒），回车新建…';
     let submitting = false;
+
+    const chipsSlot = el('div', { id: 'quick-add-chips', className: 'quick-add-chips hidden', 'aria-live': 'polite' });
+    const statusSlot = el('div', { id: 'quick-add-status', className: 'quick-add-status hidden', role: 'status' });
+
+    function updateChipsAndStatus() {
+      chipsSlot.replaceChildren();
+      statusSlot.replaceChildren();
+
+      const parsed = state.quickAdd.parsed;
+      const tokens = parsed && Array.isArray(parsed.tokens) ? parsed.tokens : [];
+      if (tokens.length > 0 && input.value.trim()) {
+        // Deduplicate DATE + TIME into a crisp combined preview when both exist or show each token chip
+        for (const tok of tokens) {
+          const kindLower = String(tok.kind || 'date').toLowerCase();
+          const label = formatTokenChipDisplay(tok, parsed);
+          const chip = el(
+            'span',
+            {
+              className: `quick-token-chip is-${kindLower}`,
+              dataset: { tokenKind: tok.kind, tokenText: tok.text },
+            },
+            kindLower === 'remind' ? icon('bell', 'ic-14') : kindLower === 'repeat' ? icon('repeat', 'ic-14') : null,
+            el('span', { text: label }),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'quick-token-chip-close',
+                'aria-label': `取消识别 ${tok.text}`,
+                title: DISMISS_AS_LITERAL_KINDS.has(tok.kind) ? '点击保留为普通标题文字' : '点击移除此标记',
+                onClick: (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (DISMISS_AS_LITERAL_KINDS.has(tok.kind)) {
+                    const exists = state.quickAdd.ignoredTokens.some((t) => t.text === tok.text && t.kind === tok.kind);
+                    if (!exists) {
+                      state.quickAdd.ignoredTokens.push({ text: tok.text, kind: tok.kind });
+                    }
+                  } else {
+                    input.value = removeTokenTextFromInput(input.value, tok.text);
+                    state.quickAdd.text = input.value;
+                  }
+                  triggerParseNow();
+                  input.focus();
+                },
+              },
+              icon('close', 'ic-14'),
+            ),
+          );
+          chipsSlot.appendChild(chip);
+        }
+        chipsSlot.classList.remove('hidden');
+      } else {
+        chipsSlot.classList.add('hidden');
+      }
+
+      if (state.quickAdd.offline && input.value.trim()) {
+        statusSlot.className = 'quick-add-status is-offline';
+        statusSlot.appendChild(icon('alert', 'ic-14'));
+        statusSlot.appendChild(el('span', { text: '智能解析暂不可用，回车将按纯文本标题新建' }));
+      } else {
+        statusSlot.className = 'quick-add-status hidden';
+      }
+    }
+
+    async function triggerParseNow() {
+      const raw = input.value;
+      state.quickAdd.text = raw;
+      state.quickAdd.ignoredTokens = state.quickAdd.ignoredTokens.filter((t) => raw.includes(t.text));
+      if (!raw.trim()) {
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = false;
+        updateChipsAndStatus();
+        return;
+      }
+      const seq = ++state.quickAdd.reqSeq;
+      const res = await parseTasksViaServer(raw, {
+        multiline: false,
+        ignoredTokens: state.quickAdd.ignoredTokens,
+      });
+      if (seq !== state.quickAdd.reqSeq) return;
+      if (res.ok && res.data && res.data.item) {
+        state.quickAdd.parsed = res.data.item;
+        state.quickAdd.offline = false;
+      } else if (res.ok) {
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = false;
+      } else {
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = true;
+      }
+      updateChipsAndStatus();
+    }
+
+    function scheduleDebouncedParse() {
+      if (state.quickAdd.debounceTimer) {
+        clearTimeout(state.quickAdd.debounceTimer);
+      }
+      const raw = input.value;
+      state.quickAdd.text = raw;
+      state.quickAdd.ignoredTokens = state.quickAdd.ignoredTokens.filter((t) => raw.includes(t.text));
+      enterBtn.disabled = !raw.trim() || submitting;
+      if (!raw.trim()) {
+        state.quickAdd.parsed = null;
+        state.quickAdd.offline = false;
+        updateChipsAndStatus();
+        return;
+      }
+      state.quickAdd.debounceTimer = setTimeout(() => {
+        state.quickAdd.debounceTimer = null;
+        triggerParseNow();
+      }, QUICK_ADD_DEBOUNCE_MS);
+    }
+
+    async function submitQuickAdd() {
+      if (submitting) return;
+      const rawText = input.value.trim();
+      if (!rawText) return;
+      if (state.quickAdd.debounceTimer) {
+        clearTimeout(state.quickAdd.debounceTimer);
+        state.quickAdd.debounceTimer = null;
+      }
+      submitting = true;
+      input.disabled = true;
+      enterBtn.disabled = true;
+      rowWrap.classList.add('is-submitting');
+      try {
+        let parsedItem = state.quickAdd.parsed && state.quickAdd.text.trim() === rawText ? state.quickAdd.parsed : null;
+        if (!parsedItem && !state.quickAdd.offline) {
+          const res = await parseTasksViaServer(rawText, {
+            multiline: false,
+            ignoredTokens: state.quickAdd.ignoredTokens,
+            timeoutMs: 1500,
+          });
+          if (res.ok && res.data && res.data.item) {
+            parsedItem = res.data.item;
+            state.quickAdd.offline = false;
+          } else if (!res.ok) {
+            state.quickAdd.offline = true;
+          }
+        }
+        const resolvedOverrides =
+          typeof options.overrides === 'function' ? options.overrides() : (options.overrides || {});
+        const wireRecords = parsedItem
+          ? buildWireRecordsFromParsedItems([parsedItem], resolvedOverrides)
+          : [
+              buildWireRecord(
+                'task',
+                'Task',
+                createBlankTask(
+                  Object.assign({}, resolvedOverrides, {
+                    title: rawText,
+                    extra: Object.assign({}, resolvedOverrides.extra || {}),
+                  }),
+                ),
+              ),
+            ];
+        const createdTitle = parsedItem ? parsedItem.title : rawText;
+        const ok = await pushWireRecords(wireRecords, `已新建「${createdTitle}」`, {
+          preserveInspector: true,
+          preserveTopbar: true,
+          preserveQuickAdd: true,
+        });
+        if (ok) {
+          input.value = '';
+          state.quickAdd.text = '';
+          state.quickAdd.ignoredTokens = [];
+          state.quickAdd.parsed = null;
+          state.quickAdd.offline = false;
+          updateChipsAndStatus();
+        }
+      } finally {
+        submitting = false;
+        input.disabled = false;
+        enterBtn.disabled = !input.value.trim();
+        rowWrap.classList.remove('is-submitting');
+        if (!state.inspector) {
+          const activeQuickAdd = document.getElementById('quick-add-input');
+          if (activeQuickAdd) activeQuickAdd.focus();
+        }
+      }
+    }
+
     const input = el('input', {
       id: 'quick-add-input',
       type: 'text',
       placeholder,
+      value: state.quickAdd.text || '',
+      onInput: () => scheduleDebouncedParse(),
+      onPaste: async (e) => {
+        const clip = e.clipboardData && e.clipboardData.getData('text/plain');
+        if (!clip || !/[\r\n]/.test(clip)) return;
+        const nonBlankLines = clip.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        if (nonBlankLines.length < 2) return;
+        e.preventDefault();
+        const res = await parseTasksViaServer(clip, { multiline: true, timeoutMs: 3000 });
+        let items = [];
+        let offline = false;
+        if (res.ok && res.data && Array.isArray(res.data.items) && res.data.items.length > 0) {
+          items = res.data.items;
+        } else {
+          items = localFallbackSplitLines(clip);
+          offline = !res.ok;
+        }
+        if (items.length > 0) {
+          state.batchPreview = {
+            rawText: clip,
+            items,
+            options,
+            offline,
+            submitting: false,
+          };
+          renderBatchPreviewModal();
+        }
+      },
       onKeydown: async (e) => {
         if (e.key !== 'Enter') return;
         if (e.isComposing || e.keyCode === 229 || state.isComposing) return;
         if (submitting) return;
-        const title = input.value.trim();
-        if (!title) return;
+        if (!input.value.trim()) return;
         e.preventDefault();
-        submitting = true;
-        input.disabled = true;
-        wrap.classList.add('is-submitting');
-        try {
-          const resolvedOverrides =
-            typeof options.overrides === 'function' ? options.overrides() : (options.overrides || {});
-          const taskOverrides = Object.assign({}, resolvedOverrides, {
-            title,
-            extra: Object.assign({}, resolvedOverrides.extra || {}),
-          });
-          const newTask = createBlankTask(taskOverrides);
-          const wire = buildWireRecord('task', 'Task', newTask);
-          const ok = await pushWireRecords([wire], `已新建「${title}」`, {
-            preserveInspector: true,
-            preserveTopbar: true,
-            preserveQuickAdd: true,
-          });
-          if (ok) {
-            input.value = '';
-          }
-        } finally {
-          submitting = false;
-          input.disabled = false;
-          wrap.classList.remove('is-submitting');
-          if (!state.inspector) {
-            const activeQuickAdd = document.getElementById('quick-add-input');
-            if (activeQuickAdd) activeQuickAdd.focus();
-          }
-        }
+        await submitQuickAdd();
       },
     });
-    const wrap = el(
+
+    const enterBtn = el(
+      'button',
+      {
+        id: 'quick-add-submit-btn',
+        type: 'button',
+        className: 'quick-add-enter-btn',
+        disabled: !(state.quickAdd.text || '').trim(),
+        onClick: () => submitQuickAdd(),
+      },
+      el('span', { text: 'Enter' }),
+      icon('enter', 'ic-14'),
+    );
+
+    const rowWrap = el(
       'div',
       { className: 'quick-add' },
       el('label', { className: 'sr-only', for: 'quick-add-input', text: '快速新建待办' }),
       icon('plus', 'ic-18'),
       input,
+      enterBtn,
     );
-    return wrap;
+
+    const card = el('div', { className: 'quick-add-card' }, rowWrap, chipsSlot, statusSlot);
+    updateChipsAndStatus();
+    return card;
+  }
+
+  /* ==================== Multi-Select & Floating Batch Bar ==================== */
+  function pruneSelectedTasks() {
+    for (const id of Array.from(state.selectedTaskIds)) {
+      if (!state.tasks.has(id)) state.selectedTaskIds.delete(id);
+    }
+    if (state.lastSelectedTaskId && !state.tasks.has(state.lastSelectedTaskId)) {
+      state.lastSelectedTaskId = null;
+    }
+    if (state.selectedTaskIds.size === 0) {
+      state.bulkPopover = null;
+    }
+  }
+
+  function clearTaskSelection() {
+    if (state.selectedTaskIds.size === 0 && !state.bulkPopover) return;
+    state.selectedTaskIds.clear();
+    state.lastSelectedTaskId = null;
+    state.bulkPopover = null;
+    syncTaskSelectionDom();
+    renderBulkActionBar();
+  }
+
+  function toggleTaskSelection(taskId) {
+    if (state.selectedTaskIds.has(taskId)) {
+      state.selectedTaskIds.delete(taskId);
+    } else {
+      state.selectedTaskIds.add(taskId);
+    }
+    state.lastSelectedTaskId = taskId;
+    if (state.selectedTaskIds.size === 0) state.bulkPopover = null;
+    syncTaskSelectionDom();
+    renderBulkActionBar();
+  }
+
+  function selectTaskRange(targetTaskId) {
+    const visible = state.visibleTaskIds;
+    if (!Array.isArray(visible) || visible.length === 0) {
+      toggleTaskSelection(targetTaskId);
+      return;
+    }
+    const toIdx = visible.indexOf(targetTaskId);
+    if (toIdx < 0) {
+      toggleTaskSelection(targetTaskId);
+      return;
+    }
+    const fromIdx = state.lastSelectedTaskId ? visible.indexOf(state.lastSelectedTaskId) : toIdx;
+    const start = Math.min(fromIdx >= 0 ? fromIdx : toIdx, toIdx);
+    const end = Math.max(fromIdx >= 0 ? fromIdx : toIdx, toIdx);
+    for (let i = start; i <= end; i += 1) {
+      state.selectedTaskIds.add(visible[i]);
+    }
+    state.lastSelectedTaskId = targetTaskId;
+    syncTaskSelectionDom();
+    renderBulkActionBar();
+  }
+
+  function moveKeyboardRangeSelection(delta) {
+    const visible = state.visibleTaskIds;
+    if (!Array.isArray(visible) || visible.length === 0) return false;
+    let curIdx = state.lastSelectedTaskId ? visible.indexOf(state.lastSelectedTaskId) : -1;
+    if (curIdx < 0) {
+      curIdx = delta > 0 ? 0 : visible.length - 1;
+      state.selectedTaskIds.add(visible[curIdx]);
+      state.lastSelectedTaskId = visible[curIdx];
+    } else {
+      const nextIdx = Math.max(0, Math.min(visible.length - 1, curIdx + delta));
+      state.selectedTaskIds.add(visible[curIdx]);
+      state.selectedTaskIds.add(visible[nextIdx]);
+      state.lastSelectedTaskId = visible[nextIdx];
+    }
+    syncTaskSelectionDom();
+    renderBulkActionBar();
+    return true;
+  }
+
+  function syncTaskSelectionDom() {
+    document.querySelectorAll('.todo-row[data-task-id]').forEach((row) => {
+      const id = row.dataset.taskId;
+      const selected = state.selectedTaskIds.has(id);
+      row.classList.toggle('is-bulk-selected', selected);
+      const cb = row.querySelector('.task-select-check');
+      if (cb) cb.checked = selected;
+    });
+  }
+
+  async function commitBulkAction(action, value = null) {
+    const selectedTasks = Array.from(state.selectedTaskIds)
+      .map((id) => state.tasks.get(id))
+      .filter(Boolean);
+    if (selectedTasks.length === 0) return;
+
+    const now = new Date();
+    const wireRecords = [];
+    let msg = '';
+
+    if (action === 'reschedule') {
+      const todayStr = formatDate(now);
+      const clearIfPast = value === todayStr ? now : null;
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', buildRescheduledTask(task, value, clearIfPast)));
+      }
+      msg = value ? `已改期 ${selectedTasks.length} 项任务` : `已清除 ${selectedTasks.length} 项任务的日期`;
+    } else if (action === 'list') {
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { listId: value || null })));
+      }
+      const listObj = value ? state.taskLists.get(value) : null;
+      msg = listObj
+        ? `已将 ${selectedTasks.length} 项移至「${listObj.name}」`
+        : `已将 ${selectedTasks.length} 项移出清单`;
+    } else if (action === 'priority') {
+      const p = Number(value) || 0;
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { priority: p })));
+      }
+      msg = `已更新 ${selectedTasks.length} 项优先级`;
+    } else if (action === 'complete') {
+      const doneAt = Date.now();
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { done: true, dropped: false, doneAt })));
+      }
+      msg = `已完成 ${selectedTasks.length} 项任务`;
+    } else if (action === 'drop') {
+      const doneAt = Date.now();
+      for (const task of selectedTasks) {
+        wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { done: true, dropped: true, doneAt })));
+      }
+      msg = `已将 ${selectedTasks.length} 项标记为不做了`;
+    } else if (action === 'delete') {
+      const deletedAt = Date.now();
+      const seen = new Set();
+      for (const task of selectedTasks) {
+        if (!seen.has(task.id)) {
+          seen.add(task.id);
+          wireRecords.push(buildWireRecord('task', 'Task', task, deletedAt));
+        }
+        for (const sub of collectDescendantTasks(task.id)) {
+          if (!seen.has(sub.id)) {
+            seen.add(sub.id);
+            wireRecords.push(buildWireRecord('task', 'Task', sub, deletedAt));
+          }
+        }
+      }
+      msg = `已删除 ${selectedTasks.length} 项任务（手机端可一键撤销）`;
+    }
+
+    if (wireRecords.length === 0) return;
+    state.bulkPopover = null;
+    const ok = await pushWireRecords(wireRecords.slice(0, MAX_PUSH_BATCH), msg, {
+      preserveInspector: true,
+      preserveTopbar: true,
+      preserveQuickAdd: true,
+    });
+    if (ok) {
+      if (action === 'delete' && state.inspector && state.inspector.kind === 'task' && state.selectedTaskIds.has(state.inspector.id)) {
+        closeInspector(false, true);
+      }
+      state.selectedTaskIds.clear();
+      state.lastSelectedTaskId = null;
+      syncTaskSelectionDom();
+      renderBulkActionBar();
+    }
+  }
+
+  function renderBulkPopover(kind) {
+    const pop = el('div', { className: 'bulk-popover', role: 'menu' });
+    const now = new Date();
+    const todayStr = formatDate(now);
+    const tomorrowStr = formatDate(addDays(now, 1));
+    const daysToNextMon = ((8 - isoDayOfWeek(now)) % 7) || 7;
+    const nextMonStr = formatDate(addDays(now, daysToNextMon));
+
+    if (kind === 'reschedule') {
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkReschedule: 'today' },
+          text: '今天',
+          onClick: () => commitBulkAction('reschedule', todayStr),
+        }),
+      );
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkReschedule: 'tomorrow' },
+          text: '明天',
+          onClick: () => commitBulkAction('reschedule', tomorrowStr),
+        }),
+      );
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkReschedule: 'next-monday' },
+          text: `下周一 (${nextMonStr.slice(5)})`,
+          onClick: () => commitBulkAction('reschedule', nextMonStr),
+        }),
+      );
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkReschedule: 'clear' },
+          text: '清除日期',
+          onClick: () => commitBulkAction('reschedule', null),
+        }),
+      );
+      const dateInput = el('input', {
+        type: 'date',
+        className: 'bulk-date-input',
+        value: todayStr,
+        'aria-label': '选择自定义日期',
+      });
+      pop.appendChild(
+        el(
+          'div',
+          { className: 'bulk-date-row' },
+          dateInput,
+          el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-sm',
+            text: '确定',
+            onClick: () => {
+              if (dateInput.value) commitBulkAction('reschedule', dateInput.value);
+            },
+          }),
+        ),
+      );
+    } else if (kind === 'list') {
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          dataset: { bulkList: '' },
+          text: '无清单',
+          onClick: () => commitBulkAction('list', null),
+        }),
+      );
+      const lists = Array.from(state.taskLists.values()).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+      for (const l of lists) {
+        pop.appendChild(
+          el('button', {
+            type: 'button',
+            className: 'bulk-popover-item',
+            dataset: { bulkList: l.id },
+            text: l.name,
+            onClick: () => commitBulkAction('list', l.id),
+          }),
+        );
+      }
+    } else if (kind === 'priority') {
+      for (const [val, label] of [
+        [3, '高优先级'],
+        [2, '中优先级'],
+        [1, '低优先级'],
+        [0, '无优先级'],
+      ]) {
+        pop.appendChild(
+          el('button', {
+            type: 'button',
+            className: 'bulk-popover-item',
+            dataset: { bulkPriority: String(val) },
+            text: label,
+            onClick: () => commitBulkAction('priority', val),
+          }),
+        );
+      }
+    } else if (kind === 'delete') {
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item is-danger',
+          dataset: { bulkDeleteConfirm: 'true' },
+          text: `确认删除这 ${state.selectedTaskIds.size} 项`,
+          onClick: () => commitBulkAction('delete'),
+        }),
+      );
+      pop.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'bulk-popover-item',
+          text: '取消',
+          onClick: () => {
+            state.bulkPopover = null;
+            renderBulkActionBar();
+          },
+        }),
+      );
+    }
+    return pop;
+  }
+
+  function renderBulkActionBar() {
+    const bar = document.getElementById('bulk-action-bar');
+    const stage = document.getElementById('main-stage');
+    if (!bar) return;
+    pruneSelectedTasks();
+    const visible = (state.view === 'tasks' || state.view === 'today') && state.selectedTaskIds.size > 0;
+    if (stage) stage.classList.toggle('has-bulk-bar', visible);
+    if (!visible) {
+      bar.classList.add('hidden');
+      bar.replaceChildren();
+      return;
+    }
+
+    const makeAnchor = (popKind, iconName, label, isDanger = false) => {
+      const active = state.bulkPopover === popKind;
+      return el(
+        'div',
+        { className: 'bulk-bar-anchor' },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `bulk-bar-btn${active ? ' is-active' : ''}${isDanger ? ' is-danger' : ''}`,
+            dataset: { bulkAction: popKind },
+            'aria-expanded': active ? 'true' : 'false',
+            onClick: (e) => {
+              e.stopPropagation();
+              state.bulkPopover = active ? null : popKind;
+              renderBulkActionBar();
+            },
+          },
+          icon(iconName, 'ic-16'),
+          el('span', { text: label }),
+        ),
+        active ? renderBulkPopover(popKind) : null,
+      );
+    };
+
+    bar.replaceChildren(
+      el('span', { id: 'bulk-selected-count', className: 'bulk-bar-count tabular', text: `已选 ${state.selectedTaskIds.size} 项` }),
+      el('span', { className: 'bulk-bar-divider', 'aria-hidden': 'true' }),
+      makeAnchor('reschedule', 'calendar', '改期'),
+      makeAnchor('list', 'list', '清单'),
+      makeAnchor('priority', 'flag', '优先级'),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'bulk-bar-btn',
+          dataset: { bulkAction: 'complete' },
+          onClick: () => commitBulkAction('complete'),
+        },
+        icon('check', 'ic-16'),
+        el('span', { text: '完成' }),
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'bulk-bar-btn',
+          dataset: { bulkAction: 'drop' },
+          onClick: () => commitBulkAction('drop'),
+        },
+        icon('drop', 'ic-16'),
+        el('span', { text: '不做了' }),
+      ),
+      makeAnchor('delete', 'trash', '删除', true),
+      el('span', { className: 'bulk-bar-divider', 'aria-hidden': 'true' }),
+      el(
+        'button',
+        {
+          id: 'bulk-clear-btn',
+          type: 'button',
+          className: 'bulk-bar-close',
+          'aria-label': '取消多选',
+          title: '取消多选 (Esc)',
+          onClick: clearTaskSelection,
+        },
+        icon('close', 'ic-16'),
+      ),
+    );
+    bar.classList.remove('hidden');
   }
 
   function renderTaskRow(task) {
     const isDropped = Boolean(task.dropped);
     const isDone = Boolean(task.done && !isDropped);
-    const isSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
+    const isInspectorSelected = Boolean(state.inspector && state.inspector.kind === 'task' && state.inspector.id === task.id);
+    const isBulkSelected = state.selectedTaskIds.has(task.id);
+    const overdue = isTaskOverdue(task);
     const course = task.courseId ? state.courses.get(task.courseId) : null;
     const taskList = task.listId ? state.taskLists.get(task.listId) : null;
     const courseWeek = task.extra && task.extra.courseWeek ? task.extra.courseWeek : '';
     const subtasks = Array.from(state.tasks.values()).filter((t) => t.parentId === task.id);
     const subDone = subtasks.filter((t) => t.done).length;
+
+    const selectCheck = el('input', {
+      type: 'checkbox',
+      className: 'task-select-check',
+      checked: isBulkSelected,
+      'aria-label': `选择任务 ${task.title || ''}`.trim(),
+      onClick: (e) => {
+        e.stopPropagation();
+        if (e.shiftKey) {
+          selectTaskRange(task.id);
+        } else {
+          toggleTaskSelection(task.id);
+        }
+      },
+    });
 
     const checkBtn = el(
       'button',
@@ -4205,6 +6361,8 @@
       },
       isDropped ? icon('close', 'ic-14') : isDone ? icon('check', 'ic-14') : null,
     );
+
+    const leadingGroup = el('span', { className: 'todo-row-leading' }, selectCheck, checkBtn);
 
     const left = el(
       'span',
@@ -4260,21 +6418,85 @@
     }
     const dueStr = formatRelativeDue(task);
     if (dueStr) {
-      right.appendChild(el('span', { className: 'label-md text-muted', text: dueStr }));
+      right.appendChild(
+        el('span', {
+          className: `label-md${overdue ? ' todo-due-overdue' : ' text-muted'}`,
+          text: dueStr,
+        }),
+      );
     }
 
-    return renderInteractiveRow({
-      className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}`,
-      leading: checkBtn,
+    const row = renderInteractiveRow({
+      className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}${isBulkSelected ? ' is-bulk-selected' : ''}`,
+      leading: leadingGroup,
+      triggerClassName: 'todo-row-trigger',
+      triggerContent: right.childNodes.length > 0 ? [left, right] : [left],
+      isSelected: isInspectorSelected,
+      fallbackLabel: task.title ? null : '查看任务详情',
+      onActivate: (e) => {
+        if (e && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          toggleTaskSelection(task.id);
+          return;
+        }
+        if (e && e.shiftKey) {
+          e.preventDefault();
+          selectTaskRange(task.id);
+          return;
+        }
+        openTaskInspector(task);
+      },
+    });
+    row.dataset.taskId = task.id;
+    return row;
+  }
+
+  function renderExamEventRow(ev) {
+    const isSelected = Boolean(state.inspector && state.inspector.kind === 'event' && state.inspector.id === ev.id);
+    const startDt = parseLocalDateTime(ev.start);
+    const endDt = parseLocalDateTime(ev.end);
+    const isPast = Boolean(endDt ? endDt.getTime() < Date.now() : startDt && diffDays(startDt, new Date()) < 0);
+    const countdown = formatEventCountdown(ev);
+
+    const dateLabel = startDt
+      ? `${startDt.getMonth() + 1}/${startDt.getDate()}${ev.allDay ? ' 全天' : ` ${pad2(startDt.getHours())}:${pad2(startDt.getMinutes())}`}`
+      : '';
+    const detailParts = [dateLabel, formatRoomCompact(ev.location || '')].filter(Boolean);
+
+    const left = el(
+      'span',
+      { className: 'todo-left' },
+      el('span', { className: 'todo-title body-lg truncate', text: ev.title || '未命名考试' }),
+      el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }),
+      detailParts.length > 0
+        ? el('span', { className: 'label-md text-muted tabular truncate', text: detailParts.join(' · ') })
+        : null,
+    );
+
+    const right = el('span', { className: 'todo-right tabular' });
+    if (countdown) {
+      right.appendChild(
+        el('span', {
+          className: `badge badge--sm${isPast ? ' badge--surface' : ' badge--danger'}`,
+          text: countdown,
+        }),
+      );
+    }
+
+    const row = renderInteractiveRow({
+      className: `todo-row event-exam-row${isPast ? ' is-done' : ''}`,
+      leading: el('span', { className: 'event-exam-dot', 'aria-hidden': 'true' }),
       triggerClassName: 'todo-row-trigger',
       triggerContent: right.childNodes.length > 0 ? [left, right] : [left],
       isSelected,
-      fallbackLabel: task.title ? null : '查看任务详情',
-      onActivate: () => openTaskInspector(task),
+      fallbackLabel: `查看考试日程 ${ev.title || ''}`.trim(),
+      onActivate: () => openEventInspector(ev),
     });
+    row.dataset.eventId = ev.id;
+    return row;
   }
 
-  function fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot) {
+  function fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot) {
     const q = state.taskSearch.trim().toLowerCase();
     const todayStr = formatDate(new Date());
     if (state.taskListFilter && !state.taskLists.has(state.taskListFilter)) {
@@ -4360,8 +6582,18 @@
       }
     }
 
+    // Overdue triage banner & panel (shown on 'all' and 'today' views when overdue tasks exist)
+    if (overdueSlot) {
+      if ((state.taskFilter === 'all' || state.taskFilter === 'today') && !q) {
+        renderOverdueTriageSection(overdueSlot);
+      } else {
+        overdueSlot.replaceChildren();
+      }
+    }
+
     // Todos section
     let visibleTodoCount = 0;
+    state.visibleTaskIds = [];
     if (todoCountEl && todoListSlot && state.taskFilter !== 'parcel') {
       const visibleTodos = regular
         .filter((t) => {
@@ -4385,12 +6617,34 @@
           return (b.updatedAt || 0) - (a.updatedAt || 0);
         });
 
-      visibleTodoCount = visibleTodos.length;
-      const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length;
-      todoCountEl.textContent = `${q || state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodos.length : activeCount} 项`;
+      const visibleExamEvents =
+        state.taskFilter === 'exam' && !activeListFilter
+          ? Array.from(state.events.values())
+              .filter((ev) => {
+                if (!ev || ev.deletedAt != null || ev.kind !== 'EXAM') return false;
+                if (!q) return true;
+                const hay = [ev.title, ev.location, ev.note, ev.category].join(' ').toLowerCase();
+                return hay.includes(q);
+              })
+              .sort((a, b) => {
+                const da = parseLocalDateTime(a.start);
+                const db = parseLocalDateTime(b.start);
+                const nowMs = Date.now();
+                const pastA = da ? da.getTime() < nowMs : false;
+                const pastB = db ? db.getTime() < nowMs : false;
+                if (pastA !== pastB) return pastA ? 1 : -1;
+                return (da ? da.getTime() : 0) - (db ? db.getTime() : 0);
+              })
+          : [];
+
+      visibleTodoCount = visibleTodos.length + visibleExamEvents.length;
+      state.visibleTaskIds = visibleTodos.map((t) => t.id);
+      pruneSelectedTasks();
+      const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length + visibleExamEvents.length;
+      todoCountEl.textContent = `${q || state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodoCount : activeCount} 项`;
       todoListSlot.replaceChildren();
 
-      if (visibleTodos.length === 0) {
+      if (visibleTodoCount === 0) {
         todoListSlot.appendChild(
           el(
             'div',
@@ -4401,10 +6655,12 @@
         );
       } else {
         const list = el('div', { className: 'todo-list' });
+        for (const ev of visibleExamEvents) list.appendChild(renderExamEventRow(ev));
         for (const t of visibleTodos) list.appendChild(renderTaskRow(t));
         todoListSlot.appendChild(list);
       }
     }
+    renderBulkActionBar();
 
     // Hidden-matches recovery cue when active tab or list filter hides matching search results
     if (searchCueSlot) {
@@ -4450,9 +6706,11 @@
     wrap.appendChild(searchCueSlot);
     wrap.appendChild(parcelSlot);
 
+    let overdueSlot = null;
     let todoCountEl = null;
     let todoListSlot = null;
     if (state.taskFilter !== 'parcel') {
+      overdueSlot = el('div', { id: 'tasks-overdue-slot' });
       todoCountEl = el('span', { id: 'tasks-todo-count', className: 'label-md text-muted tabular' });
       todoListSlot = el('div', { id: 'tasks-todo-list-slot' });
       const activeListOverrides = () =>
@@ -4460,12 +6718,12 @@
       let quickAddBar = null;
       if (state.taskFilter === 'exam') {
         quickAddBar = renderQuickAddBar({
-          placeholder: '输入考试或倒计时标题，回车新建…',
+          placeholder: '输入考试或倒计时（支持时间、!高、#清单、@标签、提醒），回车新建…',
           overrides: () => Object.assign(activeListOverrides(), { extra: { kind: 'EXAM' } }),
         });
       } else if (state.taskFilter === 'today') {
         quickAddBar = renderQuickAddBar({
-          placeholder: '输入今日待办标题，回车新建…',
+          placeholder: '输入今日待办（支持时间、!高、#清单、@标签、/课程、提醒），回车新建…',
           overrides: () => Object.assign(activeListOverrides(), { due: formatDate(new Date()), dueHasTime: false }),
         });
       } else if (state.taskFilter !== 'done' && state.taskFilter !== 'dropped') {
@@ -4482,13 +6740,14 @@
           el('h2', { className: 'title-md', text: state.taskFilter === 'dropped' ? '不做了的任务' : '待办与提醒' }),
           todoCountEl,
         ),
+        overdueSlot,
         quickAddBar,
         todoListSlot,
       );
       wrap.appendChild(todoSec);
     }
 
-    fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot);
+    fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot);
     stage.appendChild(wrap);
   }
 
@@ -4497,19 +6756,21 @@
       const wsSlot = document.getElementById('tasks-ws-slot');
       const searchCueSlot = document.getElementById('tasks-search-cue-slot');
       const parcelSlot = document.getElementById('tasks-parcel-slot');
+      const overdueSlot = document.getElementById('tasks-overdue-slot');
       const todoCountEl = document.getElementById('tasks-todo-count');
       const todoListSlot = document.getElementById('tasks-todo-list-slot');
       if (wsSlot && parcelSlot) {
-        fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, todoCountEl, todoListSlot);
+        fillTasksSlots(wsSlot, searchCueSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot);
         return;
       }
     } else if (state.view === 'today') {
       const timelineSlot = document.getElementById('today-timeline-slot');
       const parcelSlot = document.getElementById('today-parcel-slot');
+      const overdueSlot = document.getElementById('today-overdue-slot');
       const todoCountEl = document.getElementById('today-todo-count');
       const todoListSlot = document.getElementById('today-todo-list-slot');
       if (timelineSlot && parcelSlot && todoCountEl && todoListSlot) {
-        fillTodaySlots(timelineSlot, parcelSlot, todoCountEl, todoListSlot);
+        fillTodaySlots(timelineSlot, parcelSlot, overdueSlot, todoCountEl, todoListSlot);
         return;
       }
     }
@@ -4539,7 +6800,7 @@
 
     const p1hBtn = renderToggleButton(
       {
-        className: 'chip',
+        className: 'inline-tab-item',
         onClick: () => {
           state.onePeriodOneHour = !state.onePeriodOneHour;
           state.wsOnePeriodOneHourTouched = true;
@@ -4897,6 +7158,20 @@
         note: String(draft.note || ''),
       };
     }
+    if (kind === 'event') {
+      return {
+        title: String(draft.title || ''),
+        start: String(draft.start || ''),
+        end: String(draft.end || ''),
+        allDay: Boolean(draft.allDay),
+        location: String(draft.location || ''),
+        note: String(draft.note || ''),
+        colorIndex: Number(draft.colorIndex != null ? draft.colorIndex : 4),
+        category: String(draft.category || ''),
+        kind: String(draft.kind || 'NORMAL'),
+        remindMinutesList: normalizeRemindList(draft),
+      };
+    }
     return {
       title: String(draft.title || ''),
       note: String(draft.note || ''),
@@ -4985,6 +7260,9 @@
           if (state.inspector.kind === 'course') {
             const remote = state.courses.get(state.inspector.id);
             if (remote) openCourseInspector(remote, state.inspector.contextWeek, 'NORMAL', null, { force: true });
+          } else if (state.inspector.kind === 'event') {
+            const remote = state.events.get(state.inspector.id);
+            if (remote) openEventInspector(remote, { force: true });
           } else {
             const remote = state.tasks.get(state.inspector.id);
             if (remote) openTaskInspector(remote, false, { force: true });
@@ -5090,9 +7368,12 @@
       return;
     }
 
-    const remote = state.inspector.kind === 'course'
-      ? state.courses.get(state.inspector.id)
-      : state.tasks.get(state.inspector.id);
+    const remote =
+      state.inspector.kind === 'course'
+        ? state.courses.get(state.inspector.id)
+        : state.inspector.kind === 'event'
+          ? state.events.get(state.inspector.id)
+          : state.tasks.get(state.inspector.id);
     if (!remote) return;
 
     const remoteNorm = JSON.stringify(normalizeDraftForCompare(state.inspector.kind, remote));
@@ -5120,9 +7401,12 @@
       refreshInspectorSubtasks();
     }
     if (!state.inspector.id) return;
-    const remote = state.inspector.kind === 'course'
-      ? state.courses.get(state.inspector.id)
-      : state.tasks.get(state.inspector.id);
+    const remote =
+      state.inspector.kind === 'course'
+        ? state.courses.get(state.inspector.id)
+        : state.inspector.kind === 'event'
+          ? state.events.get(state.inspector.id)
+          : state.tasks.get(state.inspector.id);
     if (!remote) {
       state.inspector.remoteNotice = 'deleted';
       renderInspectorBanners();
@@ -5208,6 +7492,12 @@
     return document.activeElement === target;
   }
 
+  const registeredModalControllers = [];
+
+  function isAnyModalOpen() {
+    return registeredModalControllers.some((entry) => entry.isModalOpen());
+  }
+
   function createOverlayFocusController({
     mode = 'modal',
     getPanel,
@@ -5223,6 +7513,13 @@
     let trapBound = false;
 
     const isModalMode = () => mode === 'modal' && isOpen() && (typeof isModalActive === 'function' ? isModalActive() : true);
+
+    if (mode === 'modal') {
+      registeredModalControllers.push({
+        isModalOpen: isModalMode,
+        getBackgroundContainers,
+      });
+    }
 
     function getFocusableInside(panel) {
       if (!panel) return [];
@@ -5280,8 +7577,13 @@
 
       if (mode === 'modal') {
         for (const container of getBackgroundContainers()) {
-          container.inert = modal;
-          if (modal) container.setAttribute('inert', '');
+          const shouldInert =
+            modal ||
+            registeredModalControllers.some(
+              (entry) => entry.isModalOpen() && entry.getBackgroundContainers().includes(container),
+            );
+          container.inert = shouldInert;
+          if (shouldInert) container.setAttribute('inert', '');
           else container.removeAttribute('inert');
         }
         setTrapActive(modal);
@@ -5306,8 +7608,12 @@
         controlId: activeOutside && activeOutside.id ? activeOutside.id : null,
         itemKind: meta.itemKind || null,
         itemId: meta.itemId || null,
-        day: activeOutside && activeOutside.dataset ? activeOutside.dataset.day || null : null,
-        start: activeOutside && activeOutside.dataset ? activeOutside.dataset.start || null : null,
+        day:
+          (activeOutside && activeOutside.dataset && activeOutside.dataset.day) ||
+          (meta.day != null ? String(meta.day) : null),
+        start:
+          (activeOutside && activeOutside.dataset && activeOutside.dataset.start) ||
+          (meta.start != null ? String(meta.start) : null),
         shiftDate: activeOutside && activeOutside.dataset ? activeOutside.dataset.shiftDate || null : null,
         navView:
           activeOutside && activeOutside.closest('#nav-list') && activeOutside.dataset
@@ -5448,6 +7754,28 @@
             if (isElementFocusable(nestedBtn)) return nestedBtn;
           }
         }
+        if (desc.itemKind === 'event' && desc.itemId) {
+          const match =
+            Array.from(stage.querySelectorAll('[data-event-id]')).find((node) => node.dataset.eventId === desc.itemId) ||
+            Array.from(stage.querySelectorAll('[data-cluster-ids]')).find((node) =>
+              String(node.dataset.clusterIds || '')
+                .split(',')
+                .includes(desc.itemId),
+            );
+          if (match) {
+            if (isElementFocusable(match)) return match;
+            const nestedBtn = match.querySelector('button:not([disabled])');
+            if (isElementFocusable(nestedBtn)) return nestedBtn;
+          }
+        }
+        if (desc.itemKind === 'course' && desc.itemId) {
+          const clusterAnchor = Array.from(stage.querySelectorAll('[data-cluster-ids]')).find((node) =>
+            String(node.dataset.clusterIds || '')
+              .split(',')
+              .includes(desc.itemId),
+          );
+          if (clusterAnchor && isElementFocusable(clusterAnchor)) return clusterAnchor;
+        }
         return null;
       },
     });
@@ -5473,6 +7801,49 @@
     getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
   });
 
+  const slotPickerFocus = createOverlayFocusController({
+    mode: 'modal',
+    getPanel: () => document.getElementById('slot-picker-modal'),
+    getBackgroundContainers: () =>
+      [document.getElementById('app-shell'), document.getElementById('gate-view')].filter(Boolean),
+    isOpen: () => Boolean(state.slotPickerModal),
+    getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
+  });
+
+  const cancelledModalFocus = createOverlayFocusController({
+    mode: 'modal',
+    getPanel: () => document.getElementById('cancelled-recovery-modal'),
+    getBackgroundContainers: () =>
+      [document.getElementById('app-shell'), document.getElementById('gate-view')].filter(Boolean),
+    isOpen: () => Boolean(state.cancelledModal && state.view === 'timetable'),
+    getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
+    resolveTrigger: (desc) => {
+      const stage = document.getElementById('main-stage');
+      if (!stage) return null;
+      if (desc && desc.itemKind === 'course' && desc.itemId) {
+        const candidates = Array.from(
+          stage.querySelectorAll('[data-course-id], [data-cancelled-course-id]'),
+        ).filter(
+          (node) =>
+            node.dataset.courseId === desc.itemId ||
+            node.dataset.cancelledCourseId === desc.itemId,
+        );
+        const exact = candidates.find(
+          (node) =>
+            desc.day &&
+            desc.start &&
+            node.dataset.day === desc.day &&
+            node.dataset.start === desc.start,
+        );
+        const match = exact || candidates[0];
+        if (match && isElementFocusable(match)) return match;
+      }
+      const stripBtn = stage.querySelector('.tt-cancelled-strip button');
+      if (isElementFocusable(stripBtn)) return stripBtn;
+      return null;
+    },
+  });
+
   const weekPopoverFocus = createOverlayFocusController({
     mode: 'popover',
     getPanel: () => document.querySelector('#topbar-left .week-jump-popover'),
@@ -5483,6 +7854,10 @@
   });
 
   const inspectorFocus = createInspectorFocusController();
+
+  function isAnyBlockingModalOpen() {
+    return inspectorFocus.isModalOpen() || cancelledModalFocus.isModalOpen();
+  }
 
   // direct grid creation entry uses defaultKind = null so the timetable filter decides the kind
   function openCourseInspector(course, contextWeek = state.currentWeek, defaultKind = null, slotDefaults = null, options = {}) {
@@ -5693,6 +8068,65 @@
     renderMainStage();
   }
 
+  function openEventInspector(event, options = {}) {
+    if (!options.force && state.inspector && state.inspector.kind === 'event' && event && state.inspector.id === event.id) {
+      return;
+    }
+    if (!options.force && isInspectorDirty()) {
+      requestInspectorAction({
+        label: '切换日程',
+        run: () => openEventInspector(event, Object.assign({}, options, { force: true })),
+      });
+      return;
+    }
+    inspectorFocus.captureTrigger({ itemKind: 'event', itemId: event ? event.id : null });
+    const now = new Date();
+    const defaultStart = formatLocalDateTime(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0));
+    const defaultEnd = formatLocalDateTime(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10, 0));
+    const base = event
+      ? JSON.parse(JSON.stringify(event))
+      : {
+          id: uuid(),
+          title: '',
+          start: defaultStart,
+          end: defaultEnd,
+          allDay: false,
+          location: '',
+          note: '',
+          colorIndex: 4,
+          category: '',
+          remindMinutes: null,
+          remindMinutesList: [],
+          recurrence: null,
+          kind: 'NORMAL',
+          source: 'MANUAL',
+          updatedAt: 0,
+          deletedAt: null,
+          userId: null,
+        };
+    base.remindMinutesList = normalizeRemindList(base);
+    if (base.colorIndex == null) base.colorIndex = 4;
+    if (!base.kind) base.kind = 'NORMAL';
+    if (!base.source) base.source = 'MANUAL';
+    const baseline = JSON.stringify(normalizeDraftForCompare('event', base));
+
+    state.inspector = {
+      kind: 'event',
+      id: event ? event.id : null,
+      draft: base,
+      baseline,
+      remoteBaseline: event ? baseline : null,
+      pendingAction: null,
+      remoteNotice: null,
+      shouldFocusPrimary: true,
+      errors: {},
+      submitting: false,
+      confirmDelete: false,
+    };
+    renderInspector({ focusInitial: true });
+    renderMainStage();
+  }
+
   function applyFieldError(controlEl, errorEl, message) {
     if (controlEl) {
       controlEl.classList.add('is-invalid');
@@ -5742,6 +8176,58 @@
       inspector.submitting = false;
       syncInspectorActionButtons(inspector);
     }
+  }
+
+  function openSubscribedEventInspector(subEv) {
+    if (!subEv) return;
+    if (isInspectorDirty()) {
+      requestInspectorAction({
+        label: '查看订阅日程',
+        run: () => openSubscribedEventInspector(subEv),
+      });
+      return;
+    }
+    inspectorFocus.captureTrigger({ itemKind: 'subscribed', itemId: subEv.id });
+    state.inspector = {
+      kind: 'subscribed',
+      id: subEv.id,
+      draft: subEv,
+      baseline: '{}',
+      remoteBaseline: '{}',
+      pendingAction: null,
+      remoteNotice: null,
+      subtaskDraftText: '',
+      draftSubtasks: [],
+    };
+    const panel = document.getElementById('inspector');
+    const titleEl = document.getElementById('inspector-title');
+    const bodyEl = document.getElementById('inspector-body');
+    const footerEl = document.getElementById('inspector-footer');
+    if (titleEl) titleEl.textContent = subEv.title || '(无标题)';
+    if (bodyEl) {
+      const timeText = subEv.allDay
+        ? `${subEv.date} · 全天`
+        : `${subEv.date} ${subEv.startTime || ''}${subEv.endTime ? `–${subEv.endTime}` : ''}`;
+      const rows = [
+        el('div', { className: 'field-group' }, el('span', { className: 'label-md text-muted', text: '来源' }), el('div', { className: 'body-md', text: `${subEv.subscriptionTitle || '日历订阅'}（只读）` })),
+        el('div', { className: 'field-group' }, el('span', { className: 'label-md text-muted', text: '时间' }), el('div', { className: 'body-md tabular', text: timeText })),
+      ];
+      if (subEv.location) {
+        rows.push(el('div', { className: 'field-group' }, el('span', { className: 'label-md text-muted', text: '地点' }), el('div', { className: 'body-md', text: subEv.location })));
+      }
+      if (subEv.note) {
+        rows.push(el('div', { className: 'field-group' }, el('span', { className: 'label-md text-muted', text: '备注' }), el('div', { className: 'body-md', text: subEv.note })));
+      }
+      bodyEl.replaceChildren(...rows);
+    }
+    if (footerEl) {
+      footerEl.replaceChildren(
+        el('span', { className: 'label-md text-muted', text: '订阅日程为只读，无法在此编辑' }),
+        el('button', { type: 'button', className: 'btn btn-tonal btn-pill', text: '关闭', onClick: () => closeInspector(true, true) }),
+      );
+    }
+    if (panel) panel.classList.remove('hidden');
+    inspectorFocus.syncModalState();
   }
 
   function closeInspector(rerender = true, force = false) {
@@ -5798,6 +8284,8 @@
 
     if (state.inspector.kind === 'course') {
       renderCourseInspectorContent(titleEl, bodyEl, footerEl, formEl);
+    } else if (state.inspector.kind === 'event') {
+      renderEventInspectorContent(titleEl, bodyEl, footerEl, formEl);
     } else {
       renderTaskInspectorContent(titleEl, bodyEl, footerEl, formEl);
     }
@@ -7541,6 +10029,396 @@
     );
   }
 
+  function renderEventInspectorContent(titleEl, bodyEl, footerEl, formEl) {
+    const isNew = !state.inspector.id;
+    const d = state.inspector.draft;
+    const errors = state.inspector.errors || {};
+
+    titleEl.textContent = isNew ? '新建日程' : '日程详情';
+
+    const parseParts = (iso, fallbackDate, fallbackTime) => {
+      const dt = parseLocalDateTime(iso);
+      if (!dt) return { date: fallbackDate, time: fallbackTime };
+      return {
+        date: formatDate(dt),
+        time: `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`,
+      };
+    };
+    const todayStr = formatDate(new Date());
+    const startParts = parseParts(d.start, todayStr, '09:00');
+    const endParts = parseParts(d.end, startParts.date, '10:00');
+
+    const syncDateTimeDraft = (sDate, sTime, eDate, eTime) => {
+      const effStartTime = d.allDay ? '00:00' : sTime || '09:00';
+      const effEndTime = d.allDay ? '23:59' : eTime || effStartTime;
+      d.start = `${sDate}T${effStartTime}`;
+      d.end = `${eDate}T${effEndTime}`;
+    };
+
+    const titleErr = el('p', {
+      id: 'inspector-event-title-error',
+      className: `field-error${errors.title ? '' : ' hidden'}`,
+      role: 'alert',
+      text: errors.title || '',
+    });
+    const titleInput = el('input', {
+      className: `tonal-input${errors.title ? ' is-invalid' : ''}`,
+      type: 'text',
+      placeholder: '例如：微积分随堂测验 / 创新创业讲座',
+      value: d.title || '',
+      dataset: { inspectorPrimary: 'true' },
+      'aria-invalid': errors.title ? 'true' : null,
+      'aria-describedby': errors.title ? titleErr.id : null,
+      onInput: (e) => {
+        d.title = e.target.value;
+        if (errors.title && d.title.trim()) {
+          delete errors.title;
+          clearFieldError(titleInput, titleErr);
+        }
+      },
+    });
+    bodyEl.appendChild(renderLabeledField('inspector-event-title', '标题', titleInput, titleErr));
+
+    const EVENT_KIND_OPTIONS = [
+      ['NORMAL', '普通日程'],
+      ['EXAM', '手动考试'],
+      ['COUNTDOWN', '倒计时'],
+      ['SHIFT', '勤工排班'],
+    ];
+    bodyEl.appendChild(
+      renderLabeledField(
+        'inspector-event-kind',
+        '分类',
+        el(
+          'select',
+          {
+            className: 'tonal-select',
+            onChange: (e) => {
+              d.kind = e.target.value;
+              renderInspector();
+            },
+          },
+          EVENT_KIND_OPTIONS.map(([val, label]) =>
+            el('option', { value: val, selected: (d.kind || 'NORMAL') === val, text: label }),
+          ),
+        ),
+      ),
+    );
+
+    bodyEl.appendChild(
+      renderSwitchRow(
+        '全天日程',
+        '开启后展示在周课表与今日顶部全天条中',
+        Boolean(d.allDay),
+        (next) => {
+          d.allDay = next;
+          const sp = parseParts(d.start, todayStr, '09:00');
+          const ep = parseParts(d.end, sp.date, '10:00');
+          syncDateTimeDraft(
+            sp.date,
+            next ? '00:00' : sp.time === '00:00' ? '09:00' : sp.time,
+            ep.date,
+            next ? '23:59' : ep.time === '23:59' ? '10:00' : ep.time,
+          );
+          renderInspector({ focusKey: 'inspector-event-allday' });
+        },
+        'inspector-event-allday',
+        { buttonDataset: { focusKey: 'inspector-event-allday' } },
+      ),
+    );
+
+    const timeErr = el('p', {
+      id: 'inspector-event-time-error',
+      className: `field-error${errors.time ? '' : ' hidden'}`,
+      role: 'alert',
+      text: errors.time || '',
+    });
+
+    const startDateInput = el('input', {
+      className: 'tonal-input tabular',
+      type: 'date',
+      value: startParts.date,
+      onChange: (e) => {
+        const nextDate = e.target.value || todayStr;
+        const curStart = parseParts(d.start, nextDate, '09:00');
+        const curEnd = parseParts(d.end, nextDate, '10:00');
+        const nextEndDate = curEnd.date < nextDate ? nextDate : curEnd.date;
+        syncDateTimeDraft(nextDate, curStart.time, nextEndDate, curEnd.time);
+        endDateInput.value = nextEndDate;
+        if (errors.time) {
+          delete errors.time;
+          clearFieldError(endDateInput, timeErr);
+        }
+      },
+    });
+    const endDateInput = el('input', {
+      className: `tonal-input tabular${errors.time ? ' is-invalid' : ''}`,
+      type: 'date',
+      value: endParts.date,
+      onChange: (e) => {
+        const nextEndDate = e.target.value || startParts.date;
+        const curStart = parseParts(d.start, todayStr, '09:00');
+        const curEnd = parseParts(d.end, nextEndDate, '10:00');
+        syncDateTimeDraft(curStart.date, curStart.time, nextEndDate, curEnd.time);
+        if (errors.time) {
+          delete errors.time;
+          clearFieldError(endDateInput, timeErr);
+        }
+      },
+    });
+
+    if (d.allDay) {
+      bodyEl.appendChild(
+        el(
+          'div',
+          { className: 'field-row' },
+          renderLabeledField('inspector-event-start-date', '开始日期', startDateInput),
+          renderLabeledField('inspector-event-end-date', '结束日期', endDateInput, timeErr),
+        ),
+      );
+    } else {
+      const startTimeInput = el('input', {
+        className: 'tonal-input tabular',
+        type: 'time',
+        value: startParts.time,
+        onChange: (e) => {
+          const curStart = parseParts(d.start, todayStr, '09:00');
+          const curEnd = parseParts(d.end, curStart.date, '10:00');
+          syncDateTimeDraft(curStart.date, e.target.value || '09:00', curEnd.date, curEnd.time);
+          if (errors.time) {
+            delete errors.time;
+            clearFieldError(endTimeInput, timeErr);
+          }
+        },
+      });
+      const endTimeInput = el('input', {
+        className: `tonal-input tabular${errors.time ? ' is-invalid' : ''}`,
+        type: 'time',
+        value: endParts.time,
+        onChange: (e) => {
+          const curStart = parseParts(d.start, todayStr, '09:00');
+          const curEnd = parseParts(d.end, curStart.date, '10:00');
+          syncDateTimeDraft(curStart.date, curStart.time, curEnd.date, e.target.value || curStart.time);
+          if (errors.time) {
+            delete errors.time;
+            clearFieldError(endTimeInput, timeErr);
+          }
+        },
+      });
+      bodyEl.appendChild(
+        el(
+          'div',
+          { className: 'field-row' },
+          renderLabeledField('inspector-event-start-date', '开始日期', startDateInput),
+          renderLabeledField('inspector-event-start-time', '开始时间', startTimeInput),
+        ),
+      );
+      bodyEl.appendChild(
+        el(
+          'div',
+          { className: 'field-row' },
+          renderLabeledField('inspector-event-end-date', '结束日期', endDateInput),
+          renderLabeledField('inspector-event-end-time', '结束时间', endTimeInput, timeErr),
+        ),
+      );
+    }
+
+    bodyEl.appendChild(
+      renderLabeledField(
+        'inspector-event-location',
+        '地点',
+        el('input', {
+          className: 'tonal-input',
+          type: 'text',
+          placeholder: '例如：教4-108 / 大学生活动中心',
+          value: d.location || '',
+          onInput: (e) => { d.location = e.target.value; },
+        }),
+      ),
+    );
+
+    bodyEl.appendChild(
+      renderLabeledField(
+        'inspector-event-category',
+        '分组 / 标签',
+        el('input', {
+          className: 'tonal-input',
+          type: 'text',
+          placeholder: '例如：第二课堂 / 社团活动',
+          value: d.category || '',
+          onInput: (e) => { d.category = e.target.value; },
+        }),
+      ),
+    );
+
+    bodyEl.appendChild(
+      el(
+        'div',
+        { className: 'field' },
+        el('span', { className: 'label-md text-muted', text: '色板标识' }),
+        el(
+          'div',
+          { className: 'color-dots' },
+          COLOR_NAMES.map((name, idx) =>
+            renderToggleButton(
+              {
+                className: 'color-dot',
+                dataset: { color: idx },
+                focusKey: `inspector-event-color-${idx}`,
+                'aria-label': name,
+                title: name,
+                onClick: () => {
+                  d.colorIndex = idx;
+                  renderInspector();
+                },
+              },
+              ((d.colorIndex != null ? d.colorIndex : 4) % 8) === idx,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    bodyEl.appendChild(
+      renderLabeledField(
+        'inspector-event-note',
+        '备注',
+        el('textarea', {
+          className: 'tonal-textarea',
+          placeholder: '添加备注信息…',
+          value: d.note || '',
+          onInput: (e) => { d.note = e.target.value; },
+        }),
+      ),
+    );
+
+    if (d.source === 'IMPORT') {
+      bodyEl.appendChild(
+        el(
+          'div',
+          { className: 'label-md text-muted' },
+          '来源：手机端导入（修改后将同步回手机）',
+        ),
+      );
+    }
+
+    const submitEvent = async (e) => {
+      if (e) e.preventDefault();
+      const nextErrors = {};
+      if (!d.title || !d.title.trim()) {
+        nextErrors.title = '请填写日程标题';
+      }
+      const sDt = parseLocalDateTime(d.start);
+      const eDt = parseLocalDateTime(d.end);
+      if (!sDt || !eDt || eDt.getTime() < sDt.getTime()) {
+        nextErrors.time = '结束时间不能早于开始时间';
+      }
+      if (Object.keys(nextErrors).length > 0) {
+        state.inspector.errors = nextErrors;
+        if (nextErrors.title) {
+          applyFieldError(titleInput, titleErr, nextErrors.title);
+          titleInput.focus();
+        } else if (nextErrors.time) {
+          applyFieldError(endDateInput, timeErr, nextErrors.time);
+          endDateInput.focus();
+        }
+        return;
+      }
+
+      const prevSnap = !isNew && state.events.has(d.id) ? cloneRecord(state.events.get(d.id)) : null;
+      const remindList = normalizeRemindList(d);
+      const saved = {
+        id: d.id || uuid(),
+        title: d.title.trim(),
+        start: formatLocalDateTime(sDt),
+        end: formatLocalDateTime(eDt),
+        allDay: Boolean(d.allDay),
+        location: (d.location || '').trim(),
+        note: (d.note || '').trim(),
+        colorIndex: ((Number(d.colorIndex != null ? d.colorIndex : 4) % 8) + 8) % 8,
+        category: (d.category || '').trim(),
+        remindMinutes: remindList.length > 0 ? remindList[0] : null,
+        remindMinutesList: remindList,
+        recurrence: d.recurrence || null,
+        kind: d.kind || 'NORMAL',
+        source: d.source || 'MANUAL',
+        updatedAt: d.updatedAt || 0,
+        deletedAt: null,
+        userId: d.userId || null,
+      };
+
+      const wire = buildWireRecord('event', 'Event', saved);
+      await runInspectorSubmit(async () => {
+        const ok = await pushWireRecords([wire], null);
+        if (ok) {
+          pushUndoableEntry({
+            message: isNew ? `已新建日程「${saved.title}」` : `已保存日程「${saved.title}」`,
+            undoMessage: isNew ? `已撤销新建「${saved.title}」` : `已撤销对「${saved.title}」的修改`,
+            items: [
+              {
+                typeTag: 'event',
+                kindName: 'Event',
+                record: prevSnap
+                  ? Object.assign({}, prevSnap, { updatedAt: wire.updatedAt, deletedAt: null })
+                  : Object.assign({}, saved, { updatedAt: wire.updatedAt }),
+                tombstone: !prevSnap,
+              },
+            ],
+          });
+        }
+        return ok;
+      });
+    };
+
+    if (formEl) formEl.onsubmit = submitEvent;
+
+    footerEl.appendChild(
+      el('button', {
+        id: 'inspector-event-save-btn',
+        type: 'submit',
+        className: 'btn btn-primary btn-pill btn-block',
+        disabled: Boolean(state.inspector.submitting),
+        dataset: { inspectorAction: '1' },
+        text: isNew ? '创建并同步' : '保存修改',
+      }),
+    );
+
+    if (!isNew) {
+      footerEl.appendChild(
+        renderInspectorDeleteZone({
+          triggerLabel: '删除日程',
+          confirmText: `确定删除「${d.title || '未命名日程'}」吗？`,
+          focusKeyPrefix: 'inspector-event-delete',
+          onConfirm: () =>
+            runInspectorSubmit(async () => {
+              const snap = cloneRecord(state.events.get(d.id) || d);
+              const wire = buildWireRecord('event', 'Event', snap, Date.now());
+              const ok = await pushWireRecords([wire], null);
+              if (ok) {
+                pushUndoableEntry({
+                  message: `已删除日程「${snap.title || '未命名日程'}」`,
+                  undoMessage: `已恢复日程「${snap.title || '未命名日程'}」`,
+                  items: [
+                    {
+                      typeTag: 'event',
+                      kindName: 'Event',
+                      record: Object.assign({}, snap, { updatedAt: wire.updatedAt, deletedAt: null }),
+                      tombstone: false,
+                    },
+                  ],
+                });
+              }
+              return ok;
+            }),
+        }),
+      );
+    }
+
+    footerEl.appendChild(
+      el('span', { className: 'label-md text-muted gate-hint', text: '桌面端支持撤销（Ctrl+Z），手机端也可一键撤销' }),
+    );
+  }
+
   function renderInspectorDeleteZone({
     triggerLabel,
     confirmText,
@@ -7747,6 +10625,9 @@
     else if (state.view === 'tasks') renderTasksView(stage);
     else if (state.view === 'workstudy') renderWorkStudyView(stage);
     else if (state.view === 'mcp') renderMcpView(stage);
+    if (state.view !== 'tasks' && state.view !== 'today') {
+      renderBulkActionBar();
+    }
     stage.scrollTop = prevTop;
     stage.scrollLeft = prevLeft;
   }
@@ -7891,9 +10772,31 @@
     const cancelledModal = document.getElementById('cancelled-recovery-modal');
     if (cancelledModal) {
       cancelledModal.addEventListener('click', (e) => {
-        if (e.target === cancelledModal) closeCancelledModal();
+        if (e.target === cancelledModal) closeCancelledModal({ restoreFocus: true });
       });
     }
+
+    const slotPickerModal = document.getElementById('slot-picker-modal');
+    if (slotPickerModal) {
+      slotPickerModal.addEventListener('click', (e) => {
+        if (e.target === slotPickerModal) closeSlotPickerModal({ restoreFocus: true });
+      });
+    }
+
+    let resizeLaneTimer = null;
+    window.addEventListener('resize', () => {
+      if (resizeLaneTimer) clearTimeout(resizeLaneTimer);
+      resizeLaneTimer = setTimeout(() => {
+        resizeLaneTimer = null;
+        const nextLanes = computeTimetableMaxLanes();
+        if (nextLanes !== state.timetableMaxLanes) {
+          state.timetableMaxLanes = nextLanes;
+          if (state.token && state.view === 'timetable') {
+            renderMainStage();
+          }
+        }
+      }, 120);
+    });
 
     document.addEventListener('click', (e) => {
       if (state.weekPopoverOpen && !(e.target && e.target.closest && e.target.closest('.week-switcher'))) {
@@ -7925,6 +10828,16 @@
 
     inspectorFocus.bindViewportListener();
 
+    // Close bulk action popover on outside click
+    document.addEventListener('click', (e) => {
+      if (!state.bulkPopover) return;
+      const bar = document.getElementById('bulk-action-bar');
+      if (bar && !bar.contains(e.target)) {
+        state.bulkPopover = null;
+        renderBulkActionBar();
+      }
+    });
+
     // Desktop keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (!state.token) return;
@@ -7937,8 +10850,21 @@
         tag === 'SELECT' ||
         Boolean(target && target.isContentEditable);
       if (e.key === 'Escape') {
+        if (state.slotPickerModal) {
+          closeSlotPickerModal({ restoreFocus: true });
+          return;
+        }
+        if (state.batchPreview) {
+          closeBatchPreviewModal();
+          return;
+        }
+        if (state.bulkPopover) {
+          state.bulkPopover = null;
+          renderBulkActionBar();
+          return;
+        }
         if (state.cancelledModal) {
-          closeCancelledModal();
+          closeCancelledModal({ restoreFocus: true });
           return;
         }
         if (state.shortcutHelpOpen) {
@@ -7949,10 +10875,36 @@
           closeWeekPopover(true, { restoreFocus: true });
           return;
         }
+        if (state.selectedTaskIds.size > 0 && !state.inspector) {
+          clearTaskSelection();
+          return;
+        }
         if (state.inspector) closeInspector();
         return;
       }
-      if (state.inspector && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if (state.batchPreview) return;
+      if (
+        !inEditable &&
+        !state.inspector &&
+        (state.view === 'tasks' || state.view === 'today') &&
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === 'ArrowDown' || e.key === 'ArrowUp')
+      ) {
+        if (moveKeyboardRangeSelection(e.key === 'ArrowDown' ? 1 : -1)) {
+          e.preventDefault();
+          return;
+        }
+      }
+      if (
+        !shortcutHelpFocus.isModalOpen() &&
+        !cancelledModalFocus.isModalOpen() &&
+        state.inspector &&
+        (e.ctrlKey || e.metaKey) &&
+        e.key === 'Enter'
+      ) {
         const panel = document.getElementById('inspector');
         const form = document.getElementById('inspector-form');
         if (panel && !panel.classList.contains('hidden') && form && (panel.contains(target) || !inEditable)) {
@@ -7965,7 +10917,20 @@
         }
         return;
       }
-      if (inspectorFocus.isModalOpen()) return;
+      if (
+        state.shortcutHelpOpen &&
+        state.shortcutsEnabled &&
+        !inEditable &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key === '?'
+      ) {
+        e.preventDefault();
+        closeShortcutHelp({ restoreFocus: true });
+        return;
+      }
+      if (isAnyModalOpen()) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
         if (!inEditable && state.undoStack.length > 0) {
           e.preventDefault();
@@ -7977,7 +10942,6 @@
 
       if (VIEW_SHORTCUT_MAP[e.key]) {
         e.preventDefault();
-        closeShortcutHelp({ restoreFocus: false });
         switchView(VIEW_SHORTCUT_MAP[e.key]);
       } else if (e.key === '?') {
         e.preventDefault();
@@ -7985,7 +10949,6 @@
       } else if (e.key === 'n' || e.key === 'N') {
         if (state.view === 'mcp') return;
         e.preventDefault();
-        closeShortcutHelp({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openWorkStudyShiftInspector();
         else {
@@ -7994,7 +10957,6 @@
         }
       } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        closeShortcutHelp({ restoreFocus: false });
         if (state.view !== 'tasks') {
           switchView('tasks');
           if (state.view !== 'tasks') return;

@@ -6,10 +6,11 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.workstudy.WorkStudyLogic
-import app.goke.data.ErrorReporter
 import app.goke.data.Repository
 import app.goke.data.Settings
+import app.goke.data.Telemetry
 import app.goke.mcp.LocalMcpManager
 import app.goke.mcp.LocalMcpTools
 import app.goke.notify.Notifications
@@ -26,8 +27,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.security.SecureRandom
 
 data class LanWebUiState(
@@ -56,6 +55,7 @@ class LanWebManager internal constructor(
     private val mcp: LocalMcpManager? = null,
     private val settingsProvider: () -> Settings = { Settings() },
     private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
+    private val subscribedEventsProvider: () -> List<SubscribedEvent> = { emptyList() },
     private val lanIpProvider: () -> String? = Companion::detectLanIpv4,
 ) {
     constructor(
@@ -64,22 +64,16 @@ class LanWebManager internal constructor(
         mcp: LocalMcpManager? = null,
         settingsProvider: () -> Settings = { Settings() },
         shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
-        errors: ErrorReporter? = null,
+        subscribedEventsProvider: () -> List<SubscribedEvent> = { emptyList() },
     ) : this(
         context = context.applicationContext ?: context,
         repo = repo,
-        scope =
-            CoroutineScope(
-                if (errors != null) {
-                    SupervisorJob() + Dispatchers.IO + errors.coroutineExceptionHandler
-                } else {
-                    SupervisorJob() + Dispatchers.IO
-                },
-            ),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + Telemetry.coroutineExceptionHandler),
         clock = System::currentTimeMillis,
         mcp = mcp,
         settingsProvider = settingsProvider,
         shiftCourseTitle = shiftCourseTitle,
+        subscribedEventsProvider = subscribedEventsProvider,
     )
 
     private val mutex = Mutex()
@@ -154,6 +148,7 @@ class LanWebManager internal constructor(
                     clock = clock,
                     settingsProvider = settingsProvider,
                     shiftCourseTitle = shiftCourseTitle,
+                    subscribedEventsProvider = subscribedEventsProvider,
                     mcpStatusProvider = ::buildMcpStatus,
                 )
             val result = runCatching { srv.start() }
@@ -335,27 +330,6 @@ class LanWebManager internal constructor(
         const val IDLE_TIMEOUT_MS = 20L * 60_000L
         private const val WATCHDOG_POLL_MS = 30_000L
 
-        fun detectLanIpv4(): String? =
-            runCatching {
-                val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
-                var fallback: String? = null
-                while (ifaces.hasMoreElements()) {
-                    val iface = ifaces.nextElement()
-                    if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
-                    val name = iface.name.lowercase()
-                    val addrs = iface.inetAddresses
-                    while (addrs.hasMoreElements()) {
-                        val addr = addrs.nextElement()
-                        if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                            val ip = addr.hostAddress ?: continue
-                            if (name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("ap")) {
-                                return ip
-                            }
-                            if (fallback == null) fallback = ip
-                        }
-                    }
-                }
-                fallback
-            }.getOrNull()
+        fun detectLanIpv4(): String? = app.goke.http.detectLanIpv4()
     }
 }

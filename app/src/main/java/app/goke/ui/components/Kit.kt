@@ -117,6 +117,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -843,7 +845,8 @@ fun SwitchRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .mintClickable(enabled = enabled, pressedScale = 0.98f) { onChange(!checked) }
+            .mintClickable(enabled = enabled, pressedScale = 0.98f, role = Role.Switch) { onChange(!checked) }
+            .semantics { toggleableState = ToggleableState(checked) }
             .padding(horizontal = if (inGroup) 16.dp else 0.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -859,7 +862,7 @@ fun SwitchRow(
             Text(title, style = typography.bodyLarge, color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant)
             if (subtitle != null) Text(subtitle, style = typography.bodySmall, color = scheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -905,7 +908,10 @@ fun NavRow(
                 trailing,
                 style = typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = variantColor,
-                modifier = Modifier.padding(end = 4.dp),
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 160.dp).padding(end = 4.dp),
             )
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = variantColor)
@@ -1503,6 +1509,8 @@ fun EmptyState(
     onSecondary: (() -> Unit)? = null,
     tertiaryLabel: String? = null,
     onTertiary: (() -> Unit)? = null,
+    quaternaryLabel: String? = null,
+    onQuaternary: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
@@ -1522,6 +1530,9 @@ fun EmptyState(
                 TextButton(onClick = onSecondary) { Text(secondaryLabel) }
                 if (tertiaryLabel != null && onTertiary != null) {
                     TextButton(onClick = onTertiary) { Text(tertiaryLabel) }
+                }
+                if (quaternaryLabel != null && onQuaternary != null) {
+                    TextButton(onClick = onQuaternary) { Text(quaternaryLabel) }
                 }
             } else {
                 TextButton(onClick = onAction) { Text(actionLabel) }
@@ -1606,12 +1617,14 @@ fun MintErrorBanner(
     secondaryActionLabel: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
     secondaryActionEnabled: Boolean = true,
+    onPortalSelfCheck: (() -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val hasActions =
         (primaryActionLabel != null && onPrimaryAction != null) ||
             (secondaryActionLabel != null && onSecondaryAction != null) ||
+            onPortalSelfCheck != null ||
             trailingAction != null
     MintCard(
         modifier = modifier.fillMaxWidth(),
@@ -1665,6 +1678,15 @@ fun MintErrorBanner(
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text(secondaryActionLabel)
+                        }
+                    }
+                    if (onPortalSelfCheck != null) {
+                        TextButton(
+                            onClick = onPortalSelfCheck,
+                            colors = ButtonDefaults.textButtonColors(contentColor = scheme.onErrorContainer),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.error_banner_portal_check))
                         }
                     }
                     trailingAction?.invoke()

@@ -66,6 +66,8 @@ data class Semester(
     val isReference: Boolean = false,
     val accentColorIndex: Int? = null,
     val showWeekendOverride: Boolean? = null,
+    /** 关联的教务学年学期代码（如 "202601"、"202602"）；手动新建/导入/参考课表为 null。 */
+    val academicTerm: String? = null,
 ) : Record {
     override fun withMeta(
         updatedAt: Long,
@@ -178,6 +180,7 @@ data class Event(
     override val deletedAt: Long? = null,
     override val userId: String? = null,
     val remindMinutesList: List<Int> = emptyList(),
+    val important: Boolean = false,
 ) : Record {
     val effectiveRemindMinutes: List<Int>
         get() = Reminders.normalize(remindMinutes, remindMinutesList)

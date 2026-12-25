@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
+        if (Notifications.isDismissKeyCode(event.keyCode) &&
             event.action == KeyEvent.ACTION_DOWN &&
             event.repeatCount == 0 &&
             Notifications.dismissActiveReminders(this)

@@ -1,13 +1,8 @@
 package app.goke.ui.screens
 
-import android.Manifest
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -48,9 +43,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.net.toUri
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.change.Edits
@@ -66,7 +58,6 @@ import app.goke.core.parcel.ParcelRule
 import app.goke.core.parcel.ParcelRuleEngine
 import app.goke.core.parcel.RuleTemplate
 import app.goke.core.util.Ids
-import app.goke.notify.ParcelCapture
 import app.goke.notify.ParcelTasks
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
@@ -79,22 +70,18 @@ import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.ParcelCodeHeadline
-import app.goke.ui.components.SwitchRow
+import app.goke.ui.components.SmsCapturePermissionGroup
 import app.goke.ui.components.TonalField
-import app.goke.ui.components.ValueRow
 import app.goke.ui.icons.DeleteOutline
-import app.goke.ui.icons.History
 import app.goke.ui.icons.Tune
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalReduceMotion
-import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import android.provider.Settings as AndroidSettings
 
 private val STAMP = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
@@ -162,8 +149,7 @@ fun TrashScreen(onBack: () -> Unit) {
                                                 is Task -> snap.tasks.filter { it.parentId == r.id && it.deletedAt != null }
                                                 else -> emptyList()
                                             }
-                                        app.repo.restoreFromTrash(r)
-                                        deps.forEach { app.repo.restoreFromTrash(it) }
+                                        app.repo.restoreFromTrash(listOf(r) + deps)
                                         actions.feedback(FeedbackEvent.UNDO)
                                     }
                                 }) { Text(stringResource(R.string.restore)) }
@@ -207,73 +193,6 @@ fun TrashScreen(onBack: () -> Unit) {
     }
 }
 
-@Composable
-fun HistoryScreen(onBack: () -> Unit) {
-    val ctx = LocalContext.current
-    val app = LocalApp.current
-    val actions = LocalActions.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    // oplog 按需加载：冷启动不再读 100 条大 JSON，进入本页时才读
-    androidx.compose.runtime.LaunchedEffect(Unit) { app.repo.ensureHistoryLoaded() }
-    val history by app.repo.history.collectAsStateWithLifecycle()
-    val snapshot by app.repo.snapshot.collectAsStateWithLifecycle()
-
-    MintScreen(title = stringResource(R.string.history_title), onBack = onBack) {
-        if (history.isEmpty()) {
-            EmptyState(stringResource(R.string.history_empty), Modifier.padding(top = 48.dp), icon = Icons.Rounded.History)
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize().navigationBarsPadding(),
-                contentPadding =
-                    androidx.compose.foundation.layout
-                        .PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                itemsIndexed(history, key = { _, op -> op.id }) { idx, op ->
-                    ExpressiveGroupItem(index = idx, count = history.size) {
-                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 10.dp)) {
-                            Text(op.description.ifBlank { stringResource(R.string.history_unnamed) }, style = MaterialTheme.typography.titleMedium)
-                            val src =
-                                when (op.source) {
-                                    "CODE" -> R.string.source_code
-                                    "AI" -> R.string.source_ai
-                                    "IMPORT" -> R.string.source_import
-                                    "PARCEL" -> R.string.source_parcel
-                                    else -> R.string.source_manual
-                                }
-                            Text(
-                                "${stamp(op.createdAt)} · ${ctx.getString(src)}" + if (op.undoneAt != null) " · " + ctx.getString(R.string.history_undone) else "",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            val canUndo = app.repo.undoable(op, snapshot)
-                            val canRedo = app.repo.redoable(op, snapshot)
-                            if (canUndo || canRedo) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(onClick = {
-                                        scope.launch {
-                                            val ok = if (canUndo) app.repo.undo(op.id) else app.repo.redo(op.id)
-                                            val msg =
-                                                if (!ok) {
-                                                    R.string.history_blocked_toast
-                                                } else if (canUndo) {
-                                                    R.string.undone_toast
-                                                } else {
-                                                    R.string.redone_toast
-                                                }
-                                            actions.toast(ctx.getString(msg))
-                                        }
-                                    }) { Text(stringResource(if (canUndo) R.string.undo else R.string.redo)) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 private fun listenerEnabled(ctx: Context): Boolean = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
 
 @Composable
@@ -293,37 +212,8 @@ fun ParcelScreen(onBack: () -> Unit) {
     var tried by remember { mutableStateOf(false) }
     var sampleDraft by remember { mutableStateOf<RuleDraft?>(null) }
     var showRules by rememberSaveable { mutableStateOf(false) }
-    var granted by remember { mutableStateOf(listenerEnabled(ctx)) }
-    val hasTelephony = remember { ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) }
-    var smsGranted by remember { mutableStateOf(ParcelCapture.hasSmsPermissions(ctx)) }
-    val redactedDetected by ParcelCapture.redactedDetected.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val askSms =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            smsGranted = ParcelCapture.hasSmsPermissions(ctx)
-            if (smsGranted) {
-                scope.launch { ParcelCapture.scanRecentSmsInbox(ctx) }
-            }
-        }
     val enabledCount = rulesCfg.user.count { it.enabled } + ParcelRuleEngine.BUILTIN.count { it.id !in rulesCfg.disabledBuiltins }
-
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        granted = listenerEnabled(ctx)
-        smsGranted = ParcelCapture.hasSmsPermissions(ctx)
-    }
-
-    fun openListenerSettings() {
-        runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
-
-    fun openAppDetails() {
-        runCatching {
-            ctx.startActivity(
-                Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${ctx.packageName}".toUri())
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
-    }
 
     val reduce = LocalReduceMotion.current
     val scrimColor = MaterialTheme.colorScheme.scrim
@@ -447,64 +337,12 @@ fun ParcelScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // 段 1：自动识别开关 + 通知使用权 / 短信直读状态
-                ExpressiveGroup {
-                    item {
-                        SwitchRow(stringResource(R.string.parcel_enable), null, st.parcelEnabled) { v ->
-                            app.settings.update { it.copy(parcelEnabled = v) }
-                            if (v && !granted) openListenerSettings()
-                        }
-                    }
-                    if (st.parcelEnabled) {
-                        item {
-                            ValueRow(
-                                stringResource(R.string.parcel_enable_desc),
-                                stringResource(if (granted) R.string.settings_perm_allowed else R.string.parcel_grant),
-                                valueColor = if (granted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
-                                onClick = { if (!granted) openListenerSettings() },
-                            )
-                        }
-                        val showSmsRow = hasTelephony
-                        if (showSmsRow) {
-                            item {
-                                ValueRow(
-                                    stringResource(R.string.parcel_sms_perm),
-                                    stringResource(if (smsGranted) R.string.settings_perm_allowed else R.string.parcel_grant),
-                                    valueColor = if (smsGranted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
-                                    onClick = {
-                                        if (!smsGranted) {
-                                            askSms.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
-                                        } else {
-                                            openAppDetails()
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                        val showRestrictedCard = !granted || (showSmsRow && !smsGranted)
-                        if (showRestrictedCard) {
-                            item {
-                                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
-                                    Text(
-                                        stringResource(
-                                            if (redactedDetected && hasTelephony && !smsGranted) {
-                                                R.string.parcel_redacted_sms_hint
-                                            } else {
-                                                R.string.parcel_restricted_settings_hint
-                                            },
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                        TextButton(onClick = { openAppDetails() }) {
-                                            Text(stringResource(R.string.parcel_open_app_details))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                SmsCapturePermissionGroup(
+                    title = stringResource(R.string.parcel_enable),
+                    subtitle = null,
+                    enabled = st.parcelEnabled,
+                    onEnabledChange = { v -> app.settings.update { it.copy(parcelEnabled = v) } },
+                )
                 // 段 2：手动添加取件
                 ManualParcelCard(
                     onAdd = { info ->

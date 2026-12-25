@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,13 +64,16 @@ import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
+import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * 单节课程直接编辑页：
@@ -204,36 +206,41 @@ fun SingleCourseEditScreen(
 
     // 实时冲突预览
     var preview by remember { mutableStateOf<List<Conflict>?>(null) }
-    LaunchedEffect(name, dayOfWeek, startPeriod, endPeriod, scope, startTime, endTime, selectedWeeks) {
+    LaunchedEffect(snap, name, kind, dayOfWeek, startPeriod, endPeriod, scope, startTime, endTime, selectedWeeks) {
         if (!valid) {
             preview = null
             return@LaunchedEffect
         }
         delay(220)
-        val previewChanges =
-            CourseEditPlanner.planSave(
-                snap = snap,
-                targetId = target.id,
-                focusWeek = focusWeek,
-                scope = scope,
-                patch = currentPatch(),
-                maxWeeks = totalWeeks,
-            )
-        if (previewChanges.isEmpty()) {
-            preview = null
-        } else {
-            val previewSnap = snap.apply(ChangeSet("preview", changes = previewChanges), 0L)
-            val changedIds =
-                previewChanges
-                    .mapNotNull { ch ->
-                        when (ch) {
-                            is Change.Add -> ch.after.id
-                            is Change.Modify -> ch.after.id
-                            is Change.Remove -> null
-                        }
-                    }.toSet()
-            preview = Conflicts.detect(previewSnap, changedIds)
-        }
+        val patch = currentPatch()
+        val targetId = target.id
+        preview =
+            withContext(Dispatchers.Default) {
+                val previewChanges =
+                    CourseEditPlanner.planSave(
+                        snap = snap,
+                        targetId = targetId,
+                        focusWeek = focusWeek,
+                        scope = scope,
+                        patch = patch,
+                        maxWeeks = totalWeeks,
+                    )
+                if (previewChanges.isEmpty()) {
+                    null
+                } else {
+                    val previewSnap = snap.apply(ChangeSet("preview", changes = previewChanges), 0L)
+                    val changedIds =
+                        previewChanges
+                            .mapNotNull { ch ->
+                                when (ch) {
+                                    is Change.Add -> ch.after.id
+                                    is Change.Modify -> ch.after.id
+                                    is Change.Remove -> null
+                                }
+                            }.toSet()
+                    Conflicts.detect(previewSnap, changedIds)
+                }
+            }
     }
 
     fun persist(after: () -> Unit) {
@@ -262,9 +269,11 @@ fun SingleCourseEditScreen(
             actions.commit(
                 ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes),
                 desc,
+                onCommitted = after,
             )
+        } else {
+            after()
         }
-        after()
     }
 
     fun requestBack() {
@@ -408,23 +417,11 @@ fun SingleCourseEditScreen(
                         enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                         exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
                     ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .mintClickable(pressedScale = 0.99f) { syncOtherSlots = !syncOtherSlots }
-                                .padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.course_edit_sync_other_slots, otherSlotsCount),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Switch(checked = syncOtherSlots, onCheckedChange = { syncOtherSlots = it })
-                        }
+                        SwitchRow(
+                            title = stringResource(R.string.course_edit_sync_other_slots, otherSlotsCount),
+                            checked = syncOtherSlots,
+                            onChange = { syncOtherSlots = it },
+                        )
                     }
                 },
             )
@@ -554,31 +551,29 @@ fun SingleCourseEditScreen(
                 course = target,
             )
 
-            // ── 底部操作：多时段管理（多时段课程可见）与删除课程 ──
+            // ── 底部操作：多时段管理与删除课程 ──
             ExpressiveGroup {
-                if (otherSlotsCount > 0) {
-                    item {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .mintClickable(pressedScale = 0.98f) {
-                                    persist {
-                                        nav.pop()
-                                        nav.push(Route.CourseEdit(id = target.id, focusWeek = null))
-                                    }
-                                }.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.DateRange, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                stringResource(R.string.course_edit_manage_all_slots),
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = scheme.primary,
-                            )
-                        }
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .mintClickable(pressedScale = 0.98f) {
+                                persist {
+                                    nav.pop()
+                                    nav.push(Route.CourseEdit(id = target.id, focusWeek = null))
+                                }
+                            }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.DateRange, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            stringResource(R.string.course_edit_manage_all_slots),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.primary,
+                        )
                     }
                 }
                 item {

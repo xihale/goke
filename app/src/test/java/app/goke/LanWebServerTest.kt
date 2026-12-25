@@ -3,22 +3,28 @@ package app.goke
 import androidx.test.core.app.ApplicationProvider
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Course
+import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.model.TaskList
 import app.goke.core.parcel.ParcelPlaceHighlight
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
+import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Settings
 import app.goke.lanweb.LanWebServer
 import app.goke.lanweb.McpStatusPayload
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -43,8 +49,11 @@ import java.net.URL
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SmokeTestApp::class, sdk = [35])
@@ -53,10 +62,13 @@ class LanWebServerTest {
     private lateinit var server: LanWebServer
     private val fakeClock = AtomicLong(1_700_000_000_000L)
     private val activityCount = AtomicInteger(0)
+    private val parcelExtractCount = AtomicInteger(0)
+    private val workStudySummarizeCount = AtomicInteger(0)
     private var currentPin = "482913"
     private var fakeNow: LocalDateTime = LocalDateTime.of(2026, 9, 2, 12, 0)
     private var fakeSettings: Settings = Settings(workStudyHourlyWage = 25.0f, workStudyOnePeriodOneHour = false)
     private var fakeMcpStatus: McpStatusPayload = McpStatusPayload.unavailable(toolCount = 12)
+    private var fakeSubscribedEvents: List<SubscribedEvent> = emptyList()
 
     private val testAssets =
         mapOf(
@@ -73,6 +85,7 @@ class LanWebServerTest {
         runBlocking {
             app = ApplicationProvider.getApplicationContext()
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             server =
                 LanWebServer(
                     repo = app.repo,
@@ -85,6 +98,22 @@ class LanWebServerTest {
                     settingsProvider = { fakeSettings },
                     nowProvider = { fakeNow },
                     mcpStatusProvider = { fakeMcpStatus },
+                    parcelKeyLocationExtractor = { raw ->
+                        parcelExtractCount.incrementAndGet()
+                        ParcelPlaceHighlight.extractKeyLocation(raw)
+                    },
+                    workStudySummarizer = { snapshot, month, hourlyWage, courseTitle, onePeriodOneHour, now ->
+                        workStudySummarizeCount.incrementAndGet()
+                        WorkStudyLogic.summarizeMonth(
+                            snapshot = snapshot,
+                            month = month,
+                            hourlyWage = hourlyWage,
+                            courseTitle = courseTitle,
+                            onePeriodOneHour = onePeriodOneHour,
+                            now = now,
+                        )
+                    },
+                    subscribedEventsProvider = { fakeSubscribedEvents },
                 )
             server.start()
         }
@@ -279,13 +308,10 @@ class LanWebServerTest {
             assertNotNull(saved)
             assertEquals("来自电脑的新待办", saved!!.title)
 
-            // 验证产生了可撤销的「电脑端编辑」历史记录
-            app.repo.ensureHistoryLoaded()
-            val op =
-                app.repo.history.value
-                    .firstOrNull { it.description == "电脑端编辑" }
-            assertNotNull(op)
-            assertTrue(app.repo.undoable(op!!))
+            // 验证产生了可撤销的「电脑端编辑」单步撤销记录
+            val lastCs = app.repo.lastUndoable
+            assertNotNull(lastCs)
+            assertEquals("电脑端编辑", lastCs!!.description)
 
             // 推送旧时间戳记录应被 LWW 拒绝并返回服务端当前版本
             val staleTask = saved.copy(title = "过期修改", updatedAt = saved.updatedAt - 500L)
@@ -304,7 +330,7 @@ class LanWebServerTest {
             )
 
             // 在手机端撤销该次电脑端编辑后，记录被移除
-            assertTrue(app.repo.undo(op.id))
+            assertTrue(app.repo.undo(lastCs.id))
             assertNull(
                 app.repo.snapshot.value
                     .find("web-task-1"),
@@ -579,6 +605,853 @@ class LanWebServerTest {
             }
         val validStatus = sendRaw(validChunked)
         assertTrue("Expected 200 for valid chunked login but got: $validStatus", validStatus.contains(" 200 "))
+    }
+
+    @Test
+    fun tasksParseRequiresAuthAndRejectsMalformedJson() {
+        assertEquals(401, request("POST", "/api/v1/tasks/parse", """{"text":"明天交作业"}""").code)
+
+        val token = login()
+        val bad = request("POST", "/api/v1/tasks/parse", """{not-json""", bearer = token)
+        assertEquals(400, bad.code)
+        assertEquals(
+            "bad_request",
+            MintJson
+                .parseToJsonElement(bad.body)
+                .jsonObject["error"]!!
+                .jsonPrimitive.content,
+        )
+    }
+
+    @Test
+    fun tasksParseSingleLineTokensAndResolvesListCourseAndNextClass() =
+        runBlocking {
+            // fakeNow = 2026-09-02 12:00 (Wednesday, week 1 of semester starting Monday 2026-08-31)
+            val sem =
+                Semester(
+                    id = "sem-parse",
+                    name = "2026 秋",
+                    week1Monday = LocalDate.of(2026, 8, 31),
+                    totalWeeks = 16,
+                    isCurrent = true,
+                    updatedAt = fakeClock.get(),
+                )
+            val course =
+                Course(
+                    id = "course-math",
+                    semesterId = sem.id,
+                    name = "高等数学",
+                    dayOfWeek = 5, // Friday -> 2026-09-04 08:30 (period 1)
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1, 2, 3),
+                    kind = EventKind.NORMAL,
+                    updatedAt = fakeClock.get(),
+                )
+            val list =
+                TaskList(
+                    id = "list-study",
+                    name = "学习",
+                    colorIndex = 0,
+                    sort = 0,
+                    updatedAt = fakeClock.get(),
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = Ids.next(),
+                    description = "seed parse context",
+                    source = Source.MANUAL,
+                    createdAt = fakeClock.get(),
+                    changes = listOf(Change.Add(sem), Change.Add(course), Change.Add(list)),
+                ),
+            )
+
+            val token = login()
+            val input = "周五 晚上8点 交高数作业 !高 #学习 @作业 /高等数学 提前30分钟提醒 每周五"
+            val res = request("POST", "/api/v1/tasks/parse", """{"text":"$input"}""", bearer = token)
+            assertEquals(200, res.code)
+
+            val root = MintJson.parseToJsonElement(res.body).jsonObject
+            assertEquals("single", root["mode"]!!.jsonPrimitive.content)
+            val item = root["item"]!!.jsonObject
+            assertEquals("交高数作业", item["title"]!!.jsonPrimitive.content)
+            assertEquals("2026-09-04T20:00", item["due"]!!.jsonPrimitive.content)
+            assertTrue(item["dueHasTime"]!!.jsonPrimitive.boolean)
+            assertEquals(3, item["priority"]!!.jsonPrimitive.int)
+            assertEquals("学习", item["listName"]!!.jsonPrimitive.content)
+            assertEquals("list-study", item["listId"]!!.jsonPrimitive.content)
+            assertEquals(listOf("作业"), item["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals("高等数学", item["courseName"]!!.jsonPrimitive.content)
+            assertEquals("course-math", item["courseId"]!!.jsonPrimitive.content)
+            assertEquals("高等数学", item["courseDisplayName"]!!.jsonPrimitive.content)
+            assertTrue(item["dueBeforeNextClass"]!!.jsonPrimitive.boolean)
+            assertNotNull(item["nextClassDue"]!!.jsonPrimitive.contentOrNull)
+            assertTrue(item["nextClassDue"]!!.jsonPrimitive.content.startsWith("2026-09-04T"))
+            assertEquals(30, item["remindMinutes"]!!.jsonPrimitive.int)
+            assertEquals(listOf(30), item["remindMinutesList"]!!.jsonArray.map { it.jsonPrimitive.int })
+            assertFalse(item["remindPersistent"]!!.jsonPrimitive.boolean)
+            assertEquals("WEEKLY", item["repeat"]!!.jsonObject["freq"]!!.jsonPrimitive.content)
+
+            val tokenKinds = item["tokens"]!!.jsonArray.map { it.jsonObject["kind"]!!.jsonPrimitive.content }.toSet()
+            assertEquals(
+                setOf("DATE", "TIME", "PRIORITY", "LIST", "TAG", "COURSE", "REMIND", "REPEAT"),
+                tokenKinds,
+            )
+        }
+
+    @Test
+    fun tasksParseRespectsIgnoredTokensAndCustomQuickAddConfig() {
+        fakeSettings =
+            fakeSettings.copy(
+                quickRemindKeyword = "闹钟",
+                quickRemindMinutesList = listOf(10, 45),
+                quickRemindPersistentMinutesList = listOf(5, 20),
+                quickRemindBangPersistent = true,
+            )
+        val token = login()
+
+        val customRes =
+            request(
+                "POST",
+                "/api/v1/tasks/parse",
+                """{"text":"明天 9:00 交实验报告 闹钟!"}""",
+                bearer = token,
+            )
+        assertEquals(200, customRes.code)
+        val customItem = MintJson.parseToJsonElement(customRes.body).jsonObject["item"]!!.jsonObject
+        assertEquals("交实验报告", customItem["title"]!!.jsonPrimitive.content)
+        assertEquals(listOf(5, 20), customItem["remindMinutesList"]!!.jsonArray.map { it.jsonPrimitive.int })
+        assertTrue(customItem["remindPersistent"]!!.jsonPrimitive.boolean)
+
+        // Ignore the DATE token so "1/2" stays literal in the title
+        val ignoredRes =
+            request(
+                "POST",
+                "/api/v1/tasks/parse",
+                """{"text":"看 1/2 决赛 #学习","ignoredTokens":[{"text":"1/2","kind":"DATE"}]}""",
+                bearer = token,
+            )
+        assertEquals(200, ignoredRes.code)
+        val ignoredItem = MintJson.parseToJsonElement(ignoredRes.body).jsonObject["item"]!!.jsonObject
+        assertEquals("看 1/2 决赛", ignoredItem["title"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, ignoredItem["due"])
+        assertEquals("学习", ignoredItem["listName"]!!.jsonPrimitive.content)
+        val kinds = ignoredItem["tokens"]!!.jsonArray.map { it.jsonObject["kind"]!!.jsonPrimitive.content }
+        assertFalse("DATE" in kinds)
+    }
+
+    @Test
+    fun tasksParseMultilineCreatesParentAndSubtasks() {
+        val token = login()
+        val raw = "1. 完成高数第五章作业 明天 !高\\n  - 第1题到第5题\\n  - 整理错题本\\n2. 复习数据结构 后天 @复习"
+        val res =
+            request(
+                "POST",
+                "/api/v1/tasks/parse",
+                """{"text":"$raw","multiline":true}""",
+                bearer = token,
+            )
+        assertEquals(200, res.code)
+        val root = MintJson.parseToJsonElement(res.body).jsonObject
+        assertEquals("multiline", root["mode"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, root["item"])
+        val items = root["items"]!!.jsonArray
+        assertEquals(4, items.size)
+
+        val p0 = items[0].jsonObject
+        assertEquals("完成高数第五章作业", p0["title"]!!.jsonPrimitive.content)
+        assertEquals(3, p0["priority"]!!.jsonPrimitive.int)
+        assertEquals(JsonNull, p0["parentIndex"])
+
+        val s1 = items[1].jsonObject
+        assertEquals("第1题到第5题", s1["title"]!!.jsonPrimitive.content)
+        assertEquals(0, s1["parentIndex"]!!.jsonPrimitive.int)
+
+        val s2 = items[2].jsonObject
+        assertEquals("整理错题本", s2["title"]!!.jsonPrimitive.content)
+        assertEquals(0, s2["parentIndex"]!!.jsonPrimitive.int)
+
+        val p3 = items[3].jsonObject
+        assertEquals("复习数据结构", p3["title"]!!.jsonPrimitive.content)
+        assertEquals(listOf("复习"), p3["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(JsonNull, p3["parentIndex"])
+    }
+
+    @Test
+    fun idlePullsMemoizeDiffsAndOmitUnchangedDerivedPayloadsAcross100Polls() =
+        runBlocking {
+            val existingSem =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester
+            val sem =
+                (existingSem ?: Semester(id = "sem-idle-1", name = "2026 秋", week1Monday = LocalDate.of(2026, 8, 31)))
+                    .copy(
+                        name = "2026 秋",
+                        week1Monday = LocalDate.of(2026, 8, 31),
+                        totalWeeks = 20,
+                        isCurrent = true,
+                        updatedAt = maxOf(fakeClock.get(), existingSem?.updatedAt ?: 0L) + 10L,
+                    )
+            val shift =
+                Course(
+                    id = "course-idle-shift",
+                    semesterId = sem.id,
+                    name = "图书馆排班",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(2),
+                    kind = EventKind.SHIFT,
+                    startTime = LocalTime.of(8, 30),
+                    endTime = LocalTime.of(10, 30),
+                    updatedAt = fakeClock.get() + 20L,
+                )
+            val parcel =
+                Task(
+                    id = "task-idle-parcel",
+                    title = "顺丰快递取件",
+                    source = Source.PARCEL,
+                    extra = mapOf("code" to "12-34", "place" to "大学城西四东侧3号丰巢智能快递柜"),
+                    updatedAt = fakeClock.get() + 30L,
+                )
+            val changes =
+                buildList {
+                    if (existingSem == null) add(Change.Add(sem)) else add(Change.Modify(existingSem, sem))
+                    add(Change.Add(shift))
+                    add(Change.Add(parcel))
+                }
+            app.repo.commit(ChangeSet(Ids.next(), "初始化测试数据", Source.MANUAL, fakeClock.get(), changes))
+
+            val token = login()
+            val initialRes = request("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token)
+            assertEquals(200, initialRes.code)
+            val initialObj = MintJson.parseToJsonElement(initialRes.body).jsonObject
+            val cursor = initialObj["cursor"]!!.jsonPrimitive.long
+            val parcelRev = initialObj["parcelHighlightsRev"]!!.jsonPrimitive.content
+            val workStudyRev = initialObj["workStudyRev"]!!.jsonPrimitive.content
+            assertTrue(parcelRev.isNotEmpty())
+            assertTrue(workStudyRev.isNotEmpty())
+            assertTrue("parcelHighlights" in initialObj)
+            assertTrue("workStudy" in initialObj)
+            assertEquals(1, server.reconcileDiffCount)
+            assertEquals(1, parcelExtractCount.get())
+            assertEquals(1, workStudySummarizeCount.get())
+
+            // 100 consecutive idle pulls with matching cursor & derived revisions
+            repeat(100) {
+                val idleRes =
+                    request(
+                        "GET",
+                        "/api/v1/sync/pull?since=$cursor&limit=100&passive=1" +
+                            "&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev",
+                        bearer = token,
+                    )
+                assertEquals(200, idleRes.code)
+                val idleObj = MintJson.parseToJsonElement(idleRes.body).jsonObject
+                assertEquals(0, idleObj["records"]!!.jsonArray.size)
+                assertEquals(cursor, idleObj["cursor"]!!.jsonPrimitive.long)
+                assertFalse(idleObj["more"]!!.jsonPrimitive.boolean)
+                assertFalse("parcelHighlights" in idleObj)
+                assertFalse("workStudy" in idleObj)
+                assertEquals(parcelRev, idleObj["parcelHighlightsRev"]!!.jsonPrimitive.content)
+                assertEquals(workStudyRev, idleObj["workStudyRev"]!!.jsonPrimitive.content)
+                assertTrue("Idle response should be minimal: ${idleRes.body}", idleRes.body.length < 160)
+            }
+
+            assertEquals(1, server.reconcileDiffCount)
+            assertEquals(1, parcelExtractCount.get())
+            assertEquals(1, workStudySummarizeCount.get())
+
+            // Full reset (since=0) with matching revisions still returns full cached derived payloads
+            val resetRes =
+                request(
+                    "GET",
+                    "/api/v1/sync/pull?since=0&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev",
+                    bearer = token,
+                )
+            assertEquals(200, resetRes.code)
+            val resetObj = MintJson.parseToJsonElement(resetRes.body).jsonObject
+            assertTrue("parcelHighlights" in resetObj)
+            assertTrue("workStudy" in resetObj)
+            assertEquals(1, server.reconcileDiffCount)
+            assertEquals(1, parcelExtractCount.get())
+            assertEquals(1, workStudySummarizeCount.get())
+        }
+
+    @Test
+    fun workStudyCacheInvalidatesOnSettingsShiftEndAndMonthRollover() =
+        runBlocking {
+            val existingSem =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester
+            val sem =
+                (existingSem ?: Semester(id = "sem-ws-inv", name = "2026 秋", week1Monday = LocalDate.of(2026, 8, 31)))
+                    .copy(
+                        name = "2026 秋",
+                        week1Monday = LocalDate.of(2026, 8, 31),
+                        totalWeeks = 20,
+                        isCurrent = true,
+                        updatedAt = maxOf(fakeClock.get(), existingSem?.updatedAt ?: 0L) + 10L,
+                    )
+            // Week 2 Monday is 2026-09-07 08:30-10:00 (1.5h literal, 2.0h when onePeriodOneHour=true)
+            val shift =
+                Course(
+                    id = "course-ws-inv",
+                    semesterId = sem.id,
+                    name = "图书馆排班",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(2),
+                    kind = EventKind.SHIFT,
+                    startTime = LocalTime.of(8, 30),
+                    endTime = LocalTime.of(10, 0),
+                    updatedAt = fakeClock.get() + 20L,
+                )
+            val changes =
+                buildList {
+                    if (existingSem == null) add(Change.Add(sem)) else add(Change.Modify(existingSem, sem))
+                    add(Change.Add(shift))
+                }
+            app.repo.commit(ChangeSet(Ids.next(), "新增排班", Source.MANUAL, fakeClock.get(), changes))
+
+            val token = login()
+            val p1 = MintJson.parseToJsonElement(request("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token).body).jsonObject
+            val cursor = p1["cursor"]!!.jsonPrimitive.long
+            val parcelRev = p1["parcelHighlightsRev"]!!.jsonPrimitive.content
+            var wsRev = p1["workStudyRev"]!!.jsonPrimitive.content
+            assertEquals(1.5, p1["workStudy"]!!.jsonObject["totalHours"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(0.0, p1["workStudy"]!!.jsonObject["workedHours"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(25.0, p1["workStudy"]!!.jsonObject["hourlyWage"]!!.jsonPrimitive.double, 1e-4)
+
+            // 1. Change hourlyWage -> invalidates workStudy cache & advances workStudyRev
+            fakeSettings = fakeSettings.copy(workStudyHourlyWage = 30.0f)
+            val p2 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertFalse("parcelHighlights" in p2)
+            assertTrue("workStudy" in p2)
+            assertEquals(30.0, p2["workStudy"]!!.jsonObject["hourlyWage"]!!.jsonPrimitive.double, 1e-4)
+            val wsRev2 = p2["workStudyRev"]!!.jsonPrimitive.content
+            assertTrue(wsRev2 != wsRev)
+            wsRev = wsRev2
+
+            // 2. Change onePeriodOneHour -> invalidates workStudy cache & delivers 2.0h
+            fakeSettings = fakeSettings.copy(workStudyOnePeriodOneHour = true)
+            val p3 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("workStudy" in p3)
+            assertEquals(2.0, p3["workStudy"]!!.jsonObject["totalHours"]!!.jsonPrimitive.double, 1e-4)
+            val wsRev3 = p3["workStudyRev"]!!.jsonPrimitive.content
+            assertTrue(wsRev3 != wsRev)
+            wsRev = wsRev3
+
+            // 3. Advance nowProvider just before shift end (2026-09-07 09:59) -> still cache hit
+            val beforeBoundaryCount = workStudySummarizeCount.get()
+            fakeNow = LocalDateTime.of(2026, 9, 7, 9, 59)
+            val pBefore =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertFalse("workStudy" in pBefore)
+            assertEquals(beforeBoundaryCount, workStudySummarizeCount.get())
+
+            // 4. Advance nowProvider past shift end (2026-09-07 10:00) -> invalidates cache & marks shift worked
+            fakeNow = LocalDateTime.of(2026, 9, 7, 10, 0)
+            val pAfterShift =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("workStudy" in pAfterShift)
+            assertEquals(2.0, pAfterShift["workStudy"]!!.jsonObject["workedHours"]!!.jsonPrimitive.double, 1e-4)
+            assertTrue(
+                pAfterShift["workStudy"]!!
+                    .jsonObject["shifts"]!!
+                    .jsonArray[0]
+                    .jsonObject["worked"]!!
+                    .jsonPrimitive.boolean,
+            )
+            val wsRev4 = pAfterShift["workStudyRev"]!!.jsonPrimitive.content
+            assertTrue(wsRev4 != wsRev)
+            wsRev = wsRev4
+
+            // 5. Advance nowProvider across month rollover (2026-10-01 00:00) -> invalidates cache for new month
+            fakeNow = LocalDateTime.of(2026, 10, 1, 0, 0)
+            val pNextMonth =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("workStudy" in pNextMonth)
+            assertEquals("2026-10", pNextMonth["workStudy"]!!.jsonObject["month"]!!.jsonPrimitive.content)
+            assertEquals(0, pNextMonth["workStudy"]!!.jsonObject["shifts"]!!.jsonArray.size)
+            assertTrue(pNextMonth["workStudyRev"]!!.jsonPrimitive.content != wsRev)
+        }
+
+    @Test
+    fun parcelHighlightsCacheInvalidatesOnAddEditAndUndo() =
+        runBlocking {
+            val token = login()
+            val p0 = MintJson.parseToJsonElement(request("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token).body).jsonObject
+            var cursor = p0["cursor"]!!.jsonPrimitive.long
+            var parcelRev = p0["parcelHighlightsRev"]!!.jsonPrimitive.content
+            val wsRev = p0["workStudyRev"]!!.jsonPrimitive.content
+
+            // 1. Add parcel task
+            val place1 = "大学城西四东侧3号丰巢智能快递柜"
+            val parcel1 =
+                Task(
+                    id = "parcel-inv-1",
+                    title = "快递取件",
+                    source = Source.PARCEL,
+                    extra = mapOf("code" to "11-22", "place" to place1),
+                    updatedAt = fakeClock.get() + 10L,
+                )
+            val addCs = ChangeSet(Ids.next(), "新增快递", Source.MANUAL, fakeClock.get(), listOf(Change.Add(parcel1)))
+            app.repo.commit(addCs)
+
+            val p1 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("parcelHighlights" in p1)
+            assertFalse("workStudy" in p1)
+            assertEquals(
+                ParcelPlaceHighlight.extractKeyLocation(place1),
+                p1["parcelHighlights"]!!.jsonObject[parcel1.id]!!.jsonPrimitive.content,
+            )
+            val parcelRev1 = p1["parcelHighlightsRev"]!!.jsonPrimitive.content
+            assertTrue(parcelRev1 != parcelRev)
+            parcelRev = parcelRev1
+            cursor = p1["cursor"]!!.jsonPrimitive.long
+
+            // 2. Edit parcel task place
+            val place2 = "生活区菜鸟驿站2号货架"
+            val parcel2 = parcel1.copy(extra = mapOf("code" to "11-22", "place" to place2), updatedAt = fakeClock.get() + 20L)
+            val editCs = ChangeSet(Ids.next(), "编辑快递", Source.MANUAL, fakeClock.get(), listOf(Change.Modify(parcel1, parcel2)))
+            app.repo.commit(editCs)
+
+            val p2 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("parcelHighlights" in p2)
+            assertEquals(
+                ParcelPlaceHighlight.extractKeyLocation(place2),
+                p2["parcelHighlights"]!!.jsonObject[parcel1.id]!!.jsonPrimitive.content,
+            )
+            val parcelRev2 = p2["parcelHighlightsRev"]!!.jsonPrimitive.content
+            assertTrue(parcelRev2 != parcelRev)
+            parcelRev = parcelRev2
+            cursor = p2["cursor"]!!.jsonPrimitive.long
+
+            // 3. Undo edit (single-step undo) -> parcel highlights reverts to place1 and advances rev
+            assertTrue(app.repo.undo(editCs.id))
+
+            val p3 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("parcelHighlights" in p3)
+            assertEquals(
+                ParcelPlaceHighlight.extractKeyLocation(place1),
+                p3["parcelHighlights"]!!.jsonObject[parcel1.id]!!.jsonPrimitive.content,
+            )
+            assertTrue(p3["parcelHighlightsRev"]!!.jsonPrimitive.content != parcelRev)
+        }
+
+    @Test
+    fun concurrentPushDoesNotWaitOnDerivedPayloadComputation() {
+        val enteredWorkStudy = CountDownLatch(1)
+        val releaseWorkStudy = CountDownLatch(1)
+        val blockingServer =
+            LanWebServer(
+                repo = app.repo,
+                assetOpener = { path -> testAssets[path]?.let(::ByteArrayInputStream) },
+                host = "127.0.0.1",
+                port = 0,
+                pinProvider = { currentPin },
+                clock = { fakeClock.get() },
+                settingsProvider = { fakeSettings },
+                nowProvider = { fakeNow },
+                workStudySummarizer = { snapshot, month, hourlyWage, courseTitle, onePeriodOneHour, now ->
+                    enteredWorkStudy.countDown()
+                    releaseWorkStudy.await(5, TimeUnit.SECONDS)
+                    WorkStudyLogic.summarizeMonth(
+                        snapshot = snapshot,
+                        month = month,
+                        hourlyWage = hourlyWage,
+                        courseTitle = courseTitle,
+                        onePeriodOneHour = onePeriodOneHour,
+                        now = now,
+                    )
+                },
+            )
+        blockingServer.start()
+        try {
+            fun req(
+                method: String,
+                path: String,
+                body: String? = null,
+                bearer: String? = null,
+            ): HttpResult {
+                val conn = (URL("http://127.0.0.1:${blockingServer.boundPort}$path").openConnection() as HttpURLConnection)
+                conn.requestMethod = method
+                conn.connectTimeout = 3_000
+                conn.readTimeout = 5_000
+                if (bearer != null) conn.setRequestProperty("Authorization", "Bearer $bearer")
+                if (body != null) {
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                conn.disconnect()
+                return HttpResult(code, emptyMap(), text)
+            }
+
+            val loginBody = req("POST", "/api/v1/login", """{"username":"lan","password":"$currentPin"}""").body
+            val token =
+                MintJson
+                    .parseToJsonElement(loginBody)
+                    .jsonObject["token"]!!
+                    .jsonPrimitive.content
+
+            var pullCode = 0
+            val pullThread =
+                thread {
+                    pullCode = req("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token).code
+                }
+
+            assertTrue("Pull should enter workStudySummarizer", enteredWorkStudy.await(5, TimeUnit.SECONDS))
+
+            // While pull is blocked inside workStudySummarizer, push must complete without waiting for releaseWorkStudy
+            val newTask = Task(id = "concurrent-push-task", title = "并发写入", updatedAt = fakeClock.get() + 500L)
+            val pushBody = """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(newTask))}]}"""
+            val pushRes = req("POST", "/api/v1/sync/push", pushBody, bearer = token)
+            assertEquals(200, pushRes.code)
+
+            releaseWorkStudy.countDown()
+            pullThread.join(5_000)
+            assertEquals(200, pullCode)
+        } finally {
+            releaseWorkStudy.countDown()
+            blockingServer.stop()
+        }
+    }
+
+    @Test
+    fun syncPushPromotesUserModifiedOnImportedCourseAcademicEditOnly() =
+        runBlocking {
+            val semId =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester!!
+                    .id
+            val importedCourse =
+                Course(
+                    id = "jxfw-course-1",
+                    semesterId = semId,
+                    name = "线性代数",
+                    teacher = "张老师",
+                    room = "教一-101",
+                    dayOfWeek = 2,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1, 2, 3, 4),
+                    colorIndex = 0,
+                    remindMinutes = null,
+                    source = Source.IMPORT,
+                    userModified = false,
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = Ids.next(),
+                    description = "导入课程",
+                    source = Source.IMPORT,
+                    createdAt = fakeClock.get(),
+                    changes = listOf(Change.Add(importedCourse)),
+                ),
+            )
+            val savedInitial =
+                app.repo.snapshot.value
+                    .find(importedCourse.id) as Course
+            assertFalse(savedInitial.userModified)
+
+            val token = login()
+
+            // 1. 仅修改颜色与提醒（非教务核心字段）不应置 userModified = true
+            val prefEdit =
+                savedInitial.copy(
+                    colorIndex = 4,
+                    remindMinutes = 15,
+                    remindMinutesList = listOf(15),
+                    remindPersistent = true,
+                    updatedAt = savedInitial.updatedAt + 1L,
+                )
+            val prefBody = """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(prefEdit))}]}"""
+            val prefRes = request("POST", "/api/v1/sync/push", prefBody, bearer = token)
+            assertEquals(200, prefRes.code)
+            val prefObj = MintJson.parseToJsonElement(prefRes.body).jsonObject
+            assertEquals(listOf(importedCourse.id), prefObj["accepted"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, prefObj["rejected"]!!.jsonArray.size)
+
+            val savedAfterPref =
+                app.repo.snapshot.value
+                    .find(importedCourse.id) as Course
+            assertFalse(savedAfterPref.userModified)
+            assertEquals(4, savedAfterPref.colorIndex)
+            assertEquals(listOf(15), savedAfterPref.remindMinutesList)
+
+            val prefCommitted = prefObj["records"]!!.jsonArray.single().jsonObject
+            assertEquals(savedAfterPref.updatedAt, prefCommitted["updatedAt"]!!.jsonPrimitive.long)
+            assertFalse(prefCommitted["data"]!!.jsonObject["userModified"]!!.jsonPrimitive.boolean)
+
+            // 2. 修改教室（教务核心字段）应由服务端提升 userModified = true 并随 PushResponse.records 返回
+            val academicEdit =
+                savedAfterPref.copy(
+                    room = "教二-202",
+                    userModified = false,
+                    updatedAt = savedAfterPref.updatedAt + 1L,
+                )
+            val academicBody = """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(academicEdit))}]}"""
+            val academicRes = request("POST", "/api/v1/sync/push", academicBody, bearer = token)
+            assertEquals(200, academicRes.code)
+            val academicObj = MintJson.parseToJsonElement(academicRes.body).jsonObject
+            assertEquals(listOf(importedCourse.id), academicObj["accepted"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, academicObj["rejected"]!!.jsonArray.size)
+
+            val savedAfterAcademic =
+                app.repo.snapshot.value
+                    .find(importedCourse.id) as Course
+            assertTrue(savedAfterAcademic.userModified)
+            assertEquals("教二-202", savedAfterAcademic.room)
+
+            val academicCommitted = academicObj["records"]!!.jsonArray.single().jsonObject
+            assertEquals(savedAfterAcademic.updatedAt, academicCommitted["updatedAt"]!!.jsonPrimitive.long)
+            assertTrue(academicCommitted["data"]!!.jsonObject["userModified"]!!.jsonPrimitive.boolean)
+
+            // 3. 常规教务同步（forceReset = false）不覆盖桌面端已编辑的课程
+            val normalReconcile =
+                JxfwSync.reconcileAcademicCourses(
+                    snap = app.repo.snapshot.value,
+                    semesterId = semId,
+                    scopePrefix = "jxfw-",
+                    wantCourses = listOf(importedCourse),
+                    forceReset = false,
+                )
+            assertTrue(normalReconcile.isEmpty())
+
+            // 4. 强制重置同步（forceReset = true）行为保持不变
+            val forceReconcile =
+                JxfwSync.reconcileAcademicCourses(
+                    snap = app.repo.snapshot.value,
+                    semesterId = semId,
+                    scopePrefix = "jxfw-",
+                    wantCourses = listOf(importedCourse),
+                    forceReset = true,
+                )
+            assertEquals(1, forceReconcile.size)
+            val resetAfter = (forceReconcile.single() as Change.Modify).after as Course
+            assertFalse(resetAfter.userModified)
+            assertEquals("教一-101", resetAfter.room)
+        }
+
+    @Test
+    fun syncPushReturnsCommittedTimestampsForClockSkewFollowUpAndUndo() =
+        runBlocking {
+            val semId =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester!!
+                    .id
+            val baseCourse =
+                Course(
+                    id = "course-skew-1",
+                    semesterId = semId,
+                    name = "数据结构",
+                    room = "A101",
+                    dayOfWeek = 3,
+                    startPeriod = 3,
+                    endPeriod = 4,
+                    weeks = setOf(1, 2, 3),
+                    source = Source.IMPORT,
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = Ids.next(),
+                    description = "初始课程",
+                    source = Source.IMPORT,
+                    createdAt = fakeClock.get(),
+                    changes = listOf(Change.Add(baseCourse)),
+                ),
+            )
+            val initial =
+                app.repo.snapshot.value
+                    .find(baseCourse.id) as Course
+            val token = login()
+
+            // 模拟电脑端时钟落后手机端 60 秒
+            val pcClock = initial.updatedAt - 60_000L
+
+            // 第一次编辑：客户端用 max(pcClock, local.updatedAt + 1)
+            val edit1 =
+                initial.copy(
+                    room = "B201",
+                    updatedAt = maxOf(pcClock, initial.updatedAt + 1L),
+                )
+            val res1 =
+                request(
+                    "POST",
+                    "/api/v1/sync/push",
+                    """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(edit1))}]}""",
+                    bearer = token,
+                )
+            assertEquals(200, res1.code)
+            val obj1 = MintJson.parseToJsonElement(res1.body).jsonObject
+            assertEquals(0, obj1["rejected"]!!.jsonArray.size)
+            val committed1 = obj1["records"]!!.jsonArray.single().jsonObject
+            val committed1UpdatedAt = committed1["updatedAt"]!!.jsonPrimitive.long
+            val saved1 =
+                app.repo.snapshot.value
+                    .find(baseCourse.id) as Course
+            assertEquals(saved1.updatedAt, committed1UpdatedAt)
+            assertTrue(committed1UpdatedAt >= pcClock + 60_000L)
+
+            // 紧接着第二次编辑（电脑时钟仍落后 59 秒）：使用服务端返回的 committed1UpdatedAt + 1
+            val edit2 =
+                saved1.copy(
+                    room = "B202",
+                    updatedAt = maxOf(pcClock + 1_000L, committed1UpdatedAt + 1L),
+                )
+            val res2 =
+                request(
+                    "POST",
+                    "/api/v1/sync/push",
+                    """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(edit2))}]}""",
+                    bearer = token,
+                )
+            assertEquals(200, res2.code)
+            val obj2 = MintJson.parseToJsonElement(res2.body).jsonObject
+            assertEquals(listOf(baseCourse.id), obj2["accepted"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, obj2["rejected"]!!.jsonArray.size)
+            val committed2UpdatedAt =
+                obj2["records"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject["updatedAt"]!!
+                    .jsonPrimitive.long
+            val saved2 =
+                app.repo.snapshot.value
+                    .find(baseCourse.id) as Course
+            assertEquals("B202", saved2.room)
+            assertEquals(saved2.updatedAt, committed2UpdatedAt)
+
+            // 紧接着撤销第二次编辑（电脑时钟仍落后 58 秒）：使用 committed2UpdatedAt + 1
+            val undo2 =
+                saved1.copy(
+                    updatedAt = maxOf(pcClock + 2_000L, committed2UpdatedAt + 1L),
+                )
+            val res3 =
+                request(
+                    "POST",
+                    "/api/v1/sync/push",
+                    """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(undo2))}]}""",
+                    bearer = token,
+                )
+            assertEquals(200, res3.code)
+            val obj3 = MintJson.parseToJsonElement(res3.body).jsonObject
+            assertEquals(listOf(baseCourse.id), obj3["accepted"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, obj3["rejected"]!!.jsonArray.size)
+            assertEquals(
+                "B201",
+                (
+                    app.repo.snapshot.value
+                        .find(baseCourse.id) as Course
+                ).room,
+            )
+        }
+
+    @Test
+    fun syncPullIncludesReadOnlySubscribedOverlayEvents() {
+        fakeSubscribedEvents =
+            listOf(
+                SubscribedEvent(
+                    subscriptionId = "sub-holidays",
+                    subscriptionTitle = "School Holidays",
+                    event =
+                        Event(
+                            id = "sub-ev-1",
+                            title = "Mid-Autumn Festival",
+                            start = LocalDateTime.of(2026, 9, 2, 14, 0),
+                            end = LocalDateTime.of(2026, 9, 2, 16, 0),
+                            allDay = false,
+                            location = "Main Hall",
+                            note = "Read-only feed item",
+                            colorIndex = 3,
+                            source = Source.IMPORT,
+                        ),
+                ),
+            )
+        val token = login()
+        val pull = request("GET", "/api/v1/sync/pull", bearer = token)
+        assertEquals(200, pull.code)
+        val json = MintJson.parseToJsonElement(pull.body).jsonObject
+        val subs = json["subscribedEvents"]?.jsonArray
+        assertNotNull(subs)
+        assertEquals(1, subs!!.size)
+        val item = subs[0].jsonObject
+        assertEquals("Mid-Autumn Festival", item["title"]?.jsonPrimitive?.content)
+        assertEquals("School Holidays", item["subscriptionTitle"]?.jsonPrimitive?.content)
+        assertEquals("sub-holidays", item["subscriptionId"]?.jsonPrimitive?.content)
+        assertEquals(3, item["colorIndex"]?.jsonPrimitive?.int)
+        assertEquals(true, item["readOnly"]?.jsonPrimitive?.boolean)
     }
 
     private data class HttpResult(

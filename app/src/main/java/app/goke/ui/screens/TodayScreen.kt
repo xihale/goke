@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
@@ -97,6 +98,7 @@ import app.goke.core.todo.TaskLogic
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
@@ -149,9 +151,12 @@ private val localDateSaver =
 fun TodayScreen() {
     LocalRecompositionCounter.current?.invoke("TodayScreen")
     val ctx = LocalContext.current
+    val app = LocalApp.current
     val nav = LocalNav.current
     val snap = liveSnapshot()
     val settings = settingsState()
+    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
+    val subscribedEvents = remember(subState) { subState.enabledOverlayEvents }
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
     val reduce = reduceMotion()
@@ -182,9 +187,9 @@ fun TodayScreen() {
         beyondViewport = 1
     }
 
-    val dayItemsCache = remember(snap, settings.defaultBlockMinutes) { HashMap<LocalDate, List<AgendaItem>>() }
+    val dayItemsCache = remember(snap, subscribedEvents, settings.defaultBlockMinutes) { HashMap<LocalDate, List<AgendaItem>>() }
 
-    fun itemsFor(d: LocalDate): List<AgendaItem> = dayItemsCache.getOrPut(d) { Agenda.forDay(snap, d, settings.defaultBlockMinutes) }
+    fun itemsFor(d: LocalDate): List<AgendaItem> = dayItemsCache.getOrPut(d) { Agenda.forDay(snap, d, settings.defaultBlockMinutes, subscribedEvents) }
 
     val listColors = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
     val sem = snap.currentSemester
@@ -414,10 +419,19 @@ fun TodayScreen() {
             acceptShare = false,
             modifier = Modifier.align(Alignment.TopCenter).fillMaxSize(),
         )
+        val selectedLocalEvent = selectedEventId?.let { id -> snap.events.firstOrNull { it.id == id } }
+        val selectedSubscribed =
+            if (selectedLocalEvent == null) {
+                selectedEventId?.let { id -> subscribedEvents.firstOrNull { it.event.id == id } }
+            } else {
+                null
+            }
         EventDetailSheet(
-            event = selectedEventId?.let { id -> snap.events.firstOrNull { it.id == id } },
+            event = selectedLocalEvent ?: selectedSubscribed?.event,
             snap = snap,
             onDismiss = { selectedEventId = null },
+            readOnly = selectedSubscribed != null,
+            subscriptionTitle = selectedSubscribed?.subscriptionTitle,
         )
         val courseSheetSem =
             remember(selectedCourse, snap.semesters, sem) {

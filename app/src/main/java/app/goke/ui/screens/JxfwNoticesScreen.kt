@@ -302,16 +302,17 @@ private fun JxfwNoticesErrorBanner(
     onStartCaptcha: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
+    val nav = LocalNav.current
     val kind = state.lastErrorKind
     val raw = state.lastError
     val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
     val needsRelogin = onOpenJxfw != null && ErrorMessageMapper.suggestsRelogin(raw, kind)
+    val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(raw, kind)
     val isUnexpected =
         kind == null ||
             kind == JxfwException.Kind.NETWORK ||
             kind == JxfwException.Kind.PROTOCOL ||
             kind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsStateWithLifecycle()
     val host = app.jxfw.portalHost
     val extraContext =
         remember(kind, raw, host) {
@@ -329,6 +330,15 @@ private fun JxfwNoticesErrorBanner(
         primaryActionEnabled = !state.busy && (state.publicEnabled || state.internalEnabled),
         secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
         onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        onPortalSelfCheck =
+            if (suggestsSelfCheck) {
+                {
+                    app.portalChecker.requestAutoCheckOnNextOpen()
+                    nav.push(Route.Reliability)
+                }
+            } else {
+                null
+            },
         trailingAction = {
             if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
                 TextButton(
@@ -359,9 +369,7 @@ private fun JxfwNoticesErrorBanner(
             if (isUnexpected && !raw.isNullOrBlank()) {
                 CopyErrorButton(
                     errorSummary = raw,
-                    reports = reports,
                     extraContext = extraContext,
-                    reporter = app.errors,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }

@@ -2,16 +2,16 @@ package app.goke.notify
 
 import android.app.NotificationManager
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -21,6 +21,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.KeyEvent
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import app.goke.GokeApp
@@ -52,7 +53,8 @@ class ReminderAlertService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var timeoutRunnable: Runnable? = null
     private var rampRunnable: Runnable? = null
-    private var volumeReceiver: BroadcastReceiver? = null
+    private var volumeWatcher: VolumeDismissWatcher? = null
+    private var mediaSession: MediaSession? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -118,6 +120,7 @@ class ReminderAlertService : Service() {
         acquireWakeLock()
         startLoopingAlert(important)
         registerVolumeReceiver()
+        startMediaSession()
         scheduleAutoStop()
 
         return START_NOT_STICKY
@@ -301,47 +304,82 @@ class ReminderAlertService : Service() {
     }
 
     private fun registerVolumeReceiver() {
-        if (volumeReceiver != null) return
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(
-                    context: Context,
-                    intent: Intent,
-                ) {
-                    if (intent.action != ACTION_VOLUME_CHANGED || isInitialStickyBroadcast) return
-                    val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
-                    val newVolume = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
-                    val prevVolume = intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
-                    val maxVolume =
-                        runCatching {
-                            getSystemService(AudioManager::class.java)?.getStreamMaxVolume(streamType) ?: -1
-                        }.getOrDefault(-1)
-                    if (
-                        shouldDismissOnVolumeChange(
-                            streamType = streamType,
-                            newVolume = newVolume,
-                            prevVolume = prevVolume,
-                            maxVolume = maxVolume,
-                            audioPlaying = mediaPlayer != null,
-                        )
-                    ) {
-                        dismissAlert(cancelNotification = true)
-                    }
-                }
-            }
-        volumeReceiver = receiver
-        val filter = IntentFilter(ACTION_VOLUME_CHANGED)
-        runCatching {
-            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
-        }.onFailure {
-            volumeReceiver = null
-        }
+        if (volumeWatcher != null) return
+        volumeWatcher =
+            VolumeDismissWatcher(
+                context = this,
+                isAudioPlaying = { mediaPlayer != null },
+                onVolumeDown = {
+                    dismissAlert(cancelNotification = true)
+                    true
+                },
+            ).also { it.start() }
     }
 
     private fun unregisterVolumeReceiver() {
-        val receiver = volumeReceiver ?: return
-        volumeReceiver = null
-        runCatching { unregisterReceiver(receiver) }
+        volumeWatcher?.stop()
+        volumeWatcher = null
+    }
+
+    private fun startMediaSession() {
+        stopMediaSession()
+        runCatching {
+            val session =
+                MediaSession(this, "GokeReminderAlert").apply {
+                    setPlaybackState(
+                        PlaybackState
+                            .Builder()
+                            .setActions(
+                                PlaybackState.ACTION_PAUSE or
+                                    PlaybackState.ACTION_PLAY_PAUSE or
+                                    PlaybackState.ACTION_STOP,
+                            ).setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                            .build(),
+                    )
+                    setCallback(
+                        object : MediaSession.Callback() {
+                            override fun onPause() {
+                                dismissAlert(cancelNotification = true)
+                            }
+
+                            override fun onStop() {
+                                dismissAlert(cancelNotification = true)
+                            }
+
+                            override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                                val event =
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                                    } else {
+                                        @Suppress("DEPRECATION")
+                                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                                    }
+                                if (event != null &&
+                                    event.action == KeyEvent.ACTION_DOWN &&
+                                    event.repeatCount == 0 &&
+                                    Notifications.isDismissKeyCode(event.keyCode)
+                                ) {
+                                    dismissAlert(cancelNotification = true)
+                                    return true
+                                }
+                                return super.onMediaButtonEvent(mediaButtonIntent)
+                            }
+                        },
+                        mainHandler,
+                    )
+                    isActive = true
+                }
+            mediaSession = session
+        }
+    }
+
+    private fun stopMediaSession() {
+        val session = mediaSession ?: return
+        mediaSession = null
+        runCatching {
+            session.isActive = false
+            session.release()
+        }
     }
 
     private fun dismissAlert(cancelNotification: Boolean) {
@@ -356,6 +394,7 @@ class ReminderAlertService : Service() {
     }
 
     private fun stopPlayback() {
+        stopMediaSession()
         unregisterVolumeReceiver()
         timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         timeoutRunnable = null
@@ -431,22 +470,19 @@ class ReminderAlertService : Service() {
             streamType: Int,
             newVolume: Int,
             prevVolume: Int,
-            maxVolume: Int,
-            audioPlaying: Boolean,
+            minVolume: Int = 0,
+            @Suppress("UNUSED_PARAMETER") audioPlaying: Boolean = false,
         ): Boolean {
             if (newVolume < 0 || prevVolume < 0) return false
             val streamMatches =
-                if (audioPlaying) {
-                    streamType == AudioManager.STREAM_ALARM
-                } else {
-                    streamType == AudioManager.STREAM_ALARM ||
-                        streamType == AudioManager.STREAM_RING ||
-                        streamType == AudioManager.STREAM_MUSIC
-                }
+                streamType == AudioManager.STREAM_ALARM ||
+                    streamType == AudioManager.STREAM_RING ||
+                    streamType == AudioManager.STREAM_NOTIFICATION ||
+                    streamType == AudioManager.STREAM_MUSIC
             if (!streamMatches) return false
-            if (newVolume > prevVolume) return true
-            // 已在最大音量时再次按音量加，部分机型仍会广播 (max, max)
-            return maxVolume > 0 && newVolume == maxVolume && prevVolume == maxVolume
+            if (newVolume < prevVolume) return true
+            // 已在最小音量时再次按音量减，部分机型仍会广播 (min, min)
+            return newVolume == minVolume && prevVolume == minVolume
         }
 
         internal fun resolveAlertOutput(

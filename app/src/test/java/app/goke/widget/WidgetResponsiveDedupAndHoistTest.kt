@@ -52,6 +52,7 @@ class WidgetResponsiveDedupAndHoistTest {
     private fun seedRealisticData(): Pair<Snapshot, LocalDateTime> =
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val today = LocalDate.now()
             val now = LocalDateTime.of(today, LocalTime.of(8, 45))
             val snap0 = app.repo.snapshot.value

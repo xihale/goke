@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
@@ -90,10 +91,12 @@ import app.goke.core.agenda.TimetableCell
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.time.SemesterCalendar
 import app.goke.ui.Actions
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Nav
@@ -162,10 +165,13 @@ fun CalendarScreen() {
     LocalRecompositionCounter.current?.invoke("CalendarScreen")
     val ctx = LocalContext.current
     val resources = LocalResources.current
+    val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
     val settings = settingsState()
+    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
+    val subscribedEvents = remember(subState) { subState.enabledOverlayEvents }
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
     var mode by rememberSaveable { mutableStateOf(CalMode.MONTH) }
@@ -257,8 +263,8 @@ fun CalendarScreen() {
         }
     }
 
-    // 按 Snapshot 与设置缓存月份网格模型及每日 Agenda 列表，点选日期时零重新计算
-    val gridCache = remember(snap, settings.defaultBlockMinutes, first, today) { SimpleGridCache(maxSize = 24) }
+    // 按 Snapshot、订阅叠加与设置缓存月份网格模型及每日 Agenda 列表，点选日期时零重新计算
+    val gridCache = remember(snap, subscribedEvents, settings.defaultBlockMinutes, first, today) { SimpleGridCache(maxSize = 24) }
 
     val onDateClick = remember<(LocalDate) -> Unit>(pager, reduce, anchor, mode, first) { { d -> goto(d) } }
     val onDatePreview = remember<(LocalDate) -> Unit> { { d -> previewDate = d } }
@@ -291,6 +297,7 @@ fun CalendarScreen() {
                     today = today,
                     nowState = nowState,
                     snap = snap,
+                    subscribedEvents = subscribedEvents,
                     defaultBlockMinutes = settings.defaultBlockMinutes,
                     actions = actions,
                     nav = nav,
@@ -346,6 +353,7 @@ fun CalendarScreen() {
                         first = first,
                         today = today,
                         snap = snap,
+                        subscribedEvents = subscribedEvents,
                         defaultBlockMinutes = settings.defaultBlockMinutes,
                         gridCache = gridCache,
                         selectedDateState = selectedDateState,
@@ -361,6 +369,7 @@ fun CalendarScreen() {
                         today = today,
                         gridCache = gridCache,
                         snap = snap,
+                        subscribedEvents = subscribedEvents,
                         defaultBlockMinutes = settings.defaultBlockMinutes,
                         showTeacher = settings.showTeacher,
                         nowState = nowState,
@@ -410,8 +419,8 @@ fun CalendarScreen() {
         }
         previewDate?.let { date ->
             val entries =
-                remember(snap, date, settings.defaultBlockMinutes) {
-                    gridCache.getDayItems(date) ?: Agenda.forDay(snap, date, settings.defaultBlockMinutes)
+                remember(snap, subscribedEvents, date, settings.defaultBlockMinutes) {
+                    gridCache.getDayItems(date) ?: Agenda.forDay(snap, date, settings.defaultBlockMinutes, subscribedEvents)
                 }
             val marks = remember(entries) { CalendarMarks.from(entries) }
             val sheetListColors = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
@@ -483,10 +492,19 @@ fun CalendarScreen() {
                 }
             }
         }
+        val selectedLocalEvent = selectedEventId?.let { id -> snap.events.firstOrNull { it.id == id } }
+        val selectedSubscribed =
+            if (selectedLocalEvent == null) {
+                selectedEventId?.let { id -> subscribedEvents.firstOrNull { it.event.id == id } }
+            } else {
+                null
+            }
         EventDetailSheet(
-            event = selectedEventId?.let { id -> snap.events.firstOrNull { it.id == id } },
+            event = selectedLocalEvent ?: selectedSubscribed?.event,
             snap = snap,
             onDismiss = { selectedEventId = null },
+            readOnly = selectedSubscribed != null,
+            subscriptionTitle = selectedSubscribed?.subscriptionTitle,
         )
         val courseSheetSem =
             remember(selectedCourse, snap.semesters, snap.currentSemester) {
@@ -518,6 +536,7 @@ private fun DayAgendaSection(
     today: LocalDate,
     gridCache: SimpleGridCache,
     snap: Snapshot,
+    subscribedEvents: List<SubscribedEvent>,
     defaultBlockMinutes: Int,
     showTeacher: Boolean,
     nowState: State<LocalDateTime>,
@@ -531,8 +550,8 @@ private fun DayAgendaSection(
     val ctx = LocalContext.current
     val selected = selectedDateState.value
     val dayItems =
-        remember(selected, snap, defaultBlockMinutes) {
-            gridCache.getDayItems(selected) ?: Agenda.forDay(snap, selected, defaultBlockMinutes)
+        remember(selected, snap, subscribedEvents, defaultBlockMinutes) {
+            gridCache.getDayItems(selected) ?: Agenda.forDay(snap, selected, defaultBlockMinutes, subscribedEvents)
         }
     val marks = remember(dayItems) { CalendarMarks.from(dayItems) }
     val listColors = remember(snap) { snap.lists.associate { it.id to it.colorIndex } }
@@ -660,6 +679,7 @@ private fun CalendarGrid(
     first: DayOfWeek,
     today: LocalDate,
     snap: Snapshot,
+    subscribedEvents: List<SubscribedEvent>,
     defaultBlockMinutes: Int,
     gridCache: SimpleGridCache,
     selectedDateState: State<LocalDate>,
@@ -703,6 +723,7 @@ private fun CalendarGrid(
                     first = first,
                     today = today,
                     snap = snap,
+                    subscribedEvents = subscribedEvents,
                     defaultBlockMinutes = defaultBlockMinutes,
                     ctx = ctx,
                 )
@@ -718,6 +739,7 @@ private fun CalendarGrid(
                     first = first,
                     today = today,
                     snap = snap,
+                    subscribedEvents = subscribedEvents,
                     defaultBlockMinutes = defaultBlockMinutes,
                     ctx = ctx,
                 )
@@ -799,7 +821,7 @@ private fun CalendarGrid(
                 key = { it },
             ) { page ->
                 val gridData =
-                    remember(page, mode, anchor, first, today, snap, defaultBlockMinutes, gridCache) {
+                    remember(page, mode, anchor, first, today, snap, subscribedEvents, defaultBlockMinutes, gridCache) {
                         val start =
                             if (mode == CalMode.MONTH) {
                                 anchor.plusMonths((page - PAGE_CENTER).toLong()).with(TemporalAdjusters.previousOrSame(first))
@@ -822,6 +844,7 @@ private fun CalendarGrid(
                             first = first,
                             today = today,
                             snap = snap,
+                            subscribedEvents = subscribedEvents,
                             defaultBlockMinutes = defaultBlockMinutes,
                             ctx = ctx,
                         )
@@ -1076,6 +1099,7 @@ private fun getOrComputeGridData(
     first: DayOfWeek,
     today: LocalDate,
     snap: Snapshot,
+    subscribedEvents: List<SubscribedEvent>,
     defaultBlockMinutes: Int,
     ctx: Context,
 ): MonthGridData {
@@ -1092,7 +1116,7 @@ private fun getOrComputeGridData(
     val endDate = start.plusDays((totalDays - 1).toLong())
     val marksMap =
         Agenda
-            .range(snap, start, endDate, defaultBlockMinutes)
+            .range(snap, start, endDate, defaultBlockMinutes, subscribedEvents = subscribedEvents)
 
     val inMonth = if (mode == CalMode.MONTH) monthOf.month else null
     val cells = ArrayList<MonthGridCell>(totalDays)

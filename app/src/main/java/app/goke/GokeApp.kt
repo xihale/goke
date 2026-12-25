@@ -1,15 +1,14 @@
 package app.goke
 
-import android.app.AlarmManager
 import android.app.Application
-import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import app.goke.advanced.AdvancedController
+import app.goke.calendar.CalendarSubscriptionManager
+import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.calendar.CalendarSyncStore
 import app.goke.calendar.SystemCalendarSync
 import app.goke.core.campus.CampusAdapterFactory
@@ -31,22 +30,24 @@ import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.data.AutoBackup
+import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.CourseColorMode
-import app.goke.data.ErrorReporter
 import app.goke.data.MintDb
 import app.goke.data.ParcelRuleStore
+import app.goke.data.PortalReachabilityChecker
 import app.goke.data.Repository
 import app.goke.data.SecretStore
 import app.goke.data.Settings
 import app.goke.data.SettingsStore
-import app.goke.data.TelemetryClient
+import app.goke.data.Telemetry
+import app.goke.data.TelemetryFilters
 import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
 import app.goke.jxfw.JxfwGradeCheckWorker
-import app.goke.jxfw.JxfwReceiver
+import app.goke.jxfw.JxfwWeeklySyncWorker
 import app.goke.lanweb.LanWebManager
 import app.goke.mcp.LocalMcpManager
 import app.goke.mcp.McpStore
@@ -62,6 +63,7 @@ import app.goke.sync.WebDavSyncManager
 import app.goke.sync.WebDavSyncStore
 import app.goke.ui.campus.clearRepairBitmapCache
 import app.goke.ui.components.clearWallpaperCache
+import app.goke.ui.screens.jxfwTermLabel
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.WidgetKit
 import app.goke.workstudy.WorkStudySyncManager
@@ -78,18 +80,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 应用级容器：数据仓库、设置、密钥、提醒调度、本地 MCP 与高级修改预览控制器。open 仅为测试子类（SmokeTestApp）服务。 */
 open class GokeApp : Application() {
-    val errors = ErrorReporter()
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors.coroutineExceptionHandler)
+    val portalChecker = PortalReachabilityChecker()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + Telemetry.coroutineExceptionHandler)
     lateinit var repo: Repository
         private set
     lateinit var settings: SettingsStore
@@ -110,6 +106,8 @@ open class GokeApp : Application() {
         private set
     lateinit var webDavSync: WebDavSyncManager
         private set
+    lateinit var calendarSubscriptions: CalendarSubscriptionManager
+        private set
     lateinit var jxfw: JxfwAdapter
         private set
     lateinit var tzcs: TzcsAdapter
@@ -127,7 +125,6 @@ open class GokeApp : Application() {
     lateinit var timetableShare: TimetableShareManager
         private set
     lateinit var updateChecker: UpdateChecker
-    lateinit var telemetry: TelemetryClient
         private set
     lateinit var feedback: app.goke.ui.FeedbackEngine
         private set
@@ -148,9 +145,9 @@ open class GokeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         DebugHooks.init(this)
-        errors.attach(this)
         repo = Repository(MintDb(this))
         settings = SettingsStore(this)
+        Telemetry.init(this, settings.value)
         feedback = app.goke.ui.FeedbackEngine(this) { settings.value }
         // 首屏仅依赖 repo 与 settings：立即在 IO 启动读库，与其余控制器构造并行
         val loadJob =
@@ -170,8 +167,9 @@ open class GokeApp : Application() {
         secrets = SecretStore(this)
         reminders = ReminderScheduler(this)
         advanced = AdvancedController(this)
-        calendarSync = SystemCalendarSync(this, repo, settings, CalendarSyncStore(this), scope, errors = errors)
-        webDavSync = WebDavSyncManager(this, repo, WebDavSyncStore(this), secrets, scope, errors = errors)
+        calendarSync = SystemCalendarSync(this, repo, settings, CalendarSyncStore(this), scope)
+        calendarSubscriptions = CalendarSubscriptionManager(this, CalendarSubscriptionStore(this), scope)
+        webDavSync = WebDavSyncManager(this, repo, WebDavSyncStore(this), secrets, scope)
 
         val campusHost = createCampusHost()
         val adapterFactory = loadCampusAdapterFactory()
@@ -200,7 +198,7 @@ open class GokeApp : Application() {
                 mcp = mcp,
                 settingsProvider = { settings.value },
                 shiftCourseTitle = { getString(R.string.shift_course_name) },
-                errors = errors,
+                subscribedEventsProvider = { calendarSubscriptions.enabledOverlayEvents() },
             )
         workStudySync =
             WorkStudySyncManager(
@@ -221,14 +219,9 @@ open class GokeApp : Application() {
                 store = TimetableShareStore(this, secrets),
                 jxfw = jxfw,
                 defaultServerUrlProvider = { TimetableShareManager.DEFAULT_SERVER_URL },
-                errors = errors,
             )
 
         updateChecker = UpdateChecker(settings)
-        telemetry =
-            TelemetryClient(
-                settings = settings,
-            )
         scope.launch {
             loadJob.join()
             workStudySync.seedBaseline(repo.snapshot.value)
@@ -241,7 +234,7 @@ open class GokeApp : Application() {
             // 首次进入前台且用户已确认首次提示后，按周期静默检测更新（小组件 / 闹钟拉起的后台进程不碰网络）
             launch(Dispatchers.IO) {
                 uiActive.first { it }
-                settings.flow.first { it.telemetryNoticeSeen }
+                settings.flow.first { it.telemetryNoticeVersion >= CURRENT_TELEMETRY_NOTICE_VERSION }
                 runCatching { updateChecker.maybeAutoCheck() }
             }
             // 回到前台才做系统日历监听与教务抓取；后台拉起的进程（小组件 tick / 开机）不碰网络
@@ -251,8 +244,8 @@ open class GokeApp : Application() {
                     if (active) {
                         calendarSync.requestSync(1200)
                         webDavSync.requestDebouncedSync(1500)
+                        launch { calendarSubscriptions.refreshAll(dueOnly = true) }
                         launch { jxfw.catchUp() }
-                        launch(Dispatchers.IO) { telemetry.maybePingDaily() }
                         if (settings.value.smsCaptureEnabled) {
                             launch(Dispatchers.IO) {
                                 ParcelCapture.scanRecentSmsInbox(this@GokeApp)
@@ -377,6 +370,7 @@ open class GokeApp : Application() {
                 .collect { HotWaterArrearsWorker.follow(this@GokeApp, it) }
         }
         PeriodicSync.cancelLegacyCloudSync(this)
+        JxfwWeeklySyncWorker.cancelLegacyAlarm(this)
         updateChecker.clearStalePendingUpdate(cacheDir)
         val sp = getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
         val versionCode = BuildConfig.VERSION_CODE
@@ -429,7 +423,7 @@ open class GokeApp : Application() {
                 .newInstance() as CampusAdapterFactory
         }.getOrElse { UnavailableCampusAdapterFactory }
 
-    private fun createCampusHost(): CampusHost =
+    internal fun createCampusHost(): CampusHost =
         object : CampusHost {
             override val vault: CampusVault get() = secrets
             override val repo: CampusRepoPort =
@@ -441,10 +435,7 @@ open class GokeApp : Application() {
                     }
 
                     override suspend fun loadIfEmpty() {
-                        if (this@GokeApp
-                                .repo.snapshot.value.semesters
-                                .isEmpty()
-                        ) {
+                        if (!this@GokeApp.repo.ready.value) {
                             this@GokeApp.repo.load()
                         }
                     }
@@ -491,6 +482,8 @@ open class GokeApp : Application() {
                         week: Int,
                         changes: Int,
                     ): String = getString(R.string.jxfw_result_changed, week, changes)
+
+                    override fun termName(term: String): String = jxfwTermLabel(this@GokeApp, term)
                 }
 
             override val tzcsStrings: TzcsStrings =
@@ -512,7 +505,7 @@ open class GokeApp : Application() {
                 tag: String,
                 message: String,
             ) {
-                errors.breadcrumb(tag, message)
+                Telemetry.exceptionStep(tag, message)
             }
 
             override fun postWeeklyJxfwNotification(
@@ -527,31 +520,8 @@ open class GokeApp : Application() {
             }
 
             override fun updateWeeklyJxfwAlarm(enabled: Boolean) {
-                val am = getSystemService(AlarmManager::class.java) ?: return
-                if (!enabled) {
-                    PendingIntent
-                        .getBroadcast(
-                            this@GokeApp,
-                            JXFW_ALARM_CODE,
-                            Intent(this@GokeApp, JxfwReceiver::class.java),
-                            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
-                        )?.let {
-                            am.cancel(it)
-                            it.cancel()
-                        }
-                    return
-                }
-                val pi =
-                    PendingIntent.getBroadcast(
-                        this@GokeApp,
-                        JXFW_ALARM_CODE,
-                        Intent(this@GokeApp, JxfwReceiver::class.java),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    ) ?: return
-                val zone = ZoneId.systemDefault()
-                var at = LocalDateTime.of(LocalDate.now(zone).with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)), LocalTime.of(21, 0))
-                if (at.isBefore(LocalDateTime.now(zone))) at = at.plusWeeks(1)
-                am.setInexactRepeating(AlarmManager.RTC_WAKEUP, at.atZone(zone).toInstant().toEpochMilli(), AlarmManager.INTERVAL_DAY * 7, pi)
+                JxfwWeeklySyncWorker.cancelLegacyAlarm(this@GokeApp)
+                JxfwWeeklySyncWorker.follow(this@GokeApp, enabled)
             }
 
             override fun followJxfwGradeCheckWorker(enabled: Boolean) {
@@ -580,7 +550,7 @@ open class GokeApp : Application() {
 
     /**
      * 校园适配器错误入口：命中「预期内、用户可自行处理」的情形（如学工系统里没有勤工俭学项目）时
-     * 只给出面向用户的简短提示，其余异常才交给 [ErrorReporter] 记录完整诊断。
+     * 只给出面向用户的简短提示，其余异常才交给 [Telemetry] 记录并经降噪过滤后上报。
      */
     internal fun recordCampusError(
         tag: String,
@@ -591,21 +561,21 @@ open class GokeApp : Application() {
             workStudyNotice.value = notice
             return
         }
-        val networkReason = ErrorReporter.transientNetworkReason(throwable)
+        val networkReason = TelemetryFilters.transientNetworkReason(throwable)
         if (networkReason != null) {
-            errors.breadcrumb(tag, "network unavailable ($networkReason)")
+            Telemetry.exceptionStep(tag, "network unavailable ($networkReason)")
             return
         }
-        if (ErrorReporter.isExpectedNetworkFailure(throwable)) {
+        if (TelemetryFilters.isExpectedNetworkFailure(throwable)) {
             val detail =
                 listOfNotNull(
                     throwable.javaClass.simpleName.takeIf { it.isNotBlank() },
                     throwable.message?.takeIf { it.isNotBlank() },
                 ).joinToString(": ")
-            errors.breadcrumb(tag, "campus network failure: $detail")
+            Telemetry.exceptionStep(tag, "campus network failure: $detail")
             return
         }
-        errors.record(tag, throwable)
+        Telemetry.captureException(tag, throwable)
     }
 
     /** 判定适配器错误是否属于预期内情形；命中返回面向用户的提示文案，否则返回 null。 */
@@ -627,7 +597,6 @@ open class GokeApp : Application() {
                 "未找到勤工助学岗位",
                 "未找到勤工俭学项目",
             )
-        private const val JXFW_ALARM_CODE = 7421
         private const val JXFW_NOTIFY_ID = 7422
         internal const val KEY_CHANNELS_VERSION_CODE = "channels_version_code"
         internal const val KEY_SHORTCUTS_VERSION_CODE = "shortcuts_version_code"

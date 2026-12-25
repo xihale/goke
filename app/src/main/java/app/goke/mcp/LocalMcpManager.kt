@@ -23,8 +23,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class McpState(
@@ -264,27 +262,6 @@ class LocalMcpManager(
     }
 
     companion object {
-        fun detectLanIpv4(): String? =
-            runCatching {
-                val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
-                var fallback: String? = null
-                while (ifaces.hasMoreElements()) {
-                    val iface = ifaces.nextElement()
-                    if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
-                    val name = iface.name.lowercase()
-                    val addrs = iface.inetAddresses
-                    while (addrs.hasMoreElements()) {
-                        val addr = addrs.nextElement()
-                        if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                            val ip = addr.hostAddress ?: continue
-                            if (name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("ap")) {
-                                return ip
-                            }
-                            if (fallback == null) fallback = ip
-                        }
-                    }
-                }
-                fallback
-            }.getOrNull()
+        fun detectLanIpv4(): String? = app.goke.http.detectLanIpv4()
     }
 }

@@ -119,6 +119,7 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.TonalField
@@ -701,8 +702,8 @@ fun RepairScreen(onBack: () -> Unit) {
                         item(key = "error") {
                             val mappedMessage = ErrorMessageMapper.mapMessage(msg)
                             val needsRelogin = ErrorMessageMapper.suggestsRelogin(msg)
+                            val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(msg)
                             val showDiagnostics = ErrorMessageMapper.looksTechnical(msg)
-                            val reports by app.errors.reports.collectAsStateWithLifecycle()
                             val extraContext =
                                 remember(msg) {
                                     mapOf(
@@ -718,14 +719,21 @@ fun RepairScreen(onBack: () -> Unit) {
                                 primaryActionEnabled = !isBusy,
                                 secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
                                 onSecondaryAction = if (needsRelogin) ({ nav.push(Route.Jxfw(returnToCaller = true)) }) else null,
+                                onPortalSelfCheck =
+                                    if (suggestsSelfCheck) {
+                                        {
+                                            app.portalChecker.requestAutoCheckOnNextOpen()
+                                            nav.push(Route.Reliability)
+                                        }
+                                    } else {
+                                        null
+                                    },
                                 trailingAction =
                                     if (showDiagnostics) {
                                         {
                                             CopyErrorButton(
                                                 errorSummary = msg,
-                                                reports = reports,
                                                 extraContext = extraContext,
-                                                reporter = app.errors,
                                                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                             )
                                         }
@@ -1898,11 +1906,11 @@ private fun RepairProfileEditorSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    TonalField(
-                        label = "",
+                    MintSearchBar(
                         value = buildingQuery,
-                        onChange = { buildingQuery = it.take(30) },
+                        onValueChange = { buildingQuery = it.take(30) },
                         placeholder = stringResource(R.string.repair_building_search_placeholder),
+                        clearContentDescription = stringResource(R.string.settings_search_clear_cd),
                     )
                     if (filteredBuildings.isEmpty()) {
                         Text(
@@ -2201,11 +2209,11 @@ private fun RepairQuickSubmitSheet(
 
             // 2. 故障类型：可搜索 + 快捷胶囊 + 全部两级分类
             SectionLabel(stringResource(R.string.repair_fault_section))
-            TonalField(
-                label = "",
+            MintSearchBar(
                 value = faultQuery,
-                onChange = { faultQuery = it.take(30) },
+                onValueChange = { faultQuery = it.take(30) },
                 placeholder = stringResource(R.string.repair_fault_search_placeholder),
+                clearContentDescription = stringResource(R.string.settings_search_clear_cd),
             )
 
             if (faultQuery.isNotBlank()) {

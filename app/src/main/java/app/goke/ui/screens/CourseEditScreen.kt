@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.change.Conflict
 import app.goke.core.change.Conflicts
 import app.goke.core.change.apply
 import app.goke.core.jxfw.JxfwSync
@@ -83,7 +84,9 @@ import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -299,22 +302,31 @@ fun CourseEditScreen(
                 listOf(s.id, s.base?.id, s.dayOfWeek, s.startPeriod, s.endPeriod, s.weeks, s.startTime, s.endTime)
             }
         }
-    val conflictMatches =
-        remember(snap, scheduleKey, committed, kind, if (kind == EventKind.EXAM) name.trim() else "") {
-            if (committed) return@remember emptyList()
-            val activeIds = slots.filter { it.weeks.isNotEmpty() }.map { it.id }
-            if (activeIds.isEmpty()) {
-                emptyList()
-            } else {
+    val examTitleKey = if (kind == EventKind.EXAM) name.trim() else ""
+    var conflictMatches by remember { mutableStateOf<List<Conflict>>(emptyList()) }
+    LaunchedEffect(snap, scheduleKey, committed, kind, examTitleKey) {
+        if (committed) {
+            conflictMatches = emptyList()
+            return@LaunchedEffect
+        }
+        val currentSlots = slots
+        val activeIds = currentSlots.filter { it.weeks.isNotEmpty() }.map { it.id }.toSet()
+        if (activeIds.isEmpty()) {
+            conflictMatches = emptyList()
+            return@LaunchedEffect
+        }
+        delay(220)
+        conflictMatches =
+            withContext(Dispatchers.Default) {
                 val changes =
                     buildSlotChanges(
                         semesterId = sem.id,
-                        name = if (kind == EventKind.EXAM) name.trim() else "",
+                        name = examTitleKey,
                         teacher = "",
                         colorIndex = 0,
                         note = "",
                         initialSlots = initialSlots,
-                        slots = slots,
+                        slots = currentSlots,
                         liveExceptions = snap.exceptions,
                         kind = kind,
                     )
@@ -324,11 +336,9 @@ fun CourseEditScreen(
                     } else {
                         snap.apply(ChangeSet("", "", Source.MANUAL, 0L, changes), 0L)
                     }
-                activeIds
-                    .flatMap { cid -> Conflicts.detect(synthetic, setOf(cid)) }
-                    .distinctBy { listOf(it.aId, it.bId, it.start) }
+                Conflicts.detect(synthetic, activeIds)
             }
-        }
+    }
 
     val preview =
         remember(conflictMatches, valid, dirty, name) {

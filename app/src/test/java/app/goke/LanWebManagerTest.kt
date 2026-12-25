@@ -71,7 +71,7 @@ class LanWebManagerTest {
         val shadowCm = shadowOf(cm)
 
         manager.start()
-        waitUntil { manager.state.value.running }
+        waitUntil { manager.state.value.running && shadowCm.networkCallbacks.isNotEmpty() }
 
         val initialState = manager.state.value
         assertEquals("192.168.1.10", initialState.lanIp)

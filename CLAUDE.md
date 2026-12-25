@@ -17,7 +17,7 @@
 
 | 层 | 选型与约束 | 位置 |
 |---|---|---|
-| Android UI | Jetpack Compose + Material 3 Expressive + `material-kolor`；`compileSdk=37`/`minSdk=26`/`targetSdk=36`；`direct` flavor；6 个 `RemoteViews` 小组件 | `app/src/main/java/app/goke/ui/`、`widget/` |
+| Android UI | Jetpack Compose + Material 3 Expressive + `material-kolor`；`compileSdk=37`/`minSdk=26`/`targetSdk=36`；6 个 `RemoteViews` 小组件 | `app/src/main/java/app/goke/ui/`、`widget/` |
 | iOS 客户端 | 已独立迁移至独立仓库 [xihale/goke-ios](https://github.com/xihale/goke-ios)（保留完整历史；官网 `landing/altstore.json` 与下载入口仍保持兼容） | `../goke-ios` |
 | 共享核心与私仓适配 | Android `:core`（纯 Kotlin JVM）；可选私仓 `:adapters` 通过 `CampusContracts` 隔离 | `core/`、`adapters/` |
 | Web / LAN Web | Android 内嵌 `LanWebServer.kt`（`:17531`）+ 零构建静态官网 `landing/`（含 `altstore.json` 兼容） | `app/src/main/java/app/goke/lanweb/`、`landing/` |
@@ -56,10 +56,9 @@ python3 scripts/check_adapters_ref.py                                           
 
 # Android 构建、测试与规范检查
 ./gradlew :core:test                                       # :core JUnit 5 JVM 单测
-./gradlew :app:testDirectDebugUnitTest                     # :app Robolectric 冒烟 + 截图 app/build/shots/（direct flavor，与 CI 一致）
-./gradlew :app:assembleDebug                               # 构建 Debug APK（单变体：assembleDirectDebug）
-./gradlew :app:lintDirectDebug                             # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
-./gradlew :adapters:lintDebug                              # 私有适配器 Android Lint 静态检查（需挂载 adapters/）
+./gradlew :app:testDebugUnitTest                           # :app Robolectric 冒烟 + 截图 app/build/shots/
+./gradlew :app:assembleDebug                               # 构建 Debug APK
+./gradlew :app:lintDebug                                   # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
 ./gradlew :benchmark:compileBenchmarkKotlin                # 编译 Macrobenchmark 模块源码
 ./gradlew spotlessCheck                                    # ktlint 检查（spotlessApply 自动修复）
 python3 scripts/check_strings.py --unused                  # Android 字符串资源检查

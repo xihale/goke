@@ -142,8 +142,8 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.Tag
-import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.parcelCode
@@ -1556,11 +1556,11 @@ private fun ClassroomBuildingPickerSheet(
                 style = MaterialTheme.typography.titleLarge,
             )
 
-            TonalField(
-                label = "",
+            MintSearchBar(
                 value = query,
-                onChange = { query = it },
+                onValueChange = { query = it },
                 placeholder = stringResource(R.string.classroom_building_search_hint),
+                clearContentDescription = stringResource(R.string.settings_search_clear_cd),
             )
 
             if (query.isBlank()) {
@@ -2843,14 +2843,15 @@ private fun ClassroomErrorBanner(
     onStartCaptcha: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
+    val nav = LocalNav.current
     val message = ErrorMessageMapper.mapJxfwMessage(errorKind, error)
     val needsRelogin = ErrorMessageMapper.suggestsRelogin(error, errorKind)
+    val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(error, errorKind)
     val isUnexpected =
         errorKind == null ||
             errorKind == JxfwException.Kind.NETWORK ||
             errorKind == JxfwException.Kind.PROTOCOL ||
             errorKind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsStateWithLifecycle()
     val host = app.jxfw.portalHost
     val extraContext =
         remember(errorKind, error, host) {
@@ -2867,6 +2868,15 @@ private fun ClassroomErrorBanner(
         onPrimaryAction = onRetry,
         secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
         onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        onPortalSelfCheck =
+            if (suggestsSelfCheck) {
+                {
+                    app.portalChecker.requestAutoCheckOnNextOpen()
+                    nav.push(Route.Reliability)
+                }
+            } else {
+                null
+            },
         trailingAction = {
             if (errorKind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
                 TextButton(
@@ -2897,9 +2907,7 @@ private fun ClassroomErrorBanner(
             if (isUnexpected && error.isNotBlank()) {
                 CopyErrorButton(
                     errorSummary = error,
-                    reports = reports,
                     extraContext = extraContext,
-                    reporter = app.errors,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }

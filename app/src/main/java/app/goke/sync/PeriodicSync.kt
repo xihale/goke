@@ -27,6 +27,7 @@ object PeriodicSync {
     internal const val WEBDAV_WORK_NAME = "goke-webdav-periodic-sync"
     internal const val CAL_WORK_NAME = "goke-periodic-cal-sync"
     internal const val CAL_CONTENT_WORK_NAME = "goke-cal-content-sync"
+    internal const val SUB_WORK_NAME = "goke-periodic-ics-sub-sync"
     internal const val KEY_CONTENT_TRIGGERED = "content_triggered"
     internal const val GUARD_PREFS_NAME = "goke_startup_guards"
     internal const val KEY_LEGACY_CLOUD_CANCELLED = "legacy_cloud_sync_cancelled"
@@ -38,6 +39,13 @@ object PeriodicSync {
             .build()
 
     private val webDavConstraints =
+        Constraints
+            .Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
+    private val subscriptionConstraints =
         Constraints
             .Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -111,6 +119,24 @@ object PeriodicSync {
             wm.cancelUniqueWork(WEBDAV_WORK_NAME)
         }
     }
+
+    /** 跟随远程 ICS 订阅的自动刷新计划排 / 撤 6 小时周期后台拉取任务（每次执行按单源刷新间隔过滤到期源）。 */
+    fun followSubscriptions(
+        context: Context,
+        enabled: Boolean,
+    ) {
+        val wm = WorkManager.getInstance(context)
+        if (enabled) {
+            val req =
+                PeriodicWorkRequestBuilder<CalendarSubscriptionWorker>(6, TimeUnit.HOURS)
+                    .setConstraints(subscriptionConstraints)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                    .build()
+            wm.enqueueUniquePeriodicWork(SUB_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
+        } else {
+            wm.cancelUniqueWork(SUB_WORK_NAME)
+        }
+    }
 }
 
 /** 一次后台 WebDAV 加密快照同步：联网且电量正常时自动合并远端与本地变更。 */
@@ -142,6 +168,20 @@ class CalendarSyncWorker(
         if (contentTriggered && app.calendarSync.state.value.prefs.enabled) {
             PeriodicSync.scheduleContentTrigger(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
+        return Result.success()
+    }
+}
+
+/** 后台周期刷新到期的远程 ICS 日历订阅（支持条件请求 304 跳过未变更源）。 */
+class CalendarSubscriptionWorker(
+    context: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.gokeApp
+        app.calendarSubscriptions.ensureLoaded()
+        if (!app.calendarSubscriptions.state.value.hasAutomaticSchedule) return Result.success()
+        runCatching { app.calendarSubscriptions.refreshAll(dueOnly = true) }
         return Result.success()
     }
 }

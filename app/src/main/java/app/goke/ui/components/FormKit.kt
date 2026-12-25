@@ -111,6 +111,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -301,6 +302,7 @@ fun MintSearchBar(
     onClear: (() -> Unit)? = { onValueChange("") },
     onSearch: (() -> Unit)? = null,
     submitContentDescription: String? = null,
+    submitEnabled: Boolean = true,
     focusRequester: FocusRequester? = null,
     inputTestTag: String? = null,
     clearTestTag: String? = null,
@@ -332,7 +334,7 @@ fun MintSearchBar(
             textStyle = typography.bodyLarge.copy(color = scheme.onSurface),
             cursorBrush = SolidColor(scheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
+            keyboardActions = KeyboardActions(onSearch = { if (submitEnabled) onSearch?.invoke() }),
             modifier =
                 Modifier
                     .weight(1f)
@@ -374,12 +376,13 @@ fun MintSearchBar(
         if (submitContentDescription != null && onSearch != null) {
             IconButton(
                 onClick = onSearch,
+                enabled = submitEnabled,
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     Icons.Rounded.Search,
                     contentDescription = submitContentDescription,
-                    tint = scheme.primary,
+                    tint = if (submitEnabled) scheme.primary else onSurfaceVariant.copy(alpha = 0.38f),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -549,16 +552,20 @@ fun ValueRow(
     ) {
         Text(
             label,
-            Modifier.weight(1f).padding(end = 16.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(end = 16.dp),
         )
         Text(
             value,
             style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
             color = valueColor,
+            textAlign = TextAlign.End,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
         Icon(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight,

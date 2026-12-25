@@ -29,6 +29,10 @@ RAW_EXCEPTION_PATTERNS = (
     ),
 )
 BANNED_INTERNAL_JARGON_RE = re.compile(r"(半开源|逆向|协议适配器|私有协议)")
+TONAL_FIELD_SEARCH_ARG_RE = re.compile(
+    r"\b(?:placeholder|label)\s*=\s*(?:[A-Za-z0-9_.]+\s*\(\s*)?R\.string\.[A-Za-z0-9_]*search[A-Za-z0-9_]*",
+    re.IGNORECASE,
+)
 
 
 def has_opt_out(lines: list[str], line_no: int, marker: str) -> bool:
@@ -120,12 +124,17 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 )
             )
 
-    # 4. no-bare-clickable
+    # 4. no-bare-clickable & no-raw-switch
     if path.name != "Kit.kt":
         for i, line in enumerate(lines, 1):
             stripped = line.lstrip()
-            if stripped.startswith("//") or stripped.startswith("*"):
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
                 continue
+            code_part = line.split("//", 1)[0]
             if re.search(r"(?<!mint)(?<!combined)\.clickable\s*(\(|\{)", line) and not has_opt_out(
                 lines, i, KT_OPT_OUT
             ):
@@ -135,6 +144,17 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         rel,
                         i,
                         "禁止使用裸 .clickable，请改用 mintClickable / mintPressable",
+                    )
+                )
+            if re.search(r"(?<![.\w])Switch\s*\(", code_part) and not has_opt_out(
+                lines, i, KT_OPT_OUT
+            ):
+                violations.append(
+                    (
+                        "no-raw-switch",
+                        rel,
+                        i,
+                        "禁止直接使用原始 Switch，请改用 SwitchRow（拆分点击行需用 // ui-lint-ok: 显式豁免）",
                     )
                 )
 
@@ -157,51 +177,47 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 )
 
     # 6. no-forbidden-horizontal-divider
-    if path.name != "CalendarTimelineView.kt":
-        for _name, start, call in iter_calls(text, ("HorizontalDivider",)):
-            line_no = text[:start].count("\n") + 1
-            if re.search(r"\bthickness\s*=\s*0\.5\.dp\b", call):
-                continue
-            if not has_opt_out(lines, line_no, KT_OPT_OUT):
-                violations.append(
-                    (
-                        "no-forbidden-horizontal-divider",
-                        rel,
-                        line_no,
-                        "禁止使用行间或分段 HorizontalDivider，请改用 ExpressiveGroup 或留白分隔（仅固定栏交界允许 0.5.dp）",
-                    )
+    for _name, start, call in iter_calls(text, ("HorizontalDivider",)):
+        line_no = text[:start].count("\n") + 1
+        if re.search(r"\bthickness\s*=\s*0\.5\.dp\b", call):
+            continue
+        if not has_opt_out(lines, line_no, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-forbidden-horizontal-divider",
+                    rel,
+                    line_no,
+                    "禁止使用行间或分段 HorizontalDivider，请改用 ExpressiveGroup 或留白分隔（仅固定栏交界允许 0.5.dp）",
                 )
+            )
 
     # 7. no-unauthorized-shadow-elevation
-    if path.name != "CalendarTimelineView.kt":
-        current_top_fun: str | None = None
-        for i, line in enumerate(lines, 1):
-            top_fun_match = re.match(
-                r"^(?:(?:private|internal|public)\s+)?fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", line
-            )
-            if top_fun_match:
-                current_top_fun = top_fun_match.group(1)
-            stripped = line.lstrip()
-            if stripped.startswith("//") or stripped.startswith("*"):
+    current_top_fun: str | None = None
+    for i, line in enumerate(lines, 1):
+        top_fun_match = re.match(
+            r"^(?:(?:private|internal|public)\s+)?fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", line
+        )
+        if top_fun_match:
+            current_top_fun = top_fun_match.group(1)
+        stripped = line.lstrip()
+        if stripped.startswith("//") or stripped.startswith("*"):
+            continue
+        shadow_match = re.search(r"\bshadowElevation\s*=\s*(\d+(?:\.\d+)?)\.dp\b(?!\.toPx\b)", line)
+        if shadow_match:
+            dp_val = float(shadow_match.group(1))
+            if dp_val <= 0.0:
                 continue
-            shadow_match = re.search(
-                r"\bshadowElevation\s*=\s*(\d+(?:\.\d+)?)\.dp\b(?!\.toPx\b)", line
-            )
-            if shadow_match:
-                dp_val = float(shadow_match.group(1))
-                if dp_val <= 0.0:
-                    continue
-                if path.name == "Kit.kt" and current_top_fun in ("FloatingNavBar", "MintFab"):
-                    continue
-                if not has_opt_out(lines, i, KT_OPT_OUT):
-                    violations.append(
-                        (
-                            "no-unauthorized-shadow-elevation",
-                            rel,
-                            i,
-                            f"禁止非零 shadowElevation = {shadow_match.group(1)}.dp（仅 FloatingNavBar / MintFab 允许 3.dp 轻阴影）",
-                        )
+            if path.name == "Kit.kt" and current_top_fun in ("FloatingNavBar", "MintFab"):
+                continue
+            if not has_opt_out(lines, i, KT_OPT_OUT):
+                violations.append(
+                    (
+                        "no-unauthorized-shadow-elevation",
+                        rel,
+                        i,
+                        f"禁止非零 shadowElevation = {shadow_match.group(1)}.dp（仅 FloatingNavBar / MintFab 允许 3.dp 轻阴影）",
                     )
+                )
     # 8. Primitive guardrails outside ui/components/
     in_components = "components" in path.relative_to(UI_DIR).parts
     if not in_components:
@@ -238,6 +254,26 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
             for rule_id, pattern, message in primitive_rules:
                 if pattern.search(line) and not has_opt_out(lines, i, KT_OPT_OUT):
                     violations.append((rule_id, rel, i, message))
+
+    # 8b. no-tonal-field-search (all ui/ files excluding FormKit.kt)
+    if path.name != "FormKit.kt":
+        for _name, start, call in iter_calls(text, ("TonalField",)):
+            call_start_line = text[:start].count("\n") + 1
+            code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
+            m_search = TONAL_FIELD_SEARCH_ARG_RE.search(code_call)
+            if m_search:
+                match_line = text[: start + m_search.start()].count("\n") + 1
+                if not has_opt_out(lines, call_start_line, KT_OPT_OUT) and not has_opt_out(
+                    lines, match_line, KT_OPT_OUT
+                ):
+                    violations.append(
+                        (
+                            "no-tonal-field-search",
+                            rel,
+                            call_start_line,
+                            "搜索输入禁止使用 TonalField，请改用 MintSearchBar（确需豁免请加 // ui-lint-ok:）",
+                        )
+                    )
 
     # 9. no-raw-exception-message & 10. no-internal-adapter-jargon
     if path.name != "ErrorMessageMapper.kt":

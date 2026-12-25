@@ -98,9 +98,10 @@ object SharedTimetable {
         updatedAt: Long = System.currentTimeMillis(),
         expiresAt: Long? = null,
         code: String? = null,
+        semesterId: String? = null,
     ): SharedTimetablePayload {
         val live = snap.live()
-        val sem = live.currentSemester ?: error("no_current_semester")
+        val sem = live.resolveSemester(semesterId) ?: error(if (semesterId != null) "semester_not_found" else "no_current_semester")
         val liveCourses = live.courses.filter { it.semesterId == sem.id && it.deletedAt == null }
         val courseIndexById = liveCourses.withIndex().associate { (idx, c) -> c.id to idx }
         val liveExceptions =

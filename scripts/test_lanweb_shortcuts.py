@@ -603,7 +603,12 @@ class _StatefulLanWebState:
         self.lock = threading.Lock()
         self.cursor = 1
         self.pushed_batches: list[list[dict]] = []
+        self.committed_batches: list[list[dict]] = []
         self.next_push_status: int | None = None
+        self.next_push_rejected: list[dict] | None = None
+        self.clock_skew_ms = 0
+        self.enforce_lww = False
+        self.promote_user_modified = False
         self.records: dict[str, dict] = {}
         self.reset()
 
@@ -614,7 +619,12 @@ class _StatefulLanWebState:
         with self.lock:
             self.cursor = 1
             self.pushed_batches = []
+            self.committed_batches = []
             self.next_push_status = None
+            self.next_push_rejected = None
+            self.clock_skew_ms = 0
+            self.enforce_lww = False
+            self.promote_user_modified = False
             self.records = {
                 "sem-1": {
                     "id": "sem-1",
@@ -733,21 +743,79 @@ class _StatefulLanWebState:
                 status = self.next_push_status
                 self.next_push_status = None
                 return status, {"message": "模拟推送失败"}
+            if self.next_push_rejected is not None:
+                rejected = self.next_push_rejected
+                self.next_push_rejected = None
+                self.pushed_batches.append(records)
+                self.cursor += 1
+                for rec in rejected:
+                    rec_id = rec.get("id")
+                    if rec_id:
+                        self.records[rec_id] = rec
+                return 200, {
+                    "accepted": [],
+                    "rejected": rejected,
+                    "cursor": self.cursor,
+                    "records": [],
+                }
             self.pushed_batches.append(records)
             self.cursor += 1
+            accepted: list[str] = []
+            rejected_lww: list[dict] = []
+            committed: list[dict] = []
+            phone_now = (
+                int(datetime.datetime.now(datetime.UTC).timestamp() * 1000) + self.clock_skew_ms
+            )
             for rec in records:
                 rec_id = rec.get("id")
                 if not rec_id:
+                    continue
+                existing = self.records.get(rec_id)
+                if (
+                    self.enforce_lww
+                    and existing is not None
+                    and rec.get("updatedAt", 0) <= existing.get("updatedAt", 0)
+                ):
+                    rejected_lww.append(existing)
                     continue
                 deleted = (
                     rec.get("deletedAt") is not None
                     or (rec.get("data") or {}).get("deletedAt") is not None
                 )
+                committed_ts = (
+                    max(phone_now, (existing.get("updatedAt", 0) if existing else 0) + 1)
+                    if self.clock_skew_ms
+                    else rec.get("updatedAt", phone_now)
+                )
+                data_copy = dict(rec.get("data") or {})
+                data_copy["updatedAt"] = committed_ts
+                if deleted:
+                    data_copy["deletedAt"] = committed_ts
+                else:
+                    data_copy["deletedAt"] = None
+                if self.promote_user_modified and not deleted and data_copy.get("_t") == "course":
+                    data_copy["userModified"] = True
+                committed_rec = {
+                    "id": rec_id,
+                    "kind": rec.get("kind", ""),
+                    "data": data_copy,
+                    "updatedAt": committed_ts,
+                    "deletedAt": committed_ts if deleted else None,
+                    "seq": self.cursor,
+                }
                 if deleted:
                     self.records.pop(rec_id, None)
                 else:
-                    self.records[rec_id] = rec
-            return 200, {"cursor": self.cursor}
+                    self.records[rec_id] = committed_rec
+                accepted.append(rec_id)
+                committed.append(committed_rec)
+            self.committed_batches.append(committed)
+            return 200, {
+                "accepted": accepted,
+                "rejected": rejected_lww,
+                "cursor": self.cursor,
+                "records": committed,
+            }
 
 
 def _make_stateful_handler(mock_state: _StatefulLanWebState):
@@ -1096,6 +1164,203 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
             undo_batch = self.mock_state.pushed_batches[1]
             self.assertEqual(len(undo_batch), 3)
             self.assertTrue(all(rec["deletedAt"] is not None for rec in undo_batch))
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_cancelled_recovery_modal_blocks_global_shortcuts_and_undo(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            # Cancel course-2 in week 3 so both .tt-cancelled-strip and ghost block exist,
+            # and state.undoStack has an undoable entry.
+            page.click('[data-course-id="course-2"]')
+            page.wait_for_selector("#inspector:not(.hidden)")
+            page.locator(".exception-actions button", has_text="第 3 周停课").click()
+            self._wait_for_push_count(page, 1)
+            page.keyboard.press("Escape")
+            page.locator("#inspector").wait_for(state="hidden")
+            page.wait_for_selector(".tt-cancelled-strip button")
+
+            initial_week = page.locator("#topbar-left .week-label").inner_text().strip()
+
+            def _assert_shortcuts_blocked(open_trigger_selector: str) -> None:
+                trigger = page.locator(open_trigger_selector)
+                trigger.focus()
+                page.keyboard.press("Enter")
+                page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
+
+                for key in (
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "?",
+                    "n",
+                    "/",
+                    "[",
+                    "]",
+                    "Control+z",
+                    "Meta+z",
+                ):
+                    page.keyboard.press(key)
+
+                # Modal stays open, focus remains trapped inside modal, no background navigation or undo occurred
+                self.assertFalse(
+                    page.locator("#cancelled-recovery-modal").evaluate(
+                        "el => el.classList.contains('hidden')"
+                    )
+                )
+                self.assertTrue(
+                    page.evaluate(
+                        "() => Boolean(document.getElementById('cancelled-recovery-modal')?.contains(document.activeElement))"
+                    )
+                )
+                self.assertEqual(
+                    page.locator("#nav-list .nav-item.is-active").get_attribute("data-view"),
+                    "timetable",
+                )
+                self.assertEqual(
+                    page.locator("#topbar-left .week-label").inner_text().strip(), initial_week
+                )
+                self.assertTrue(
+                    page.locator("#shortcut-help-modal").evaluate(
+                        "el => el.classList.contains('hidden')"
+                    )
+                )
+                self.assertTrue(
+                    page.locator("#inspector").evaluate("el => el.classList.contains('hidden')")
+                )
+                self.assertEqual(len(self.mock_state.pushed_batches), 1)
+
+                # Escape closes modal and restores focus to trigger
+                page.keyboard.press("Escape")
+                page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
+                self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
+
+            # Verify in both week mode and ghost mode
+            _assert_shortcuts_blocked(".tt-cancelled-strip button")
+            _assert_shortcuts_blocked(
+                '.course-block.is-cancelled[data-cancelled-course-id="course-2"]'
+            )
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_clock_skew_follow_up_edit_and_undo_use_server_committed_timestamps(
+        self,
+    ) -> None:
+        self.mock_state.clock_skew_ms = 60_000
+        self.mock_state.enforce_lww = True
+        self.mock_state.promote_user_modified = True
+        context, page, errors = self._open_page()
+        try:
+            # First edit: rename course-2 -> server assigns phone timestamp (+60s) & userModified=True
+            page.locator("text=大学物理").first.click()
+            page.wait_for_selector("#inspector-course-name")
+            page.locator("#inspector-course-name").fill("大学物理·一")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 1)
+
+            committed1 = self.mock_state.committed_batches[0][0]
+            self.assertTrue(committed1["data"]["userModified"])
+            self.assertEqual(page.locator("#toast-root .toast.is-error").count(), 0)
+
+            # Immediate follow-up edit under 60s clock skew succeeds with zero conflicts
+            page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")
+            page.locator("text=大学物理·一").first.click()
+            page.wait_for_selector("#inspector-course-name")
+            page.locator("#inspector-course-name").fill("大学物理·二")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 2)
+
+            edit2_wire = self.mock_state.pushed_batches[1][0]
+            self.assertGreater(edit2_wire["updatedAt"], committed1["updatedAt"])
+            self.assertTrue(edit2_wire["data"]["userModified"])
+            self.assertEqual(page.locator("#toast-root .toast.is-error").count(), 0)
+
+            committed2 = self.mock_state.committed_batches[1][0]
+
+            # Immediate undo under 60s clock skew uses committed2.updatedAt and succeeds
+            page.locator("#toast-root .toast .toast-action").click()
+            self._wait_for_push_count(page, 3)
+
+            undo_wire = self.mock_state.pushed_batches[2][0]
+            self.assertEqual(undo_wire["id"], "course-2")
+            self.assertEqual(undo_wire["data"]["name"], "大学物理·一")
+            self.assertGreater(undo_wire["updatedAt"], committed2["updatedAt"])
+            self.assertEqual(page.locator("#toast-root .toast.is-error").count(), 0)
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_undo_network_error_preserves_undo_entry_for_retry(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            page.locator("text=大学物理").first.click()
+            page.wait_for_selector("#inspector-course-name")
+            page.locator("#inspector-course-name").fill("大学物理·断网撤销")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 1)
+
+            # Simulate a transient network error on the undo push
+            abort_once = {"triggered": False}
+
+            def _abort_push(route) -> None:
+                if not abort_once["triggered"]:
+                    abort_once["triggered"] = True
+                    route.abort("failed")
+                else:
+                    route.continue_()
+
+            page.route("**/api/v1/sync/push", _abort_push)
+
+            page.locator("#toast-root .toast .toast-action").click()
+            page.wait_for_selector("#toast-root .toast.is-error")
+            self.assertTrue(abort_once["triggered"])
+            self.assertEqual(len(self.mock_state.pushed_batches), 1)
+
+            # Network recovers; pressing Ctrl+Z retries the preserved undo entry and succeeds
+            page.unroute("**/api/v1/sync/push", _abort_push)
+            page.evaluate("() => { document.getElementById('toast-root').replaceChildren(); }")
+            page.keyboard.press("Control+z")
+            self._wait_for_push_count(page, 2)
+
+            undo_wire = self.mock_state.pushed_batches[1][0]
+            self.assertEqual(undo_wire["id"], "course-2")
+            self.assertEqual(undo_wire["data"]["name"], "大学物理")
+            self.assertEqual(page.locator("#toast-root .toast.is-error").count(), 0)
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_undo_remote_conflict_refreshes_and_discards_stale_entry(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            page.locator("text=大学物理").first.click()
+            page.wait_for_selector("#inspector-course-name")
+            page.locator("#inspector-course-name").fill("大学物理·本地改")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 1)
+
+            remote_ts = int(datetime.datetime.now(datetime.UTC).timestamp() * 1000) + 120_000
+            remote_course = dict(self.mock_state.records["course-2"])
+            remote_data = dict(remote_course["data"])
+            remote_data["name"] = "手机端最新课程"
+            remote_data["updatedAt"] = remote_ts
+            remote_course["data"] = remote_data
+            remote_course["updatedAt"] = remote_ts
+            self.mock_state.next_push_rejected = [remote_course]
+
+            page.locator("#toast-root .toast .toast-action").click()
+            page.wait_for_selector("#toast-root .toast.is-error")
+            self._wait_for_push_count(page, 2)
+            page.wait_for_selector("text=手机端最新课程")
+
+            # Stale undo entry was discarded, so Ctrl+Z does not trigger another push
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(200)
+            self.assertEqual(len(self.mock_state.pushed_batches), 2)
             self.assertEqual(errors, [])
         finally:
             context.close()

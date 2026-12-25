@@ -89,12 +89,12 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import app.goke.DeepLink
 import app.goke.GokeApp
 import app.goke.R
-import app.goke.data.ErrorUploadResult
+import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.ReleaseInfo
+import app.goke.data.Telemetry
 import app.goke.data.UpdateChecker
 import app.goke.ui.campus.ErkeScreen
 import app.goke.ui.campus.RepairScreen
-import app.goke.ui.components.ErrorReportDialog
 import app.goke.ui.components.FloatingNavBar
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.NavClearance
@@ -114,8 +114,8 @@ import app.goke.ui.screens.DeveloperToolsScreen
 import app.goke.ui.screens.EditTimetableScreen
 import app.goke.ui.screens.EvaluationScreen
 import app.goke.ui.screens.ExamsScreen
+import app.goke.ui.screens.FaqScreen
 import app.goke.ui.screens.GradesScreen
-import app.goke.ui.screens.HistoryScreen
 import app.goke.ui.screens.HotWaterBillsScreen
 import app.goke.ui.screens.HotWaterScreen
 import app.goke.ui.screens.ImportScreen
@@ -175,6 +175,12 @@ fun GokeRoot(
     val actions = remember { Actions(app, scope, nav) { currentView } }
     val ready by app.repo.ready.collectAsStateWithLifecycle()
     val settings by app.settings.flow.collectAsStateWithLifecycle()
+    val activeScreenKey = nav.topEntry?.route?.screenKey() ?: nav.tab.screenKey()
+    LaunchedEffect(activeScreenKey, ready, settings.telemetryEnabled, settings.telemetryNoticeVersion) {
+        if (ready) {
+            Telemetry.screen(activeScreenKey)
+        }
+    }
     val pendingUpdate =
         if (ready &&
             settings.pendingUpdateVersion.isNotBlank() &&
@@ -333,9 +339,7 @@ fun GokeRoot(
                     }
                 }
 
-                val needsTelemetryNotice = ready && !settings.telemetryNoticeSeen
-                val pendingError by app.errors.pendingModal.collectAsStateWithLifecycle()
-                val activeError = pendingError
+                val needsTelemetryNotice = ready && settings.telemetryNoticeVersion < CURRENT_TELEMETRY_NOTICE_VERSION
 
                 AnimatedVisibility(
                     visible = needsTelemetryNotice && !onRoute && !nav.composerOpen && !nav.sheetOpen && undoPrompt == null,
@@ -351,36 +355,30 @@ fun GokeRoot(
                             .padding(bottom = NavClearance + 8.dp)
                             .widthIn(max = 480.dp),
                 ) {
+                    val context = LocalContext.current
                     TelemetryNoticeBanner(
                         onKeep = {
-                            app.settings.update {
-                                it.copy(telemetryEnabled = true, telemetryNoticeSeen = true)
-                            }
-                            app.scope.launch(Dispatchers.IO) {
-                                app.telemetry.maybePingDaily()
-                            }
+                            val updated =
+                                settings.copy(
+                                    telemetryEnabled = true,
+                                    telemetryNoticeVersion = CURRENT_TELEMETRY_NOTICE_VERSION,
+                                )
+                            app.settings.update { updated }
+                            Telemetry.setEnabled(context, isEnabled = true, settings = updated)
                         },
                         onDisable = {
-                            app.settings.update {
-                                it.copy(telemetryEnabled = false, telemetryNoticeSeen = true)
-                            }
+                            val updated =
+                                settings.copy(
+                                    telemetryEnabled = false,
+                                    telemetryNoticeVersion = CURRENT_TELEMETRY_NOTICE_VERSION,
+                                )
+                            app.settings.update { updated }
+                            Telemetry.setEnabled(context, isEnabled = false, settings = updated)
                         },
                     )
                 }
 
-                if (activeError != null) {
-                    ErrorReportDialog(
-                        report = activeError,
-                        onDismiss = { app.errors.dismissPending() },
-                        onUpload = { report ->
-                            val result = app.telemetry.uploadErrorReport(report)
-                            if (result is ErrorUploadResult.Success) {
-                                app.errors.markUploaded(report.id, result.code)
-                            }
-                            result
-                        },
-                    )
-                } else if (pendingUpdate != null) {
+                if (pendingUpdate != null) {
                     val context = LocalContext.current
                     UpdateAvailableDialog(
                         info = pendingUpdate,
@@ -930,10 +928,6 @@ private fun RouteContent(
             TrashScreen(onBack)
         }
 
-        Route.History -> {
-            HistoryScreen(onBack)
-        }
-
         Route.Parcel -> {
             ParcelScreen(onBack)
         }
@@ -982,12 +976,20 @@ private fun RouteContent(
             AboutScreen(onBack)
         }
 
+        is Route.Faq -> {
+            FaqScreen(
+                onBack = onBack,
+                initialArticleId = route.initialArticleId,
+                initialCategory = route.initialCategory,
+            )
+        }
+
         Route.Data -> {
             DataScreen(onBack)
         }
 
-        Route.TimetableShare -> {
-            TimetableShareScreen(onBack)
+        is Route.TimetableShare -> {
+            TimetableShareScreen(onBack = onBack, semesterId = route.semesterId)
         }
 
         Route.CalendarSync -> {
@@ -1031,11 +1033,11 @@ private fun RouteContent(
         }
 
         is Route.Import -> {
-            ImportScreen(route.uri, onBack)
+            ImportScreen(route.uri, onBack, targetSemesterId = route.targetSemesterId)
         }
 
         is Route.ShareImport -> {
-            ImportShareScreen(route.initialInput, onBack)
+            ImportShareScreen(route.initialInput, onBack, targetSemesterId = route.targetSemesterId)
         }
 
         is Route.CourseEdit -> {

@@ -5,11 +5,15 @@ import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.model.Course
 import app.goke.core.model.EventKind
+import app.goke.core.model.GdutPeriods
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalTime
 
 /** 一次同步的结果：要落库的变更集，加上给用户看的统计。 */
@@ -20,9 +24,17 @@ data class JxfwPlan(
     val exceptionCount: Int = 0,
     val extraCount: Int = 0,
     val skippedReason: String? = null,
+    val targetSemesterId: String? = null,
 ) {
     val isNoop: Boolean get() = changeSet.isEmpty
 }
+
+/** 教务全量同步目标学期解析结果：目标学期、需前置提交的学期变更以及是否新建。 */
+data class ResolvedSyncSemester(
+    val semester: Semester,
+    val changes: List<Change>,
+    val isNew: Boolean,
+)
 
 /** 通用课程考试识别规则（本地编辑与同步共用，不含任何协议细节）。 */
 object JxfwSync {
@@ -193,6 +205,181 @@ object JxfwSync {
         }
     }
 
+    /** 从 `prefix<term>/...` 形式的教务记录 ID 中提取学期代码。 */
+    internal fun extractTermFromId(
+        id: String,
+        prefix: String,
+    ): String? {
+        if (!id.startsWith(prefix)) return null
+        return id
+            .removePrefix(prefix)
+            .substringBefore('/')
+            .takeIf { it.isNotBlank() }
+    }
+
+    /** 缺少校历首周日期时的兜底开学周一：`YYYY01` → `YYYY-09-01` 所在周周一，`YYYY02` → `(YYYY+1)-03-01` 所在周周一。 */
+    fun fallbackWeek1Monday(
+        term: String,
+        fallback: LocalDate = GdutPeriods.week1Monday,
+    ): LocalDate {
+        val trimmed = term.trim()
+        if (trimmed.length != 6) return fallback.with(DayOfWeek.MONDAY)
+        val year = trimmed.take(4).toIntOrNull()
+        val sem = trimmed.drop(4).toIntOrNull()
+        val anchor =
+            when {
+                year != null && sem == 1 -> LocalDate.of(year, 9, 1)
+                year != null && sem == 2 -> LocalDate.of(year + 1, 3, 1)
+                else -> fallback
+            }
+        return anchor.with(DayOfWeek.MONDAY)
+    }
+
+    /**
+     * 为教务全量同步解析目标学期（仅考虑未删除且非参考课表的个人学期）：
+     * 1. 精确匹配 `academicTerm == term`；
+     * 2. 旧版迁移领养（按 `jxfw-course/<term>/` / `jxfw-exam-course/<term>/` 前缀，其次空默认主学期）；
+     * 3. 自动新建专属学期，并顺带为未绑定的单学期旧主学期回填 `academicTerm`。
+     */
+    fun resolveTargetSemester(
+        snap: Snapshot,
+        term: String,
+        termName: String,
+        week1Monday: LocalDate?,
+        maxLessonWeek: Int,
+        promoteToCurrent: Boolean,
+        ids: IdGenerator = Ids,
+    ): ResolvedSyncSemester {
+        fun demoteOtherCurrent(keepId: String): List<Change> =
+            if (!promoteToCurrent) {
+                emptyList()
+            } else {
+                snap.semesters
+                    .filter { it.deletedAt == null && !it.isReference && it.isCurrent && it.id != keepId }
+                    .map { Change.Modify(it, it.copy(isCurrent = false)) }
+            }
+
+        val bound = snap.semesterForTerm(term)
+        if (bound != null) {
+            val nextMonday = week1Monday ?: bound.week1Monday
+            val nextWeeks = maxOf(bound.totalWeeks, maxLessonWeek)
+            val nextCurrent = if (promoteToCurrent) true else bound.isCurrent
+            val updated = bound.copy(week1Monday = nextMonday, totalWeeks = nextWeeks, isCurrent = nextCurrent)
+            val changes =
+                buildList {
+                    addAll(demoteOtherCurrent(bound.id))
+                    if (updated != bound) add(Change.Modify(bound, updated))
+                }
+            return ResolvedSyncSemester(semester = updated, changes = changes, isNew = false)
+        }
+
+        val unboundSemesters = snap.semesters.filter { it.deletedAt == null && !it.isReference && it.academicTerm == null }
+        val coursePrefix = "$COURSE_PREFIX$term/"
+        val examPrefix = "$EXAM_COURSE_PREFIX$term/"
+        val matchingCounts =
+            snap.courses
+                .asSequence()
+                .filter { it.deletedAt == null && (it.id.startsWith(coursePrefix) || it.id.startsWith(examPrefix)) }
+                .groupingBy { it.semesterId }
+                .eachCount()
+        val adoptedByCourse =
+            unboundSemesters
+                .filter { (matchingCounts[it.id] ?: 0) > 0 }
+                .sortedWith(
+                    compareByDescending<Semester> { it.isCurrent }
+                        .thenByDescending { matchingCounts[it.id] ?: 0 }
+                        .thenByDescending { it.updatedAt },
+                ).firstOrNull()
+        if (adoptedByCourse != null) {
+            val nextMonday = week1Monday ?: adoptedByCourse.week1Monday
+            val nextWeeks = maxOf(adoptedByCourse.totalWeeks, maxLessonWeek)
+            val nextCurrent = if (promoteToCurrent) true else adoptedByCourse.isCurrent
+            val updated =
+                adoptedByCourse.copy(
+                    week1Monday = nextMonday,
+                    totalWeeks = nextWeeks,
+                    isCurrent = nextCurrent,
+                    academicTerm = term,
+                )
+            val changes =
+                buildList {
+                    addAll(demoteOtherCurrent(adoptedByCourse.id))
+                    if (updated != adoptedByCourse) add(Change.Modify(adoptedByCourse, updated))
+                }
+            return ResolvedSyncSemester(semester = updated, changes = changes, isNew = false)
+        }
+
+        val current = snap.currentSemester
+        if (current != null && current.academicTerm == null) {
+            val hasLiveCourses = snap.courses.any { it.deletedAt == null && it.semesterId == current.id }
+            if (!hasLiveCourses) {
+                val nextMonday = week1Monday ?: current.week1Monday
+                val nextWeeks = maxOf(current.totalWeeks, maxLessonWeek)
+                val nextCurrent = if (promoteToCurrent) true else current.isCurrent
+                val updated =
+                    current.copy(
+                        name = termName,
+                        week1Monday = nextMonday,
+                        totalWeeks = nextWeeks,
+                        isCurrent = nextCurrent,
+                        academicTerm = term,
+                    )
+                val changes =
+                    buildList {
+                        addAll(demoteOtherCurrent(current.id))
+                        if (updated != current) add(Change.Modify(current, updated))
+                    }
+                return ResolvedSyncSemester(semester = updated, changes = changes, isNew = false)
+            }
+        }
+
+        val newSem =
+            Semester(
+                id = ids.next(),
+                name = termName,
+                week1Monday = week1Monday ?: fallbackWeek1Monday(term),
+                totalWeeks = maxOf(20, maxLessonWeek),
+                periods = current?.periods ?: GdutPeriods.default,
+                isCurrent = promoteToCurrent,
+                isReference = false,
+                academicTerm = term,
+            )
+        val changes =
+            buildList {
+                val handledCurrentId =
+                    if (current != null && current.academicTerm == null) {
+                        val oldTerms =
+                            snap.courses
+                                .asSequence()
+                                .filter { it.deletedAt == null && it.semesterId == current.id }
+                                .mapNotNull { extractTermFromId(it.id, COURSE_PREFIX) }
+                                .toSet()
+                        val singleOldTerm = oldTerms.singleOrNull()?.takeIf { it != term }
+                        val nextCurrentFlag = if (promoteToCurrent) false else current.isCurrent
+                        if (singleOldTerm != null || nextCurrentFlag != current.isCurrent) {
+                            val updatedCurrent =
+                                current.copy(
+                                    academicTerm = singleOldTerm ?: current.academicTerm,
+                                    isCurrent = nextCurrentFlag,
+                                )
+                            if (updatedCurrent != current) add(Change.Modify(current, updatedCurrent))
+                            current.id
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                if (promoteToCurrent) {
+                    snap.semesters
+                        .filter { it.deletedAt == null && !it.isReference && it.isCurrent && it.id != handledCurrentId }
+                        .forEach { add(Change.Modify(it, it.copy(isCurrent = false))) }
+                }
+                add(Change.Add(newSem))
+            }
+        return ResolvedSyncSemester(semester = newSem, changes = changes, isNew = true)
+    }
+
     /** 将旧版导入的考试待办迁移为考试课程，避免历史考试在待办里显示为逾期。 */
     fun migrateExamTasksToCourses(
         snap: Snapshot,
@@ -206,14 +393,16 @@ object JxfwSync {
                     (it.id.startsWith(EXAM_PREFIX) || it.id.startsWith(COURSE_EXAM_PREFIX))
             }
         if (legacy.isEmpty()) return null
-        val sem = snap.currentSemester
-        val cal = sem?.let { SemesterCalendar(it) }
-        val maxP = cal?.periods?.lastOrNull()?.index ?: 1
+        val fallbackSem = snap.currentSemester
         val changes = mutableListOf<Change>()
         for (t in legacy) {
             changes += Change.Remove(t)
-            if (sem == null || cal == null) continue
             val isOfficial = t.id.startsWith(EXAM_PREFIX)
+            val prefix = if (isOfficial) EXAM_PREFIX else COURSE_EXAM_PREFIX
+            val term = extractTermFromId(t.id, prefix)
+            val sem = term?.let { snap.semesterForTerm(it) } ?: fallbackSem ?: continue
+            val cal = SemesterCalendar(sem)
+            val maxP = cal.periods.lastOrNull()?.index ?: 1
             val targetId =
                 if (isOfficial) {
                     EXAM_COURSE_PREFIX + t.id.removePrefix(EXAM_PREFIX)
@@ -316,8 +505,10 @@ object JxfwSync {
 
     /**
      * 教务同步覆盖对账（一切以教务为主，除非用户主动调整或主动删除）：
-     * - 保留用户软删除 tombstone（`deletedAt != null`），永不复活；
-     * - 保留用户主动编辑过的条目（`userModified == true`），不覆盖也不删除；
+     * - 同语义学期内保留用户软删除 tombstone（`deletedAt != null`），永不复活（除非 [forceReset]）；
+     * - 跨学期软删除 tombstone（旧单学期切换或被删学期残留）自动复活并迁移至 [semesterId]；
+     * - 跨学期存量课程迁移 `semesterId`（若用户编辑过且未 [forceReset]，仅改归属并保留编辑字段）；
+     * - 同语义学期内保留用户主动编辑过的条目（`userModified == true`），不覆盖也不删除；
      * - 其余同前缀教务导入条目以 [wantCourses] 为真源：覆盖核心字段（保留颜色与提醒偏好），
      *   并删除已不在 [wantCourses] 中的过期条目及其关联调停课异常。
      *
@@ -337,11 +528,17 @@ object JxfwSync {
         for (want in wantCourses) {
             expected += want.id
             val existing = snap.courses.firstOrNull { it.id == want.id }
-            if (!forceReset && existing != null && (existing.deletedAt != null || existing.userModified)) continue
             if (existing == null) {
                 out += Change.Add(want)
-            } else {
-                val merged =
+                continue
+            }
+            val sameSemester = existing.semesterId == semesterId
+            if (sameSemester && !forceReset && (existing.deletedAt != null || existing.userModified)) continue
+            val isCrossSemesterRevive = !sameSemester && existing.deletedAt != null
+            val merged =
+                if (!sameSemester && existing.deletedAt == null && !forceReset && existing.userModified) {
+                    existing.copy(semesterId = want.semesterId)
+                } else {
                     existing.copy(
                         semesterId = want.semesterId,
                         name = want.name,
@@ -356,11 +553,11 @@ object JxfwSync {
                         remindPersistent = if (want.kind == EventKind.EXAM) true else existing.remindPersistent,
                         startTime = want.startTime,
                         endTime = want.endTime,
-                        userModified = if (forceReset) false else existing.userModified,
-                        deletedAt = if (forceReset) null else existing.deletedAt,
+                        userModified = if (forceReset || isCrossSemesterRevive) false else existing.userModified,
+                        deletedAt = if (forceReset || isCrossSemesterRevive) null else existing.deletedAt,
                     )
-                if (merged != existing) out += Change.Modify(existing, merged)
-            }
+                }
+            if (merged != existing) out += Change.Modify(existing, merged)
         }
         val removedIds = HashSet<String>()
         for (c in snap.courses) {

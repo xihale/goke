@@ -41,9 +41,10 @@ object XlsxTimetableWriter {
     fun write(
         snapshot: Snapshot,
         includeTeacher: Boolean = true,
+        semesterId: String? = null,
     ): ByteArray {
         val live = snapshot.live()
-        val sem = live.currentSemester ?: error("no_current_semester")
+        val sem = live.resolveSemester(semesterId) ?: error(if (semesterId != null) "semester_not_found" else "no_current_semester")
         return write(sem, live.courses, live.exceptions, includeTeacher)
     }
 

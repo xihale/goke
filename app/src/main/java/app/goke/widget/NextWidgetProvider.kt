@@ -35,9 +35,19 @@ class NextWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
+        val ids = appWidgetIds.copyOf()
+        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
+            updateWidgets(appCtx, manager, ids, snap, st)
+        }
+    }
+
+    private fun updateWidgets(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        snap: Snapshot,
+        st: Settings,
+    ) {
         if (appWidgetIds.isNotEmpty()) {
             val now = LocalDateTime.now()
             val summaries = pickSummaries(context, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)

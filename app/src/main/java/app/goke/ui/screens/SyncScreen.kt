@@ -82,10 +82,11 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val calState by app.calendarSync.state.collectAsStateWithLifecycle()
     val davState by app.webDavSync.state.collectAsStateWithLifecycle()
+    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
 
     MintScreen(title = stringResource(R.string.cal_sync_title), onBack = onBack) {
         PullToRefreshBox(
-            isRefreshing = calState.syncing || davState.syncing,
+            isRefreshing = calState.syncing || davState.syncing || subState.isRefreshingAll,
             onRefresh = {
                 scope.launch {
                     if (davState.prefs.isConfigured) {
@@ -100,11 +101,15 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    if (calState.prefs.enabled) {
+                    val subRes = runCatching { app.calendarSubscriptions.refreshAll(dueOnly = false) }.getOrNull()
+                    if (calState.prefs.enabled && app.calendarSync.hasPermissions()) {
                         runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
                             actions.feedback(FeedbackEvent.SUCCESS)
                             actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
                         }
+                    } else if (subRes != null && !davState.prefs.isConfigured) {
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.toast(resources.getString(R.string.cal_sub_refreshed_toast, subRes.refreshedCount, subRes.notModifiedCount))
                     }
                 }
             },
@@ -119,6 +124,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 WebDavSyncSection()
+                CalendarSubscriptionSection()
                 SystemCalendarSection()
             }
         }
@@ -132,7 +138,6 @@ private fun WebDavSyncSection() {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val state by app.webDavSync.state.collectAsStateWithLifecycle()
-    val reports by app.errors.reports.collectAsStateWithLifecycle()
 
     var serverUrl by remember { mutableStateOf(state.prefs.serverUrl) }
     var username by remember { mutableStateOf(state.prefs.username) }
@@ -359,9 +364,7 @@ private fun WebDavSyncSection() {
                             trailingAction = {
                                 CopyErrorButton(
                                     errorSummary = err,
-                                    reports = reports,
                                     extraContext = extraContext,
-                                    reporter = app.errors,
                                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                 )
                             },
@@ -672,7 +675,6 @@ private fun SystemCalendarSection() {
                         }
                         state.lastError?.let { err ->
                             val mappedMessage = ErrorMessageMapper.mapMessage(err)
-                            val reports by app.errors.reports.collectAsStateWithLifecycle()
                             val extraContext =
                                 remember(state.prefs.enabled, state.prefs.exportCourses, state.prefs.selectedCalendarIds.size, err) {
                                     buildMap {
@@ -702,9 +704,7 @@ private fun SystemCalendarSection() {
                                 trailingAction = {
                                     CopyErrorButton(
                                         errorSummary = err,
-                                        reports = reports,
                                         extraContext = extraContext,
-                                        reporter = app.errors,
                                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                     )
                                 },
