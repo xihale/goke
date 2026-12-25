@@ -30,7 +30,7 @@ class HotWaterArrearsWorker(
         val res = hw.refreshStatusAndCheckArrears()
         return if (res.ok) {
             Result.success()
-        } else if (res.errorCode == HotWaterErrorCode.NETWORK_ERROR) {
+        } else if (res.errorCode == HotWaterErrorCode.NETWORK_ERROR && runAttemptCount < MAX_NETWORK_RETRIES) {
             Result.retry()
         } else {
             Result.success()
@@ -39,14 +39,16 @@ class HotWaterArrearsWorker(
 
     companion object {
         const val WORK_NAME = "goke-hotwater-arrears"
+        private const val MAX_NETWORK_RETRIES = 2
 
         private val networkConstraints =
             Constraints
                 .Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
                 .build()
 
-        /** 跟随「已绑定 && 欠费自动待办开启」排/撤唯一周期任务（6h，NetworkType.CONNECTED，KEEP）。 */
+        /** 跟随「已绑定 && 欠费自动待办开启」排/撤唯一周期任务（6h 周期、1h flex，NetworkType.CONNECTED + 非低电量，UPDATE）。 */
         fun follow(
             context: Context,
             enabled: Boolean,
@@ -54,11 +56,11 @@ class HotWaterArrearsWorker(
             val wm = WorkManager.getInstance(context)
             if (enabled) {
                 val req =
-                    PeriodicWorkRequestBuilder<HotWaterArrearsWorker>(6, TimeUnit.HOURS)
+                    PeriodicWorkRequestBuilder<HotWaterArrearsWorker>(6, TimeUnit.HOURS, 1, TimeUnit.HOURS)
                         .setConstraints(networkConstraints)
                         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                         .build()
-                wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, req)
+                wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
             } else {
                 wm.cancelUniqueWork(WORK_NAME)
             }
