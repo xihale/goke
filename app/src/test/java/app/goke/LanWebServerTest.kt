@@ -1182,6 +1182,238 @@ class LanWebServerTest {
         }
     }
 
+    @Test
+    fun syncPushPromotesUserModifiedOnImportedCourseAcademicEditOnly() =
+        runBlocking {
+            val semId =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester!!
+                    .id
+            val importedCourse =
+                Course(
+                    id = "jxfw-course-1",
+                    semesterId = semId,
+                    name = "线性代数",
+                    teacher = "张老师",
+                    room = "教一-101",
+                    dayOfWeek = 2,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1, 2, 3, 4),
+                    colorIndex = 0,
+                    remindMinutes = null,
+                    source = Source.IMPORT,
+                    userModified = false,
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = Ids.next(),
+                    description = "导入课程",
+                    source = Source.IMPORT,
+                    createdAt = fakeClock.get(),
+                    changes = listOf(Change.Add(importedCourse)),
+                ),
+            )
+            val savedInitial =
+                app.repo.snapshot.value
+                    .find(importedCourse.id) as Course
+            assertFalse(savedInitial.userModified)
+
+            val token = login()
+
+            // 1. 仅修改颜色与提醒（非教务核心字段）不应置 userModified = true
+            val prefEdit =
+                savedInitial.copy(
+                    colorIndex = 4,
+                    remindMinutes = 15,
+                    remindMinutesList = listOf(15),
+                    remindPersistent = true,
+                    updatedAt = savedInitial.updatedAt + 1L,
+                )
+            val prefBody = """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(prefEdit))}]}"""
+            val prefRes = request("POST", "/api/v1/sync/push", prefBody, bearer = token)
+            assertEquals(200, prefRes.code)
+            val prefObj = MintJson.parseToJsonElement(prefRes.body).jsonObject
+            assertEquals(listOf(importedCourse.id), prefObj["accepted"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, prefObj["rejected"]!!.jsonArray.size)
+
+            val savedAfterPref =
+                app.repo.snapshot.value
+                    .find(importedCourse.id) as Course
+            assertFalse(savedAfterPref.userModified)
+            assertEquals(4, savedAfterPref.colorIndex)
+            assertEquals(listOf(15), savedAfterPref.remindMinutesList)
+
+            val prefCommitted = prefObj["records"]!!.jsonArray.single().jsonObject
+            assertEquals(savedAfterPref.updatedAt, prefCommitted["updatedAt"]!!.jsonPrimitive.long)
+            assertFalse(prefCommitted["data"]!!.jsonObject["userModified"]!!.jsonPrimitive.boolean)
+
+            // 2. 修改教室（教务核心字段）应由服务端提升 userModified = true 并随 PushResponse.records 返回
+            val academicEdit =
+                savedAfterPref.copy(
+                    room = "教二-202",
+                    userModified = false,
+                    updatedAt = savedAfterPref.updatedAt + 1L,
+                )
+            val academicBody = """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(academicEdit))}]}"""
+            val academicRes = request("POST", "/api/v1/sync/push", academicBody, bearer = token)
+            assertEquals(200, academicRes.code)
+            val academicObj = MintJson.parseToJsonElement(academicRes.body).jsonObject
+            assertEquals(listOf(importedCourse.id), academicObj["accepted"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, academicObj["rejected"]!!.jsonArray.size)
+
+            val savedAfterAcademic =
+                app.repo.snapshot.value
+                    .find(importedCourse.id) as Course
+            assertTrue(savedAfterAcademic.userModified)
+            assertEquals("教二-202", savedAfterAcademic.room)
+
+            val academicCommitted = academicObj["records"]!!.jsonArray.single().jsonObject
+            assertEquals(savedAfterAcademic.updatedAt, academicCommitted["updatedAt"]!!.jsonPrimitive.long)
+            assertTrue(academicCommitted["data"]!!.jsonObject["userModified"]!!.jsonPrimitive.boolean)
+
+            // 3. 常规教务同步（forceReset = false）不覆盖桌面端已编辑的课程
+            val normalReconcile =
+                JxfwSync.reconcileAcademicCourses(
+                    snap = app.repo.snapshot.value,
+                    semesterId = semId,
+                    scopePrefix = "jxfw-",
+                    wantCourses = listOf(importedCourse),
+                    forceReset = false,
+                )
+            assertTrue(normalReconcile.isEmpty())
+
+            // 4. 强制重置同步（forceReset = true）行为保持不变
+            val forceReconcile =
+                JxfwSync.reconcileAcademicCourses(
+                    snap = app.repo.snapshot.value,
+                    semesterId = semId,
+                    scopePrefix = "jxfw-",
+                    wantCourses = listOf(importedCourse),
+                    forceReset = true,
+                )
+            assertEquals(1, forceReconcile.size)
+            val resetAfter = (forceReconcile.single() as Change.Modify).after as Course
+            assertFalse(resetAfter.userModified)
+            assertEquals("教一-101", resetAfter.room)
+        }
+
+    @Test
+    fun syncPushReturnsCommittedTimestampsForClockSkewFollowUpAndUndo() =
+        runBlocking {
+            val semId =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester!!
+                    .id
+            val baseCourse =
+                Course(
+                    id = "course-skew-1",
+                    semesterId = semId,
+                    name = "数据结构",
+                    room = "A101",
+                    dayOfWeek = 3,
+                    startPeriod = 3,
+                    endPeriod = 4,
+                    weeks = setOf(1, 2, 3),
+                    source = Source.IMPORT,
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = Ids.next(),
+                    description = "初始课程",
+                    source = Source.IMPORT,
+                    createdAt = fakeClock.get(),
+                    changes = listOf(Change.Add(baseCourse)),
+                ),
+            )
+            val initial =
+                app.repo.snapshot.value
+                    .find(baseCourse.id) as Course
+            val token = login()
+
+            // 模拟电脑端时钟落后手机端 60 秒
+            val pcClock = initial.updatedAt - 60_000L
+
+            // 第一次编辑：客户端用 max(pcClock, local.updatedAt + 1)
+            val edit1 =
+                initial.copy(
+                    room = "B201",
+                    updatedAt = maxOf(pcClock, initial.updatedAt + 1L),
+                )
+            val res1 =
+                request(
+                    "POST",
+                    "/api/v1/sync/push",
+                    """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(edit1))}]}""",
+                    bearer = token,
+                )
+            assertEquals(200, res1.code)
+            val obj1 = MintJson.parseToJsonElement(res1.body).jsonObject
+            assertEquals(0, obj1["rejected"]!!.jsonArray.size)
+            val committed1 = obj1["records"]!!.jsonArray.single().jsonObject
+            val committed1UpdatedAt = committed1["updatedAt"]!!.jsonPrimitive.long
+            val saved1 =
+                app.repo.snapshot.value
+                    .find(baseCourse.id) as Course
+            assertEquals(saved1.updatedAt, committed1UpdatedAt)
+            assertTrue(committed1UpdatedAt >= pcClock + 60_000L)
+
+            // 紧接着第二次编辑（电脑时钟仍落后 59 秒）：使用服务端返回的 committed1UpdatedAt + 1
+            val edit2 =
+                saved1.copy(
+                    room = "B202",
+                    updatedAt = maxOf(pcClock + 1_000L, committed1UpdatedAt + 1L),
+                )
+            val res2 =
+                request(
+                    "POST",
+                    "/api/v1/sync/push",
+                    """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(edit2))}]}""",
+                    bearer = token,
+                )
+            assertEquals(200, res2.code)
+            val obj2 = MintJson.parseToJsonElement(res2.body).jsonObject
+            assertEquals(listOf(baseCourse.id), obj2["accepted"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, obj2["rejected"]!!.jsonArray.size)
+            val committed2UpdatedAt =
+                obj2["records"]!!
+                    .jsonArray
+                    .single()
+                    .jsonObject["updatedAt"]!!
+                    .jsonPrimitive.long
+            val saved2 =
+                app.repo.snapshot.value
+                    .find(baseCourse.id) as Course
+            assertEquals("B202", saved2.room)
+            assertEquals(saved2.updatedAt, committed2UpdatedAt)
+
+            // 紧接着撤销第二次编辑（电脑时钟仍落后 58 秒）：使用 committed2UpdatedAt + 1
+            val undo2 =
+                saved1.copy(
+                    updatedAt = maxOf(pcClock + 2_000L, committed2UpdatedAt + 1L),
+                )
+            val res3 =
+                request(
+                    "POST",
+                    "/api/v1/sync/push",
+                    """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(undo2))}]}""",
+                    bearer = token,
+                )
+            assertEquals(200, res3.code)
+            val obj3 = MintJson.parseToJsonElement(res3.body).jsonObject
+            assertEquals(listOf(baseCourse.id), obj3["accepted"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, obj3["rejected"]!!.jsonArray.size)
+            assertEquals(
+                "B201",
+                (
+                    app.repo.snapshot.value
+                        .find(baseCourse.id) as Course
+                ).room,
+            )
+        }
+
     private data class HttpResult(
         val code: Int,
         val headers: Map<String, List<String>>,

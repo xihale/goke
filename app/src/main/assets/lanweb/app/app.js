@@ -2648,13 +2648,36 @@
       if (rejected.length > 0) {
         for (const r of rejected) applyWireRecord(r);
         toast(options.conflictToast || '存在更新冲突，已从手机端刷新最新数据', true);
+        if (typeof options.onConflict === 'function') {
+          options.onConflict(rejected);
+        }
         await pullSync(false);
         return false;
+      }
+      const committedRecords = Array.isArray(data.records) ? data.records : [];
+      const committedById = new Map();
+      for (const rec of committedRecords) {
+        if (rec && rec.id) committedById.set(rec.id, rec);
       }
       let touchedSemester = false;
       let touchedWorkStudy = false;
       for (const w of wireRecords) {
-        const applied = applyWireRecord(w);
+        const committed = committedById.get(w.id);
+        if (committed) {
+          if (typeof committed.updatedAt === 'number') {
+            w.updatedAt = committed.updatedAt;
+          }
+          if (Object.prototype.hasOwnProperty.call(committed, 'deletedAt')) {
+            w.deletedAt = committed.deletedAt;
+          }
+          if (committed.data && typeof committed.data === 'object') {
+            w.data = committed.data;
+          }
+          if (typeof committed.seq === 'number') {
+            w.seq = committed.seq;
+          }
+        }
+        const applied = applyWireRecord(committed || w);
         if (applied) {
           if (applied.kind === 'semester') touchedSemester = true;
           if (applied.kind === 'course' || applied.kind === 'courseexception' || applied.kind === 'semester') {
@@ -2753,18 +2776,34 @@
       idx = state.undoStack.findIndex((item) => item.id === entryId);
       if (idx === -1) return;
     }
-    const [entry] = state.undoStack.splice(idx, 1);
-    if (entry.toastHandle) entry.toastHandle.dismiss();
+    const entry = state.undoStack[idx];
+    const removeEntry = () => {
+      const currentIdx = state.undoStack.findIndex((item) => item.id === entry.id);
+      if (currentIdx !== -1) {
+        state.undoStack.splice(currentIdx, 1);
+      }
+      if (entry.toastHandle) {
+        entry.toastHandle.dismiss();
+        entry.toastHandle = null;
+      }
+    };
 
     state.undoInFlight = true;
+    let conflicted = false;
     try {
       const now = Date.now();
       const wireRecords = entry.items.map((item) =>
         buildWireRecord(item.typeTag, item.kindName, item.record, item.tombstone ? now : null),
       );
-      await pushWireRecords(wireRecords, entry.undoMessage, {
+      const ok = await pushWireRecords(wireRecords, entry.undoMessage, {
         conflictToast: '手机端已有较新修改，无法撤销，已刷新最新数据',
+        onConflict: () => {
+          conflicted = true;
+        },
       });
+      if (ok || conflicted) {
+        removeEntry();
+      }
     } finally {
       state.undoInFlight = false;
     }
