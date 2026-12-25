@@ -58,7 +58,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -184,13 +183,14 @@ import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.CourseProgressAxis
 import app.goke.ui.components.CourseSheet
-import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FieldText
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.ReschedulePrefill
@@ -199,6 +199,7 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.TaskRow
 import app.goke.ui.components.TimetableDiffSheet
 import app.goke.ui.components.TimetableWallpaperLayer
+import app.goke.ui.components.TonalIconBadge
 import app.goke.ui.components.WeekScrubberBar
 import app.goke.ui.components.courseMutedBg
 import app.goke.ui.components.courseProgressBackground
@@ -215,6 +216,8 @@ import app.goke.ui.components.verticalInset
 import app.goke.ui.dueLabel
 import app.goke.ui.formatRooms
 import app.goke.ui.hm
+import app.goke.ui.icons.CalendarMonth
+import app.goke.ui.icons.CalendarToday
 import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.ExpandMore
@@ -511,15 +514,11 @@ fun TimetableScreen() {
                     Text(stringResource(R.string.tab_timetable), style = MaterialTheme.typography.titleLarge)
                 }
             }
-            EmptyState(
-                title = stringResource(R.string.timetable_empty_title),
-                icon = Icons.Rounded.CalendarViewWeek,
-                actionLabel = stringResource(R.string.timetable_import_jxfw),
-                onAction = { nav.push(Route.Jxfw()) },
-                secondaryLabel = stringResource(R.string.timetable_create_semester),
-                onSecondary = { nav.push(Route.EditTimetable()) },
-                tertiaryLabel = stringResource(R.string.import_file),
-                onTertiary = { nav.push(Route.Import(null)) },
+            TimetableEmptyImportHub(
+                onImportJxfw = { nav.push(Route.Jxfw()) },
+                onImportShare = { nav.push(Route.ShareImport()) },
+                onImportFile = { nav.push(Route.Import(null)) },
+                onCreateSemester = { nav.push(Route.EditTimetable()) },
             )
         }
         return
@@ -1058,7 +1057,7 @@ fun TimetableScreen() {
             ) {
                 EmptyTimetableBanner(
                     onImportJxfw = { nav.push(Route.Jxfw()) },
-                    onImportFile = { nav.push(Route.Import(null)) },
+                    onOpenImportHub = { showImportSheet = true },
                     onDismiss = { emptyBannerDismissed = true },
                 )
             }
@@ -1545,9 +1544,162 @@ fun TimetableScreen() {
 }
 
 @Composable
+private fun TimetableEmptyImportHub(
+    onImportJxfw: () -> Unit,
+    onImportShare: () -> Unit,
+    onImportFile: () -> Unit,
+    onCreateSemester: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = NavClearance + 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        TonalIconBadge(
+            icon = Icons.Rounded.CalendarMonth,
+            containerColor = scheme.primaryContainer,
+            contentColor = scheme.onPrimaryContainer,
+            size = 48.dp,
+            iconSize = 24.dp,
+            shape = RoundedCornerShape(14.dp),
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            stringResource(R.string.timetable_import_hub_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(R.string.timetable_import_hub_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        TimetableImportHubChannels(
+            onImportJxfw = onImportJxfw,
+            onImportShare = onImportShare,
+            onImportFile = onImportFile,
+            onCreateSemester = onCreateSemester,
+            onImportShift = null,
+        )
+    }
+}
+
+@Composable
+private fun TimetableImportHubChannels(
+    onImportJxfw: () -> Unit,
+    onImportShare: () -> Unit,
+    onImportFile: () -> Unit,
+    onCreateSemester: (() -> Unit)?,
+    onImportShift: (() -> Unit)?,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        ExpressiveHeroCard(
+            containerColor = scheme.primary,
+            onClick = onImportJxfw,
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                TonalIconBadge(
+                    icon = Icons.Rounded.School,
+                    containerColor = scheme.onPrimary.copy(alpha = 0.16f),
+                    contentColor = scheme.onPrimary,
+                    size = 40.dp,
+                    iconSize = 22.dp,
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.import_jw),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onPrimary,
+                    )
+                    Text(
+                        stringResource(R.string.timetable_import_hub_jxfw_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onPrimary.copy(alpha = 0.88f),
+                    )
+                }
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = scheme.onPrimary.copy(alpha = 0.9f),
+                )
+            }
+        }
+
+        ExpressiveGroup {
+            item {
+                NavRow(
+                    title = stringResource(R.string.timetable_import_share),
+                    subtitle = stringResource(R.string.timetable_import_hub_share_desc),
+                    icon = Icons.Rounded.Link,
+                    iconContainerColor = scheme.primaryContainer,
+                    iconTint = scheme.onPrimaryContainer,
+                    onClick = onImportShare,
+                )
+            }
+            item {
+                NavRow(
+                    title = stringResource(R.string.timetable_import_file),
+                    subtitle = stringResource(R.string.timetable_import_hub_file_desc),
+                    icon = Icons.Rounded.UploadFile,
+                    iconContainerColor = scheme.primaryContainer,
+                    iconTint = scheme.onPrimaryContainer,
+                    onClick = onImportFile,
+                )
+            }
+            if (onCreateSemester != null) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_import_hub_manual_title),
+                        subtitle = stringResource(R.string.timetable_import_hub_manual_desc),
+                        icon = Icons.Rounded.CalendarToday,
+                        iconContainerColor = scheme.primaryContainer,
+                        iconTint = scheme.onPrimaryContainer,
+                        onClick = onCreateSemester,
+                    )
+                }
+            }
+            if (onImportShift != null) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.timetable_import_shift),
+                        subtitle = stringResource(R.string.timetable_import_hub_shift_desc),
+                        icon = Icons.Rounded.Schedule,
+                        iconContainerColor = scheme.primaryContainer,
+                        iconTint = scheme.onPrimaryContainer,
+                        onClick = onImportShift,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyTimetableBanner(
     onImportJxfw: () -> Unit,
-    onImportFile: () -> Unit,
+    onOpenImportHub: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     MintCard(
@@ -1573,8 +1725,8 @@ private fun EmptyTimetableBanner(
             Button(onClick = onImportJxfw, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.timetable_import_jxfw))
             }
-            FilledTonalButton(onClick = onImportFile, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.import_file))
+            FilledTonalButton(onClick = onOpenImportHub, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.timetable_import_more_channels))
             }
         }
     }
@@ -4567,33 +4719,19 @@ private fun TimetableImportSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 stringResource(R.string.timetable_import_sheet_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 8.dp),
             )
-            NavRow(
-                title = stringResource(R.string.import_jw),
-                icon = Icons.Rounded.School,
-                onClick = onImportJxfw,
-            )
-            NavRow(
-                title = stringResource(R.string.timetable_import_file),
-                icon = Icons.Rounded.UploadFile,
-                onClick = onImportFile,
-            )
-            NavRow(
-                title = stringResource(R.string.timetable_import_share),
-                icon = Icons.Rounded.Share,
-                onClick = onImportShare,
-            )
-            NavRow(
-                title = stringResource(R.string.timetable_import_shift),
-                icon = Icons.Rounded.Schedule,
-                onClick = onImportShift,
+            TimetableImportHubChannels(
+                onImportJxfw = onImportJxfw,
+                onImportShare = onImportShare,
+                onImportFile = onImportFile,
+                onCreateSemester = null,
+                onImportShift = onImportShift,
             )
         }
     }
