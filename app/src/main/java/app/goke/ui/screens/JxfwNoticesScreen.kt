@@ -55,12 +55,11 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
-import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintCard
-import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
@@ -303,76 +302,17 @@ private fun JxfwNoticesErrorBanner(
 ) {
     val app = LocalApp.current
     val nav = LocalNav.current
-    val kind = state.lastErrorKind
-    val raw = state.lastError
-    val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
-    val needsRelogin = onOpenJxfw != null && ErrorMessageMapper.suggestsRelogin(raw, kind)
-    val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(raw, kind)
-    val isUnexpected =
-        kind == null ||
-            kind == JxfwException.Kind.NETWORK ||
-            kind == JxfwException.Kind.PROTOCOL ||
-            kind == JxfwException.Kind.OTHER
-    val host = app.jxfw.portalHost
-    val extraContext =
-        remember(kind, raw, host) {
-            buildMap {
-                put("source", "JxfwNotices")
-                kind?.name?.let { put("kind", it) }
-                if (host.isNotBlank()) put("portal", host)
-                if (!raw.isNullOrBlank()) put("raw", raw)
-            }
-        }
-    MintErrorBanner(
-        message = message,
-        primaryActionLabel = stringResource(R.string.error_banner_retry),
-        onPrimaryAction = onRetry,
-        primaryActionEnabled = !state.busy && (state.publicEnabled || state.internalEnabled),
-        secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
-        onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
-        onPortalSelfCheck =
-            if (suggestsSelfCheck) {
-                {
-                    app.portalChecker.requestAutoCheckOnNextOpen()
-                    nav.push(Route.Reliability)
-                }
-            } else {
-                null
-            },
-        trailingAction = {
-            if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
-                TextButton(
-                    onClick = onStartCaptcha,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                ) {
-                    Text(stringResource(R.string.jxfw_captcha_action))
-                }
-            }
-            if (kind == JxfwException.Kind.SMS && host.isNotBlank()) {
-                val ctx = LocalContext.current
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, host.toUri())
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                ) {
-                    Text(host.removePrefix("https://"))
-                }
-            }
-            if (isUnexpected && !raw.isNullOrBlank()) {
-                CopyErrorButton(
-                    errorSummary = raw,
-                    extraContext = extraContext,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
+    JxfwErrorBanner(
+        kind = state.lastErrorKind,
+        raw = state.lastError,
+        source = "JxfwNotices",
+        onRetry = onRetry,
+        retryEnabled = !state.busy && (state.publicEnabled || state.internalEnabled),
+        onOpenJxfw = onOpenJxfw,
+        onStartCaptcha = onStartCaptcha,
+        onPortalSelfCheck = {
+            app.portalChecker.requestAutoCheckOnNextOpen()
+            nav.push(Route.Reliability)
         },
     )
 }

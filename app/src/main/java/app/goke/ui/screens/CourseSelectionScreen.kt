@@ -108,6 +108,7 @@ import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
@@ -634,26 +635,17 @@ private fun XkErrorBanner(
     onStartCaptcha: (() -> Unit)? = null,
     onPortalSelfCheck: (() -> Unit)? = null,
 ) {
-    MintCard(color = MaterialTheme.colorScheme.errorContainer) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            JxfwErrorGuidance(
-                kind = xkState.lastErrorKind,
-                raw = xkState.lastError,
-                onRetry = onRetry,
-                onStartCaptcha = onStartCaptcha,
-                captchaActionColor = MaterialTheme.colorScheme.error,
-                onPortalSelfCheck = onPortalSelfCheck,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = onOpenJxfw,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.xk_relogin_jxfw), color = MaterialTheme.colorScheme.error)
-                }
-            }
-        }
-    }
+    JxfwErrorBanner(
+        kind = xkState.lastErrorKind,
+        raw = xkState.lastError,
+        source = "CourseSelection",
+        onRetry = onRetry,
+        retryEnabled = !xkState.loading,
+        onOpenJxfw = onOpenJxfw,
+        reloginLabel = stringResource(R.string.xk_relogin_jxfw),
+        onStartCaptcha = onStartCaptcha,
+        onPortalSelfCheck = onPortalSelfCheck,
+    )
 }
 
 @Composable

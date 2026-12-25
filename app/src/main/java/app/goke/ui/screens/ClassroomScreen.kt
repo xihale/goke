@@ -132,15 +132,13 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
-import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
-import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.Tag
@@ -2844,73 +2842,18 @@ private fun ClassroomErrorBanner(
 ) {
     val app = LocalApp.current
     val nav = LocalNav.current
-    val message = ErrorMessageMapper.mapJxfwMessage(errorKind, error)
-    val needsRelogin = ErrorMessageMapper.suggestsRelogin(error, errorKind)
-    val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(error, errorKind)
-    val isUnexpected =
-        errorKind == null ||
-            errorKind == JxfwException.Kind.NETWORK ||
-            errorKind == JxfwException.Kind.PROTOCOL ||
-            errorKind == JxfwException.Kind.OTHER
-    val host = app.jxfw.portalHost
-    val extraContext =
-        remember(errorKind, error, host) {
-            buildMap {
-                put("source", "Classroom")
-                errorKind?.name?.let { put("kind", it) }
-                if (host.isNotBlank()) put("portal", host)
-                if (error.isNotBlank()) put("raw", error)
-            }
-        }
-    MintErrorBanner(
-        message = message,
-        primaryActionLabel = stringResource(R.string.classroom_retry),
-        onPrimaryAction = onRetry,
-        secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
-        onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
-        onPortalSelfCheck =
-            if (suggestsSelfCheck) {
-                {
-                    app.portalChecker.requestAutoCheckOnNextOpen()
-                    nav.push(Route.Reliability)
-                }
-            } else {
-                null
-            },
-        trailingAction = {
-            if (errorKind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
-                TextButton(
-                    onClick = onStartCaptcha,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                ) {
-                    Text(stringResource(R.string.jxfw_captcha_action))
-                }
-            }
-            if (errorKind == JxfwException.Kind.SMS && host.isNotBlank()) {
-                val ctx = LocalContext.current
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, host.toUri())
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                ) {
-                    Text(host.removePrefix("https://"))
-                }
-            }
-            if (isUnexpected && error.isNotBlank()) {
-                CopyErrorButton(
-                    errorSummary = error,
-                    extraContext = extraContext,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
+    JxfwErrorBanner(
+        kind = errorKind,
+        raw = error,
+        source = "Classroom",
+        onRetry = onRetry,
+        retryLabel = stringResource(R.string.classroom_retry),
+        onOpenJxfw = onOpenJxfw,
+        reloginLabel = stringResource(R.string.grades_relogin_jxfw),
+        onStartCaptcha = onStartCaptcha,
+        onPortalSelfCheck = {
+            app.portalChecker.requestAutoCheckOnNextOpen()
+            nav.push(Route.Reliability)
         },
     )
 }

@@ -74,6 +74,7 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintDialog
@@ -535,36 +536,18 @@ private fun EvalErrorBanner(
     onStartCaptcha: () -> Unit,
     onPortalSelfCheck: (() -> Unit)? = null,
 ) {
-    MintCard(color = MintTheme.colors.conflictBg) {
-        if (showTitle) {
-            Text(
-                stringResource(R.string.eval_error_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(6.dp))
-        }
-        JxfwErrorGuidance(
-            kind = evalState.lastErrorKind,
-            raw = evalState.lastError,
-            onRetry = onRefresh,
-            onStartCaptcha = onStartCaptcha,
-            onPortalSelfCheck = onPortalSelfCheck,
-        )
-        if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
-            ) {
-                TextButton(
-                    onClick = onOpenJxfw,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.eval_relogin_jxfw))
-                }
-            }
-        }
-    }
+    JxfwErrorBanner(
+        kind = evalState.lastErrorKind,
+        raw = evalState.lastError,
+        source = "Evaluation",
+        title = if (showTitle) stringResource(R.string.eval_error_title) else null,
+        onRetry = onRefresh,
+        retryEnabled = !evalState.loading,
+        onOpenJxfw = onOpenJxfw,
+        reloginLabel = stringResource(R.string.eval_relogin_jxfw),
+        onStartCaptcha = onStartCaptcha,
+        onPortalSelfCheck = onPortalSelfCheck,
+    )
 }
 
 @Composable
