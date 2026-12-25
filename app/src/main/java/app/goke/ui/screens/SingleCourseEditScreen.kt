@@ -50,10 +50,10 @@ import app.goke.core.change.Conflict
 import app.goke.core.change.Conflicts
 import app.goke.core.change.CourseEditPlanner
 import app.goke.core.change.CourseEditScope
+import app.goke.core.change.ScopeInitialSlot
 import app.goke.core.change.SingleCoursePatch
 import app.goke.core.change.apply
 import app.goke.core.model.EventKind
-import app.goke.core.model.ExceptionType
 import app.goke.core.model.Source
 import app.goke.core.time.WeekSets
 import app.goke.core.util.Ids
@@ -106,15 +106,6 @@ fun SingleCourseEditScreen(
     val periodCount = periods.size.coerceAtLeast(1)
     val totalWeeks = sem.totalWeeks.coerceAtLeast(1)
 
-    val weekException =
-        remember(courseId, focusWeek) {
-            snap.exceptions.firstOrNull {
-                it.deletedAt == null &&
-                    it.courseId == courseId &&
-                    it.week == focusWeek &&
-                    it.type == ExceptionType.RESCHEDULE
-            }
-        }
     val scopes = remember(courseId, focusWeek) { CourseEditPlanner.availableScopes(snap, target, focusWeek) }
     val defaultScope =
         remember(scopes) {
@@ -127,23 +118,9 @@ fun SingleCourseEditScreen(
         }
 
     var scope by remember(courseId, focusWeek) { mutableStateOf(defaultScope) }
-    val initDow =
+    val initSlot =
         remember(courseId, focusWeek) {
-            if (defaultScope == CourseEditScope.THIS_WEEK) weekException?.newDayOfWeek ?: target.dayOfWeek else target.dayOfWeek
-        }
-    val initStart =
-        remember(courseId, focusWeek) {
-            val raw = if (defaultScope == CourseEditScope.THIS_WEEK) weekException?.newStartPeriod ?: target.startPeriod else target.startPeriod
-            raw.coerceIn(1, periodCount)
-        }
-    val initEnd =
-        remember(courseId, focusWeek) {
-            val raw = if (defaultScope == CourseEditScope.THIS_WEEK) weekException?.newEndPeriod ?: target.endPeriod else target.endPeriod
-            raw.coerceIn(initStart, periodCount)
-        }
-    val initRoom =
-        remember(courseId, focusWeek) {
-            if (defaultScope == CourseEditScope.THIS_WEEK) weekException?.newRoom ?: target.room else target.room
+            CourseEditPlanner.initialSlotForScope(snap, target, focusWeek, defaultScope, periodCount)
         }
     val initNote =
         remember(courseId, focusWeek) {
@@ -153,17 +130,21 @@ fun SingleCourseEditScreen(
     var name by remember(courseId, focusWeek) { mutableStateOf(target.name) }
     var color by remember(courseId, focusWeek) { mutableIntStateOf(target.colorIndex) }
     var kind by remember(courseId, focusWeek) { mutableStateOf(target.kind) }
-    var dayOfWeek by remember(courseId, focusWeek) { mutableIntStateOf(initDow) }
-    var startPeriod by remember(courseId, focusWeek) { mutableIntStateOf(initStart) }
-    var endPeriod by remember(courseId, focusWeek) { mutableIntStateOf(initEnd) }
+    var dayOfWeek by remember(courseId, focusWeek) { mutableIntStateOf(initSlot.dayOfWeek) }
+    var startPeriod by remember(courseId, focusWeek) { mutableIntStateOf(initSlot.startPeriod) }
+    var endPeriod by remember(courseId, focusWeek) { mutableIntStateOf(initSlot.endPeriod) }
     var startTime by remember(courseId, focusWeek) { mutableStateOf(target.startTime) }
     var endTime by remember(courseId, focusWeek) { mutableStateOf(target.endTime) }
     var selectedWeeks by remember(courseId, focusWeek) { mutableStateOf(initialAllWeeks) }
-    var room by remember(courseId, focusWeek) { mutableStateOf(initRoom) }
+    var room by remember(courseId, focusWeek) { mutableStateOf(initSlot.room) }
     var teacher by remember(courseId, focusWeek) { mutableStateOf(target.teacher) }
     var remindList by remember(courseId, focusWeek) { mutableStateOf(target.effectiveRemindMinutes) }
     var remindPersistent by remember(courseId, focusWeek) { mutableStateOf(target.remindPersistent) }
     var note by remember(courseId, focusWeek) { mutableStateOf(initNote) }
+    var dayOfWeekEdited by remember(courseId, focusWeek) { mutableStateOf(false) }
+    var startPeriodEdited by remember(courseId, focusWeek) { mutableStateOf(false) }
+    var endPeriodEdited by remember(courseId, focusWeek) { mutableStateOf(false) }
+    var roomEdited by remember(courseId, focusWeek) { mutableStateOf(false) }
     var noteEdited by remember(courseId, focusWeek) { mutableStateOf(false) }
     var syncOtherSlots by remember(courseId, focusWeek) { mutableStateOf(false) }
 
@@ -193,6 +174,10 @@ fun SingleCourseEditScreen(
             weeks = if (canEditWeeks) selectedWeeks else null,
         )
 
+    val expectedScopeSlot =
+        remember(scope, snap.exceptions, target, focusWeek, periodCount) {
+            CourseEditPlanner.initialSlotForScope(snap, target, focusWeek, scope, periodCount)
+        }
     val expectedScopeNote =
         remember(scope, target, focusWeek, totalWeeks) {
             CourseEditPlanner.initialNoteForScope(snap, target, focusWeek, scope, totalWeeks)
@@ -202,10 +187,10 @@ fun SingleCourseEditScreen(
         name.trim() != target.name ||
             color != target.colorIndex ||
             kind != target.kind ||
-            dayOfWeek != initDow ||
-            startPeriod != initStart ||
-            endPeriod != initEnd ||
-            room.trim() != initRoom.trim() ||
+            dayOfWeek != expectedScopeSlot.dayOfWeek ||
+            startPeriod != expectedScopeSlot.startPeriod ||
+            endPeriod != expectedScopeSlot.endPeriod ||
+            room.trim() != expectedScopeSlot.room.trim() ||
             teacher.trim() != target.teacher.trim() ||
             remindList != target.effectiveRemindMinutes ||
             remindPersistent != target.remindPersistent ||
@@ -361,6 +346,27 @@ fun SingleCourseEditScreen(
                                 onSelect = { next ->
                                     if (next != scope) {
                                         scope = next
+                                        val nextSlot =
+                                            CourseEditPlanner.initialSlotForScope(
+                                                snap = snap,
+                                                target = target,
+                                                focusWeek = focusWeek,
+                                                scope = next,
+                                                periodCount = periodCount,
+                                            )
+                                        val resolved =
+                                            CourseEditPlanner.resolveSlotOnScopeSwitch(
+                                                current = ScopeInitialSlot(dayOfWeek, startPeriod, endPeriod, room),
+                                                nextScopeInitial = nextSlot,
+                                                dayOfWeekEdited = dayOfWeekEdited,
+                                                startPeriodEdited = startPeriodEdited,
+                                                endPeriodEdited = endPeriodEdited,
+                                                roomEdited = roomEdited,
+                                            )
+                                        dayOfWeek = resolved.dayOfWeek
+                                        startPeriod = resolved.startPeriod
+                                        endPeriod = resolved.endPeriod
+                                        room = resolved.room
                                         if (!noteEdited) {
                                             note = CourseEditPlanner.initialNoteForScope(snap, target, focusWeek, next, totalWeeks)
                                         }
@@ -436,17 +442,22 @@ fun SingleCourseEditScreen(
                     ) {
                         WeekdaySelector(
                             selectedDay = dayOfWeek,
-                            onSelect = { dayOfWeek = it },
+                            onSelect = {
+                                dayOfWeek = it
+                                dayOfWeekEdited = true
+                            },
                         )
 
                         PeriodRangeGrid(
                             periods = periods,
                             startPeriod = startPeriod,
                             endPeriod = endPeriod,
-                            resetKey = courseId to focusWeek,
+                            resetKey = Triple(courseId, focusWeek, scope),
                             onRangeChange = { sp, ep ->
                                 startPeriod = sp
                                 endPeriod = ep
+                                startPeriodEdited = true
+                                endPeriodEdited = true
                                 startTime = null
                                 endTime = null
                             },
@@ -458,7 +469,10 @@ fun SingleCourseEditScreen(
                         TonalField(
                             label = stringResource(R.string.label_room),
                             value = room,
-                            onChange = { room = it },
+                            onChange = {
+                                room = it
+                                roomEdited = true
+                            },
                         )
                         TonalField(
                             label = stringResource(R.string.label_teacher),

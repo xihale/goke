@@ -507,4 +507,175 @@ class SingleCourseEditScreenTest {
         assertEquals(1, capturedNav.stack.size)
         assertEquals(Route.CourseEdit(id = courseId, focusWeek = 3), capturedNav.stack.last().route)
     }
+
+    @Test
+    fun switchingScopeSyncsRescheduledSlotWithoutMarkingDirtyAndPreservesRescheduleOnNoteSave() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val courseId = Ids.next()
+        val exceptionId = Ids.next()
+        val existing =
+            Course(
+                id = courseId,
+                semesterId = "placeholder",
+                name = "数据结构",
+                teacher = "王老师",
+                room = "教1-101",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = (1..8).toSet(),
+                colorIndex = 2,
+                source = Source.MANUAL,
+            )
+        val reschedule =
+            CourseException(
+                id = exceptionId,
+                courseId = courseId,
+                week = 5,
+                type = ExceptionType.RESCHEDULE,
+                newWeek = 5,
+                newDayOfWeek = 5,
+                newStartPeriod = 7,
+                newEndPeriod = 8,
+                newRoom = "实验楼-302",
+            )
+        seedSemester(app, courses = listOf(existing), exceptions = listOf(reschedule))
+        var backCalled = false
+
+        mountSingleCourseEdit(app, courseId = courseId, focusWeek = 5, onBack = { backCalled = true })
+        rule.waitForIdle()
+
+        val thisWeekLabel = app.getString(R.string.course_edit_scope_this_week, 5)
+        val allSimilarLabel = app.getString(R.string.course_edit_scope_all_similar)
+        val backDesc = app.getString(R.string.back)
+        val discardTitle = app.getString(R.string.detail_editor_discard_title)
+        val weekNoteLabel = app.getString(R.string.course_edit_week_note_label, 5)
+        val saveLabel = app.getString(R.string.save)
+
+        // Entry defaults to ALL_SIMILAR with base room
+        rule.onNodeWithText("教1-101").performScrollTo().assertIsDisplayed()
+
+        // Switching to THIS_WEEK populates rescheduled room and period range
+        rule.onNodeWithText(thisWeekLabel).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("实验楼-302").performScrollTo().assertIsDisplayed()
+        saveShot("single_course_edit_rescheduled_this_week")
+
+        // Switching back to ALL_SIMILAR restores base room
+        rule.onNodeWithText(allSimilarLabel).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("教1-101").performScrollTo().assertIsDisplayed()
+
+        // Switching to THIS_WEEK again without editing keeps dirty = false (Back does not prompt discard)
+        rule.onNodeWithText(thisWeekLabel).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(backDesc).performClick()
+        rule.waitForIdle()
+        assertTrue(backCalled)
+        assertEquals(0, rule.onAllNodesWithText(discardTitle).fetchSemanticsNodes().size)
+
+        // Now edit only note under THIS_WEEK and save -> split week keeps rescheduled slot & room
+        backCalled = false
+        rule.onNodeWithContentDescription(weekNoteLabel).performScrollTo().performTextReplacement("带实验报告")
+        rule.waitForIdle()
+        rule.onNodeWithText(saveLabel).performClick()
+        rule.waitUntil(5_000) {
+            backCalled &&
+                app.repo.snapshot.value.courses
+                    .count { it.deletedAt == null && it.name == "数据结构" } == 2
+        }
+
+        val liveCourses =
+            app.repo.snapshot.value.courses
+                .filter { it.deletedAt == null && it.name == "数据结构" }
+        val base = liveCourses.single { it.id == courseId }
+        val split = liveCourses.single { it.id != courseId }
+        assertEquals((1..8).toSet() - 5, base.weeks)
+        assertEquals(setOf(5), split.weeks)
+        assertEquals(5, split.dayOfWeek)
+        assertEquals(7, split.startPeriod)
+        assertEquals(8, split.endPeriod)
+        assertEquals("实验楼-302", split.room)
+        assertEquals("带实验报告", split.note)
+        assertTrue(
+            app.repo.snapshot.value.exceptions
+                .none { it.deletedAt == null && it.id == exceptionId },
+        )
+    }
+
+    @Test
+    fun manualSlotEditBeforeScopeSwitchIsPreservedAndCrossWeekRescheduleWritesNewWeek() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val courseId = Ids.next()
+        val exceptionId = Ids.next()
+        val existing =
+            Course(
+                id = courseId,
+                semesterId = "placeholder",
+                name = "操作系统",
+                teacher = "李老师",
+                room = "教1-101",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = (1..8).toSet(),
+                colorIndex = 4,
+                source = Source.MANUAL,
+            )
+        val crossWeekReschedule =
+            CourseException(
+                id = exceptionId,
+                courseId = courseId,
+                week = 5,
+                type = ExceptionType.RESCHEDULE,
+                newWeek = 6,
+                newDayOfWeek = 5,
+                newStartPeriod = 7,
+                newEndPeriod = 8,
+                newRoom = "实验楼-302",
+            )
+        seedSemester(app, courses = listOf(existing), exceptions = listOf(crossWeekReschedule))
+        var backCalled = false
+
+        mountSingleCourseEdit(app, courseId = courseId, focusWeek = 5, onBack = { backCalled = true })
+        rule.waitForIdle()
+
+        val thisWeekLabel = app.getString(R.string.course_edit_scope_this_week, 5)
+        val saveLabel = app.getString(R.string.save)
+
+        // Manually edit period range to 9-10 before switching scope
+        rule.onNodeWithText("9").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("10").performScrollTo().performClick()
+        rule.waitForIdle()
+
+        // Switch scope to THIS_WEEK: unedited dayOfWeek & room refresh from exception, edited periods stay 9-10
+        rule.onNodeWithText(thisWeekLabel).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("实验楼-302").performScrollTo().assertIsDisplayed()
+
+        // Save -> cross-week reschedule lands on week 6 with preserved 9-10 periods and refreshed dow/room
+        rule.onNodeWithText(saveLabel).performClick()
+        rule.waitUntil(5_000) {
+            backCalled &&
+                app.repo.snapshot.value.courses
+                    .count { it.deletedAt == null && it.name == "操作系统" } == 2
+        }
+
+        val liveCourses =
+            app.repo.snapshot.value.courses
+                .filter { it.deletedAt == null && it.name == "操作系统" }
+        val base = liveCourses.single { it.id == courseId }
+        val split = liveCourses.single { it.id != courseId }
+        assertEquals((1..8).toSet() - 5, base.weeks)
+        assertEquals(setOf(6), split.weeks)
+        assertEquals(5, split.dayOfWeek)
+        assertEquals(9, split.startPeriod)
+        assertEquals(10, split.endPeriod)
+        assertEquals("实验楼-302", split.room)
+        assertTrue(
+            app.repo.snapshot.value.exceptions
+                .none { it.deletedAt == null && it.id == exceptionId },
+        )
+    }
 }

@@ -5,6 +5,7 @@ import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.CourseNotes
 import app.goke.core.model.EventKind
+import app.goke.core.model.ExceptionType
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
@@ -43,6 +44,14 @@ data class SingleCoursePatch(
     val syncNameColorToOtherSlots: Boolean = false,
     /** 可选的自定义周次集合；仅在作用域覆盖全部同类周次（[CourseEditScope.ALL_SIMILAR] 或单周课程）时生效。 */
     val weeks: Set<Int>? = null,
+)
+
+/** 单课编辑表单在指定作用范围下的初始时段与教室。 */
+data class ScopeInitialSlot(
+    val dayOfWeek: Int,
+    val startPeriod: Int,
+    val endPeriod: Int,
+    val room: String,
 )
 
 /**
@@ -184,6 +193,71 @@ object CourseEditPlanner {
         }
     }
 
+    /** 计算某个作用范围在表单中应展示的初始星期、节次与教室（仅本周时优先采用该周的调课异常）。 */
+    fun initialSlotForScope(
+        snap: Snapshot,
+        target: Course,
+        focusWeek: Int,
+        scope: CourseEditScope,
+        periodCount: Int? = null,
+    ): ScopeInitialSlot {
+        val weekException =
+            if (scope == CourseEditScope.THIS_WEEK) {
+                snap.exceptions.firstOrNull {
+                    it.deletedAt == null &&
+                        it.courseId == target.id &&
+                        it.week == focusWeek &&
+                        it.type == ExceptionType.RESCHEDULE
+                }
+            } else {
+                null
+            }
+        val rawDow = weekException?.newDayOfWeek ?: target.dayOfWeek
+        val rawStart = weekException?.newStartPeriod ?: target.startPeriod
+        val rawEnd = weekException?.newEndPeriod ?: target.endPeriod
+        val rawRoom = weekException?.newRoom ?: target.room
+        val clampedStart =
+            if (periodCount != null) {
+                rawStart.coerceIn(1, periodCount.coerceAtLeast(1))
+            } else {
+                rawStart
+            }
+        val clampedEnd =
+            if (periodCount != null) {
+                rawEnd.coerceIn(clampedStart, periodCount.coerceAtLeast(1))
+            } else {
+                rawEnd.coerceAtLeast(clampedStart)
+            }
+        return ScopeInitialSlot(
+            dayOfWeek = rawDow,
+            startPeriod = clampedStart,
+            endPeriod = clampedEnd,
+            room = rawRoom,
+        )
+    }
+
+    /** 切换作用范围时，仅用目标范围的初始值刷新用户尚未手动修改的时段与教室字段。 */
+    fun resolveSlotOnScopeSwitch(
+        current: ScopeInitialSlot,
+        nextScopeInitial: ScopeInitialSlot,
+        dayOfWeekEdited: Boolean,
+        startPeriodEdited: Boolean,
+        endPeriodEdited: Boolean,
+        roomEdited: Boolean,
+    ): ScopeInitialSlot {
+        val nextDow = if (dayOfWeekEdited) current.dayOfWeek else nextScopeInitial.dayOfWeek
+        val nextStart = if (startPeriodEdited) current.startPeriod else nextScopeInitial.startPeriod
+        val rawEnd = if (endPeriodEdited) current.endPeriod else nextScopeInitial.endPeriod
+        val nextEnd = rawEnd.coerceAtLeast(nextStart)
+        val nextRoom = if (roomEdited) current.room else nextScopeInitial.room
+        return ScopeInitialSlot(
+            dayOfWeek = nextDow,
+            startPeriod = nextStart,
+            endPeriod = nextEnd,
+            room = nextRoom,
+        )
+    }
+
     /** 规划单课编辑保存的全部变更（含切分、批量更新、自动合并、异常与待办迁移）。 */
     fun planSave(
         snap: Snapshot,
@@ -232,19 +306,28 @@ object CourseEditPlanner {
                 CourseEditScope.THIS_WEEK -> {
                     affectedCourses = listOf(target)
                     origAffectedWeeks = setOf(focusWeek)
+                    val activeReschedule =
+                        origExceptions.values.firstOrNull {
+                            it.courseId == target.id &&
+                                it.week == focusWeek &&
+                                it.type == ExceptionType.RESCHEDULE
+                        }
+                    val rescheduledWeek = activeReschedule?.newWeek?.takeIf { it >= 1 && it != focusWeek }
+                    targetWeeks = setOf(rescheduledWeek ?: focusWeek)
                 }
 
                 CourseEditScope.THIS_AND_FOLLOWING -> {
                     affectedCourses = group.filter { c -> c.weeks.any { it >= focusWeek } }
                     origAffectedWeeks = affectedCourses.flatMap { it.weeks }.filter { it >= focusWeek }.toSet()
+                    targetWeeks = origAffectedWeeks
                 }
 
                 CourseEditScope.ALL_SIMILAR -> {
                     affectedCourses = group
                     origAffectedWeeks = allGroupWeeks
+                    targetWeeks = origAffectedWeeks
                 }
             }
-            targetWeeks = origAffectedWeeks
         }
         if (targetWeeks.isEmpty()) return emptyList()
 

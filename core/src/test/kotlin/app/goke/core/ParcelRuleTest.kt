@@ -322,6 +322,67 @@ class ParcelRuleTest {
     }
 
     @Test
+    fun invalidUserTemplatesCachedAndSkippedAcrossCalls() {
+        val invalidRules =
+            listOf(
+                ParcelRule("empty", "空模板", "   "),
+                ParcelRule("unknown", "未知占位符", "取件码{code}{unknown}"),
+                ParcelRule("dup", "重复占位符", "取件码{code}再{code}"),
+                ParcelRule("no_code", "无取件码", "已到{place}"),
+            )
+        val text = "【兔喜生活】您有包裹已到达梅苑三饭1号店，取件码为20-1-2545"
+        repeat(3) {
+            val r = ParcelRuleEngine.parse(text, now, userRules = invalidRules)!!
+            assertEquals("tuxi", r.ruleId)
+            assertEquals("20-1-2545", r.code)
+        }
+    }
+
+    @Test
+    fun missingDeadlineCaptureGroupSkippedEvenWhenTemplateIsShared() {
+        val sharedTemplate = "自定义取件码{code}在{place}"
+        val badAtTime = ParcelRule("bad_at", "缺time", sharedTemplate, deadline = DeadlineSpec.AtTime("time"))
+        val badAddHours = ParcelRule("bad_hours", "缺n", sharedTemplate, deadline = DeadlineSpec.AddHours("n"))
+        val badClosing = ParcelRule("bad_closing", "缺hours", sharedTemplate, deadline = DeadlineSpec.Closing("hours"))
+        val validRule = ParcelRule("valid_same_tpl", "有效同模板", sharedTemplate, deadline = DeadlineSpec.Const(12))
+
+        val text = "【自定义驿站】自定义取件码A12-34在梅苑西区驿站"
+        // 仅含缺失截止捕获组的规则时跳过并回落到无匹配
+        assertNull(ParcelRuleEngine.parse(text, now, userRules = listOf(badAtTime, badAddHours, badClosing)))
+        // 同一模板下，前三条因截止捕获组缺失被跳过，第四条有效规则命中
+        val matched =
+            ParcelRuleEngine.parse(
+                text,
+                now,
+                userRules = listOf(badAtTime, badAddHours, badClosing, validRule),
+            )!!
+        assertEquals("valid_same_tpl", matched.ruleId)
+        assertEquals("A12-34", matched.code)
+        assertEquals("梅苑西区驿站", matched.place)
+        assertEquals(now.plusHours(12), matched.deadline)
+    }
+
+    @Test
+    fun disabledBuiltinsSkippedCompletely() {
+        val text = "【兔喜生活】您有包裹已到达梅苑三饭1号店，取件码为20-1-2545"
+        assertEquals("tuxi", parse(text)!!.ruleId)
+        assertNull(ParcelRuleEngine.parse(text, now, disabledBuiltins = setOf("tuxi")))
+    }
+
+    @Test
+    fun closingDeadlineMatchesFullWidthColonAndExactBoundary() {
+        val text = "【妈妈驿站】取货码49-3-4180，您有包裹已到梅苑三号楼一层妈妈驿站，请09：00-22：30到店取件"
+        val morning = LocalDateTime.of(2026, 11, 3, 10, 0)
+        val sameDay = ParcelRuleEngine.parse(text, morning)!!
+        assertEquals("mama", sameDay.ruleId)
+        assertEquals(morning.toLocalDate().atTime(22, 30), sameDay.deadline)
+
+        val exactClosing = LocalDateTime.of(2026, 11, 3, 22, 30)
+        val rolled = ParcelRuleEngine.parse(text, exactClosing)!!
+        assertEquals(exactClosing.toLocalDate().plusDays(1).atTime(22, 30), rolled.deadline)
+    }
+
+    @Test
     fun customRejectsOverride() {
         val text = "【妈妈驿站】取货码Q700-132，您的包裹停放在梅苑三号楼一层驿站多日，请尽快领取"
         assertNull(ParcelRuleEngine.parse(text, now, rejects = listOf("停放在")))

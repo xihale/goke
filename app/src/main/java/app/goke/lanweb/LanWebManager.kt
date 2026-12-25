@@ -92,10 +92,6 @@ class LanWebManager internal constructor(
     private val _state = MutableStateFlow(LanWebUiState())
     val state: StateFlow<LanWebUiState> = _state.asStateFlow()
 
-    init {
-        scope.launch { refreshNetwork() }
-    }
-
     fun start() {
         scope.launch {
             mutex.withLock {

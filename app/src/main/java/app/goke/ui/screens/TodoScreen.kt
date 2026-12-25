@@ -99,6 +99,7 @@ import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
+import app.goke.ui.icons.LocalOffer
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.liveSnapshot
 import app.goke.ui.peek
@@ -133,6 +134,7 @@ fun TodoScreen() {
     val today by rememberTodayGated(nowState)
 
     var listFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var tagFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var priorityFilter by rememberSaveable { mutableIntStateOf(0) }
     var queryText by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -146,6 +148,7 @@ fun TodoScreen() {
     var rescheduleFor by remember { mutableStateOf<List<String>?>(null) }
     var tidy by remember { mutableStateOf(false) }
     var listMenu by remember { mutableStateOf(false) }
+    var tagMenu by remember { mutableStateOf(false) }
     var creatingList by remember { mutableStateOf(false) }
     var managingList by remember { mutableStateOf<TaskList?>(null) }
     var renamingList by remember { mutableStateOf<TaskList?>(null) }
@@ -181,15 +184,25 @@ fun TodoScreen() {
         }
     val todoIndexEpoch by rememberTimeBoundaryEpoch(nowState = nowState, inclusiveBoundaries = todoIndexBoundaries)
     val todoIndex = remember(snap, today, todoIndexEpoch) { todoIndexOf(snap, nowState.peek()) }
+    val workspaceTags = remember(snap.tasks) { TodoSearch.workspaceTags(snap.tasks) }
     val q = remember(queryText) { TodoSearch.parse(queryText) }
+    val queryMatchesAnyTask =
+        remember(todoIndex, q) {
+            q.isEmpty ||
+                todoIndex.topTasks.any { t ->
+                    TodoSearch.matches(q, t, todoIndex.subtasksByParent[t.id].orEmpty(), todoIndex.listById[t.listId]?.name)
+                }
+        }
     val filtered =
-        remember(todoIndex, listFilter, priorityFilter, q) {
+        remember(todoIndex, listFilter, tagFilter, priorityFilter, q) {
             val top = todoIndex.topTasks
-            if (listFilter == null && priorityFilter == 0 && q.isEmpty) {
+            if (listFilter == null && tagFilter == null && priorityFilter == 0 && q.isEmpty) {
                 top
             } else {
+                val activeTag = tagFilter
                 top.filter { t ->
                     (listFilter == null || t.listId == listFilter) &&
+                        (activeTag == null || TodoSearch.matchesTag(t, activeTag)) &&
                         (priorityFilter == 0 || t.priority == priorityFilter) &&
                         TodoSearch.matches(q, t, todoIndex.subtasksByParent[t.id].orEmpty(), todoIndex.listById[t.listId]?.name)
                 }
@@ -278,6 +291,7 @@ fun TodoScreen() {
         remember {
             { t ->
                 if (!t.done) {
+                    quickAddOpen = false
                     selecting = true
                     if (t.id !in currentSelected) selectedCsv = (currentSelected + t.id).toCsv()
                 }
@@ -316,8 +330,9 @@ fun TodoScreen() {
             }
         }
     val onAddSection: (Bucket) -> Unit =
-        remember {
+        remember(focusManager) {
             { b ->
+                focusManager.clearFocus()
                 addTarget = b.name
                 quickAddOpen = true
                 focusSignal++
@@ -361,22 +376,41 @@ fun TodoScreen() {
                 val next = !currentSearching
                 searching = next
                 if (!next) {
+                    quickAddOpen = false
                     queryText = ""
                     focusManager.clearFocus()
                 }
             }
         }
-    val onEnterSelect: () -> Unit = remember { { selecting = true } }
+    val onEnterSelect: () -> Unit =
+        remember {
+            {
+                quickAddOpen = false
+                selecting = true
+            }
+        }
     val onQueryChange: (String) -> Unit = remember { { queryText = it } }
     val onClearQuery: () -> Unit = remember { { queryText = "" } }
+    val onClearNonSearchFilters: () -> Unit =
+        remember {
+            {
+                listFilter = null
+                tagFilter = null
+                priorityFilter = 0
+                listMenu = false
+                tagMenu = false
+            }
+        }
     val onClearFilters: () -> Unit =
         remember(focusManager) {
             {
                 listFilter = null
+                tagFilter = null
                 priorityFilter = 0
                 queryText = ""
                 searching = false
                 listMenu = false
+                tagMenu = false
                 focusManager.clearFocus()
             }
         }
@@ -385,13 +419,27 @@ fun TodoScreen() {
     val onToggleListMenu: () -> Unit =
         remember {
             {
-                listMenu = !currentListMenu
+                val next = !currentListMenu
+                listMenu = next
+                if (next) tagMenu = false
+            }
+        }
+    val currentTagMenu by rememberUpdatedState(tagMenu)
+    val onToggleTagMenu: () -> Unit =
+        remember {
+            {
+                val next = !currentTagMenu
+                tagMenu = next
+                if (next) listMenu = false
             }
         }
     val onPriorityMenuOpenChange: (Boolean) -> Unit =
         remember {
             { open ->
-                if (open) listMenu = false
+                if (open) {
+                    listMenu = false
+                    tagMenu = false
+                }
             }
         }
     val onPickListFilter: (String?) -> Unit =
@@ -401,6 +449,13 @@ fun TodoScreen() {
                 listMenu = false
             }
         }
+    val onPickTagFilter: (String?) -> Unit =
+        remember {
+            { tag ->
+                tagFilter = tag
+                tagMenu = false
+            }
+        }
     val onPickPriorityFilter: (Int) -> Unit =
         remember {
             { v ->
@@ -408,8 +463,9 @@ fun TodoScreen() {
             }
         }
     val onOpenQuickAddDefault: () -> Unit =
-        remember {
+        remember(focusManager) {
             {
+                focusManager.clearFocus()
                 addTarget = null
                 quickAddOpen = true
             }
@@ -429,16 +485,28 @@ fun TodoScreen() {
             listFilter = null
         }
     }
-
-    val quickAddVisible = quickAddOpen && !selecting && !searching
-    BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && (quickAddOpen || selecting || searching || listMenu)) {
-        when {
-            quickAddOpen -> {
-                quickAddOpen = false
+    LaunchedEffect(tagFilter, workspaceTags) {
+        val current = tagFilter
+        if (current != null) {
+            val matched = workspaceTags.firstOrNull { it.equals(current.trim(), ignoreCase = true) }
+            if (matched != current) {
+                tagFilter = matched
             }
+        }
+        if (workspaceTags.isEmpty() && tagMenu) {
+            tagMenu = false
+        }
+    }
 
+    val quickAddVisible = quickAddOpen && !selecting
+    BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && (selecting || searching || listMenu || tagMenu)) {
+        when {
             listMenu -> {
                 listMenu = false
+            }
+
+            tagMenu -> {
+                tagMenu = false
             }
 
             selecting -> {
@@ -494,12 +562,17 @@ fun TodoScreen() {
                     listFilter = listFilter,
                     listMenu = listMenu,
                     lists = if (listMenu) snap.lists else emptyList(),
+                    tagFilter = tagFilter,
+                    tagMenu = tagMenu,
+                    workspaceTags = workspaceTags,
                     searchFocus = searchFocus,
                     onQueryChange = onQueryChange,
                     onClearQuery = onClearQuery,
                     onSearchSubmit = onSearchSubmit,
                     onToggleListMenu = onToggleListMenu,
                     onPickListFilter = onPickListFilter,
+                    onToggleTagMenu = onToggleTagMenu,
+                    onPickTagFilter = onPickTagFilter,
                     onCreateList = { creatingList = true },
                     onRenameList = { l -> renamingList = l },
                     onDeleteList = { l -> deletingList = l },
@@ -507,8 +580,18 @@ fun TodoScreen() {
                 )
             }
             if (sections.isEmpty()) {
-                // 有搜索词或清单筛选时是「没匹配到」，否则是真空白；有筛选时优先给「清除筛选」与新建两条出路
-                val hasActiveFilter = !q.isEmpty || listFilter != null || priorityFilter != 0
+                // 有搜索词或清单/标签/优先级筛选时是「没匹配到」，否则是真空白；有筛选时优先给「清除筛选」与新建两条出路
+                val hasNonSearchFilter = listFilter != null || tagFilter != null || priorityFilter != 0
+                val hasActiveFilter = searchActive || hasNonSearchFilter
+                // 搜索词本身能命中任务、只是被清单/标签/优先级筛选挡住时，只清除非搜索筛选并保留搜索词；
+                // 搜索词本身无命中时直接清空全部筛选并退出搜索。
+                val clearNonSearchFiltersOnly = searchActive && hasNonSearchFilter && queryMatchesAnyTask
+                val emptyPrimaryAction =
+                    when {
+                        clearNonSearchFiltersOnly -> onClearNonSearchFilters
+                        hasActiveFilter -> onClearFilters
+                        else -> onOpenQuickAddDefault
+                    }
                 item(key = "empty", contentType = "empty") {
                     EmptyState(
                         if (hasActiveFilter) {
@@ -518,7 +601,7 @@ fun TodoScreen() {
                         },
                         hint = null,
                         actionLabel = stringResource(if (hasActiveFilter) R.string.todo_clear_filter else R.string.shortcut_add_task),
-                        onAction = if (hasActiveFilter) onClearFilters else onOpenQuickAddDefault,
+                        onAction = emptyPrimaryAction,
                         secondaryLabel = if (hasActiveFilter) stringResource(R.string.shortcut_add_task) else null,
                         onSecondary = if (hasActiveFilter) onOpenQuickAddDefault else null,
                     )
@@ -891,12 +974,17 @@ private fun TodoFilterBar(
     listFilter: String?,
     listMenu: Boolean,
     lists: List<TaskList>,
+    tagFilter: String?,
+    tagMenu: Boolean,
+    workspaceTags: List<String>,
     searchFocus: FocusRequester,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
     onSearchSubmit: () -> Unit,
     onToggleListMenu: () -> Unit,
     onPickListFilter: (String?) -> Unit,
+    onToggleTagMenu: () -> Unit,
+    onPickTagFilter: (String?) -> Unit,
     onCreateList: () -> Unit,
     onRenameList: (TaskList) -> Unit,
     onDeleteList: (TaskList) -> Unit,
@@ -935,6 +1023,15 @@ private fun TodoFilterBar(
                 expanded = listMenu,
                 onClick = onToggleListMenu,
             )
+            if (workspaceTags.isNotEmpty()) {
+                FilterPill(
+                    icon = Icons.Outlined.LocalOffer,
+                    label = tagFilter ?: stringResource(R.string.todo_all_tags),
+                    active = tagFilter != null || tagMenu,
+                    expanded = tagMenu,
+                    onClick = onToggleTagMenu,
+                )
+            }
         }
         // 同窗口内轻量展开筛选条，彻底消除弹窗 Window 的 Binder 阻塞
         val allListsLabel = stringResource(R.string.todo_all_lists)
@@ -991,6 +1088,33 @@ private fun TodoFilterBar(
                         }
                     }
                 }
+            }
+        }
+        val allTagsLabel = stringResource(R.string.todo_all_tags)
+        val tagOptions =
+            remember(workspaceTags, allTagsLabel) {
+                buildList {
+                    add(null to allTagsLabel)
+                    workspaceTags.forEach { tag -> add(tag to tag) }
+                }
+            }
+        AnimatedVisibility(
+            visible = tagMenu && workspaceTags.isNotEmpty(),
+            enter = panelEnter,
+            exit = panelExit,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(FilterTrayShape)
+                    .background(trayColor),
+            ) {
+                InlineTabStrip(
+                    options = tagOptions,
+                    selected = tagFilter,
+                    onSelect = onPickTagFilter,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                )
             }
         }
     }

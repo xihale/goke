@@ -63,4 +63,38 @@ object TodoSearch {
                 subs.any { it.title.lowercase().contains(w) }
         }
     }
+
+    /** 收集所有未删除任务的去重非空标签，按使用次数降序、再按字母升序排列。 */
+    fun workspaceTags(tasks: List<Task>): List<String> {
+        val counts = LinkedHashMap<String, Int>()
+        val display = HashMap<String, String>()
+        for (task in tasks) {
+            if (task.deletedAt != null) continue
+            val seenInTask = HashSet<String>()
+            for (raw in task.tags) {
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) continue
+                val key = trimmed.lowercase()
+                if (!seenInTask.add(key)) continue
+                counts[key] = (counts[key] ?: 0) + 1
+                display.putIfAbsent(key, trimmed)
+            }
+        }
+        return counts.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<String, Int>> { it.value }
+                    .thenBy { it.key }
+                    .thenBy { display.getValue(it.key) },
+            ).map { display.getValue(it.key) }
+    }
+
+    /** 判断任务是否包含指定标签（去首尾空白且大小写不敏感）。 */
+    fun matchesTag(
+        task: Task,
+        tag: String,
+    ): Boolean {
+        val normalized = tag.trim()
+        if (normalized.isEmpty()) return true
+        return task.tags.any { it.trim().equals(normalized, ignoreCase = true) }
+    }
 }

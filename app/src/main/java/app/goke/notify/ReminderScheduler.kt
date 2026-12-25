@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.core.content.edit
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.AgendaItem
@@ -26,10 +27,12 @@ import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import android.provider.Settings as AndroidSettings
 
 /** 静音闹钟挂在 [MuteReceiver]， EXTRA_MUTE_KEY 只是让相邻 PendingIntent 互不覆盖的区分位。 */
 private const val EXTRA_MUTE_KEY = "mute_key"
@@ -67,6 +70,7 @@ data class Reminder(
  */
 class ReminderScheduler(
     private val ctx: Context,
+    private val bootCountProvider: (Context) -> Int = ::readBootCount,
 ) {
     private val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
@@ -77,15 +81,23 @@ class ReminderScheduler(
         val silent: Boolean,
     )
 
-    /** 一次完整排期：提醒列表 + 静音槽位 + 精确闹钟权限。与上次相同则完全不动 AlarmManager。 */
+    /** 一次完整排期：提醒列表 + 静音槽位 + 精确闹钟权限 + 时区 + 启动计数。与上次相同则完全不动 AlarmManager。 */
     private data class Schedule(
         val reminders: List<Reminder>,
         val mutes: List<MuteSlot>,
         val canExact: Boolean,
+        val zoneId: String,
+        val bootCount: Int,
     )
 
     @Volatile
     private var lastSchedule: Schedule? = null
+
+    /** 清空内存与持久化排期签名（开机、升级、改时间/时区时由 [BootReceiver] 调用，强制全量重排）。 */
+    fun clearPersistedSignature() {
+        lastSchedule = null
+        clearPersistedSignature(ctx)
+    }
 
     @Volatile
     private var lastClosedTaskIds: Set<String> = emptySet()
@@ -125,9 +137,21 @@ class ReminderScheduler(
             }
         val mutes = computeMuteSlots(days, st, now)
         stopLingering(snap, st, now)
-        val schedule = Schedule(list, mutes, canExact)
+        val bootCount = bootCountProvider(ctx)
+        val schedule = Schedule(list, mutes, canExact, zone.id, bootCount)
         if (schedule == lastSchedule) return@withContext
-        val hadMutes = !lastSchedule?.mutes.isNullOrEmpty()
+        val signature = computeSignature(schedule)
+        val sp = ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE)
+        if (lastSchedule == null && sp.getString(KEY_SIGNATURE, null) == signature) {
+            lastSchedule = schedule
+            return@withContext
+        }
+        val hadMutes =
+            if (lastSchedule != null) {
+                !lastSchedule?.mutes.isNullOrEmpty()
+            } else {
+                sp.getBoolean(KEY_HAD_MUTES, true)
+            }
         lastSchedule = schedule
         cancelAll()
         list.forEachIndexed { i, r ->
@@ -173,6 +197,10 @@ class ReminderScheduler(
                 if (slot.start.isAfter(now)) setAlarm(slot.start, zone, canExact, startPi)
                 if (!hasAdjacentNext && slot.end.isAfter(now)) setAlarm(slot.end, zone, canExact, endPi)
             }
+        }
+        sp.edit {
+            putString(KEY_SIGNATURE, signature)
+            putBoolean(KEY_HAD_MUTES, mutes.isNotEmpty())
         }
     }
 
@@ -354,6 +382,60 @@ class ReminderScheduler(
         const val TEST_ID = 9001
         private const val EXAM_PERSISTENT_MAX_MINUTES = 120
         private val ALL_DAY_REMIND_AT = LocalTime.of(9, 0)
+        internal const val SIG_PREFS_NAME = "goke_reminder_schedule_sig"
+        internal const val KEY_SIGNATURE = "schedule_sig"
+        private const val KEY_HAD_MUTES = "had_mutes"
+
+        fun clearPersistedSignature(ctx: Context) {
+            ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).edit {
+                remove(KEY_SIGNATURE)
+            }
+        }
+
+        internal fun readBootCount(ctx: Context): Int =
+            runCatching {
+                AndroidSettings.Global.getInt(ctx.contentResolver, AndroidSettings.Global.BOOT_COUNT, -1)
+            }.getOrDefault(-1)
+
+        private fun computeSignature(schedule: Schedule): String {
+            val md = MessageDigest.getInstance("SHA-256")
+
+            fun feed(value: String?) {
+                val bytes = (value ?: "\u0000").toByteArray(Charsets.UTF_8)
+                md.update(bytes)
+                md.update(0x1F)
+            }
+
+            feed("v1")
+            feed(schedule.bootCount.toString())
+            feed(schedule.zoneId)
+            feed(if (schedule.canExact) "1" else "0")
+            feed(schedule.reminders.size.toString())
+            for (r in schedule.reminders) {
+                feed(r.triggerAt.toString())
+                feed(r.title)
+                feed(r.text)
+                feed(r.key)
+                feed(r.taskId)
+                feed(if (r.persistent) "1" else "0")
+                feed(if (r.important) "1" else "0")
+                feed(r.courseId)
+                feed(r.courseDate?.toString())
+                feed(r.courseStartPeriod?.toString())
+                feed(r.courseEndPeriod?.toString())
+                feed(if (r.digest) "1" else "0")
+                feed(r.targetAt?.toString())
+                md.update(0x1E)
+            }
+            feed(schedule.mutes.size.toString())
+            for (m in schedule.mutes) {
+                feed(m.start.toString())
+                feed(m.end.toString())
+                feed(if (m.silent) "1" else "0")
+                md.update(0x1E)
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
 
         /** 持续提醒的通知号。完成或关掉之后靠这个号停掉铃声，不跟触发时间走。 */
         fun persistentNotifId(
