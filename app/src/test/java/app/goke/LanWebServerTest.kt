@@ -8,6 +8,7 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.core.model.TaskList
 import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
@@ -19,6 +20,7 @@ import app.goke.lanweb.McpStatusPayload
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -579,6 +581,176 @@ class LanWebServerTest {
             }
         val validStatus = sendRaw(validChunked)
         assertTrue("Expected 200 for valid chunked login but got: $validStatus", validStatus.contains(" 200 "))
+    }
+
+    @Test
+    fun tasksParseRequiresAuthAndRejectsMalformedJson() {
+        assertEquals(401, request("POST", "/api/v1/tasks/parse", """{"text":"明天交作业"}""").code)
+
+        val token = login()
+        val bad = request("POST", "/api/v1/tasks/parse", """{not-json""", bearer = token)
+        assertEquals(400, bad.code)
+        assertEquals(
+            "bad_request",
+            MintJson
+                .parseToJsonElement(bad.body)
+                .jsonObject["error"]!!
+                .jsonPrimitive.content,
+        )
+    }
+
+    @Test
+    fun tasksParseSingleLineTokensAndResolvesListCourseAndNextClass() =
+        runBlocking {
+            // fakeNow = 2026-09-02 12:00 (Wednesday, week 1 of semester starting Monday 2026-08-31)
+            val sem =
+                Semester(
+                    id = "sem-parse",
+                    name = "2026 秋",
+                    week1Monday = LocalDate.of(2026, 8, 31),
+                    totalWeeks = 16,
+                    isCurrent = true,
+                    updatedAt = fakeClock.get(),
+                )
+            val course =
+                Course(
+                    id = "course-math",
+                    semesterId = sem.id,
+                    name = "高等数学",
+                    dayOfWeek = 5, // Friday -> 2026-09-04 08:30 (period 1)
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1, 2, 3),
+                    kind = EventKind.NORMAL,
+                    updatedAt = fakeClock.get(),
+                )
+            val list =
+                TaskList(
+                    id = "list-study",
+                    name = "学习",
+                    colorIndex = 0,
+                    sort = 0,
+                    updatedAt = fakeClock.get(),
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = Ids.next(),
+                    description = "seed parse context",
+                    source = Source.MANUAL,
+                    createdAt = fakeClock.get(),
+                    changes = listOf(Change.Add(sem), Change.Add(course), Change.Add(list)),
+                ),
+            )
+
+            val token = login()
+            val input = "周五 晚上8点 交高数作业 !高 #学习 @作业 /高等数学 提前30分钟提醒 每周五"
+            val res = request("POST", "/api/v1/tasks/parse", """{"text":"$input"}""", bearer = token)
+            assertEquals(200, res.code)
+
+            val root = MintJson.parseToJsonElement(res.body).jsonObject
+            assertEquals("single", root["mode"]!!.jsonPrimitive.content)
+            val item = root["item"]!!.jsonObject
+            assertEquals("交高数作业", item["title"]!!.jsonPrimitive.content)
+            assertEquals("2026-09-04T20:00", item["due"]!!.jsonPrimitive.content)
+            assertTrue(item["dueHasTime"]!!.jsonPrimitive.boolean)
+            assertEquals(3, item["priority"]!!.jsonPrimitive.int)
+            assertEquals("学习", item["listName"]!!.jsonPrimitive.content)
+            assertEquals("list-study", item["listId"]!!.jsonPrimitive.content)
+            assertEquals(listOf("作业"), item["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals("高等数学", item["courseName"]!!.jsonPrimitive.content)
+            assertEquals("course-math", item["courseId"]!!.jsonPrimitive.content)
+            assertEquals("高等数学", item["courseDisplayName"]!!.jsonPrimitive.content)
+            assertTrue(item["dueBeforeNextClass"]!!.jsonPrimitive.boolean)
+            assertNotNull(item["nextClassDue"]!!.jsonPrimitive.contentOrNull)
+            assertTrue(item["nextClassDue"]!!.jsonPrimitive.content.startsWith("2026-09-04T"))
+            assertEquals(30, item["remindMinutes"]!!.jsonPrimitive.int)
+            assertEquals(listOf(30), item["remindMinutesList"]!!.jsonArray.map { it.jsonPrimitive.int })
+            assertFalse(item["remindPersistent"]!!.jsonPrimitive.boolean)
+            assertEquals("WEEKLY", item["repeat"]!!.jsonObject["freq"]!!.jsonPrimitive.content)
+
+            val tokenKinds = item["tokens"]!!.jsonArray.map { it.jsonObject["kind"]!!.jsonPrimitive.content }.toSet()
+            assertEquals(
+                setOf("DATE", "TIME", "PRIORITY", "LIST", "TAG", "COURSE", "REMIND", "REPEAT"),
+                tokenKinds,
+            )
+        }
+
+    @Test
+    fun tasksParseRespectsIgnoredTokensAndCustomQuickAddConfig() {
+        fakeSettings =
+            fakeSettings.copy(
+                quickRemindKeyword = "闹钟",
+                quickRemindMinutesList = listOf(10, 45),
+                quickRemindPersistentMinutesList = listOf(5, 20),
+                quickRemindBangPersistent = true,
+            )
+        val token = login()
+
+        val customRes =
+            request(
+                "POST",
+                "/api/v1/tasks/parse",
+                """{"text":"明天 9:00 交实验报告 闹钟!"}""",
+                bearer = token,
+            )
+        assertEquals(200, customRes.code)
+        val customItem = MintJson.parseToJsonElement(customRes.body).jsonObject["item"]!!.jsonObject
+        assertEquals("交实验报告", customItem["title"]!!.jsonPrimitive.content)
+        assertEquals(listOf(5, 20), customItem["remindMinutesList"]!!.jsonArray.map { it.jsonPrimitive.int })
+        assertTrue(customItem["remindPersistent"]!!.jsonPrimitive.boolean)
+
+        // Ignore the DATE token so "1/2" stays literal in the title
+        val ignoredRes =
+            request(
+                "POST",
+                "/api/v1/tasks/parse",
+                """{"text":"看 1/2 决赛 #学习","ignoredTokens":[{"text":"1/2","kind":"DATE"}]}""",
+                bearer = token,
+            )
+        assertEquals(200, ignoredRes.code)
+        val ignoredItem = MintJson.parseToJsonElement(ignoredRes.body).jsonObject["item"]!!.jsonObject
+        assertEquals("看 1/2 决赛", ignoredItem["title"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, ignoredItem["due"])
+        assertEquals("学习", ignoredItem["listName"]!!.jsonPrimitive.content)
+        val kinds = ignoredItem["tokens"]!!.jsonArray.map { it.jsonObject["kind"]!!.jsonPrimitive.content }
+        assertFalse("DATE" in kinds)
+    }
+
+    @Test
+    fun tasksParseMultilineCreatesParentAndSubtasks() {
+        val token = login()
+        val raw = "1. 完成高数第五章作业 明天 !高\\n  - 第1题到第5题\\n  - 整理错题本\\n2. 复习数据结构 后天 @复习"
+        val res =
+            request(
+                "POST",
+                "/api/v1/tasks/parse",
+                """{"text":"$raw","multiline":true}""",
+                bearer = token,
+            )
+        assertEquals(200, res.code)
+        val root = MintJson.parseToJsonElement(res.body).jsonObject
+        assertEquals("multiline", root["mode"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, root["item"])
+        val items = root["items"]!!.jsonArray
+        assertEquals(4, items.size)
+
+        val p0 = items[0].jsonObject
+        assertEquals("完成高数第五章作业", p0["title"]!!.jsonPrimitive.content)
+        assertEquals(3, p0["priority"]!!.jsonPrimitive.int)
+        assertEquals(JsonNull, p0["parentIndex"])
+
+        val s1 = items[1].jsonObject
+        assertEquals("第1题到第5题", s1["title"]!!.jsonPrimitive.content)
+        assertEquals(0, s1["parentIndex"]!!.jsonPrimitive.int)
+
+        val s2 = items[2].jsonObject
+        assertEquals("整理错题本", s2["title"]!!.jsonPrimitive.content)
+        assertEquals(0, s2["parentIndex"]!!.jsonPrimitive.int)
+
+        val p3 = items[3].jsonObject
+        assertEquals("复习数据结构", p3["title"]!!.jsonPrimitive.content)
+        assertEquals(listOf("复习"), p3["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(JsonNull, p3["parentIndex"])
     }
 
     private data class HttpResult(
