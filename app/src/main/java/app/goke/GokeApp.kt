@@ -43,6 +43,7 @@ import app.goke.data.Telemetry
 import app.goke.data.TelemetryFilters
 import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
+import app.goke.focus.FocusTimerManager
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.hotwater.HotWaterTaskCopy
@@ -101,6 +102,8 @@ open class GokeApp : Application() {
     lateinit var mcp: LocalMcpManager
         private set
     lateinit var lanWeb: LanWebManager
+        private set
+    lateinit var focusTimer: FocusTimerManager
         private set
     lateinit var calendarSync: SystemCalendarSync
         private set
@@ -199,6 +202,7 @@ open class GokeApp : Application() {
                 shiftCourseTitle = { getString(R.string.shift_course_name) },
                 subscribedEventsProvider = { calendarSubscriptions.enabledOverlayEvents() },
             )
+        focusTimer = FocusTimerManager(context = this, repo = repo, scope = scope)
         workStudySync =
             WorkStudySyncManager(
                 workStudy = workStudy,

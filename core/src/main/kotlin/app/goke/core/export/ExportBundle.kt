@@ -3,6 +3,7 @@ package app.goke.core.export
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
+import app.goke.core.model.FocusSession
 import app.goke.core.model.Record
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
@@ -128,6 +129,7 @@ data class ExportBundle(
             val events = mutableListOf<Event>()
             val tasks = mutableListOf<Task>()
             val lists = mutableListOf<TaskList>()
+            val focusSessions = mutableListOf<FocusSession>()
             for (el in root.getValue("records").jsonArray) {
                 val rec = runCatching { MintJson.decodeFromJsonElement(Record.serializer(), el) }.getOrNull() ?: continue
                 when (rec) {
@@ -137,13 +139,14 @@ data class ExportBundle(
                     is Event -> events += rec
                     is Task -> tasks += rec
                     is TaskList -> lists += rec
+                    is FocusSession -> focusSessions += rec
                 }
             }
             return ExportBundle(
                 app = "mintcal-web",
                 version = 1,
                 exportedAt = exportedAt,
-                snapshot = Snapshot(semesters, courses, exceptions, events, tasks, lists),
+                snapshot = Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions),
             )
         }
     }

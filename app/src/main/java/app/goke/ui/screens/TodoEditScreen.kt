@@ -136,6 +136,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRouteBackHolder
+import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.AttachmentEditor
 import app.goke.ui.components.ConfirmDialog
@@ -874,6 +875,9 @@ fun TodoEditScreen(
         onDismissExternalDiscardPrompt = { confirmDiscard = false },
         extraActions = {
             if (existing != null) {
+                IconButton(onClick = { nav.push(Route.FocusTimer(existing.id)) }) {
+                    Icon(Icons.Rounded.Schedule, stringResource(R.string.focus_start))
+                }
                 MintCheck(
                     checked = existing.done,
                     onChange = { d -> toggle(actions, snap, existing, d, LocalDateTime.now(), ctx.getString(R.string.done_toast, existing.title)) },

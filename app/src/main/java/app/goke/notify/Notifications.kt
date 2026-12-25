@@ -44,10 +44,14 @@ object Notifications {
     const val CHANNEL_JXFW_GRADE = "jxfw_grade_v1"
     const val CHANNEL_QUICK = "quickadd"
     const val CHANNEL_LAN_WEB = "lan_web"
+    const val CHANNEL_FOCUS_TIMER = "focus_timer"
+    const val CHANNEL_FOCUS_ALERT = "focus_alert"
     const val NOTIFY_JXFW_NOTICE_ID = 7423
     const val NOTIFY_JXFW_GRADE_ID = 7424
     const val NOTIFY_QUICK_ID = 9002
     const val NOTIFY_LAN_WEB_ID = 9003
+    const val NOTIFY_FOCUS_TIMER_ID = 9004
+    const val NOTIFY_FOCUS_ALERT_ID = 9005
     private const val BURST_COOLDOWN_MS = 3_000L
     private const val VOLUME_DISMISS_WINDOW_MS = 10 * 60_000L
 
@@ -132,6 +136,22 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_LAN_WEB, ctx.getString(R.string.channel_lan_web), NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false)
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_FOCUS_TIMER, ctx.getString(R.string.channel_focus_timer), NotificationManager.IMPORTANCE_LOW).apply {
+                description = ctx.getString(R.string.channel_focus_timer_desc)
+                setShowBadge(false)
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_FOCUS_ALERT, ctx.getString(R.string.channel_focus_alert), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = ctx.getString(R.string.channel_focus_alert_desc)
+                setSound(normalChimeUri(ctx), notifAudioAttributes())
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
+                enableLights(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             },
         )
     }
@@ -223,6 +243,86 @@ object Notifications {
 
     fun cancelLanWebNotification(ctx: Context) {
         runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_LAN_WEB_ID) }
+    }
+
+    /** 专注计时进行时的常驻前台通知，利用系统 chronometer 原生展示倒计时或正计时。 */
+    fun buildFocusTimerNotification(
+        ctx: Context,
+        taskId: String,
+        taskTitle: String,
+        subtitle: String,
+        isRunning: Boolean,
+        isCountdown: Boolean,
+        chronometerBaseMs: Long?,
+        pauseResumeLabel: String,
+        pauseResumeIntent: PendingIntent,
+        stopIntent: PendingIntent,
+    ): Notification {
+        val open =
+            PendingIntent.getActivity(
+                ctx,
+                NOTIFY_FOCUS_TIMER_ID,
+                Intent(Intent.ACTION_VIEW, DeepLinks.focusTimerUri(taskId), ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        val builder =
+            NotificationCompat
+                .Builder(ctx, CHANNEL_FOCUS_TIMER)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(taskTitle)
+                .setContentText(subtitle)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .addAction(0, pauseResumeLabel, pauseResumeIntent)
+                .addAction(0, ctx.getString(R.string.focus_notif_stop), stopIntent)
+        if (isRunning && chronometerBaseMs != null) {
+            builder
+                .setShowWhen(true)
+                .setWhen(chronometerBaseMs)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(isCountdown)
+        } else {
+            builder.setShowWhen(false)
+        }
+        return builder.build()
+    }
+
+    fun postFocusCompletedAlert(
+        ctx: Context,
+        taskId: String,
+        title: String,
+        body: String,
+    ) {
+        if (!canPost(ctx)) return
+        ensureChannels(ctx)
+        val open =
+            PendingIntent.getActivity(
+                ctx,
+                NOTIFY_FOCUS_ALERT_ID,
+                Intent(Intent.ACTION_VIEW, DeepLinks.focusTimerUri(taskId), ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        val n =
+            NotificationCompat
+                .Builder(ctx, CHANNEL_FOCUS_ALERT)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .build()
+        runCatching { NotificationManagerCompat.from(ctx).notify(NOTIFY_FOCUS_ALERT_ID, n) }
+    }
+
+    fun cancelFocusTimerNotification(ctx: Context) {
+        runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_FOCUS_TIMER_ID) }
     }
 
     /** 识别到取件通知时在快递渠道发一条静默可划掉的确认通知，点击直达对应待办。 */

@@ -93,6 +93,11 @@
     enter: 'M19 7v4H5.83l3.58-3.59L8 6l-6 6 6 6 1.41-1.41L5.83 13H21V7h-2Z',
     drop: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM4 12a8 8 0 0 1 12.9-6.32L5.68 16.9A7.96 7.96 0 0 1 4 12Zm8 8a7.96 7.96 0 0 1-4.9-1.68L18.32 7.1A8 8 0 0 1 12 20Z',
     list: 'M3 13h2v-2H3v2Zm0 4h2v-2H3v2Zm0-8h2V7H3v2Zm4 4h14v-2H7v2Zm0 4h14v-2H7v2ZM7 7v2h14V7H7Z',
+    play: 'M8 5v14l11-7L8 5Z',
+    pause: 'M6 19h4V5H6v14Zm8-14v14h4V5h-4Z',
+    stop: 'M6 6h12v12H6V6Z',
+    timer: 'M15 1H9v2h6V1Zm-4 13h2V8h-2v6Zm8.03-6.61 1.42-1.42a9.9 9.9 0 0 0-1.41-1.41l-1.42 1.42A8.96 8.96 0 0 0 12 4a9 9 0 1 0 9 9c0-2.12-.74-4.07-1.97-5.61ZM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z',
+    chart: 'M5 9.2h3V19H5V9.2ZM10.6 5h2.8v14h-2.8V5Zm5.6 8H19v6h-2.8v-6Z',
   };
 
   const SHORTCUT_ITEMS = [
@@ -161,6 +166,7 @@
     events: new Map(),
     tasks: new Map(),
     taskLists: new Map(),
+    focusSessions: new Map(),
     parcelHighlights: {},
     parcelHighlightsRev: '',
     serverWorkStudy: null,
@@ -190,6 +196,10 @@
     slotPickerModal: null, // null | { dayOfWeek: number, startPeriod: number, endPeriod: number, entries: Array }
     timetableMaxLanes: 3,
     batchPreview: null, // null | { rawText: string, items: array, options: object, offline: boolean, submitting: boolean }
+    focusModal: null, // null | { tab: 'timer'|'stats', taskId: string|null, switchPromptTaskId: string|null }
+    focusTimer: null, // null | { taskId, courseId, mode, phase, workMinutes, breakMinutes, startedAtMs, pausedAtMs, accumulatedPausedMs, completedBanner }
+    focusConfig: { mode: 'POMODORO', workMinutes: 25, breakMinutes: 5 },
+    focusTickTimer: null,
 
     // NLP Quick-Add, Overdue Triage & Multi-Select state
     quickAdd: {
@@ -2389,6 +2399,7 @@
       kind === 'event' ? state.events :
       kind === 'task' ? state.tasks :
       kind === 'tasklist' ? state.taskLists :
+      kind === 'focussession' ? state.focusSessions :
       null;
     if (!map) return null;
 
@@ -2508,6 +2519,7 @@
         state.events.clear();
         state.tasks.clear();
         state.taskLists.clear();
+        state.focusSessions.clear();
         state.parcelHighlights = {};
         state.parcelHighlightsRev = '';
         state.serverWorkStudy = null;
@@ -4023,6 +4035,22 @@
           ),
         );
       }
+
+      center.appendChild(
+        el(
+          'button',
+          {
+            id: 'topbar-focus-stats-btn',
+            type: 'button',
+            className: 'btn btn-soft btn-pill btn-sm',
+            title: '专注统计',
+            'aria-label': '专注统计',
+            onClick: () => openFocusModal({ tab: 'stats' }),
+          },
+          icon('chart', 'ic-16'),
+          ' 统计',
+        ),
+      );
 
       createBtn.classList.remove('hidden');
       createLabel.textContent =
@@ -6402,6 +6430,12 @@
     }
 
     const right = el('span', { className: 'todo-right tabular' });
+    const focusedMin = getFocusedMinutesForTask(task.id);
+    if (focusedMin > 0) {
+      const est = Number(task.estimateMinutes);
+      const focusLabel = est > 0 ? `专注 ${focusedMin}/${est}m` : `专注 ${focusedMin}m`;
+      right.appendChild(el('span', { className: 'badge badge--sm badge--focus', text: focusLabel }));
+    }
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       right.appendChild(
         el(
@@ -6426,9 +6460,29 @@
       );
     }
 
+    const canStartFocus = !isDone && !isDropped && !isParcelTask(task);
+    const focusTrailing = canStartFocus
+      ? el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn todo-focus-btn',
+            title: `开始专注：${task.title || ''}`.trim(),
+            'aria-label': `开始专注 ${task.title || ''}`.trim(),
+            dataset: { focusTaskId: task.id },
+            onClick: (e) => {
+              e.stopPropagation();
+              openFocusModalForTask(task.id);
+            },
+          },
+          icon('play', 'ic-16'),
+        )
+      : null;
+
     const row = renderInteractiveRow({
       className: `todo-row${isDone ? ' is-done' : ''}${isDropped ? ' is-dropped' : ''}${isBulkSelected ? ' is-bulk-selected' : ''}`,
       leading: leadingGroup,
+      trailing: focusTrailing,
       triggerClassName: 'todo-row-trigger',
       triggerContent: right.childNodes.length > 0 ? [left, right] : [left],
       isSelected: isInspectorSelected,
@@ -9183,6 +9237,41 @@
       ),
     );
 
+    // Focus timer launch card for existing non-parcel tasks
+    if (!isNew && !isParcel) {
+      const taskFocusedMin = getFocusedMinutesForTask(d.id);
+      const estMin = Number(d.estimateMinutes);
+      const summaryText =
+        estMin > 0
+          ? `已专注 ${taskFocusedMin} 分钟 / 预计 ${estMin} 分钟`
+          : taskFocusedMin > 0
+            ? `已累计专注 ${taskFocusedMin} 分钟`
+            : '开启番茄钟或正计时，专注记录将自动同步';
+      bodyEl.appendChild(
+        el(
+          'div',
+          { className: 'inspector-focus-card' },
+          el(
+            'div',
+            { className: 'inspector-focus-meta' },
+            el('span', { className: 'label-lg', text: '专注计时' }),
+            el('span', { className: 'label-md text-muted tabular', text: summaryText }),
+          ),
+          el(
+            'button',
+            {
+              id: 'inspector-start-focus-btn',
+              type: 'button',
+              className: 'btn btn-primary btn-pill btn-sm',
+              onClick: () => openFocusModalForTask(d.id),
+            },
+            icon('play', 'ic-14'),
+            ' 开始专注',
+          ),
+        ),
+      );
+    }
+
     // Parcel fields (if parcel or toggled)
     bodyEl.appendChild(
       renderSwitchRow(
@@ -10655,7 +10744,841 @@
     renderTopbar();
     renderMainStage();
     renderCancelledModal();
+    renderFocusModal();
+    updateTopbarFocusPill();
     if (state.inspector && !options.skipInspectorRender) renderInspector();
+  }
+
+  /* ==================== Focus Timer & Focus Statistics ==================== */
+  function getFocusedMinutesForTask(taskId) {
+    if (!taskId) return 0;
+    let sum = 0;
+    for (const s of state.focusSessions.values()) {
+      if (s.deletedAt != null) continue;
+      if (s.status !== 'COMPLETED') continue;
+      if (s.taskId === taskId) sum += Math.max(0, Number(s.focusedMinutes) || 0);
+    }
+    return sum;
+  }
+
+  function focusElapsedMs(timer, nowMs = Date.now()) {
+    if (!timer) return 0;
+    const ref = timer.pausedAtMs != null ? timer.pausedAtMs : nowMs;
+    return Math.max(0, ref - timer.startedAtMs - (timer.accumulatedPausedMs || 0));
+  }
+
+  function focusTargetMs(timer) {
+    if (!timer || timer.mode !== 'POMODORO') return 0;
+    const mins = timer.phase === 'BREAK' ? timer.breakMinutes : timer.workMinutes;
+    return Math.max(1, mins) * 60000;
+  }
+
+  function focusRemainingMs(timer, nowMs = Date.now()) {
+    if (!timer || timer.mode !== 'POMODORO') return 0;
+    return Math.max(0, focusTargetMs(timer) - focusElapsedMs(timer, nowMs));
+  }
+
+  function formatFocusClock(ms) {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) return `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}`;
+    return `${pad2(mins)}:${pad2(secs)}`;
+  }
+
+  function formatDateKey(ms) {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function ensureFocusTicker() {
+    if (state.focusTickTimer) {
+      clearInterval(state.focusTickTimer);
+      state.focusTickTimer = null;
+    }
+    if (!state.focusTimer || state.focusTimer.pausedAtMs != null) return;
+    state.focusTickTimer = setInterval(() => {
+      refreshFocusTimerTick();
+    }, 1000);
+  }
+
+  function stopFocusTicker() {
+    if (state.focusTickTimer) {
+      clearInterval(state.focusTickTimer);
+      state.focusTickTimer = null;
+    }
+  }
+
+  function updateTopbarFocusPill() {
+    const pill = document.getElementById('topbar-focus-pill');
+    const txt = document.getElementById('topbar-focus-text');
+    if (!pill || !txt) return;
+    const t = state.focusTimer;
+    if (!t || t.completedBanner) {
+      pill.classList.add('hidden');
+      return;
+    }
+    const now = Date.now();
+    const displayMs = t.mode === 'POMODORO' ? focusRemainingMs(t, now) : focusElapsedMs(t, now);
+    const prefix = t.phase === 'BREAK' ? '休息 ' : t.pausedAtMs != null ? '已暂停 ' : '专注 ';
+    txt.textContent = `${prefix}${formatFocusClock(displayMs)}`;
+    pill.classList.remove('hidden');
+  }
+
+  async function refreshFocusTimerTick() {
+    const t = state.focusTimer;
+    if (!t || t.completedBanner) {
+      stopFocusTicker();
+      updateTopbarFocusPill();
+      return;
+    }
+    const now = Date.now();
+    if (t.mode === 'POMODORO' && t.pausedAtMs == null && focusRemainingMs(t, now) <= 0) {
+      await handlePomodoroComplete(now);
+      return;
+    }
+    updateTopbarFocusPill();
+    const clockEl = document.getElementById('focus-clock-digits');
+    if (clockEl) {
+      const displayMs = t.mode === 'POMODORO' ? focusRemainingMs(t, now) : focusElapsedMs(t, now);
+      clockEl.textContent = formatFocusClock(displayMs);
+    }
+  }
+
+  async function persistFocusSessionRecord(timer, nowMs) {
+    if (!timer || timer.phase !== 'WORK') return null;
+    const elapsedMs = focusElapsedMs(timer, nowMs);
+    const focusedMinutes = Math.floor(elapsedMs / 60000);
+    if (focusedMinutes < 1) {
+      return null;
+    }
+    const session = {
+      id: uuid(),
+      taskId: timer.taskId,
+      courseId: timer.courseId || null,
+      mode: timer.mode,
+      startedAt: timer.startedAtMs,
+      endedAt: nowMs,
+      focusedMinutes,
+      status: 'COMPLETED',
+      updatedAt: nowMs,
+      deletedAt: null,
+    };
+    const wire = buildWireRecord('focusSession', 'FocusSession', session);
+    await pushWireRecords([wire], `已保存专注记录（${focusedMinutes} 分钟）`);
+    return session;
+  }
+
+  async function handlePomodoroComplete(nowMs = Date.now()) {
+    const t = state.focusTimer;
+    if (!t) return;
+    stopFocusTicker();
+    if (t.phase === 'WORK') {
+      const saved = await persistFocusSessionRecord(t, nowMs);
+      const task = state.tasks.get(t.taskId);
+      const minutes = saved ? saved.focusedMinutes : t.workMinutes;
+      state.focusTimer = {
+        taskId: t.taskId,
+        courseId: t.courseId,
+        mode: t.mode,
+        phase: 'WORK',
+        workMinutes: t.workMinutes,
+        breakMinutes: t.breakMinutes,
+        startedAtMs: t.startedAtMs,
+        pausedAtMs: nowMs,
+        accumulatedPausedMs: t.accumulatedPausedMs,
+        completedBanner: {
+          taskId: t.taskId,
+          taskTitle: task ? task.title : '任务',
+          focusedMinutes: minutes,
+          breakMinutes: t.breakMinutes,
+          fromBreak: false,
+        },
+      };
+      toast(`专注完成！本次专注 ${minutes} 分钟`);
+    } else {
+      const task = state.tasks.get(t.taskId);
+      state.focusTimer = {
+        taskId: t.taskId,
+        courseId: t.courseId,
+        mode: t.mode,
+        phase: 'BREAK',
+        workMinutes: t.workMinutes,
+        breakMinutes: t.breakMinutes,
+        startedAtMs: t.startedAtMs,
+        pausedAtMs: nowMs,
+        accumulatedPausedMs: t.accumulatedPausedMs,
+        completedBanner: {
+          taskId: t.taskId,
+          taskTitle: task ? task.title : '任务',
+          focusedMinutes: 0,
+          breakMinutes: t.breakMinutes,
+          fromBreak: true,
+        },
+      };
+      toast('休息结束，可以继续下一轮专注');
+    }
+    updateTopbarFocusPill();
+    renderMainStage();
+    renderFocusModal();
+  }
+
+  function openFocusModal({ tab = 'timer', taskId = null, switchPromptTaskId = null } = {}) {
+    state.focusModal = {
+      tab,
+      taskId: taskId || (state.focusTimer && state.focusTimer.taskId) || null,
+      switchPromptTaskId,
+    };
+    renderFocusModal();
+  }
+
+  function openFocusModalForTask(taskId) {
+    const active = state.focusTimer && !state.focusTimer.completedBanner ? state.focusTimer : null;
+    if (active && active.taskId !== taskId) {
+      openFocusModal({ tab: 'timer', taskId: active.taskId, switchPromptTaskId: taskId });
+      return;
+    }
+    openFocusModal({ tab: 'timer', taskId, switchPromptTaskId: null });
+  }
+
+  function closeFocusModal() {
+    state.focusModal = null;
+    const modal = document.getElementById('focus-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+  }
+
+  function startFocusTimerForTask(taskId, phase = 'WORK') {
+    const task = state.tasks.get(taskId);
+    if (!task) {
+      toast('请先选择一个任务', true);
+      return;
+    }
+    const now = Date.now();
+    state.focusTimer = {
+      taskId: task.id,
+      courseId: task.courseId || null,
+      mode: phase === 'BREAK' ? 'POMODORO' : state.focusConfig.mode,
+      phase,
+      workMinutes: state.focusConfig.workMinutes,
+      breakMinutes: state.focusConfig.breakMinutes,
+      startedAtMs: now,
+      pausedAtMs: null,
+      accumulatedPausedMs: 0,
+      completedBanner: null,
+    };
+    if (state.focusModal) {
+      state.focusModal.taskId = task.id;
+      state.focusModal.switchPromptTaskId = null;
+    }
+    ensureFocusTicker();
+    updateTopbarFocusPill();
+    renderFocusModal();
+  }
+
+  function toggleFocusPause() {
+    const t = state.focusTimer;
+    if (!t || t.completedBanner) return;
+    const now = Date.now();
+    if (t.pausedAtMs == null) {
+      t.pausedAtMs = now;
+      stopFocusTicker();
+    } else {
+      t.accumulatedPausedMs += Math.max(0, now - t.pausedAtMs);
+      t.pausedAtMs = null;
+      ensureFocusTicker();
+    }
+    updateTopbarFocusPill();
+    renderFocusModal();
+  }
+
+  async function stopAndSaveFocusTimer() {
+    const t = state.focusTimer;
+    if (!t) return;
+    const now = Date.now();
+    stopFocusTicker();
+    state.focusTimer = null;
+    updateTopbarFocusPill();
+    if (t.phase === 'WORK') {
+      const saved = await persistFocusSessionRecord(t, now);
+      if (!saved) {
+        toast('专注不足 1 分钟，已丢弃本次记录');
+      }
+    }
+    renderMainStage();
+    renderFocusModal();
+  }
+
+  function abandonFocusTimer() {
+    stopFocusTicker();
+    state.focusTimer = null;
+    updateTopbarFocusPill();
+    toast('已放弃本次专注');
+    renderFocusModal();
+  }
+
+  function computeFocusAnalytics() {
+    const completed = Array.from(state.focusSessions.values())
+      .filter((s) => s.deletedAt == null && s.status === 'COMPLETED' && (Number(s.focusedMinutes) || 0) >= 1)
+      .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+
+    let totalMinutes = 0;
+    const byTask = new Map();
+    const byCourse = new Map();
+    const byDay = new Map();
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const weekStartMs = today.getTime() - 6 * 86400000;
+    let weekMinutes = 0;
+
+    for (const s of completed) {
+      const mins = Math.max(0, Number(s.focusedMinutes) || 0);
+      totalMinutes += mins;
+      if (s.startedAt >= weekStartMs) weekMinutes += mins;
+
+      const tPrev = byTask.get(s.taskId) || { taskId: s.taskId, minutes: 0, count: 0 };
+      tPrev.minutes += mins;
+      tPrev.count += 1;
+      byTask.set(s.taskId, tPrev);
+
+      const task = state.tasks.get(s.taskId);
+      const cid = s.courseId || (task && task.courseId) || '__none__';
+      const cPrev = byCourse.get(cid) || { courseId: cid === '__none__' ? null : cid, minutes: 0, count: 0 };
+      cPrev.minutes += mins;
+      cPrev.count += 1;
+      byCourse.set(cid, cPrev);
+
+      const dk = formatDateKey(s.startedAt);
+      byDay.set(dk, (byDay.get(dk) || 0) + mins);
+    }
+
+    const dailyTrend = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      const d = new Date(today.getTime() - i * 86400000);
+      const dk = formatDateKey(d.getTime());
+      dailyTrend.push({
+        key: dk,
+        label: `${d.getMonth() + 1}/${d.getDate()}`,
+        minutes: byDay.get(dk) || 0,
+      });
+    }
+
+    const taskStats = Array.from(byTask.values())
+      .map((item) => {
+        const task = state.tasks.get(item.taskId);
+        return {
+          taskId: item.taskId,
+          title: task ? task.title : '已删除任务',
+          estimateMinutes: task && Number(task.estimateMinutes) > 0 ? Number(task.estimateMinutes) : null,
+          minutes: item.minutes,
+          count: item.count,
+        };
+      })
+      .sort((a, b) => b.minutes - a.minutes);
+
+    const courseStats = Array.from(byCourse.values())
+      .map((item) => {
+        const course = item.courseId ? state.courses.get(item.courseId) : null;
+        return {
+          courseId: item.courseId,
+          name: course ? course.name : '未关联课程',
+          minutes: item.minutes,
+          count: item.count,
+        };
+      })
+      .sort((a, b) => b.minutes - a.minutes);
+
+    return {
+      totalMinutes,
+      totalSessions: completed.length,
+      weekMinutes,
+      dailyTrend,
+      taskStats,
+      courseStats,
+      timeline: completed.slice(0, 20),
+    };
+  }
+
+  function renderFocusModal() {
+    const modal = document.getElementById('focus-modal');
+    if (!modal) return;
+    if (!state.focusModal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      return;
+    }
+    const fm = state.focusModal;
+    const card = el('section', { className: 'focus-modal-card surface-card' });
+
+    const head = el(
+      'div',
+      { className: 'focus-modal-head' },
+      el('h2', { id: 'focus-modal-title', className: 'title-md', text: fm.tab === 'stats' ? '专注统计' : '专注计时器' }),
+      renderSegmentedControl({
+        ariaLabel: '专注面板切换',
+        options: [
+          ['timer', '专注计时'],
+          ['stats', '专注统计'],
+        ],
+        activeValue: fm.tab,
+        onSelect: (val) => {
+          fm.tab = val;
+          renderFocusModal();
+        },
+      }),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'icon-btn',
+          'aria-label': '关闭专注面板',
+          onClick: () => closeFocusModal(),
+        },
+        icon('close', 'ic-18'),
+      ),
+    );
+    card.appendChild(head);
+
+    if (fm.tab === 'timer') {
+      renderFocusTimerTab(card, fm);
+    } else {
+      renderFocusStatsTab(card);
+    }
+
+    modal.replaceChildren(card);
+    modal.classList.remove('hidden');
+  }
+
+  function renderFocusTimerTab(container, fm) {
+    const active = state.focusTimer && !state.focusTimer.completedBanner ? state.focusTimer : null;
+    const banner = state.focusTimer && state.focusTimer.completedBanner ? state.focusTimer.completedBanner : null;
+
+    if (fm.switchPromptTaskId && active) {
+      const curTask = state.tasks.get(active.taskId);
+      const nextTask = state.tasks.get(fm.switchPromptTaskId);
+      container.appendChild(
+        el(
+          'div',
+          { className: 'focus-alert-card', id: 'focus-switch-prompt' },
+          el('strong', { className: 'label-lg', text: '切换专注任务？' }),
+          el('p', {
+            className: 'body-md',
+            text: `当前正在专注「${curTask ? curTask.title : '当前任务'}」，是否结束当前计时并切换至「${nextTask ? nextTask.title : '新任务'}」？`,
+          }),
+          el(
+            'div',
+            { className: 'focus-alert-actions' },
+            el(
+              'button',
+              {
+                id: 'focus-switch-confirm-btn',
+                type: 'button',
+                className: 'btn btn-primary btn-pill btn-sm',
+                onClick: async () => {
+                  const targetId = fm.switchPromptTaskId;
+                  await stopAndSaveFocusTimer();
+                  startFocusTimerForTask(targetId, 'WORK');
+                },
+              },
+              '结束并切换',
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-soft btn-pill btn-sm',
+                onClick: () => {
+                  fm.switchPromptTaskId = null;
+                  renderFocusModal();
+                },
+              },
+              '继续当前任务',
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (banner) {
+      const task = state.tasks.get(banner.taskId);
+      container.appendChild(
+        el(
+          'div',
+          { className: 'focus-alert-card', id: 'focus-completed-banner' },
+          el('strong', {
+            className: 'label-lg',
+            text: banner.fromBreak ? '休息时间到' : `专注完成 · ${banner.focusedMinutes} 分钟`,
+          }),
+          el('p', {
+            className: 'body-md',
+            text: banner.fromBreak
+              ? '准备好开始下一轮专注了吗？'
+              : `已完成「${banner.taskTitle}」的一轮专注，休息 ${banner.breakMinutes} 分钟或标记任务完成？`,
+          }),
+          el(
+            'div',
+            { className: 'focus-alert-actions' },
+            !banner.fromBreak
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-primary btn-pill btn-sm',
+                    onClick: () => startFocusTimerForTask(banner.taskId, 'BREAK'),
+                  },
+                  `开始 ${banner.breakMinutes} 分钟休息`,
+                )
+              : null,
+            !banner.fromBreak && task && !task.done
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'btn btn-soft btn-pill btn-sm',
+                    onClick: async () => {
+                      await toggleTaskDone(task);
+                      state.focusTimer = null;
+                      renderFocusModal();
+                    },
+                  },
+                  '标记任务完成',
+                )
+              : null,
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'btn btn-soft btn-pill btn-sm',
+                onClick: () => {
+                  state.focusTimer = null;
+                  renderFocusModal();
+                },
+              },
+              '关闭提示',
+            ),
+          ),
+        ),
+      );
+    }
+
+    const activeTasks = Array.from(state.tasks.values()).filter((t) => !t.done && !t.dropped && !isParcelTask(t));
+    if (!fm.taskId && activeTasks.length > 0) {
+      fm.taskId = activeTasks[0].id;
+    }
+    const selectedTask = (active ? state.tasks.get(active.taskId) : null) || (fm.taskId ? state.tasks.get(fm.taskId) : null);
+    const course = selectedTask && selectedTask.courseId ? state.courses.get(selectedTask.courseId) : null;
+
+    const taskBanner = el(
+      'div',
+      { className: 'focus-task-banner' },
+      el(
+        'div',
+        { className: 'inspector-focus-meta' },
+        el('span', { className: 'label-md text-muted', text: '当前关联任务' }),
+        el('strong', { className: 'body-lg', text: selectedTask ? selectedTask.title : '暂无未完成任务' }),
+      ),
+      course
+        ? el('span', {
+            className: 'course-chip',
+            dataset: { color: ((course.colorIndex || 0) % 8 + 8) % 8 },
+            text: course.name,
+          })
+        : null,
+    );
+    container.appendChild(taskBanner);
+
+    if (!active && activeTasks.length > 1) {
+      container.appendChild(
+        el(
+          'select',
+          {
+            id: 'focus-task-select',
+            className: 'tonal-select',
+            'aria-label': '选择专注任务',
+            onChange: (e) => {
+              fm.taskId = e.target.value;
+              renderFocusModal();
+            },
+          },
+          activeTasks.map((t) => el('option', { value: t.id, selected: fm.taskId === t.id, text: t.title })),
+        ),
+      );
+    }
+
+    if (!active) {
+      container.appendChild(
+        el(
+          'div',
+          { className: 'focus-presets-row' },
+          renderSegmentedControl({
+            ariaLabel: '计时模式',
+            options: [
+              ['POMODORO', '番茄钟'],
+              ['STOPWATCH', '正计时'],
+            ],
+            activeValue: state.focusConfig.mode,
+            onSelect: (val) => {
+              state.focusConfig.mode = val;
+              renderFocusModal();
+            },
+          }),
+          state.focusConfig.mode === 'POMODORO'
+            ? el(
+                'div',
+                { className: 'focus-preset-chips' },
+                [15, 25, 45, 60].map((m) =>
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: `chip${state.focusConfig.workMinutes === m ? ' is-active' : ''}`,
+                      onClick: () => {
+                        state.focusConfig.workMinutes = m;
+                        renderFocusModal();
+                      },
+                    },
+                    `${m} 分钟`,
+                  ),
+                ),
+              )
+            : null,
+        ),
+      );
+    }
+
+    const now = Date.now();
+    const displayMs = active
+      ? active.mode === 'POMODORO'
+        ? focusRemainingMs(active, now)
+        : focusElapsedMs(active, now)
+      : state.focusConfig.mode === 'POMODORO'
+        ? state.focusConfig.workMinutes * 60000
+        : 0;
+
+    const phaseText = active
+      ? active.phase === 'BREAK'
+        ? '休息中'
+        : active.pausedAtMs != null
+          ? '已暂停'
+          : active.mode === 'POMODORO'
+            ? '番茄钟专注中'
+            : '正计时专注中'
+      : state.focusConfig.mode === 'POMODORO'
+        ? `番茄钟 · 工作 ${state.focusConfig.workMinutes}m / 休息 ${state.focusConfig.breakMinutes}m`
+        : '自由正计时 · 随时结束保存';
+
+    const controls = el('div', { className: 'focus-controls' });
+    if (!active) {
+      controls.appendChild(
+        el(
+          'button',
+          {
+            id: 'focus-start-btn',
+            type: 'button',
+            className: 'btn btn-primary btn-pill',
+            disabled: !selectedTask,
+            onClick: () => startFocusTimerForTask(selectedTask.id, 'WORK'),
+          },
+          icon('play', 'ic-18'),
+          ' 开始专注',
+        ),
+      );
+    } else {
+      controls.appendChild(
+        el(
+          'button',
+          {
+            id: 'focus-pause-btn',
+            type: 'button',
+            className: 'btn btn-primary btn-pill',
+            onClick: () => toggleFocusPause(),
+          },
+          icon(active.pausedAtMs != null ? 'play' : 'pause', 'ic-18'),
+          active.pausedAtMs != null ? ' 继续' : ' 暂停',
+        ),
+      );
+      controls.appendChild(
+        el(
+          'button',
+          {
+            id: 'focus-finish-btn',
+            type: 'button',
+            className: 'btn btn-soft btn-pill',
+            onClick: () => stopAndSaveFocusTimer(),
+          },
+          icon('check', 'ic-18'),
+          ' 结束并保存',
+        ),
+      );
+      controls.appendChild(
+        el(
+          'button',
+          {
+            id: 'focus-abandon-btn',
+            type: 'button',
+            className: 'btn btn-soft btn-pill',
+            onClick: () => abandonFocusTimer(),
+          },
+          icon('stop', 'ic-18'),
+          ' 放弃',
+        ),
+      );
+    }
+
+    container.appendChild(
+      el(
+        'div',
+        { className: 'focus-clock-card' },
+        el('span', { className: 'badge badge--focus', text: phaseText }),
+        el('div', { id: 'focus-clock-digits', className: 'focus-clock-digits tabular', text: formatFocusClock(displayMs) }),
+        controls,
+      ),
+    );
+  }
+
+  function renderFocusStatsTab(container) {
+    const stats = computeFocusAnalytics();
+    container.appendChild(
+      el(
+        'div',
+        { className: 'focus-stats-grid' },
+        el(
+          'div',
+          { className: 'focus-metric-card' },
+          el('span', { className: 'label-md text-muted', text: '累计专注' }),
+          el('span', { className: 'focus-metric-value tabular', text: `${stats.totalMinutes} 分钟` }),
+        ),
+        el(
+          'div',
+          { className: 'focus-metric-card' },
+          el('span', { className: 'label-md text-muted', text: '专注次数' }),
+          el('span', { className: 'focus-metric-value tabular', text: `${stats.totalSessions} 次` }),
+        ),
+        el(
+          'div',
+          { className: 'focus-metric-card' },
+          el('span', { className: 'label-md text-muted', text: '近 7 天' }),
+          el('span', { className: 'focus-metric-value tabular', text: `${stats.weekMinutes} 分钟` }),
+        ),
+      ),
+    );
+
+    // 7-day trend
+    const maxDay = Math.max(1, ...stats.dailyTrend.map((d) => d.minutes));
+    container.appendChild(
+      el(
+        'div',
+        { className: 'focus-section' },
+        el('h3', { className: 'label-lg', text: '近 7 天趋势' }),
+        el(
+          'div',
+          { className: 'focus-trend-grid' },
+          stats.dailyTrend.map((d) =>
+            el(
+              'div',
+              { className: 'focus-trend-col' },
+              el('span', { className: 'label-md tabular', text: `${d.minutes}m` }),
+              el('progress', { className: 'focus-progress', value: d.minutes, max: maxDay, 'aria-label': `${d.label} ${d.minutes} 分钟` }),
+              el('span', { className: 'label-md text-muted tabular', text: d.label }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (stats.totalSessions === 0) {
+      container.appendChild(
+        el('p', { className: 'body-md text-muted', text: '暂无专注记录，点击任意任务旁的播放按钮即可开始专注。' }),
+      );
+      return;
+    }
+
+    // Per-task vs estimate
+    container.appendChild(
+      el(
+        'div',
+        { className: 'focus-section' },
+        el('h3', { className: 'label-lg', text: '任务专注统计（实际 vs 预计）' }),
+        el(
+          'div',
+          { className: 'focus-list' },
+          stats.taskStats.map((t) => {
+            const maxVal = t.estimateMinutes ? Math.max(t.estimateMinutes, t.minutes) : Math.max(1, stats.taskStats[0].minutes);
+            const rightLabel = t.estimateMinutes ? `${t.minutes} / ${t.estimateMinutes} 分钟` : `${t.minutes} 分钟 · ${t.count} 次`;
+            return el(
+              'div',
+              { className: 'focus-stat-row' },
+              el(
+                'div',
+                { className: 'focus-stat-row-top' },
+                el('span', { className: 'body-md truncate', text: t.title }),
+                el('span', { className: 'label-md text-muted tabular', text: rightLabel }),
+              ),
+              el('progress', { className: 'focus-progress', value: t.minutes, max: maxVal }),
+            );
+          }),
+        ),
+      ),
+    );
+
+    // Per-course breakdown
+    container.appendChild(
+      el(
+        'div',
+        { className: 'focus-section' },
+        el('h3', { className: 'label-lg', text: '课程分布' }),
+        el(
+          'div',
+          { className: 'focus-list' },
+          stats.courseStats.map((c) =>
+            el(
+              'div',
+              { className: 'focus-stat-row' },
+              el(
+                'div',
+                { className: 'focus-stat-row-top' },
+                el('span', { className: 'body-md truncate', text: c.name }),
+                el('span', { className: 'label-md text-muted tabular', text: `${c.minutes} 分钟 · ${c.count} 次` }),
+              ),
+              el('progress', { className: 'focus-progress', value: c.minutes, max: Math.max(1, stats.totalMinutes) }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Timeline
+    container.appendChild(
+      el(
+        'div',
+        { className: 'focus-section' },
+        el('h3', { className: 'label-lg', text: '最近专注记录' }),
+        el(
+          'div',
+          { className: 'focus-list' },
+          stats.timeline.map((s) => {
+            const task = state.tasks.get(s.taskId);
+            const d = new Date(s.startedAt);
+            const ts = `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+            return el(
+              'div',
+              { className: 'focus-timeline-row' },
+              el(
+                'div',
+                { className: 'inspector-focus-meta' },
+                el('span', { className: 'body-md truncate', text: task ? task.title : '已删除任务' }),
+                el('span', { className: 'label-md text-muted tabular', text: `${ts} · ${s.mode === 'POMODORO' ? '番茄钟' : '正计时'}` }),
+              ),
+              el('span', { className: 'badge badge--sm badge--focus tabular', text: `${s.focusedMinutes} 分钟` }),
+            );
+          }),
+        ),
+      ),
+    );
   }
 
   /* ==================== Bootstrap & Event Binding ==================== */
@@ -10723,6 +11646,7 @@
         clearPollTimers();
         return;
       }
+      refreshFocusTimerTick();
       if (state.token && state.pollingActive) {
         if (!state.pullInFlight) {
           pullSync(false, { passive: true });
@@ -10780,6 +11704,18 @@
     if (slotPickerModal) {
       slotPickerModal.addEventListener('click', (e) => {
         if (e.target === slotPickerModal) closeSlotPickerModal({ restoreFocus: true });
+      });
+    }
+
+    const topbarFocusPill = document.getElementById('topbar-focus-pill');
+    if (topbarFocusPill) {
+      topbarFocusPill.addEventListener('click', () => openFocusModal({ tab: 'timer' }));
+    }
+
+    const focusModalEl = document.getElementById('focus-modal');
+    if (focusModalEl) {
+      focusModalEl.addEventListener('click', (e) => {
+        if (e.target === focusModalEl) closeFocusModal();
       });
     }
 
@@ -10850,6 +11786,10 @@
         tag === 'SELECT' ||
         Boolean(target && target.isContentEditable);
       if (e.key === 'Escape') {
+        if (state.focusModal) {
+          closeFocusModal();
+          return;
+        }
         if (state.slotPickerModal) {
           closeSlotPickerModal({ restoreFocus: true });
           return;

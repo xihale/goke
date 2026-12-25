@@ -43,6 +43,11 @@ sealed interface DeepLink {
     data class ShareImport(
         val input: String,
     ) : DeepLink
+
+    /** 打开任务专注计时页。 */
+    data class FocusTimer(
+        val taskId: String? = null,
+    ) : DeepLink
 }
 
 object DeepLinks {
@@ -127,6 +132,15 @@ object DeepLinks {
             .authority("grades")
             .build()
 
+    fun focusTimerUri(taskId: String? = null): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("focus")
+            .apply {
+                if (!taskId.isNullOrBlank()) appendPath(taskId)
+            }.build()
+
     fun parseUri(uri: Uri): DeepLink? {
         if (uri.scheme != SCHEME) return null
         return when (uri.host) {
@@ -177,6 +191,10 @@ object DeepLinks {
                         ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
                         ?: uri.toString()
                 DeepLink.ShareImport(input)
+            }
+
+            "focus" -> {
+                DeepLink.FocusTimer(uri.lastPathSegment?.takeIf { it.isNotBlank() })
             }
 
             else -> {

@@ -115,6 +115,8 @@ import app.goke.ui.screens.EditTimetableScreen
 import app.goke.ui.screens.EvaluationScreen
 import app.goke.ui.screens.ExamsScreen
 import app.goke.ui.screens.FaqScreen
+import app.goke.ui.screens.FocusStatsScreen
+import app.goke.ui.screens.FocusTimerScreen
 import app.goke.ui.screens.GradesScreen
 import app.goke.ui.screens.HotWaterBillsScreen
 import app.goke.ui.screens.HotWaterScreen
@@ -288,6 +290,10 @@ fun GokeRoot(
 
             is DeepLink.ShareImport -> {
                 nav.push(Route.ShareImport(l.input))
+            }
+
+            is DeepLink.FocusTimer -> {
+                nav.push(Route.FocusTimer(l.taskId))
             }
 
             is DeepLink.Add -> {
@@ -1092,6 +1098,14 @@ private fun RouteContent(
                 pendingListNameArg = route.pendingListName,
                 onBack = onBack,
             )
+        }
+
+        is Route.FocusTimer -> {
+            FocusTimerScreen(taskId = route.taskId, onBack = onBack)
+        }
+
+        Route.FocusStats -> {
+            FocusStatsScreen(onBack = onBack)
         }
     }
 }

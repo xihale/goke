@@ -147,6 +147,10 @@
         <div id="topbar-left" class="topbar-left"></div>
         <div id="topbar-center" class="topbar-center"></div>
         <div class="topbar-right">
+          <button id="topbar-focus-pill" class="badge badge--interactive badge--focus hidden" type="button" title="打开专注计时器">
+            <span class="status-dot status-dot-busy" aria-hidden="true"></span>
+            <span id="topbar-focus-text" class="label-md tabular">25:00</span>
+          </button>
           <button id="topbar-shortcuts-btn" class="icon-btn topbar-desktop-only" type="button" title="快捷键帮助 (?)" aria-label="快捷键帮助">
             <span class="nav-icon" data-icon-slot="help" data-icon-size="ic-18" aria-hidden="true"></span>
           </button>
@@ -212,6 +216,9 @@
 
   <!-- Multi-line Quick-Add Batch Preview Modal -->
   <div id="batch-preview-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="batch-preview-title"></div>
+
+  <!-- Focus Timer & Statistics Modal -->
+  <div id="focus-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="focus-modal-title"></div>
 
   <!-- Floating Multi-Select Batch Action Bar -->
   <div id="bulk-action-bar" class="bulk-bar hidden" role="toolbar" aria-label="批量操作工具栏"></div>

@@ -236,6 +236,11 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".focus.FocusTimerService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".notify.ReminderAlertService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
