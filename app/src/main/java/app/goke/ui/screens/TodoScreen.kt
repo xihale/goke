@@ -186,6 +186,13 @@ fun TodoScreen() {
     val todoIndex = remember(snap, today, todoIndexEpoch) { todoIndexOf(snap, nowState.peek()) }
     val workspaceTags = remember(snap.tasks) { TodoSearch.workspaceTags(snap.tasks) }
     val q = remember(queryText) { TodoSearch.parse(queryText) }
+    val queryMatchesAnyTask =
+        remember(todoIndex, q) {
+            q.isEmpty ||
+                todoIndex.topTasks.any { t ->
+                    TodoSearch.matches(q, t, todoIndex.subtasksByParent[t.id].orEmpty(), todoIndex.listById[t.listId]?.name)
+                }
+        }
     val filtered =
         remember(todoIndex, listFilter, tagFilter, priorityFilter, q) {
             val top = todoIndex.topTasks
@@ -576,9 +583,12 @@ fun TodoScreen() {
                 // 有搜索词或清单/标签/优先级筛选时是「没匹配到」，否则是真空白；有筛选时优先给「清除筛选」与新建两条出路
                 val hasNonSearchFilter = listFilter != null || tagFilter != null || priorityFilter != 0
                 val hasActiveFilter = searchActive || hasNonSearchFilter
+                // 搜索词本身能命中任务、只是被清单/标签/优先级筛选挡住时，只清除非搜索筛选并保留搜索词；
+                // 搜索词本身无命中时直接清空全部筛选并退出搜索。
+                val clearNonSearchFiltersOnly = searchActive && hasNonSearchFilter && queryMatchesAnyTask
                 val emptyPrimaryAction =
                     when {
-                        searchActive && hasNonSearchFilter -> onClearNonSearchFilters
+                        clearNonSearchFiltersOnly -> onClearNonSearchFilters
                         hasActiveFilter -> onClearFilters
                         else -> onOpenQuickAddDefault
                     }
