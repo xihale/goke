@@ -537,6 +537,16 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             route = Route.Parcel,
         ),
         SettingsSearchSpec(
+            id = "faq",
+            titleRes = R.string.faq_title,
+            sectionRes = R.string.about_title,
+            subtitleRes = R.string.faq_entry_desc,
+            keywordsRes = R.string.settings_search_kw_faq,
+            icon = Icons.Rounded.Info,
+            route = Route.Faq(),
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
             id = "update_check",
             titleRes = R.string.update_check,
             sectionRes = R.string.about_title,

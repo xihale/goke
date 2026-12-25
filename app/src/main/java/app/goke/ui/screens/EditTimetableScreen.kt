@@ -666,6 +666,10 @@ private fun JxfwSyncCard(sem: Semester) {
                         },
                     retryEnabled = !state.busy,
                     onStartCaptcha = onStartCaptcha,
+                    onPortalSelfCheck = {
+                        app.portalChecker.requestAutoCheckOnNextOpen()
+                        nav.push(Route.Reliability)
+                    },
                 )
             }
             Spacer(Modifier.height(12.dp))

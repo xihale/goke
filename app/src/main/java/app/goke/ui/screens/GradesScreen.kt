@@ -193,6 +193,10 @@ fun GradesScreen(onBack: () -> Unit) {
         },
         onOpenEval = { grade -> nav.push(Route.Evaluation(courseName = grade.name)) },
         onStartCaptcha = captchaRecovery::start,
+        onPortalSelfCheck = {
+            app.portalChecker.requestAutoCheckOnNextOpen()
+            nav.push(Route.Reliability)
+        },
     )
 
     JxfwCaptchaRecoveryHost(captchaRecovery)
@@ -211,6 +215,7 @@ internal fun GradesContent(
     onTranscriptLookup: () -> Unit = {},
     onRetryError: () -> Unit = onRefresh,
     onStartCaptcha: (() -> Unit)? = null,
+    onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
@@ -393,6 +398,7 @@ internal fun GradesContent(
                         onRetry = onRetryError,
                         onOpenJxfw = onOpenJxfw,
                         onStartCaptcha = onStartCaptcha,
+                        onPortalSelfCheck = onPortalSelfCheck,
                     )
                 }
             }
@@ -717,12 +723,14 @@ internal fun GradesErrorBanner(
     onOpenJxfw: () -> Unit,
     onRetry: () -> Unit,
     onStartCaptcha: (() -> Unit)? = null,
+    onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
     val kind = gradesState.lastErrorKind
     val raw = gradesState.lastError
     val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
     val needsRelogin = ErrorMessageMapper.suggestsRelogin(raw, kind)
+    val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(raw, kind)
     val isUnexpected =
         kind == null ||
             kind == JxfwException.Kind.NETWORK ||
@@ -747,6 +755,7 @@ internal fun GradesErrorBanner(
         primaryActionEnabled = !busy,
         secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
         onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        onPortalSelfCheck = if (suggestsSelfCheck) onPortalSelfCheck else null,
         trailingAction = {
             if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
                 TextButton(

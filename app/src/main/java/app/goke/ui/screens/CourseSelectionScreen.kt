@@ -246,6 +246,10 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
                     }
             }
         },
+        onPortalSelfCheck = {
+            app.portalChecker.requestAutoCheckOnNextOpen()
+            nav.push(Route.Reliability)
+        },
     )
 
     JxfwCaptchaRecoveryHost(captchaRecovery)
@@ -265,6 +269,7 @@ internal fun CourseSelectionContent(
     onEnroll: (XkCourseItem) -> Unit,
     onDrop: (XkCourseItem) -> Unit,
     onStartCaptcha: (() -> Unit)? = null,
+    onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     var tab by rememberSaveable { mutableStateOf(XkTab.AVAILABLE) }
     var searchKey by rememberSaveable { mutableStateOf(xkState.searchKey.ifBlank { "kcmc" }) }
@@ -356,6 +361,7 @@ internal fun CourseSelectionContent(
                             onRetry = onRefresh,
                             onOpenJxfw = onOpenJxfw,
                             onStartCaptcha = onStartCaptcha,
+                            onPortalSelfCheck = onPortalSelfCheck,
                         )
                     }
                 }
@@ -626,6 +632,7 @@ private fun XkErrorBanner(
     onRetry: () -> Unit,
     onOpenJxfw: () -> Unit,
     onStartCaptcha: (() -> Unit)? = null,
+    onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     MintCard(color = MaterialTheme.colorScheme.errorContainer) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -635,6 +642,7 @@ private fun XkErrorBanner(
                 onRetry = onRetry,
                 onStartCaptcha = onStartCaptcha,
                 captchaActionColor = MaterialTheme.colorScheme.error,
+                onPortalSelfCheck = onPortalSelfCheck,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(

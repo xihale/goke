@@ -59,6 +59,10 @@ class ErrorReporter(
     private val breadcrumbs = ArrayDeque<String>(MAX_BREADCRUMBS)
     private var lastCrumbKey: String? = null
 
+    /** Optional provider returning the latest sanitized campus-portal reachability summary. */
+    @Volatile
+    var portalSummaryProvider: (() -> String?)? = null
+
     private val _reports = MutableStateFlow<List<ErrorReport>>(emptyList())
     val reports: StateFlow<List<ErrorReport>> = _reports.asStateFlow()
 
@@ -107,6 +111,9 @@ class ErrorReporter(
 
     /** 返回当前网络状态摘要（未 attach 时为 "unknown"）。 */
     fun networkSummary(): String = currentNetworkSummary()
+
+    /** 返回最近一次校园门户连通性自检摘要（未检测时为 null）。 */
+    fun latestPortalSummary(): String? = portalSummaryProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }
 
     /** 构建未命中 ErrorReport 时的兜底诊断文本，包含环境、网络、额外上下文与最近面包屑。 */
     fun formatFallbackDetail(
@@ -481,12 +488,19 @@ class ErrorReporter(
             extraContext: Map<String, String> = emptyMap(),
             recentBreadcrumbs: List<String> = emptyList(),
             networkSummary: String? = null,
+            portalSummary: String? = null,
         ): String {
-            val matched = findMatchingReport(errorSummary, reports, extraContext)
+            val mergedExtra =
+                if (!portalSummary.isNullOrBlank() && "portal_check" !in extraContext) {
+                    extraContext + ("portal_check" to portalSummary)
+                } else {
+                    extraContext
+                }
+            val matched = findMatchingReport(errorSummary, reports, mergedExtra)
             if (matched != null) {
                 val base = matched.detail.trimEnd()
                 val extraLines =
-                    sanitizedExtraEntries(extraContext).filter { (k, v) ->
+                    sanitizedExtraEntries(mergedExtra).filter { (k, v) ->
                         !isAlreadyPresentInDetail(base, k, v)
                     }
                 if (extraLines.isEmpty()) return base
@@ -499,7 +513,7 @@ class ErrorReporter(
             }
             return formatFallbackDetail(
                 errorSummary = errorSummary,
-                extraContext = extraContext,
+                extraContext = mergedExtra,
                 recentBreadcrumbs = recentBreadcrumbs,
                 networkSummary = networkSummary,
             )

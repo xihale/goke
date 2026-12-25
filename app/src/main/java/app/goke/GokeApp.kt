@@ -32,6 +32,7 @@ import app.goke.data.CourseColorMode
 import app.goke.data.ErrorReporter
 import app.goke.data.MintDb
 import app.goke.data.ParcelRuleStore
+import app.goke.data.PortalReachabilityChecker
 import app.goke.data.Repository
 import app.goke.data.SecretStore
 import app.goke.data.Settings
@@ -78,6 +79,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** 应用级容器：数据仓库、设置、密钥、提醒调度、本地 MCP 与高级修改预览控制器。open 仅为测试子类（SmokeTestApp）服务。 */
 open class GokeApp : Application() {
     val errors = ErrorReporter()
+    val portalChecker = PortalReachabilityChecker()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors.coroutineExceptionHandler)
     lateinit var repo: Repository
         private set
@@ -154,6 +156,7 @@ open class GokeApp : Application() {
                 JxfwSync.migrateExamTasksToCourses(repo.snapshot.value, System.currentTimeMillis())?.let { repo.commit(it) }
             }
         parcelRules = ParcelRuleStore(this)
+        errors.portalSummaryProvider = { portalChecker.latestCompactSummary() }
         secrets = SecretStore(this)
         reminders = ReminderScheduler(this)
         advanced = AdvancedController(this)

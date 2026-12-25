@@ -81,6 +81,12 @@ sealed interface Route {
 
     @Serializable data object About : Route
 
+    /** 离线帮助与常见问题；[initialArticleId] 非空时自动展开对应条目，[initialCategory] 非空时预设分类筛选。 */
+    @Serializable data class Faq(
+        val initialArticleId: String? = null,
+        val initialCategory: String? = null,
+    ) : Route
+
     @Serializable data object Data : Route
 
     @Serializable data object TimetableShare : Route

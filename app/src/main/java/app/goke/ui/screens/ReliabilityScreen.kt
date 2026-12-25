@@ -16,21 +16,31 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,19 +53,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.data.FaqCatalog
+import app.goke.data.PortalCheckSnapshot
+import app.goke.data.PortalDiagnosticsFormatter
+import app.goke.data.PortalProbeResult
+import app.goke.data.PortalProbeStatus
 import app.goke.notify.Notifications
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Route
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintSearchBar
+import app.goke.ui.components.NavRow
+import app.goke.ui.components.QqGroupCardDialog
+import app.goke.ui.components.copyErrorText
+import app.goke.ui.components.mintClickable
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -74,18 +101,33 @@ private data class ReliabilityState(
 )
 
 /**
- * 提醒可靠性自检：逐项检查会让提醒「悄悄失效」的系统设置，并给出一键跳转；
- * 国产系统（小米 / MIUI 等）的自启动与后台限制没有公开 API 可检测，只能给出操作指引。
+ * 权限与自检页：
+ * 1. 校园网与教务连通性自检（用户点击或刷新触发，探测 authserver / jxfw 的 DNS 与 HTTPS 可达性，
+ *    支持一键跳转对应离线 VPN/故障指引与复制脱敏诊断摘要）；
+ * 2. 离线常见问题快速检索与展开；
+ * 3. 提醒可靠性系统权限自检与厂商指引。
  */
 @Composable
 fun ReliabilityScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
+    val nav = LocalNav.current
     var state by remember { mutableStateOf(ReliabilityState()) }
+    val portalSnapshot by app.portalChecker.snapshot.collectAsStateWithLifecycle()
+    val errorReports by app.errors.reports.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
-    fun refresh() {
+    val faqBundle = remember(ctx) { FaqCatalog.load(ctx) }
+    var faqQuery by remember { mutableStateOf("") }
+    var expandedFaqIds by remember {
+        mutableStateOf(setOf(FaqCatalog.ARTICLE_VPN_GUIDE))
+    }
+    var copiedSummary by remember { mutableStateOf(false) }
+    var showQqGroupDialog by remember { mutableStateOf(false) }
+
+    fun refreshPermissions() {
         scope.launch {
             val s =
                 withContext(Dispatchers.IO) {
@@ -109,14 +151,27 @@ fun ReliabilityScreen(onBack: () -> Unit) {
         }
     }
 
+    fun runPortalCheck() {
+        if (portalSnapshot.isChecking) return
+        copiedSummary = false
+        scope.launch {
+            app.portalChecker.runCheck(ctx)
+        }
+    }
+
     val calPermLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            refresh()
+            refreshPermissions()
         }
 
-    LaunchedEffect(Unit) { refresh() }
-    // 从系统设置页回来后在异步协程中重新检测
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
+    LaunchedEffect(Unit) {
+        refreshPermissions()
+        if (app.portalChecker.consumePendingAutoCheck()) {
+            runPortalCheck()
+        }
+    }
+    // 从系统设置页回来后在异步协程中重新检测本地权限（不静默探测网络）
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshPermissions() }
 
     val notifOn = state.notifOn
     val channelOn = state.channelOn
@@ -143,7 +198,35 @@ fun ReliabilityScreen(onBack: () -> Unit) {
         }
     var showOtherVendors by remember { mutableStateOf(false) }
 
-    MintScreen(title = stringResource(R.string.reliability_title), onBack = onBack) {
+    val previewFaqArticles =
+        remember(faqBundle, faqQuery) {
+            val matched = FaqCatalog.filter(bundle = faqBundle, query = faqQuery)
+            if (faqQuery.isBlank()) matched.take(4) else matched.take(6)
+        }
+
+    MintScreen(
+        title = stringResource(R.string.reliability_title),
+        onBack = onBack,
+        actions = {
+            IconButton(
+                onClick = {
+                    refreshPermissions()
+                    runPortalCheck()
+                },
+                enabled = !portalSnapshot.isChecking,
+            ) {
+                if (portalSnapshot.isChecking) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.portal_refresh_cd),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        },
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -153,19 +236,128 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (!anyIssue) {
-                // 四项全部就绪时的安心状态卡，避免整屏看起来像坏了
-                ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            PortalStatusBanner(
+                snapshot = portalSnapshot,
+                permissionsAllOk = !anyIssue,
+            )
+
+            // 校园网与教务连通性
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.portal_section_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = ::runPortalCheck,
+                        enabled = !portalSnapshot.isChecking,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Text(
-                            stringResource(R.string.settings_perm_desc_ok),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            text =
+                                stringResource(
+                                    when {
+                                        portalSnapshot.isChecking -> R.string.portal_checking
+                                        portalSnapshot.hasChecked -> R.string.portal_recheck_action
+                                        else -> R.string.portal_check_action
+                                    },
+                                ),
                         )
                     }
                 }
+                ExpressiveGroup {
+                    portalSnapshot.results.forEach { result ->
+                        item {
+                            PortalProbeRow(
+                                result = result,
+                                onOpenFaqArticle = { articleId ->
+                                    nav.push(Route.Faq(initialArticleId = articleId))
+                                },
+                            )
+                        }
+                    }
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val summary =
+                                        PortalDiagnosticsFormatter.formatSummary(
+                                            snapshot = portalSnapshot,
+                                            networkSummary = app.errors.networkSummary(),
+                                            recentErrorSummary = errorReports.firstOrNull()?.summary,
+                                        )
+                                    copyErrorText(ctx, summary, ctx.getString(R.string.portal_copy_summary_done))
+                                    copiedSummary = true
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (copiedSummary) R.string.portal_copy_summary_done else R.string.portal_copy_summary,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
             }
+
+            // 离线常见问题（内联快速检索 + 跳转完整 FAQ）
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.portal_offline_faq_section),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = { nav.push(Route.Faq()) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.faq_view_all))
+                    }
+                }
+                MintSearchBar(
+                    value = faqQuery,
+                    onValueChange = { faqQuery = it },
+                    placeholder = stringResource(R.string.faq_search_placeholder),
+                )
+                if (previewFaqArticles.isNotEmpty()) {
+                    ExpressiveGroup {
+                        previewFaqArticles.forEach { article ->
+                            item {
+                                val expanded = article.id in expandedFaqIds
+                                FaqAccordionRow(
+                                    article = article,
+                                    expanded = expanded,
+                                    onToggle = {
+                                        expandedFaqIds =
+                                            if (expanded) {
+                                                expandedFaqIds - article.id
+                                            } else {
+                                                expandedFaqIds + article.id
+                                            }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (anyIssue) {
                 ExpressiveGroup(title = stringResource(R.string.reliability_checks)) {
                     if (!notifOn) {
@@ -282,10 +474,258 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Start) {
                         Button(onClick = {
-                            val ok = app.reminders.scheduleTest(ctx.getString(R.string.reliability_test_title), ctx.getString(R.string.reliability_test_text), 60)
-                            actions.toast(ctx.getString(if (ok) R.string.reliability_test_scheduled else R.string.reliability_test_failed))
+                            val ok = app.reminders.scheduleTest(resources.getString(R.string.reliability_test_title), resources.getString(R.string.reliability_test_text), 60)
+                            actions.toast(resources.getString(if (ok) R.string.reliability_test_scheduled else R.string.reliability_test_failed))
                         }) { Text(stringResource(R.string.reliability_test_button)) }
                     }
+                }
+            }
+            ExpressiveGroup {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.faq_fallback_qq_row),
+                        onClick = { showQqGroupDialog = true },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showQqGroupDialog) {
+        QqGroupCardDialog(
+            groupNumber = QQ_GROUP_NUMBER,
+            joinUrl = QQ_GROUP_URL,
+            onDismiss = { showQqGroupDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun PortalStatusBanner(
+    snapshot: PortalCheckSnapshot,
+    permissionsAllOk: Boolean,
+) {
+    val hasOffline = snapshot.results.any { it.status is PortalProbeStatus.Offline }
+    val hasDnsFailure = snapshot.results.any { it.status is PortalProbeStatus.DnsFailure }
+    val hasConnFailure = snapshot.results.any { it.status is PortalProbeStatus.ConnectionOrTlsFailure }
+
+    when {
+        hasOffline -> {
+            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(
+                        Icons.Rounded.Warning,
+                        null,
+                        Modifier.padding(top = 2.dp).size(24.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.portal_banner_offline_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            stringResource(R.string.portal_banner_offline_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+
+        hasDnsFailure -> {
+            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(
+                        Icons.Rounded.Warning,
+                        null,
+                        Modifier.padding(top = 2.dp).size(24.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.portal_banner_dns_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            stringResource(R.string.portal_banner_dns_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+
+        hasConnFailure -> {
+            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(
+                        Icons.Rounded.Warning,
+                        null,
+                        Modifier.padding(top = 2.dp).size(24.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.portal_banner_conn_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            stringResource(R.string.portal_banner_conn_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+
+        snapshot.allReachable -> {
+            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            stringResource(R.string.portal_banner_ok_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Text(
+                            stringResource(if (permissionsAllOk) R.string.settings_perm_desc_ok else R.string.portal_banner_ok_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+
+        permissionsAllOk -> {
+            ExpressiveHeroCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.CheckCircle, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(
+                        stringResource(R.string.settings_perm_desc_ok),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortalProbeRow(
+    result: PortalProbeResult,
+    onOpenFaqArticle: (String) -> Unit,
+) {
+    val labelRes =
+        if (result.target.id == "authserver") {
+            R.string.portal_host_authserver
+        } else {
+            R.string.portal_host_jxfw
+        }
+    val statusText =
+        when (val st = result.status) {
+            PortalProbeStatus.Idle -> {
+                stringResource(R.string.portal_status_idle)
+            }
+
+            PortalProbeStatus.Checking -> {
+                stringResource(R.string.portal_status_checking)
+            }
+
+            is PortalProbeStatus.Reachable -> {
+                stringResource(R.string.portal_status_reachable, st.latencyMs)
+            }
+
+            PortalProbeStatus.DnsFailure -> {
+                stringResource(R.string.portal_status_dns_failure)
+            }
+
+            is PortalProbeStatus.ConnectionOrTlsFailure -> {
+                stringResource(if (st.isTimeout) R.string.portal_status_timeout else R.string.portal_status_connection_tls)
+            }
+
+            PortalProbeStatus.Offline -> {
+                stringResource(R.string.portal_status_offline)
+            }
+        }
+    val statusColor =
+        when (result.status) {
+            PortalProbeStatus.Idle, PortalProbeStatus.Checking -> MaterialTheme.colorScheme.onSurfaceVariant
+            is PortalProbeStatus.Reachable -> MintTheme.colors.added
+            PortalProbeStatus.DnsFailure, PortalProbeStatus.Offline -> MintTheme.colors.removed
+            is PortalProbeStatus.ConnectionOrTlsFailure -> MintTheme.colors.modified
+        }
+    val guideLabelRes =
+        when (result.status) {
+            PortalProbeStatus.DnsFailure -> R.string.portal_guide_vpn
+            is PortalProbeStatus.ConnectionOrTlsFailure -> R.string.portal_guide_timeout
+            PortalProbeStatus.Offline -> R.string.portal_guide_offline
+            else -> null
+        }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = stringResource(labelRes),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = result.target.host,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (result.status is PortalProbeStatus.Checking) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = statusColor,
+                )
+            }
+            val articleId = result.recommendedFaqArticleId
+            if (guideLabelRes != null && articleId != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 32.dp)
+                            .mintClickable(role = Role.Button) { onOpenFaqArticle(articleId) },
+                ) {
+                    Text(
+                        text = stringResource(guideLabelRes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
                 }
             }
         }

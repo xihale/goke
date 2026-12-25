@@ -590,6 +590,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                     item(key = "error_banner") {
                         val mappedMessage = ErrorMessageMapper.mapMessage(err)
                         val needsRelogin = ErrorMessageMapper.suggestsRelogin(err)
+                        val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(err)
                         val showDiagnostics = ErrorMessageMapper.looksTechnical(err)
                         val reports by app.errors.reports.collectAsStateWithLifecycle()
                         val extraContext =
@@ -607,6 +608,15 @@ fun ErkeScreen(onBack: () -> Unit) {
                             primaryActionEnabled = !isBusy,
                             secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
                             onSecondaryAction = if (needsRelogin) ({ nav.push(Route.Jxfw(returnToCaller = true)) }) else null,
+                            onPortalSelfCheck =
+                                if (suggestsSelfCheck) {
+                                    {
+                                        app.portalChecker.requestAutoCheckOnNextOpen()
+                                        nav.push(Route.Reliability)
+                                    }
+                                } else {
+                                    null
+                                },
                             trailingAction =
                                 if (showDiagnostics) {
                                     {

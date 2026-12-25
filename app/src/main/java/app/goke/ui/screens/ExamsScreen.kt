@@ -252,6 +252,10 @@ fun ExamsScreen(onBack: () -> Unit) {
         },
         onDeleteExam = deleteExam,
         onOpenReminders = { nav.push(Route.Reminders) },
+        onPortalSelfCheck = {
+            app.portalChecker.requestAutoCheckOnNextOpen()
+            nav.push(Route.Reliability)
+        },
     )
 
     if (showEventSheet) {
@@ -329,6 +333,7 @@ internal fun ExamsContent(
     syncError: String? = null,
     syncErrorKind: JxfwException.Kind? = null,
     onStartCaptcha: (() -> Unit)? = null,
+    onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     val fallbackBadge = stringResource(R.string.kind_exam)
     val examSemesters = remember(snap) { ExamSchedule.semestersWithExams(snap) }
@@ -414,6 +419,7 @@ internal fun ExamsContent(
                             onRetry = if (!busy) onSync else null,
                             retryEnabled = !busy,
                             onStartCaptcha = onStartCaptcha,
+                            onPortalSelfCheck = onPortalSelfCheck,
                         )
                     }
                 }

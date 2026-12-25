@@ -1609,12 +1609,14 @@ fun MintErrorBanner(
     secondaryActionLabel: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
     secondaryActionEnabled: Boolean = true,
+    onPortalSelfCheck: (() -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val hasActions =
         (primaryActionLabel != null && onPrimaryAction != null) ||
             (secondaryActionLabel != null && onSecondaryAction != null) ||
+            onPortalSelfCheck != null ||
             trailingAction != null
     MintCard(
         modifier = modifier.fillMaxWidth(),
@@ -1668,6 +1670,15 @@ fun MintErrorBanner(
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text(secondaryActionLabel)
+                        }
+                    }
+                    if (onPortalSelfCheck != null) {
+                        TextButton(
+                            onClick = onPortalSelfCheck,
+                            colors = ButtonDefaults.textButtonColors(contentColor = scheme.onErrorContainer),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.error_banner_portal_check))
                         }
                     }
                     trailingAction?.invoke()
