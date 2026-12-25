@@ -84,6 +84,7 @@ import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInNew
 import app.goke.ui.icons.RestartAlt
 import app.goke.ui.icons.Sync
+import app.goke.ui.liveSnapshot
 import app.goke.ui.theme.LocalThemeScope
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
@@ -187,7 +188,6 @@ internal fun JxfwErrorGuidance(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            val reports by app.errors.reports.collectAsStateWithLifecycle()
             val extraContext =
                 remember(kind, raw, host) {
                     buildMap {
@@ -199,9 +199,7 @@ internal fun JxfwErrorGuidance(
                 }
             CopyErrorButton(
                 errorSummary = msg,
-                reports = reports,
                 extraContext = extraContext,
-                reporter = app.errors,
             )
         } else {
             Text(
@@ -292,10 +290,12 @@ internal fun handleJxfwLoginSuccess(
                 ctx.getString(R.string.jxfw_done_toast)
             }
         showToast(message)
+        plan.targetSemesterId?.let { nav.pendingSemesterId = it }
         nav.tab = Tab.TIMETABLE
         nav.clearToRoot()
     } else if (plan != null && plan.skippedReason == null) {
         showToast(ctx.getString(R.string.jxfw_done_toast))
+        plan.targetSemesterId?.let { nav.pendingSemesterId = it }
         nav.tab = Tab.TIMETABLE
         nav.clearToRoot()
     }
@@ -456,6 +456,13 @@ private fun LoginPanel(
     JxfwCaptchaRecoveryHost(captcha)
 }
 
+private data class LastSyncDiff(
+    val before: Snapshot,
+    val after: Snapshot,
+    val report: SyncDiffReport,
+    val semesterId: String?,
+)
+
 @Composable
 private fun AccountPanel(
     state: JxfwState,
@@ -465,6 +472,7 @@ private fun AccountPanel(
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
+    val snap = liveSnapshot()
     val scope = rememberCoroutineScope()
     var showLogout by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -473,7 +481,7 @@ private fun AccountPanel(
     var selectedTerm by remember(state.term) { mutableStateOf(state.term ?: currentTerm) }
     var pendingFullSync by remember { mutableStateOf(true) }
     var pendingForceReset by remember { mutableStateOf(false) }
-    var lastSyncDiff by remember { mutableStateOf<Triple<Snapshot, Snapshot, SyncDiffReport>?>(null) }
+    var lastSyncDiff by remember { mutableStateOf<LastSyncDiff?>(null) }
 
     /** 同步动作：完整同步、强制重置或每周增量同步，完成后直接在课表视图上叠加展示变更预览。 */
     suspend fun runSync(
@@ -492,8 +500,8 @@ private fun AccountPanel(
             val report = plan?.takeIf { !it.isNoop }?.let { TimetableDiff.fromChangeSet(beforeSnap, it.changeSet) }
             if (plan != null && report != null && !report.isEmpty) {
                 val afterSnap = beforeSnap.apply(plan.changeSet, plan.changeSet.createdAt)
-                lastSyncDiff = Triple(beforeSnap, afterSnap, report)
-                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report)
+                lastSyncDiff = LastSyncDiff(beforeSnap, afterSnap, report, plan.targetSemesterId)
+                app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report, semesterId = plan.targetSemesterId)
                 actions.toast(
                     if (forceReset) {
                         ctx.getString(R.string.jxfw_reset_done_toast)
@@ -501,6 +509,7 @@ private fun AccountPanel(
                         ctx.getString(R.string.sync_diff_done_toast, report.notificationSummary())
                     },
                 )
+                plan.targetSemesterId?.let { nav.pendingSemesterId = it }
                 nav.tab = Tab.TIMETABLE
                 nav.clearToRoot()
             } else if (forceReset) {
@@ -593,7 +602,7 @@ private fun AccountPanel(
         }
     }
 
-    lastSyncDiff?.let { (beforeSnap, afterSnap, report) ->
+    lastSyncDiff?.let { diff ->
         MintCard(color = MintTheme.colors.bg(0).copy(alpha = 0.55f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -608,14 +617,15 @@ private fun AccountPanel(
                         color = MintTheme.colors.fg(0),
                     )
                     Text(
-                        report.notificationSummary(),
+                        diff.report.notificationSummary(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 TextButton(
                     onClick = {
-                        app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report)
+                        app.advanced.stageSyncDiffPreview(diff.before, diff.after, diff.report, semesterId = diff.semesterId)
+                        diff.semesterId?.let { nav.pendingSemesterId = it }
                         nav.tab = Tab.TIMETABLE
                         nav.clearToRoot()
                     },
@@ -685,12 +695,18 @@ private fun AccountPanel(
     ExpressiveGroup(title = stringResource(R.string.jxfw_term_picker)) {
         item {
             val currentLabel = stringResource(R.string.jxfw_term_current)
+            val syncedLabel = stringResource(R.string.jxfw_term_synced)
             Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 FlatOptionGroup(
                     options =
                         terms.map { code ->
                             val label = jxfwTermLabel(ctx, code)
-                            code to if (code == currentTerm) "$label · $currentLabel" else label
+                            val tags =
+                                buildList {
+                                    if (code == currentTerm) add(currentLabel)
+                                    if (snap.semesterForTerm(code) != null) add(syncedLabel)
+                                }
+                            code to if (tags.isEmpty()) label else "$label · ${tags.joinToString(" · ")}"
                         },
                     selected = selectedTerm,
                     onSelect = { selectedTerm = it },

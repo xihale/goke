@@ -176,12 +176,9 @@ class TodoEditDraftSubtasksTest {
         // Single Undo must revert parent and all subtasks completely
         val undone =
             runBlocking {
-                app.repo.ensureHistoryLoaded()
-                val opId =
-                    app.repo.history.value
-                        .first()
-                        .id
-                app.repo.undo(opId)
+                val csId = app.repo.lastUndoable?.id
+                assertNotNull("Expected lastUndoable ChangeSet", csId)
+                app.repo.undo(csId)
             }
         assertTrue("Expected single ChangeSet undo to succeed", undone)
         val afterUndo = app.repo.snapshot.value.tasks

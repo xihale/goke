@@ -2852,7 +2852,6 @@ private fun ClassroomErrorBanner(
             errorKind == JxfwException.Kind.NETWORK ||
             errorKind == JxfwException.Kind.PROTOCOL ||
             errorKind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsStateWithLifecycle()
     val host = app.jxfw.portalHost
     val extraContext =
         remember(errorKind, error, host) {
@@ -2908,9 +2907,7 @@ private fun ClassroomErrorBanner(
             if (isUnexpected && error.isNotBlank()) {
                 CopyErrorButton(
                     errorSummary = error,
-                    reports = reports,
                     extraContext = extraContext,
-                    reporter = app.errors,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }

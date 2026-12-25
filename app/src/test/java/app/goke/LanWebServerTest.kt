@@ -307,13 +307,10 @@ class LanWebServerTest {
             assertNotNull(saved)
             assertEquals("来自电脑的新待办", saved!!.title)
 
-            // 验证产生了可撤销的「电脑端编辑」历史记录
-            app.repo.ensureHistoryLoaded()
-            val op =
-                app.repo.history.value
-                    .firstOrNull { it.description == "电脑端编辑" }
-            assertNotNull(op)
-            assertTrue(app.repo.undoable(op!!))
+            // 验证产生了可撤销的「电脑端编辑」单步撤销记录
+            val lastCs = app.repo.lastUndoable
+            assertNotNull(lastCs)
+            assertEquals("电脑端编辑", lastCs!!.description)
 
             // 推送旧时间戳记录应被 LWW 拒绝并返回服务端当前版本
             val staleTask = saved.copy(title = "过期修改", updatedAt = saved.updatedAt - 500L)
@@ -332,7 +329,7 @@ class LanWebServerTest {
             )
 
             // 在手机端撤销该次电脑端编辑后，记录被移除
-            assertTrue(app.repo.undo(op.id))
+            assertTrue(app.repo.undo(lastCs.id))
             assertNull(
                 app.repo.snapshot.value
                     .find("web-task-1"),

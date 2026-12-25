@@ -8,9 +8,9 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.workstudy.WorkStudyLogic
-import app.goke.data.ErrorReporter
 import app.goke.data.Repository
 import app.goke.data.Settings
+import app.goke.data.Telemetry
 import app.goke.mcp.LocalMcpManager
 import app.goke.mcp.LocalMcpTools
 import app.goke.notify.Notifications
@@ -65,18 +65,10 @@ class LanWebManager internal constructor(
         settingsProvider: () -> Settings = { Settings() },
         shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
         subscribedEventsProvider: () -> List<SubscribedEvent> = { emptyList() },
-        errors: ErrorReporter? = null,
     ) : this(
         context = context.applicationContext ?: context,
         repo = repo,
-        scope =
-            CoroutineScope(
-                if (errors != null) {
-                    SupervisorJob() + Dispatchers.IO + errors.coroutineExceptionHandler
-                } else {
-                    SupervisorJob() + Dispatchers.IO
-                },
-            ),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + Telemetry.coroutineExceptionHandler),
         clock = System::currentTimeMillis,
         mcp = mcp,
         settingsProvider = settingsProvider,

@@ -148,6 +148,7 @@ import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoWidgetRange
 import app.goke.data.DarkMode
 import app.goke.data.Settings
+import app.goke.data.Telemetry
 import app.goke.gokeApp
 import app.goke.notify.Notifications
 import app.goke.notify.ReminderAlertService
@@ -159,7 +160,6 @@ import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CourseNoteBox
-import app.goke.ui.components.ErrorReportDialog
 import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.MintSheetOverlay
@@ -339,7 +339,7 @@ class WidgetOverlayActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
+        if (Notifications.isDismissKeyCode(event.keyCode) &&
             event.action == KeyEvent.ACTION_DOWN &&
             event.repeatCount == 0 &&
             Notifications.dismissActiveReminders(this)
@@ -585,7 +585,7 @@ internal fun WidgetOverlayRoot(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                app.errors.record("WidgetOverlay", e)
+                Telemetry.captureException("WidgetOverlay", e)
             } finally {
                 closing = false
             }
@@ -956,15 +956,6 @@ internal fun WidgetOverlayRoot(
                         }
                     }
                 }
-            }
-
-            val pendingError by app.errors.pendingModal.collectAsStateWithLifecycle()
-            val activeError = pendingError
-            if (activeError != null) {
-                ErrorReportDialog(
-                    report = activeError,
-                    onDismiss = { app.errors.dismissPending() },
-                )
             }
         }
     }

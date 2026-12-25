@@ -261,7 +261,8 @@ fun EditTimetableScreen(
         ) {
             if (!isPrimary) {
                 TargetSemesterHeaderBanner(semester = sem.copy(accentColorIndex = accentColorIndex))
-            } else {
+            }
+            if (!sem.isReference) {
                 JxfwSyncCard(sem)
             }
 
@@ -618,7 +619,7 @@ private fun JxfwSyncCard(sem: Semester) {
     fun runFullSync(allowAutoCaptcha: Boolean) {
         scope.launch {
             try {
-                app.jxfw.fullSync()
+                app.jxfw.fullSync(termCode = sem.academicTerm)
                 actions.feedback(FeedbackEvent.SUCCESS)
                 actions.toast(ctx.getString(R.string.jxfw_done_toast))
             } catch (e: JxfwException) {
@@ -660,7 +661,7 @@ private fun JxfwSyncCard(sem: Semester) {
                 Text(stringResource(R.string.jxfw_card_bind_action))
             }
         } else {
-            val termText = state.term?.let { jxfwTermLabel(ctx, it) } ?: sem.name
+            val termText = (sem.academicTerm ?: state.term)?.let { jxfwTermLabel(ctx, it) } ?: sem.name
             Text(
                 ctx.getString(R.string.jxfw_card_bound_meta, state.username.orEmpty(), termText),
                 style = MaterialTheme.typography.bodySmall,

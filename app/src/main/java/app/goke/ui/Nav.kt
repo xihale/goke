@@ -18,6 +18,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.core.change.ChangeSet
+import app.goke.data.Telemetry
 import app.goke.ui.components.UndoPrompt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -51,8 +52,6 @@ sealed interface Route {
     @Serializable data object Widgets : Route
 
     @Serializable data object Trash : Route
-
-    @Serializable data object History : Route
 
     @Serializable data object Parcel : Route
 
@@ -184,6 +183,56 @@ sealed interface Route {
     ) : Route
 }
 
+/** 顶层 Tab 的白名单页面键，供匿名页面统计使用，不含任何业务参数。 */
+fun Tab.screenKey(): String =
+    when (this) {
+        Tab.TODAY -> "today"
+        Tab.TIMETABLE -> "timetable"
+        Tab.CALENDAR -> "calendar"
+        Tab.TODO -> "todo"
+        Tab.ME -> "me"
+    }
+
+/** 二级页 Route 的白名单页面键，供匿名页面统计使用，不含任何业务参数。 */
+fun Route.screenKey(): String =
+    when (this) {
+        Route.EditTimetable -> "edit_timetable"
+        Route.Appearance -> "appearance"
+        Route.TimetableStyle -> "timetable_style"
+        Route.Preferences -> "preferences"
+        Route.Reminders -> "reminders"
+        Route.Widgets -> "widgets"
+        Route.Trash -> "trash"
+        Route.Parcel -> "parcel"
+        Route.ShowSms -> "show_sms"
+        Route.HotWater -> "hot_water"
+        Route.HotWaterBills -> "hot_water_bills"
+        Route.WorkStudy -> "work_study"
+        Route.Erke -> "erke"
+        Route.Repair -> "repair"
+        Route.Mcp -> "mcp"
+        Route.LanWeb -> "lan_web"
+        Route.DeveloperTools -> "developer_tools"
+        Route.Periods -> "periods"
+        Route.About -> "about"
+        Route.Data -> "data"
+        Route.TimetableShare -> "timetable_share"
+        Route.CalendarSync -> "calendar_sync"
+        Route.Jxfw -> "jxfw"
+        Route.JxfwNotices -> "jxfw_notices"
+        Route.Grades -> "grades"
+        Route.Exams -> "exams"
+        Route.PhysicalTest -> "physical_test"
+        Route.Classroom -> "classroom"
+        Route.CourseSelection -> "course_selection"
+        is Route.Evaluation -> "evaluation"
+        Route.Reliability -> "reliability"
+        is Route.Import -> "import"
+        is Route.ShareImport -> "share_import"
+        is Route.CourseEdit -> "course_edit"
+        is Route.TodoEdit -> "todo_edit"
+    }
+
 /**
  * 导航门面：由状态驱动的返回栈（Nav3 风格）替代 NavHostController，避免上游
  * NavHost 内置 PredictiveBackHandler 导致二级页返回锁死。
@@ -224,6 +273,11 @@ class Nav(
     /** 要求课表打开某门课程的只读详情抽屉（DeepLink.Course 用），课表消费后清空。 */
     var pendingCourseId by mutableStateOf<String?>(null)
 
+    /** 要求课表切换到指定学期视图（教务同步指定学期后跳转用），课表消费后清空。 */
+    var pendingSemesterId by mutableStateOf<String?>(null)
+
+    /** 从「今日」逾期摘要跳转待办并立即拉起整理面板（一次性消费）。 */
+    var openTodoTidy by mutableStateOf(false)
     /** 再次点按当前 Tab 时自增，供各 Tab 内滚动回顶部。 */
     var reselect by mutableIntStateOf(0)
 
@@ -301,7 +355,7 @@ class Actions(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                app.errors.record("ActionCommit", e)
+                Telemetry.captureException("ActionCommit", e)
             }
         }
     }
@@ -323,7 +377,7 @@ class Actions(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                app.errors.record("ActionUndo", e)
+                Telemetry.captureException("ActionUndo", e)
             }
         }
     }

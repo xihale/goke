@@ -1097,6 +1097,29 @@ class WidgetsAndCalendarSyncTest {
         }
 
     @Test
+    fun todoWidgetTimeBlockShowsStartRangeInsteadOfEndDue(): Unit =
+        runBlocking {
+            app.repo.load()
+            val today = LocalDate.of(2026, 12, 24)
+            val now = today.atTime(17, 42)
+            val blockStart = today.atTime(23, 30)
+            val reading =
+                Task(
+                    id = Ids.next(),
+                    title = "读书",
+                    blockStart = blockStart,
+                    blockMinutes = 60,
+                    due = blockStart.plusMinutes(60),
+                    dueHasTime = true,
+                )
+            app.repo.commit(Edits.saveAll(app.repo.snapshot.value, listOf(reading), "seed-block", System.currentTimeMillis()))
+
+            val rows = TodoWidgetProvider.rows(app, now, TodoWidgetRange.TODAY)
+            assertEquals(1, rows.size)
+            assertEquals("今天 23:30–00:30", rows.first().due)
+        }
+
+    @Test
     fun widgetCourseColorsFollowSettingsAndAvoidDarkInversion() {
         val darkConfig =
             Configuration(app.resources.configuration).apply {

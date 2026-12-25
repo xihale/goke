@@ -258,7 +258,7 @@ object PortalDiagnosticsFormatter {
         val withoutStudentIds = STUDENT_ID_REGEX.replace(withoutBearer, "<student-id>")
         return withoutStudentIds
             .lineSequence()
-            .map { line -> ErrorReporter.sanitizeDiagnosticValue(line) }
+            .map { line -> TelemetryFilters.sanitizeDiagnosticValue(line) }
             .filter { it.isNotBlank() }
             .joinToString("\n")
     }

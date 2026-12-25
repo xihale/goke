@@ -116,7 +116,6 @@ fun ReliabilityScreen(onBack: () -> Unit) {
     val nav = LocalNav.current
     var state by remember { mutableStateOf(ReliabilityState()) }
     val portalSnapshot by app.portalChecker.snapshot.collectAsStateWithLifecycle()
-    val errorReports by app.errors.reports.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     val faqBundle = remember(ctx) { FaqCatalog.load(ctx) }
@@ -291,8 +290,8 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                                     val summary =
                                         PortalDiagnosticsFormatter.formatSummary(
                                             snapshot = portalSnapshot,
-                                            networkSummary = app.errors.networkSummary(),
-                                            recentErrorSummary = errorReports.firstOrNull()?.summary,
+                                            networkSummary = "n/a",
+                                            recentErrorSummary = null,
                                         )
                                     copyErrorText(ctx, summary, ctx.getString(R.string.portal_copy_summary_done))
                                     copiedSummary = true

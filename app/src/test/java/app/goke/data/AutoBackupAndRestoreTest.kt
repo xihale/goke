@@ -297,13 +297,12 @@ class AutoBackupAndRestoreTest {
     }
 
     @Test
-    fun `MintDb replaceAll rolls back records and oplog atomically on write failure`() {
+    fun `MintDb replaceAll rolls back records atomically on write failure`() {
         val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
         val db = MintDb(app, "atomic-replace-test-${System.nanoTime()}.db")
         try {
             val existingTask = Task("keep-1", "Existing local task", updatedAt = 100L)
-            val existingOp = OpRow("op-1", 100L, "Initial commit", "UI", "{}", null)
-            db.write(upserts = listOf(existingTask), deletes = emptyList(), op = existingOp)
+            db.write(upserts = listOf(existingTask), deletes = emptyList())
 
             db.writableDatabase.execSQL(
                 "CREATE TRIGGER fail_bad_record BEFORE INSERT ON records WHEN NEW.id = 'poison-id' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END",
@@ -319,15 +318,13 @@ class AutoBackupAndRestoreTest {
 
             val recordsAfterFailure = db.loadRecords()
             assertEquals(listOf("keep-1"), recordsAfterFailure.map { it.id })
-            val opsAfterFailure = db.ops(10)
-            assertEquals(listOf("op-1"), opsAfterFailure.map { it.id })
         } finally {
             db.close()
         }
     }
 
     @Test
-    fun `Repository replaceAll preserves in-memory snapshot and history when SQLite replace fails`() =
+    fun `Repository replaceAll preserves in-memory snapshot and lastUndoable when SQLite replace fails`() =
         runBlocking {
             val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
             val db = MintDb(app, "repo-atomic-replace-test-${System.nanoTime()}.db")
@@ -345,8 +342,7 @@ class AutoBackupAndRestoreTest {
                         changes = listOf(Change.Add(initialTask)),
                     ),
                 )
-                repo.ensureHistoryLoaded()
-                assertEquals(1, repo.history.value.size)
+                assertEquals("op-keep", repo.lastUndoable?.id)
                 val expectedRecordIds = db.loadRecords().map { it.id }.toSet()
                 assertTrue("stay-1" in expectedRecordIds)
 
@@ -367,9 +363,8 @@ class AutoBackupAndRestoreTest {
 
                 assertNotNull(repo.snapshot.value.find("stay-1"))
                 assertNull(repo.snapshot.value.find("first-ok"))
-                assertEquals(listOf("op-keep"), repo.history.value.map { it.id })
+                assertEquals("op-keep", repo.lastUndoable?.id)
                 assertEquals(expectedRecordIds, db.loadRecords().map { it.id }.toSet())
-                assertEquals(listOf("op-keep"), db.ops(10).map { it.id })
             } finally {
                 db.close()
             }

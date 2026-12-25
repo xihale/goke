@@ -34,6 +34,7 @@ import app.goke.core.model.Source
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.util.Ids
 import app.goke.data.DemoData
+import app.goke.notify.ReminderAlertService
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
@@ -48,18 +49,37 @@ import java.time.LocalDateTime
 object DebugHooks {
     internal var suppressUiForShots: Boolean = false
     private const val ACTION_MOCK_SYNC_DIFF = "app.goke.debug.ACTION_MOCK_SYNC_DIFF"
+    private const val ACTION_DEBUG_ALERT = "app.goke.debug.ACTION_DEBUG_ALERT"
 
     fun init(ctx: Context) {
         val app = ctx.applicationContext as? GokeApp ?: return
-        val filter = IntentFilter(ACTION_MOCK_SYNC_DIFF)
+        val filter =
+            IntentFilter().apply {
+                addAction(ACTION_MOCK_SYNC_DIFF)
+                addAction(ACTION_DEBUG_ALERT)
+            }
         val receiver =
             object : BroadcastReceiver() {
                 override fun onReceive(
                     context: Context?,
                     intent: Intent?,
                 ) {
-                    if (intent?.action == ACTION_MOCK_SYNC_DIFF) {
-                        triggerMockSyncDiff(app)
+                    when (intent?.action) {
+                        ACTION_MOCK_SYNC_DIFF -> {
+                            triggerMockSyncDiff(app)
+                        }
+
+                        ACTION_DEBUG_ALERT -> {
+                            ReminderAlertService.start(
+                                ctx = app,
+                                id = 99999,
+                                title = "Debug Alert",
+                                text = "Press Volume Down or Pause",
+                                taskId = null,
+                                important = intent.getBooleanExtra("important", true),
+                                courseId = null,
+                            )
+                        }
                     }
                 }
             }

@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)">
   <link rel="canonical" href="https://goke.xeed.ink/privacy.html">
   <meta property="og:title" content="工课 Goke — 隐私政策">
-  <meta property="og:description" content="本地优先、无广告、无第三方商业 SDK。工课个人信息保护与权限说明。">
+  <meta property="og:description" content="本地优先、无广告；匿名统计与崩溃上报需明确同意并可随时关闭。工课个人信息保护与权限说明。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://goke.xeed.ink/privacy.html">
   <link rel="icon" href="./assets/logo.svg" type="image/svg+xml">
@@ -46,9 +46,9 @@
     <section class="doc-hero" aria-labelledby="policyTitle">
       <span class="sec-eyebrow">隐私与权限说明</span>
       <h1 id="policyTitle">工课隐私政策</h1>
-      <p class="doc-intro"><strong>工课</strong>（Android 包名：<code>app.goke</code> / iOS Bundle ID：<code>app.goke.ios</code>，以下简称“本应用”）由个人开发者开发并维护，是一款面向高校学生的本地优先课表与日程管理工具。本应用无商业广告、无第三方商业统计或推送 SDK，不会出售或向第三方提供您的个人信息。</p>
+      <p class="doc-intro"><strong>工课</strong>（Android 包名：<code>app.goke</code> / iOS Bundle ID：<code>app.goke.ios</code>，以下简称“本应用”）由个人开发者开发并维护，是一款面向高校学生的本地优先课表与日程管理工具。本应用无商业广告、无推送 SDK，不会出售您的个人信息，也不会为广告目的向第三方共享数据；Android 版仅在您明确同意后，通过第三方数据处理者 PostHog Cloud（PostHog Inc.，欧盟区域）处理匿名使用统计与崩溃上报，详见下文。</p>
       <div class="doc-meta">
-        <span class="doc-chip">生效日期：2026 年 11 月 30 日</span>
+        <span class="doc-chip">生效日期：2026 年 12 月 23 日</span>
         <span class="doc-chip">最近更新：2026 年 12 月 23 日</span>
         <span class="doc-chip">联系邮箱：<a href="mailto:goke@xihale.top">goke@xihale.top</a></span>
       </div>
@@ -58,8 +58,8 @@
           <span>课表、待办与凭据默认仅保存在您的设备本地，不强制登录云端。</span>
         </div>
         <div class="doc-pillar">
-          <strong>零商业 SDK</strong>
-          <span>不含广告、第三方商业埋点或推送 SDK，绝不出售或共享个人数据。</span>
+          <strong>无广告 · 统计需同意</strong>
+          <span>不含广告与推送 SDK；匿名统计与崩溃上报仅在您明确同意后交由 PostHog（欧盟区域）处理，可随时关闭。</span>
         </div>
         <div class="doc-pillar">
           <strong>权限按需申请</strong>
@@ -87,16 +87,16 @@
       <article class="card doc-article">
         <section class="doc-sec" id="scope">
           <h2>一、我们收集与处理的个人信息范围</h2>
-          <p>在 Android 与 iOS 版中，首次启动会直接进入课表页，自动更新检查与每日匿名活跃统计均会延后至您确认首次提示或后续会话后再按设置执行。</p>
+          <p>Android 版在您确认应用内的匿名统计提示之前，不会初始化 PostHog SDK，也不会发起任何统计或崩溃上报请求（自动更新检查同样延后至确认之后）；从旧版本升级的用户会重新看到说明，需再次明确允许后才开始上报，选择「关闭」则保持不初始化。iOS 版首次启动直接进入课表页，自动更新检查与匿名统计均延后至您确认首次提示后按设置执行。</p>
           <ul>
             <li><strong>本地课表、待办与日程数据</strong>：您手动录入或通过 ICS / CSV / Excel（<code>.xlsx</code>）文件导入的课程、考试、倒计时、待办与提醒配置默认仅保存在您的设备本地数据库中，不会自动上传至任何服务器。</li>
             <li><strong>自建云端同步（可选功能）</strong>：仅当您在设置中主动填写自托管同步服务器地址并登录账号时，本应用才会将您的数据通过网络与您指定的服务器同步。</li>
             <li><strong>局域网电脑端管理与本地 MCP（可选功能）</strong>：仅当您在手机端主动开启「局域网电脑端管理」或本地 MCP 服务时，本应用才会在当前局域网 Wi-Fi 内启动本地服务，供同一网络下的电脑浏览器或本地 AI 助手通过 6 位连接码验证后读写课表、待办、快递、勤工助学排班数据及查询本地 MCP 状态接口；相关通信仅在本地局域网内完成，不会上传至任何第三方或云端服务器。</li>
             <li><strong>教务信息导入（可选功能）</strong>：仅当您主动输入教务系统账号密码并触发同步时，本应用才会直接与校园教务服务通信以拉取您的个人课表、成绩或空教室信息；凭据仅使用系统安全存储保存在本地设备中。</li>
             <li><strong>系统日历双向同步（可选功能）</strong>：仅当您在设置中开启系统日历同步后，本应用才会读取和写入您指定日历账户中的课程与日程事件。</li>
-            <li><strong>取件码识别（可选功能）</strong>：当您开启取件识别并授权通知监听或短信权限时，本应用仅在本地设备离线匹配快递取件信息中的取件码与驿站名称并生成待办，不会上传短信或通知原文；您也可仅通过系统分享或手动粘贴文本使用该功能。</li>
-            <li><strong>每日匿名活跃统计（默认开启，首次进入明示并可随时关闭）</strong>：为统计各版本与系统的基础分布，在您确认首次提示后，本应用每天前台最多向开发者自建服务发送 1 次极简聚合计数（仅包含平台、渠道、应用版本号与系统大版本）。该统计<strong>不采集任何设备标识（无 Android ID / OAID / IDFA / UUID）、不落盘 IP 地址、不包含任何课表或个人数据</strong>，且不使用任何第三方统计 SDK；您可在首次提示或「我的 → 关于」中随时关闭。</li>
-            <li><strong>主动一键匿名错误上报（可选功能）</strong>：当应用捕获到异常时，仅在您主动点击「一键匿名上报」后，才会将已脱敏的报错堆栈、应用版本与设备型号发送至开发者自建服务，并返回一个短识别码（如 <code>GK-XXXX-XXXX</code>）供您发给开发者排查；服务端默认保留 30 天后自动清理。</li>
+            <li><strong>取件码识别（可选功能）</strong>：当您开启取件识别并授权通知监听或短信权限（短信权限仅 Android 可选）时，本应用仅在本地设备离线匹配快递取件信息中的取件码与驿站名称并生成待办，不会上传短信或通知原文；您也可仅通过系统分享或手动粘贴文本使用该功能。</li>
+            <li><strong>匿名使用统计与崩溃上报（Android 版，需明确同意，可随时关闭）</strong>：为定位崩溃与了解功能使用情况，Android 版在您同意后通过第三方数据处理者 PostHog Cloud（PostHog Inc.，欧盟区域 <code>eu.i.posthog.com</code>）发送以下数据：匿名安装标识（随机生成的 UUID，作为 PostHog <code>distinct_id</code>，与设备硬件标识无关）、事件名与页面名（仅白名单常量，不含参数）、应用版本与平台、系统版本、设备型号、经混淆还原（R8 mapping）并脱敏的崩溃堆栈与前置操作步骤，以及您在「反馈问题」中主动填写的备注（脱敏后发送，≤500 字）。<strong>不包含任何课表、待办、成绩、学号或校园账号内容；不采集广告 ID（无 OAID / IDFA / GAID），不采集 IP（已开启 <code>anonymize_ips</code>），不做 GeoIP 定位，未开启 session replay（不录制屏幕）</strong>。同意前 SDK 不初始化、零网络；您可在「我的 → 设置」中随时关闭，关闭后即停止上报。提交反馈后会显示一个 8 位匿名短码，便于您在群内或 Issue 中对照排查问题。</li>
+            <li><strong>iOS 版与未升级的旧版 Android</strong>：仍使用开发者自建服务——每天前台最多发送 1 次极简活跃计数（仅平台、渠道、应用版本号与系统大版本），以及您主动点击「一键匿名上报」后的脱敏报错堆栈、应用版本与设备型号（返回 <code>GK-XXXX-XXXX</code> 回执，服务端保留 30 天后自动清理）；均不含设备标识、不落盘 IP。</li>
           </ul>
         </section>
 
@@ -104,16 +104,16 @@
           <h2>二、系统权限使用说明（按需动态申请）</h2>
           <p>本应用绝不在首次启动时一次性索取权限，所有敏感权限均仅在您主动触发对应功能时申请；拒绝非必要权限不影响课表浏览与待办管理等核心功能。</p>
           <ul>
-            <li><strong>网络权限（<code>INTERNET</code> / 本地网络）</strong>：用于自建云端同步、局域网电脑端 Web 管理与本地 MCP 状态接口（仅限当前局域网 Wi-Fi，需 6 位连接码验证）、课表快传、您主动触发的课表/教务同步与一键匿名错误上报，以及您在确认首次提示且保持开启时的每日匿名活跃统计。</li>
+            <li><strong>网络权限（<code>INTERNET</code> / 本地网络）</strong>：用于自建云端同步、局域网 Web 管理与课表快传、您主动触发的课表/教务同步，以及您明确同意并保持开启时的匿名使用统计与崩溃上报（PostHog）。</li>
             <li><strong>通知权限（<code>POST_NOTIFICATIONS</code>）</strong>：用于课程上课前提醒、待办截止提醒与每日日程摘要通知。</li>
             <li><strong>精确闹钟权限（<code>SCHEDULE_EXACT_ALARM</code>）</strong>：用于确保上课前和待办准点提醒按时触发。</li>
             <li><strong>日历读写权限（<code>READ_CALENDAR</code> / <code>WRITE_CALENDAR</code> / iOS 日历）</strong>：仅在您主动开启“系统日历同步”时用于同步课程与日程事件。</li>
             <li><strong>勿扰模式权限（<code>ACCESS_NOTIFICATION_POLICY</code>）</strong>：仅在您主动开启“上课时段自动静音”时用于切换系统勿扰状态。</li>
             <li><strong>蓝牙权限（<code>BLUETOOTH_SCAN</code> / <code>BLUETOOTH_CONNECT</code>，含 Android 11 及以下兼容定位权限 / iOS 蓝牙）</strong>：仅在您主动使用近场蓝牙硬件控制功能时用于扫描与连接指定外设，Android 12 及以上版本已声明 <code>neverForLocation</code>，不用于定位追踪。</li>
-            <li><strong>短信与通知监听权限（<code>RECEIVE_SMS</code> / <code>READ_SMS</code>，可选；通知监听可选）</strong>：仅在您主动开启“取件码识别”时于本地离线解析快递取件码，绝不上传原文。</li>
+            <li><strong>短信与通知监听权限（<code>RECEIVE_SMS</code> / <code>READ_SMS</code>，仅 Android 可选；通知监听可选）</strong>：仅在您主动开启“取件码识别”时于本地离线解析快递取件码，绝不上传原文。</li>
             <li><strong>忽略电池优化（<code>REQUEST_IGNORE_BATTERY_OPTIMIZATIONS</code>）</strong>：仅在您于可靠性设置中主动引导开启后台保活时使用，以减少提醒被系统冻结的概率。</li>
             <li><strong>开机自启与唤醒（<code>RECEIVE_BOOT_COMPLETED</code> / <code>WAKE_LOCK</code> / <code>VIBRATE</code>）</strong>：用于在设备重启后自动恢复您已设定的课程与待办提醒闹钟，以及长按/拖拽交互触觉反馈。</li>
-            <li><strong>安装应用包权限（<code>REQUEST_INSTALL_PACKAGES</code>）</strong>：仅在您于应用内主动下载新版本安装包时用于唤起系统安装器。</li>
+            <li><strong>安装应用包权限（<code>REQUEST_INSTALL_PACKAGES</code>，仅 Android）</strong>：仅在您于应用内主动下载新版本安装包时用于唤起系统安装器。</li>
           </ul>
         </section>
 
@@ -122,6 +122,7 @@
           <ul>
             <li><strong>存储位置</strong>：本地数据全部存储于应用私有沙箱目录；敏感凭据使用 Android Keystore（AES-256-GCM）或 iOS Keychain 加密保存。</li>
             <li><strong>数据删除</strong>：您可随时在应用内删除单条课程/待办、使用“数据管理”清空本地数据，或直接卸载本应用以彻底清除所有本地数据；若您使用了自建同步服务，可在同步设置中清除或注销远端数据。</li>
+            <li><strong>匿名统计与崩溃数据</strong>：仅存储于 PostHog Cloud 欧盟区域（PostHog Inc. 作为受托数据处理者），保留 1 年（以项目计划设置为准）后自动删除，不生成用户画像；在设置中关闭统计后即停止上报，历史数据按保留期到期清理。</li>
           </ul>
         </section>
 
@@ -132,7 +133,7 @@
 
         <section class="doc-sec" id="contact">
           <h2>五、隐私政策更新与联系方式</h2>
-          <p>如本应用功能或权限发生重大变更，我们将同步更新本页面并在应用内提示。如您对本隐私政策有任何疑问、建议或数据删除请求，请通过以下方式与我们联系：</p>
+          <p>如本应用功能或权限发生重大变更，我们将同步更新本页面并在应用内提示；涉及处理目的或第三方数据处理者变更时，Android 版会以版本化提示重新向您说明，并需您重新明确允许后才会启用相关统计。如您对本隐私政策有任何疑问、建议或数据删除请求，请通过以下方式与我们联系：</p>
           <dl class="doc-contact-list">
             <div class="doc-contact-row">
               <dt>应用名称</dt>

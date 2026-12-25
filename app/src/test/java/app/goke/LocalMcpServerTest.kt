@@ -9,6 +9,8 @@ import app.goke.core.campus.WorkStudyBrief
 import app.goke.core.campus.WorkStudyMonthCache
 import app.goke.core.campus.WorkStudyState
 import app.goke.core.campus.WorkStudyTimesheetItem
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.change.Edits
 import app.goke.core.jxfw.EvalItem
 import app.goke.core.jxfw.JxfwGrade
@@ -18,6 +20,7 @@ import app.goke.core.jxfw.JxfwStudyPlan
 import app.goke.core.jxfw.TzcsYearReport
 import app.goke.core.model.Course
 import app.goke.core.model.EventKind
+import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.data.DemoData
@@ -238,8 +241,8 @@ class LocalMcpServerTest {
         assertTrue("quick_add_task" in toolNames)
         assertTrue("list_trash" in toolNames)
         assertTrue("restore_trash" in toolNames)
-        assertTrue("list_changes" in toolNames)
-        assertTrue("redo_change" in toolNames)
+        assertFalse("list_changes" in toolNames)
+        assertFalse("redo_change" in toolNames)
         assertTrue("find_free_slots" in toolNames)
         assertTrue("refresh_campus_data" in toolNames)
         assertTrue("query_free_classrooms" in toolNames)
@@ -886,19 +889,28 @@ class LocalMcpServerTest {
         assertFalse(rtErr)
         assertTrue(rtRes["restored"]!!.jsonPrimitive.boolean)
 
-        // 4. list_changes -> undo_change -> redo_change
-        val (lcErr, lcRes) = callTool("list_changes", buildJsonObject { put("limit", 10) })
-        assertFalse(lcErr)
-        assertTrue(lcRes["total"]!!.jsonPrimitive.int >= 1)
+        // 4. single-step undo_change (list_changes / redo_change removed)
+        // restore_trash modified the same task as batch delete, so single-step undo safely rejects it
+        val (staleUndoErr, _) = callTool("undo_change")
+        assertTrue(staleUndoErr)
+
+        val (bcErr, _) =
+            callTool(
+                "batch_tasks",
+                buildJsonObject {
+                    put("ids", json.parseToJsonElement("""["$qaTaskId"]"""))
+                    put("action", "complete")
+                },
+            )
+        assertFalse(bcErr)
 
         val (uErr, uRes) = callTool("undo_change")
         assertFalse(uErr)
-        val undoneId = uRes["changeSetId"]!!.jsonPrimitive.content
         assertTrue(uRes["undone"]!!.jsonPrimitive.boolean)
+        assertTrue(uRes["changeSetId"]!!.jsonPrimitive.content.isNotBlank())
 
-        val (rErr, rRes) = callTool("redo_change", buildJsonObject { put("changeSetId", undoneId) })
-        assertFalse(rErr)
-        assertTrue(rRes["redone"]!!.jsonPrimitive.boolean)
+        val (u2Err, _) = callTool("undo_change")
+        assertTrue(u2Err)
 
         // 5. event CRUD + find_free_slots (use an empty date outside DemoData's semester)
         val (seErr, seRes) =
@@ -1055,6 +1067,59 @@ class LocalMcpServerTest {
         val validStatus = sendRaw(validChunked)
         assertTrue("Expected 200 for valid chunked MCP request but got: $validStatus", validStatus.contains(" 200 "))
     }
+
+    @Test
+    fun listCoursesEmitsAcademicTermAndIsReferenceFlags() =
+        runBlocking {
+            val baseSem = app.repo.snapshot.value.currentSemester!!
+            val termSem =
+                Semester(
+                    id = "sem-term-202601",
+                    name = "2026-2027-1",
+                    week1Monday = baseSem.week1Monday,
+                    totalWeeks = 20,
+                    isCurrent = false,
+                    isReference = false,
+                    academicTerm = "202601",
+                )
+            val refSem =
+                Semester(
+                    id = "sem-ref-partner",
+                    name = "伴侣课表",
+                    week1Monday = baseSem.week1Monday,
+                    totalWeeks = 18,
+                    isCurrent = false,
+                    isReference = true,
+                    academicTerm = "202602",
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = "cs-mcp-semesters",
+                    description = "添加测试学期",
+                    source = Source.MANUAL,
+                    createdAt = 1000L,
+                    changes =
+                        listOf(
+                            Change.Add(termSem),
+                            Change.Add(refSem),
+                        ),
+                ),
+            )
+            val (isErr, res) = callTool("list_courses")
+            assertFalse(isErr)
+            val semesters = res["semesters"]!!.jsonArray.map { it.jsonObject }
+            val defaultObj = semesters.single { it["id"]!!.jsonPrimitive.content == baseSem.id }
+            assertFalse(defaultObj.containsKey("academicTerm"))
+            assertFalse(defaultObj.containsKey("isReference"))
+
+            val termObj = semesters.single { it["id"]!!.jsonPrimitive.content == "sem-term-202601" }
+            assertEquals("202601", termObj["academicTerm"]!!.jsonPrimitive.content)
+            assertFalse(termObj.containsKey("isReference"))
+
+            val refObj = semesters.single { it["id"]!!.jsonPrimitive.content == "sem-ref-partner" }
+            assertEquals("202602", refObj["academicTerm"]!!.jsonPrimitive.content)
+            assertTrue(refObj["isReference"]!!.jsonPrimitive.boolean)
+        }
 
     private fun testEvalItem(
         pdm: String,

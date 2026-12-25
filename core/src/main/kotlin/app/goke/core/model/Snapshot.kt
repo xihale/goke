@@ -29,6 +29,24 @@ data class Snapshot(
             currentSemester
         }
 
+    /** 按教务学年学期代码查找非参考、未删除学期；若存在重复绑定，按主学期 > 在读课程数 > 最新更新时间确定性挑选。 */
+    fun semesterForTerm(term: String): Semester? {
+        val matches = semesters.filter { it.deletedAt == null && !it.isReference && it.academicTerm == term }
+        if (matches.size <= 1) return matches.firstOrNull()
+        val courseCounts =
+            courses
+                .asSequence()
+                .filter { it.deletedAt == null }
+                .groupingBy { it.semesterId }
+                .eachCount()
+        return matches
+            .sortedWith(
+                compareByDescending<Semester> { it.isCurrent }
+                    .thenByDescending { courseCounts[it.id] ?: 0 }
+                    .thenByDescending { it.updatedAt },
+            ).first()
+    }
+
     /** 无墓碑时 [live] 直接返回自身，避免每次调用都复制 6 个列表。按实例缓存（copy 后重算）。 */
     private val hasDeleted: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
         semesters.any { it.deletedAt != null } ||

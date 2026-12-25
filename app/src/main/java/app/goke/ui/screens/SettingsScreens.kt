@@ -108,12 +108,14 @@ import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.TzcsParse
 import app.goke.core.todo.QuickAddConfig
 import app.goke.core.workstudy.WorkStudyLogic
+import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.CourseColorMode
 import app.goke.data.DarkMode
 import app.goke.data.DownloadError
-import app.goke.data.ErrorUploadResult
+import app.goke.data.FeedbackResult
 import app.goke.data.InstallLaunchResult
 import app.goke.data.ReleaseInfo
+import app.goke.data.Telemetry
 import app.goke.data.ThemeContrast
 import app.goke.data.ThemePaletteStyle
 import app.goke.data.ThemeSource
@@ -131,9 +133,9 @@ import app.goke.ui.LocalTabVisible
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.ErrorLogListDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
+import app.goke.ui.components.FeedbackBottomSheet
 import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
@@ -156,12 +158,10 @@ import app.goke.ui.icons.BatterySaver
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Checklist
-import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.Grade
-import app.goke.ui.icons.History
 import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping
 import app.goke.ui.icons.MeetingRoom
@@ -508,9 +508,6 @@ fun SettingsScreen() {
                         ExpressiveGroup(title = stringResource(R.string.me_section_data_connect)) {
                             item { CalendarSyncNavRow { nav.push(Route.CalendarSync) } }
                             item { NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) } }
-                            item { TrashNavRow { nav.push(Route.Trash) } }
-                            item { NavRow(stringResource(R.string.history_title), null, Icons.Rounded.History) { nav.push(Route.History) } }
-                            item { LanWebNavRow { nav.push(Route.LanWeb) } }
                             item { DeveloperToolsNavRow { nav.push(Route.DeveloperTools) } }
                         }
                     }
@@ -1288,25 +1285,6 @@ private fun McpNavRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun TrashNavRow(onOpen: () -> Unit) {
-    val snap = liveSnapshot()
-    val trashCount =
-        remember(snap) {
-            snap.courses.count { it.deletedAt != null } +
-                snap.tasks.count { it.deletedAt != null } +
-                snap.events.count { it.deletedAt != null } +
-                snap.lists.count { it.deletedAt != null }
-        }
-    NavRow(
-        stringResource(R.string.trash_title),
-        null,
-        Icons.Rounded.DeleteSweep,
-        trailing = if (trashCount > 0) stringResource(R.string.conflict_count, trashCount) else null,
-        onClick = onOpen,
-    )
-}
-
-@Composable
 private fun ReliabilityNavRow(
     permOkCount: () -> Int,
     onOpen: () -> Unit,
@@ -1767,9 +1745,8 @@ fun AboutScreen(onBack: () -> Unit) {
     var showIntervalDialog by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
     var showQqGroupDialog by remember { mutableStateOf(false) }
-    var showErrorLogsDialog by remember { mutableStateOf(false) }
+    var showFeedbackSheet by remember { mutableStateOf(false) }
     var dialogInfo by remember { mutableStateOf<ReleaseInfo?>(null) }
-    val errorReports by app.errors.reports.collectAsStateWithLifecycle()
     val pendingInfo =
         remember(
             st.pendingUpdateVersion,
@@ -1960,34 +1937,27 @@ fun AboutScreen(onBack: () -> Unit) {
                     )
                 }
             }
-            ExpressiveGroup(title = stringResource(R.string.error_log_section)) {
+            ExpressiveGroup(title = stringResource(R.string.telemetry_section)) {
                 item {
                     SwitchRow(
                         title = stringResource(R.string.telemetry_switch_title),
                         subtitle = stringResource(R.string.telemetry_switch_desc),
                         checked = st.telemetryEnabled,
                     ) { enabled ->
-                        app.settings.update {
-                            it.copy(telemetryEnabled = enabled, telemetryNoticeSeen = true)
-                        }
-                        if (enabled) {
-                            app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                app.telemetry.maybePingDaily()
-                            }
-                        }
+                        val updated =
+                            st.copy(
+                                telemetryEnabled = enabled,
+                                telemetryNoticeVersion = CURRENT_TELEMETRY_NOTICE_VERSION,
+                            )
+                        app.settings.update { updated }
+                        Telemetry.setEnabled(ctx, isEnabled = enabled, settings = updated)
                     }
                 }
                 item {
                     NavRow(
-                        title = stringResource(R.string.error_log_title),
-                        subtitle = stringResource(R.string.error_log_desc),
-                        trailing =
-                            if (errorReports.isEmpty()) {
-                                stringResource(R.string.error_log_none)
-                            } else {
-                                stringResource(R.string.error_log_count, errorReports.size)
-                            },
-                        onClick = { showErrorLogsDialog = true },
+                        title = stringResource(R.string.feedback_entry_title),
+                        subtitle = stringResource(R.string.feedback_entry_desc),
+                        onClick = { showFeedbackSheet = true },
                     )
                 }
             }
@@ -2040,18 +2010,10 @@ fun AboutScreen(onBack: () -> Unit) {
         OssLicensesDialog(onDismiss = { showLicenseDialog = false })
     }
 
-    if (showErrorLogsDialog) {
-        ErrorLogListDialog(
-            reports = errorReports,
-            onClear = { app.errors.clearHistory() },
-            onDismiss = { showErrorLogsDialog = false },
-            onUpload = { report ->
-                val result = app.telemetry.uploadErrorReport(report)
-                if (result is ErrorUploadResult.Success) {
-                    app.errors.markUploaded(report.id, result.code)
-                }
-                result
-            },
+    if (showFeedbackSheet) {
+        FeedbackBottomSheet(
+            telemetryEnabled = st.telemetryEnabled && Telemetry.isActive(),
+            onDismiss = { showFeedbackSheet = false },
         )
     }
 

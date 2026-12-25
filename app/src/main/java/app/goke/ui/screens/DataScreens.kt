@@ -116,7 +116,7 @@ import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.fullDate
 import app.goke.ui.icons.DeleteOutline
-import app.goke.ui.icons.History
+import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.Image
 import app.goke.ui.icons.IosShare
 import app.goke.ui.icons.Restore
@@ -681,6 +681,9 @@ fun DataScreen(onBack: () -> Unit) {
                             }
                         }
                     }
+                    item {
+                        TrashNavRow { nav.push(Route.Trash) }
+                    }
                 }
                 item(key = "demo_data") {
                     DebugHooks.DataScreenExtra()
@@ -955,6 +958,26 @@ private fun PreviewInfoRow(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+@Composable
+private fun TrashNavRow(onOpen: () -> Unit) {
+    val snap = liveSnapshot()
+    val trashCount =
+        remember(snap) {
+            snap.semesters.count { it.deletedAt != null } +
+                snap.courses.count { it.deletedAt != null } +
+                snap.events.count { it.deletedAt != null } +
+                snap.tasks.count { it.deletedAt != null } +
+                snap.lists.count { it.deletedAt != null }
+        }
+    NavRow(
+        stringResource(R.string.trash_title),
+        null,
+        Icons.Rounded.DeleteSweep,
+        trailing = if (trashCount > 0) stringResource(R.string.trash_item_count, trashCount) else null,
+        onClick = onOpen,
+    )
 }
 
 private enum class IcsMode { COURSES, EVENTS }

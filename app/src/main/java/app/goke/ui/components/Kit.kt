@@ -908,7 +908,10 @@ fun NavRow(
                 trailing,
                 style = typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = variantColor,
-                modifier = Modifier.padding(end = 4.dp),
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 160.dp).padding(end = 4.dp),
             )
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = variantColor)

@@ -53,7 +53,6 @@ import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.Grade
-import app.goke.ui.icons.History
 import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping
 import app.goke.ui.icons.MeetingRoom
@@ -279,20 +278,11 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
         SettingsSearchSpec(
             id = "trash",
             titleRes = R.string.trash_title,
-            sectionRes = R.string.me_section_data_connect,
+            sectionRes = R.string.data_title,
             keywordsRes = R.string.settings_search_kw_trash,
             icon = Icons.Rounded.DeleteSweep,
             route = Route.Trash,
-            isTopLevel = true,
-        ),
-        SettingsSearchSpec(
-            id = "history",
-            titleRes = R.string.history_title,
-            sectionRes = R.string.me_section_data_connect,
-            keywordsRes = R.string.settings_search_kw_history,
-            icon = Icons.Rounded.History,
-            route = Route.History,
-            isTopLevel = true,
+            isTopLevel = false,
         ),
         SettingsSearchSpec(
             id = "developer_tools",
@@ -563,10 +553,10 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             route = Route.About,
         ),
         SettingsSearchSpec(
-            id = "error_log",
-            titleRes = R.string.error_log_title,
+            id = "feedback",
+            titleRes = R.string.feedback_entry_title,
             sectionRes = R.string.about_title,
-            keywordsRes = R.string.settings_search_kw_error_log,
+            keywordsRes = R.string.settings_search_kw_feedback,
             icon = Icons.Rounded.Info,
             route = Route.About,
         ),

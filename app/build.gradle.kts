@@ -133,10 +133,34 @@ val hasReleaseSigning =
         !releaseKeyAlias.isNullOrBlank() &&
         !releaseKeyPassword.isNullOrBlank()
 
+// PostHog 配置：本地 debug 默认为空串（零网络），允许通过环境变量或 -P 属性显式覆盖。
+val posthogProjectToken: String =
+    providers
+        .environmentVariable("POSTHOG_PROJECT_TOKEN")
+        .orElse(providers.gradleProperty("POSTHOG_PROJECT_TOKEN"))
+        .orElse("")
+        .get()
+        .trim()
+val posthogCliProjectId: String =
+    providers
+        .environmentVariable("POSTHOG_CLI_PROJECT_ID")
+        .orElse("")
+        .get()
+        .trim()
+val posthogCliApiKey: String =
+    providers
+        .environmentVariable("POSTHOG_CLI_API_KEY")
+        .orElse("")
+        .get()
+        .trim()
+
+fun escapeBuildConfigString(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.posthog.android)
 }
 
 android {
@@ -151,14 +175,8 @@ android {
         versionName = appVersion.first
         // benchmark 变体置 true：只用来在首启时塞一份可滚动数据（BenchSeed），release/debug 下被常量折叠
         buildConfigField("boolean", "BENCHMARK", "false")
-    }
-
-    flavorDimensions += "channel"
-    productFlavors {
-        create("direct") {
-            dimension = "channel"
-            isDefault = true
-        }
+        buildConfigField("String", "POSTHOG_PROJECT_TOKEN", "\"${escapeBuildConfigString(posthogProjectToken)}\"")
+        buildConfigField("String", "POSTHOG_HOST", "\"https://eu.i.posthog.com\"")
     }
 
     androidResources {
@@ -313,8 +331,7 @@ composeCompiler {
 
 dependencies {
     implementation(project(":core"))
-    // 私有适配器只允许进 direct 渠道（GitHub 直装），缺失时由 GokeApp.loadCampusAdapterFactory
-    // 反射降级为 UnavailableCampusAdapterFactory。
+    // 私有适配器（存在时挂载）；缺失时由 GokeApp.loadCampusAdapterFactory 反射降级为 UnavailableCampusAdapterFactory。
     if (rootProject.file("adapters/build.gradle.kts").exists()) {
         implementation(project(":adapters"))
     }
@@ -333,6 +350,7 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.materialkolor)
+    implementation(libs.posthog.android)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.androidx.ui.tooling)

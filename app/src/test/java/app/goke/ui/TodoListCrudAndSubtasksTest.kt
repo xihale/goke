@@ -211,12 +211,7 @@ class TodoListCrudAndSubtasksTest {
         // Single-step undo restores list and task assignment
         val undone =
             runBlocking {
-                app.repo.ensureHistoryLoaded()
-                app.repo.undo(
-                    app.repo.history.value
-                        .first()
-                        .id,
-                )
+                app.repo.undo()
             }
         assertTrue("Expected single-step undo of list deletion to succeed", undone)
         val restoredList =

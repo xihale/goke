@@ -5,10 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -19,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -62,7 +61,7 @@ object Notifications {
     private var activeFallbackRingtone: Ringtone? = null
 
     @Volatile
-    private var volumeDismissReceiver: BroadcastReceiver? = null
+    private var volumeDismissWatcher: VolumeDismissWatcher? = null
 
     private var volumeDismissTimeout: Runnable? = null
 
@@ -647,6 +646,14 @@ object Notifications {
         }
     }
 
+    /** 可一键关闭活跃提醒的硬件按键：音量减或媒体暂停/停止/线控键。 */
+    internal fun isDismissKeyCode(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE ||
+            keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+            keyCode == KeyEvent.KEYCODE_MEDIA_STOP ||
+            keyCode == KeyEvent.KEYCODE_HEADSETHOOK
+
     /** 关闭当前所有活跃提醒（包括持续响铃闹钟、兜底铃声与课程/考试/待办/日程等提醒通知），有实际关闭时返回 true。 */
     fun dismissActiveReminders(ctx: Context): Boolean {
         val alertStopped = ReminderAlertService.stopActiveIfRunning(ctx)
@@ -693,48 +700,22 @@ object Notifications {
                 }
             volumeDismissTimeout = timeout
             mainHandler.postDelayed(timeout, VOLUME_DISMISS_WINDOW_MS)
-            if (volumeDismissReceiver == null) {
-                val receiver =
-                    object : BroadcastReceiver() {
-                        override fun onReceive(
-                            context: Context,
-                            intent: Intent,
-                        ) {
-                            if (intent.action != ReminderAlertService.ACTION_VOLUME_CHANGED || isInitialStickyBroadcast) return
-                            // 若持续响铃服务正在运行，交由其自身的广播接收器按 audioPlaying 规则判断
-                            if (ReminderAlertService.activeNotifId != 0) return
+            if (volumeDismissWatcher == null) {
+                volumeDismissWatcher =
+                    VolumeDismissWatcher(
+                        context = appCtx,
+                        isAudioPlaying = { false },
+                        onVolumeDown = {
+                            // 若持续响铃服务正在运行，交由其自身的监听器处理并还原音量
+                            if (ReminderAlertService.activeNotifId != 0) return@VolumeDismissWatcher false
                             if (!hasActiveReminderNotifications(appCtx) && activeFallbackRingtone?.isPlaying != true) {
                                 postedReminderIds.clear()
                                 unregisterVolumeDismissReceiver(appCtx)
-                                return
+                                return@VolumeDismissWatcher false
                             }
-                            val streamType = intent.getIntExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_TYPE, -1)
-                            val newVolume = intent.getIntExtra(ReminderAlertService.EXTRA_VOLUME_STREAM_VALUE, -1)
-                            val prevVolume = intent.getIntExtra(ReminderAlertService.EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
-                            val maxVolume =
-                                runCatching {
-                                    appCtx.getSystemService(AudioManager::class.java)?.getStreamMaxVolume(streamType) ?: -1
-                                }.getOrDefault(-1)
-                            if (
-                                ReminderAlertService.shouldDismissOnVolumeChange(
-                                    streamType = streamType,
-                                    newVolume = newVolume,
-                                    prevVolume = prevVolume,
-                                    maxVolume = maxVolume,
-                                    audioPlaying = false,
-                                )
-                            ) {
-                                dismissActiveReminders(appCtx)
-                            }
-                        }
-                    }
-                volumeDismissReceiver = receiver
-                val filter = IntentFilter(ReminderAlertService.ACTION_VOLUME_CHANGED)
-                runCatching {
-                    ContextCompat.registerReceiver(appCtx, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
-                }.onFailure {
-                    volumeDismissReceiver = null
-                }
+                            dismissActiveReminders(appCtx)
+                        },
+                    ).also { it.start() }
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -747,9 +728,9 @@ object Notifications {
     private fun unregisterVolumeDismissReceiver(appCtx: Context) {
         volumeDismissTimeout?.let { mainHandler.removeCallbacks(it) }
         volumeDismissTimeout = null
-        val receiver = volumeDismissReceiver ?: return
-        volumeDismissReceiver = null
-        runCatching { appCtx.unregisterReceiver(receiver) }
+        val watcher = volumeDismissWatcher ?: return
+        volumeDismissWatcher = null
+        watcher.stop()
     }
 
     internal fun resetAlertCooldownForTest() {

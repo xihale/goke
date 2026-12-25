@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 @Config(application = SmokeTestApp::class, sdk = [35])
 class RepositoryBatchTest {
     @Test
-    fun `commit undo redo and purge work end to end on multi-record batches`() =
+    fun `commit undo restoreFromTrash and purge work end to end on multi-record batches`() =
         runBlocking {
             val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
             val repo = app.repo
@@ -83,8 +83,11 @@ class RepositoryBatchTest {
                     ?.deletedAt,
             )
             assertNull(repo.snapshot.value.find("batch-t-64"))
+            assertNull(repo.lastUndoable)
+            assertFalse(repo.undo(mixedCs.id))
 
-            assertTrue(repo.redo(mixedCs.id))
+            // Re-apply mixedCs to verify batch purge & atomic restoreFromTrash
+            repo.commit(mixedCs)
             assertEquals("Edited 0", (repo.snapshot.value.find("batch-t-0") as? Task)?.title)
             assertNotNull(
                 repo.snapshot.value
@@ -97,8 +100,21 @@ class RepositoryBatchTest {
                 repo.snapshot.value.tasks
                     .filter { it.deletedAt != null }
             assertEquals(15, deletedRecords.size)
-            repo.purge(deletedRecords)
-            for (r in deletedRecords) {
+            val restoredRecords = deletedRecords.take(3)
+            repo.restoreFromTrash(restoredRecords)
+            for (r in restoredRecords) {
+                assertNull(
+                    repo.snapshot.value
+                        .find(r.id)
+                        ?.deletedAt,
+                )
+            }
+            val remainingDeleted =
+                repo.snapshot.value.tasks
+                    .filter { it.deletedAt != null }
+            assertEquals(12, remainingDeleted.size)
+            repo.purge(remainingDeleted)
+            for (r in remainingDeleted) {
                 assertNull(repo.snapshot.value.find(r.id))
             }
             assertFalse(

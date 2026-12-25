@@ -21,6 +21,7 @@ data class SyncDiffPreview(
     val before: Snapshot,
     val after: Snapshot,
     val report: SyncDiffReport,
+    val semesterId: String? = null,
 )
 
 data class AdvancedState(
@@ -58,10 +59,11 @@ class AdvancedController(
         before: Snapshot,
         after: Snapshot,
         report: SyncDiffReport,
+        semesterId: String? = null,
     ) {
         _state.value =
             _state.value.copy(
-                syncDiffPreview = SyncDiffPreview(before = before, after = after, report = report),
+                syncDiffPreview = SyncDiffPreview(before = before, after = after, report = report, semesterId = semesterId),
             )
     }
 
