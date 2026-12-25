@@ -40,6 +40,7 @@ import app.goke.ui.Actions
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.Route
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.weekdayShort
@@ -346,5 +347,164 @@ class SingleCourseEditScreenTest {
             formattedDefaultPersistent,
         )
         assertTrue(formattedCustom!!.contains("30"))
+    }
+
+    @Test
+    fun singleSlotCourseShowsManageAllSlotsPersistsEditsAndNavigatesToCourseEdit() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val courseId = Ids.next()
+        val existing =
+            Course(
+                id = courseId,
+                semesterId = "placeholder",
+                name = "线性代数",
+                teacher = "李老师",
+                room = "教3-102",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = (1..16).toSet(),
+                colorIndex = 1,
+                source = Source.MANUAL,
+            )
+        seedSemester(app, courses = listOf(existing))
+
+        lateinit var capturedNav: app.goke.ui.Nav
+        rule.setContent {
+            val nav = rememberNav()
+            capturedNav = nav
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                ) {
+                    val top = nav.stack.lastOrNull()?.route
+                    if (top is Route.CourseEdit) {
+                        if (top.id != null && top.focusWeek != null) {
+                            SingleCourseEditScreen(
+                                courseId = top.id,
+                                focusWeek = top.focusWeek,
+                                focusWeekPicker = top.focusWeekPicker,
+                                onBack = { nav.pop() },
+                            )
+                        } else {
+                            CourseEditScreen(
+                                id = top.id,
+                                onBack = { nav.pop() },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        rule.runOnIdle {
+            capturedNav.push(Route.CourseEdit(id = courseId, focusWeek = 3))
+        }
+        rule.waitForIdle()
+
+        val manageAllSlotsLabel = app.getString(R.string.course_edit_manage_all_slots)
+        val nameLabel = app.getString(R.string.course_name_placeholder)
+        val roomLabel = app.getString(R.string.label_room)
+        val syncOtherSlotsLabel = app.getString(R.string.course_edit_sync_other_slots, 1)
+        val pickSlotsOnGridLabel = app.getString(R.string.course_pick_slots_on_grid)
+        val addSlotLabel = app.getString(R.string.course_add_slot)
+        val backLabel = app.getString(R.string.back)
+
+        // Single-slot course displays Manage all slots action
+        rule.onNodeWithText(manageAllSlotsLabel).performScrollTo().assertIsDisplayed()
+        saveShot("single_course_edit_manage_all_slots")
+
+        // Edit title and room; single-slot course must not show sync-to-other-slots toggle
+        rule.onNodeWithContentDescription(nameLabel).performScrollTo().performTextReplacement("线性代数（强化）")
+        rule.onNodeWithContentDescription(roomLabel).performScrollTo().performTextReplacement("教4-208")
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithText(syncOtherSlotsLabel).fetchSemanticsNodes().size)
+
+        // Tap Manage all slots: saves edits, pops SingleCourseEditScreen, and pushes CourseEditScreen
+        rule.onNodeWithText(manageAllSlotsLabel).performScrollTo().performClick()
+        rule.waitUntil(5_000) {
+            capturedNav.stack.size == 1 &&
+                capturedNav.stack.lastOrNull()?.route == Route.CourseEdit(id = courseId, focusWeek = null) &&
+                app.repo.snapshot.value.courses.any {
+                    it.deletedAt == null && it.id == courseId && it.name == "线性代数（强化）" && it.room == "教4-208"
+                }
+        }
+        rule.waitForIdle()
+
+        // CourseEditScreen displays persisted edits along with grid picker and add slot actions
+        rule.onNodeWithText("线性代数（强化）").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(pickSlotsOnGridLabel).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(addSlotLabel).performScrollTo().assertIsDisplayed()
+        saveShot("course_edit_from_single_slot")
+
+        // Back from CourseEditScreen returns directly without reopening SingleCourseEditScreen
+        rule.onNodeWithContentDescription(backLabel).performClick()
+        rule.waitForIdle()
+        assertTrue(capturedNav.stack.isEmpty())
+    }
+
+    @Test
+    fun manageAllSlotsWithInvalidDraftShowsDiscardConfirmationWithoutNavigating() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val courseId = Ids.next()
+        val existing =
+            Course(
+                id = courseId,
+                semesterId = "placeholder",
+                name = "概率论",
+                teacher = "王老师",
+                room = "教1-304",
+                dayOfWeek = 3,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = (1..16).toSet(),
+                colorIndex = 2,
+                source = Source.MANUAL,
+            )
+        seedSemester(app, courses = listOf(existing))
+
+        lateinit var capturedNav: app.goke.ui.Nav
+        rule.setContent {
+            val nav = rememberNav()
+            capturedNav = nav
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                ) {
+                    SingleCourseEditScreen(
+                        courseId = courseId,
+                        focusWeek = 3,
+                        onBack = { nav.pop() },
+                    )
+                }
+            }
+        }
+        rule.runOnIdle {
+            capturedNav.push(Route.CourseEdit(id = courseId, focusWeek = 3))
+        }
+        rule.waitForIdle()
+
+        val nameLabel = app.getString(R.string.course_name_placeholder)
+        val manageAllSlotsLabel = app.getString(R.string.course_edit_manage_all_slots)
+        val discardTitle = app.getString(R.string.detail_editor_discard_title)
+
+        // Make draft invalid by clearing the course name
+        rule.onNodeWithContentDescription(nameLabel).performScrollTo().performTextReplacement("   ")
+        rule.waitForIdle()
+
+        // Tap Manage all slots -> discard confirmation appears and route does not change
+        rule.onNodeWithText(manageAllSlotsLabel).performScrollTo().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText(discardTitle).assertIsDisplayed()
+        assertEquals(1, capturedNav.stack.size)
+        assertEquals(Route.CourseEdit(id = courseId, focusWeek = 3), capturedNav.stack.last().route)
     }
 }

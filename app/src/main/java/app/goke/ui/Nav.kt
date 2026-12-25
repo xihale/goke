@@ -272,6 +272,7 @@ class Actions(
         cs: ChangeSet,
         message: String? = null,
         undoable: Boolean = true,
+        onCommitted: (() -> Unit)? = null,
     ) {
         scope.launch {
             try {
@@ -285,6 +286,7 @@ class Actions(
                         toast(message)
                     }
                 }
+                onCommitted?.invoke()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
