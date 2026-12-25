@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +18,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,7 +45,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwNoticeSource
-import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwNoticesState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
@@ -55,12 +52,10 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
-import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintCard
-import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
@@ -233,10 +228,15 @@ internal fun JxfwNoticesContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (state.lastError != null) {
-                        JxfwNoticesErrorBanner(
-                            state = state,
+                        JxfwErrorBanner(
+                            error = state.lastError,
+                            errorKind = state.lastErrorKind,
+                            source = "JxfwNotices",
                             onRetry = onRefresh,
+                            retryLabel = stringResource(R.string.error_banner_retry),
+                            retryEnabled = !state.busy && (state.publicEnabled || state.internalEnabled),
                             onOpenJxfw = onOpenJxfw,
+                            reloginLabel = stringResource(R.string.error_banner_relogin),
                             onStartCaptcha = onStartCaptcha,
                         )
                     }
@@ -269,10 +269,15 @@ internal fun JxfwNoticesContent(
                                 )
                             }
                             if (state.lastError != null) {
-                                JxfwNoticesErrorBanner(
-                                    state = state,
+                                JxfwErrorBanner(
+                                    error = state.lastError,
+                                    errorKind = state.lastErrorKind,
+                                    source = "JxfwNotices",
                                     onRetry = onRefresh,
+                                    retryLabel = stringResource(R.string.error_banner_retry),
+                                    retryEnabled = !state.busy && (state.publicEnabled || state.internalEnabled),
                                     onOpenJxfw = onOpenJxfw,
+                                    reloginLabel = stringResource(R.string.error_banner_relogin),
                                     onStartCaptcha = onStartCaptcha,
                                 )
                             }
@@ -292,81 +297,6 @@ internal fun JxfwNoticesContent(
             }
         }
     }
-}
-
-@Composable
-private fun JxfwNoticesErrorBanner(
-    state: JxfwNoticesState,
-    onRetry: () -> Unit,
-    onOpenJxfw: (() -> Unit)?,
-    onStartCaptcha: (() -> Unit)? = null,
-) {
-    val app = LocalApp.current
-    val kind = state.lastErrorKind
-    val raw = state.lastError
-    val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
-    val needsRelogin = onOpenJxfw != null && ErrorMessageMapper.suggestsRelogin(raw, kind)
-    val isUnexpected =
-        kind == null ||
-            kind == JxfwException.Kind.NETWORK ||
-            kind == JxfwException.Kind.PROTOCOL ||
-            kind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsStateWithLifecycle()
-    val host = app.jxfw.portalHost
-    val extraContext =
-        remember(kind, raw, host) {
-            buildMap {
-                put("source", "JxfwNotices")
-                kind?.name?.let { put("kind", it) }
-                if (host.isNotBlank()) put("portal", host)
-                if (!raw.isNullOrBlank()) put("raw", raw)
-            }
-        }
-    MintErrorBanner(
-        message = message,
-        primaryActionLabel = stringResource(R.string.error_banner_retry),
-        onPrimaryAction = onRetry,
-        primaryActionEnabled = !state.busy && (state.publicEnabled || state.internalEnabled),
-        secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
-        onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
-        trailingAction = {
-            if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
-                TextButton(
-                    onClick = onStartCaptcha,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                ) {
-                    Text(stringResource(R.string.jxfw_captcha_action))
-                }
-            }
-            if (kind == JxfwException.Kind.SMS && host.isNotBlank()) {
-                val ctx = LocalContext.current
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, host.toUri())
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                ) {
-                    Text(host.removePrefix("https://"))
-                }
-            }
-            if (isUnexpected && !raw.isNullOrBlank()) {
-                CopyErrorButton(
-                    errorSummary = raw,
-                    reports = reports,
-                    extraContext = extraContext,
-                    reporter = app.errors,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-        },
-    )
 }
 
 @Composable

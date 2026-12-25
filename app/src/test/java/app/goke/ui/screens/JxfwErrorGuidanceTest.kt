@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,6 +21,7 @@ import app.goke.data.Settings
 import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwGradesState
 import app.goke.ui.LocalApp
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -117,10 +119,12 @@ class JxfwErrorGuidanceTest {
         rule.setContent {
             CompositionLocalProvider(LocalApp provides app) {
                 GokeTheme(Settings()) {
-                    GradesErrorBanner(
-                        gradesState = state,
-                        onOpenJxfw = {},
+                    JxfwErrorBanner(
+                        error = state.lastError,
+                        errorKind = state.lastErrorKind,
+                        source = "JxfwGrades",
                         onRetry = { retried++ },
+                        onOpenJxfw = {},
                     )
                 }
             }
@@ -131,5 +135,80 @@ class JxfwErrorGuidanceTest {
         rule.onAllNodesWithText("UnknownHostException", substring = true).assertCountEquals(0)
         rule.onNodeWithText(ctx.getString(R.string.jxfw_retry)).performClick()
         assertEquals(1, retried)
+    }
+
+    @Test
+    fun `共享错误横幅在验证码异常时显示安全验证按钮并隐藏复制按钮`() {
+        var captchaStarted = 0
+
+        rule.setContent {
+            CompositionLocalProvider(LocalApp provides app) {
+                GokeTheme(Settings()) {
+                    JxfwErrorBanner(
+                        error = "captcha required",
+                        errorKind = JxfwException.Kind.CAPTCHA,
+                        source = "JxfwGrades",
+                        onRetry = {},
+                        onOpenJxfw = {},
+                        onStartCaptcha = { captchaStarted++ },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val captchaNode = rule.onNodeWithText(ctx.getString(R.string.jxfw_captcha_action))
+        captchaNode.assertIsDisplayed()
+        assertTrue(captchaNode.getUnclippedBoundsInRoot().height >= 48.dp)
+        captchaNode.performClick()
+        assertEquals(1, captchaStarted)
+        rule.onAllNodesWithText(ctx.getString(R.string.error_modal_copy)).assertCountEquals(0)
+    }
+
+    @Test
+    fun `共享错误横幅在非预期异常时显示复制错误按钮并尊重重试禁用与重登回调`() {
+        var openedJxfw = 0
+
+        rule.setContent {
+            CompositionLocalProvider(LocalApp provides app) {
+                GokeTheme(Settings()) {
+                    JxfwErrorBanner(
+                        error = "unexpected protocol payload",
+                        errorKind = JxfwException.Kind.PROTOCOL,
+                        source = "Classroom",
+                        onRetry = {},
+                        retryLabel = ctx.getString(R.string.classroom_retry),
+                        retryEnabled = false,
+                        onOpenJxfw = { openedJxfw++ },
+                        reloginLabel = ctx.getString(R.string.grades_relogin_jxfw),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.classroom_retry)).assertIsNotEnabled()
+        rule.onNodeWithText(ctx.getString(R.string.error_modal_copy)).assertIsDisplayed()
+        assertEquals(0, openedJxfw)
+    }
+
+    @Test
+    fun `共享错误横幅仅在提供重登回调时展示前往教务账号按钮`() {
+        rule.setContent {
+            CompositionLocalProvider(LocalApp provides app) {
+                GokeTheme(Settings()) {
+                    JxfwErrorBanner(
+                        error = "session expired",
+                        errorKind = JxfwException.Kind.SESSION,
+                        source = "JxfwNotices",
+                        onRetry = {},
+                        onOpenJxfw = null,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onAllNodesWithText(ctx.getString(R.string.error_banner_relogin)).assertCountEquals(0)
     }
 }

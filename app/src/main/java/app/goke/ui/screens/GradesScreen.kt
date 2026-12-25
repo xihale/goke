@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -49,7 +48,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwGrade
@@ -64,17 +62,15 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
-import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
+import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
-import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.expressiveItemShape
@@ -138,7 +134,7 @@ fun GradesScreen(onBack: () -> Unit) {
                             actions.toast(ctx.getString(R.string.grades_transcript_success_toast, list.size))
                         }.onFailure { err ->
                             val kind = (err as? JxfwException)?.kind
-                            // ui-lint-ok: mapped via ErrorMessageMapper.mapJxfwMessage in GradesErrorBanner; raw preserved for diagnostics
+                            // ui-lint-ok: mapped via ErrorMessageMapper.mapJxfwMessage in JxfwErrorBanner; raw preserved for diagnostics
                             val message = err.message?.takeIf { it.isNotBlank() } ?: err.toString()
                             localError = kind to message
                         }
@@ -387,11 +383,16 @@ internal fun GradesContent(
 
             if (gradesState.lastError != null) {
                 item(key = "error") {
-                    GradesErrorBanner(
-                        gradesState = gradesState,
-                        busy = isBusy,
+                    JxfwErrorBanner(
+                        error = gradesState.lastError,
+                        errorKind = gradesState.lastErrorKind,
+                        source = "JxfwGrades",
                         onRetry = onRetryError,
+                        modifier = Modifier.padding(top = 6.dp),
+                        retryLabel = stringResource(R.string.error_banner_retry),
+                        retryEnabled = !isBusy,
                         onOpenJxfw = onOpenJxfw,
+                        reloginLabel = stringResource(R.string.grades_relogin_jxfw),
                         onStartCaptcha = onStartCaptcha,
                     )
                 }
@@ -708,83 +709,6 @@ private fun GradesSummaryCard(
             color = heroSubFg,
         )
     }
-}
-
-@Composable
-internal fun GradesErrorBanner(
-    gradesState: JxfwGradesState,
-    busy: Boolean = gradesState.busy,
-    onOpenJxfw: () -> Unit,
-    onRetry: () -> Unit,
-    onStartCaptcha: (() -> Unit)? = null,
-) {
-    val app = LocalApp.current
-    val kind = gradesState.lastErrorKind
-    val raw = gradesState.lastError
-    val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
-    val needsRelogin = ErrorMessageMapper.suggestsRelogin(raw, kind)
-    val isUnexpected =
-        kind == null ||
-            kind == JxfwException.Kind.NETWORK ||
-            kind == JxfwException.Kind.PROTOCOL ||
-            kind == JxfwException.Kind.OTHER
-    val reports by app.errors.reports.collectAsStateWithLifecycle()
-    val host = app.jxfw.portalHost
-    val extraContext =
-        remember(kind, raw, host) {
-            buildMap {
-                put("source", "JxfwGrades")
-                kind?.name?.let { put("kind", it) }
-                if (host.isNotBlank()) put("portal", host)
-                if (!raw.isNullOrBlank()) put("raw", raw)
-            }
-        }
-    MintErrorBanner(
-        message = message,
-        modifier = Modifier.padding(top = 6.dp),
-        primaryActionLabel = stringResource(R.string.error_banner_retry),
-        onPrimaryAction = onRetry,
-        primaryActionEnabled = !busy,
-        secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
-        onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
-        trailingAction = {
-            if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
-                TextButton(
-                    onClick = onStartCaptcha,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                ) {
-                    Text(stringResource(R.string.jxfw_captcha_action))
-                }
-            }
-            if (kind == JxfwException.Kind.SMS && host.isNotBlank()) {
-                val ctx = LocalContext.current
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, host.toUri())
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                ) {
-                    Text(host.removePrefix("https://"))
-                }
-            }
-            if (isUnexpected && !raw.isNullOrBlank()) {
-                CopyErrorButton(
-                    errorSummary = raw,
-                    reports = reports,
-                    extraContext = extraContext,
-                    reporter = app.errors,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-        },
-    )
 }
 
 @Composable
