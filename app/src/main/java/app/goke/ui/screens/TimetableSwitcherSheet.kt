@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -557,78 +558,14 @@ private fun CreateTimetableDialog(
                         Switch(checked = isReference, onCheckedChange = { isReference = it })
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        stringResource(R.string.timetable_accent_color_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val defaultSelected = accentColorIndex == null
-                        Box(
-                            Modifier
-                                .heightIn(min = 28.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (defaultSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
-                                .mintClickable(pressedScale = 0.95f, role = Role.Button) { accentColorIndex = null }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                stringResource(R.string.timetable_accent_default),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (defaultSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                            )
-                        }
-                        for (idx in 0 until 8) {
-                            val selected = accentColorIndex == idx
-                            val fg = MintTheme.colors.fg(idx)
-                            Box(
-                                Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(fg)
-                                    .then(
-                                        if (selected) {
-                                            Modifier.border(2.dp, scheme.onSurface, CircleShape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ).mintClickable(pressedScale = 0.92f, role = Role.Button) { accentColorIndex = idx },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = scheme.surface,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        stringResource(R.string.timetable_weekend_override_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    SegmentedPill(
-                        options =
-                            listOf(
-                                null to stringResource(R.string.timetable_weekend_follow),
-                                true to stringResource(R.string.timetable_weekend_show),
-                                false to stringResource(R.string.timetable_weekend_hide),
-                            ),
-                        selected = weekendOverride,
-                        onSelect = { weekendOverride = it },
-                    )
-                }
+                SemesterAccentColorPicker(
+                    accentColorIndex = accentColorIndex,
+                    onSelect = { accentColorIndex = it },
+                )
+                SemesterWeekendOverridePicker(
+                    weekendOverride = weekendOverride,
+                    onSelect = { weekendOverride = it },
+                )
             }
         },
         confirmButton = {
@@ -663,5 +600,97 @@ private fun CreateTimetableDialog(
 
     if (pickDate) {
         DatePickerDlg(week1, { pickDate = false }) { week1 = it.with(DayOfWeek.MONDAY) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SemesterAccentColorPicker(
+    accentColorIndex: Int?,
+    onSelect: (Int?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            stringResource(R.string.timetable_accent_color_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = scheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val defaultSelected = accentColorIndex == null
+            Box(
+                Modifier
+                    .heightIn(min = 28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (defaultSelected) scheme.primaryContainer else scheme.surfaceContainerHigh)
+                    .mintClickable(pressedScale = 0.95f, role = Role.Button) { onSelect(null) }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(R.string.timetable_accent_default),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (defaultSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                )
+            }
+            for (idx in 0 until 8) {
+                val selected = accentColorIndex == idx
+                val fg = MintTheme.colors.fg(idx)
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .testTag("accent_color_$idx")
+                        .clip(CircleShape)
+                        .background(fg)
+                        .then(
+                            if (selected) {
+                                Modifier.border(2.dp, scheme.onSurface, CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        ).mintClickable(pressedScale = 0.92f, role = Role.Button) { onSelect(idx) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = scheme.surface,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SemesterWeekendOverridePicker(
+    weekendOverride: Boolean?,
+    onSelect: (Boolean?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            stringResource(R.string.timetable_weekend_override_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = scheme.onSurfaceVariant,
+        )
+        SegmentedPill(
+            options =
+                listOf(
+                    null to stringResource(R.string.timetable_weekend_follow),
+                    true to stringResource(R.string.timetable_weekend_show),
+                    false to stringResource(R.string.timetable_weekend_hide),
+                ),
+            selected = weekendOverride,
+            onSelect = onSelect,
+        )
     }
 }

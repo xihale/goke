@@ -105,6 +105,14 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
+private data class SemesterEditDraft(
+    val name: String,
+    val week1Monday: LocalDate,
+    val totalWeeks: Int,
+    val accentColorIndex: Int?,
+    val showWeekendOverride: Boolean?,
+)
+
 @Composable
 fun EditTimetableScreen(
     onBack: () -> Unit,
@@ -134,6 +142,8 @@ fun EditTimetableScreen(
     var name by remember(sem.id) { mutableStateOf(sem.name) }
     var week1 by remember(sem.id) { mutableStateOf(sem.week1Monday) }
     var total by remember(sem.id) { mutableIntStateOf(sem.totalWeeks) }
+    var accentColorIndex by remember(sem.id) { mutableStateOf(sem.accentColorIndex) }
+    var weekendOverride by remember(sem.id) { mutableStateOf(sem.showWeekendOverride) }
     var skipDisposeFlush by remember(sem.id) { mutableStateOf(false) }
     var pickDate by remember { mutableStateOf(false) }
     var copyDlg by remember { mutableStateOf(false) }
@@ -141,14 +151,35 @@ fun EditTimetableScreen(
     var deleteTarget by remember { mutableStateOf<Semester?>(null) }
 
     // 离开页面时自动保存学期信息（有改动才写）
-    val latest by rememberUpdatedState(Triple(name, week1, total))
+    val latest by rememberUpdatedState(
+        SemesterEditDraft(
+            name = name,
+            week1Monday = week1,
+            totalWeeks = total,
+            accentColorIndex = accentColorIndex,
+            showWeekendOverride = weekendOverride,
+        ),
+    )
     val semNow by rememberUpdatedState(sem)
 
     fun flushPendingSemesterEdit(): Pair<Snapshot, Semester> {
         val trimmed = name.trim()
         val monday = week1.with(java.time.DayOfWeek.MONDAY)
-        if (trimmed.isNotBlank() && (trimmed != sem.name || monday != sem.week1Monday || total != sem.totalWeeks)) {
-            val upd = sem.copy(name = trimmed, week1Monday = monday, totalWeeks = total)
+        val changed =
+            trimmed != sem.name ||
+                monday != sem.week1Monday ||
+                total != sem.totalWeeks ||
+                accentColorIndex != sem.accentColorIndex ||
+                weekendOverride != sem.showWeekendOverride
+        if (trimmed.isNotBlank() && changed) {
+            val upd =
+                sem.copy(
+                    name = trimmed,
+                    week1Monday = monday,
+                    totalWeeks = total,
+                    accentColorIndex = accentColorIndex,
+                    showWeekendOverride = weekendOverride,
+                )
             val desc = ctx.getString(R.string.edit_semester_desc)
             val nowMs = System.currentTimeMillis()
             val cs = Edits.save(snap, upd, desc, nowMs)
@@ -166,11 +197,24 @@ fun EditTimetableScreen(
                 app.repo.snapshot.value
                     .live()
             val s = liveSnap.semesters.firstOrNull { it.id == semNow.id && it.deletedAt == null } ?: return@onDispose
-            val (n, w, t) = latest
-            val trimmed = n.trim()
-            val monday = w.with(java.time.DayOfWeek.MONDAY)
-            if (trimmed.isNotBlank() && (trimmed != s.name || monday != s.week1Monday || t != s.totalWeeks)) {
-                val upd = s.copy(name = trimmed, week1Monday = monday, totalWeeks = t)
+            val draft = latest
+            val trimmed = draft.name.trim()
+            val monday = draft.week1Monday.with(java.time.DayOfWeek.MONDAY)
+            val changed =
+                trimmed != s.name ||
+                    monday != s.week1Monday ||
+                    draft.totalWeeks != s.totalWeeks ||
+                    draft.accentColorIndex != s.accentColorIndex ||
+                    draft.showWeekendOverride != s.showWeekendOverride
+            if (trimmed.isNotBlank() && changed) {
+                val upd =
+                    s.copy(
+                        name = trimmed,
+                        week1Monday = monday,
+                        totalWeeks = draft.totalWeeks,
+                        accentColorIndex = draft.accentColorIndex,
+                        showWeekendOverride = draft.showWeekendOverride,
+                    )
                 val desc = ctx.getString(R.string.edit_semester_desc)
                 actions.commit(Edits.save(liveSnap, upd, desc, System.currentTimeMillis()), desc)
             }
@@ -214,7 +258,7 @@ fun EditTimetableScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!isPrimary) {
-                TargetSemesterHeaderBanner(semester = sem)
+                TargetSemesterHeaderBanner(semester = sem.copy(accentColorIndex = accentColorIndex))
             }
             JxfwSyncCard(sem)
 
@@ -246,6 +290,20 @@ fun EditTimetableScreen(
                         value = scheduleSummary,
                         onClick = { nav.push(Route.Periods(semesterId = sem.id)) },
                         valueColor = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                item {
+                    SemesterAccentColorPicker(
+                        accentColorIndex = accentColorIndex,
+                        onSelect = { accentColorIndex = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+                item {
+                    SemesterWeekendOverridePicker(
+                        weekendOverride = weekendOverride,
+                        onSelect = { weekendOverride = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
             }
