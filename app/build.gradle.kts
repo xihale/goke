@@ -58,14 +58,13 @@ fun computeVersionCode(
     return base + stage * 1_000 + preNum * 10 + commitsAfter.coerceIn(0, 9)
 }
 
-// 日常 debug / 单测固定静态版本，避免每次提交或 clean/dirty 切换使 BuildConfig/Manifest/Kotlin 缓存失效；
-// release / benchmark 或传入 -PgitVersion=true 时再由 git tag 派生完整 SemVer。
+// 日常 debug / 单测 / benchmark 默认固定静态版本，避免每次提交或 clean/dirty 切换使 BuildConfig/Manifest/Kotlin 与配置缓存失效；
+// release 构建（含无修饰 assemble / build）或显式传入 -PgitVersion=true 时再由 git tag 派生完整 SemVer。
 val useGitVersion =
     providers.gradleProperty("gitVersion").orNull == "true" ||
         gradle.startParameter.taskNames.any { name ->
             val short = name.substringAfterLast(':')
             name.contains("Release", ignoreCase = true) ||
-                name.contains("Benchmark", ignoreCase = true) ||
                 short == "assemble" ||
                 short == "build"
         }
