@@ -103,6 +103,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.BuildConfig
 import app.goke.R
+import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.ExamSchedule
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.TzcsParse
@@ -127,6 +128,7 @@ import app.goke.data.UpdateInterval
 import app.goke.debug.DebugHooks
 import app.goke.hotwater.HotWaterPhase
 import app.goke.notify.Notifications
+import app.goke.notify.ReminderScheduler
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalTabVisible
@@ -184,6 +186,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.util.Locale
@@ -450,7 +453,7 @@ fun SettingsScreen() {
                                 ThemeSource.CUSTOM -> stringResource(R.string.theme_custom)
                             }
                         val enabledReminders =
-                            listOf(st.remindCourse, st.remindExam, st.remindTask, st.remindEvent, st.dailyDigest).count { it }
+                            listOf(st.remindCourse, st.remindExam, st.remindTask, st.remindEvent, st.dailyDigest, st.eveningDigest).count { it }
                         val anyNotifFeature = enabledReminders > 0 || st.quickAddNotif || st.autoMute
                         val remindersTrailing =
                             when {
@@ -744,10 +747,11 @@ fun RemindersScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            ExpressiveGroup(title = stringResource(R.string.reminders_section_assist)) {
+            val snap = liveSnapshot()
+            ExpressiveGroup(title = stringResource(R.string.reminders_section_digest)) {
                 item {
                     Column {
-                        SwitchRow(stringResource(R.string.remind_digest), stringResource(R.string.remind_digest_desc), st.dailyDigest) { v ->
+                        SwitchRow(stringResource(R.string.remind_digest_morning), stringResource(R.string.remind_digest_desc), st.dailyDigest) { v ->
                             if (v) ensureNotifPermission()
                             app.settings.update { it.copy(dailyDigest = v) }
                         }
@@ -772,6 +776,102 @@ fun RemindersScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+                item {
+                    Column {
+                        SwitchRow(
+                            stringResource(R.string.remind_evening_digest),
+                            stringResource(R.string.remind_evening_digest_desc),
+                            st.eveningDigest,
+                        ) { v ->
+                            if (v) ensureNotifPermission()
+                            app.settings.update { it.copy(eveningDigest = v) }
+                        }
+                        AnimatedVisibility(
+                            visible = st.eveningDigest,
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        ) {
+                            Column {
+                                var pickEveningTime by remember { mutableStateOf(false) }
+                                val eveningTimeLabel = "%02d:%02d".format(st.eveningDigestHour, st.eveningDigestMinute)
+                                ValueRow(
+                                    stringResource(R.string.evening_digest_time),
+                                    eveningTimeLabel,
+                                    onClick = { pickEveningTime = true },
+                                )
+                                if (pickEveningTime) {
+                                    TimeDialSheet(
+                                        LocalTime.of(st.eveningDigestHour, st.eveningDigestMinute),
+                                        onDismiss = { pickEveningTime = false },
+                                    ) { time ->
+                                        app.settings.update { it.copy(eveningDigestHour = time.hour, eveningDigestMinute = time.minute) }
+                                    }
+                                }
+                                val previewBody =
+                                    remember(snap, st.defaultBlockMinutes) {
+                                        val tomorrow = LocalDate.now().plusDays(1)
+                                        val items = Agenda.forDay(snap, tomorrow, st.defaultBlockMinutes)
+                                        ReminderScheduler.formatDigestSummary(ctx, items, isEvening = true)
+                                    } ?: stringResource(R.string.digest_evening_preview_sample)
+                                Column(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.digest_preview_label),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline,
+                                    )
+                                    Surface(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.digest_evening_title),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                Text(
+                                                    text = eveningTimeLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.outline,
+                                                )
+                                            }
+                                            Text(
+                                                text = previewBody,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ExpressiveGroup(title = stringResource(R.string.reminders_section_assist)) {
                 item {
                     SwitchRow(stringResource(R.string.quick_notif_row), stringResource(R.string.quick_notif_desc), st.quickAddNotif) { v ->
                         if (v) ensureNotifPermission()

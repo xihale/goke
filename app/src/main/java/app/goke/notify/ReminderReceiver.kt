@@ -63,6 +63,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val insistent = intent.getBooleanExtra(EXTRA_PERSISTENT, false)
         val important = intent.getBooleanExtra(EXTRA_IMPORTANT, false)
         val digest = intent.getBooleanExtra(EXTRA_DIGEST, false)
+        val digestDate = intent.getStringExtra(EXTRA_DIGEST_DATE)
         val targetAtMs = intent.getLongExtra(EXTRA_TARGET_AT_MS, 0L).takeIf { it > 0L }
         Notifications.ensureChannels(context)
         if (insistent && Notifications.canPost(context)) {
@@ -101,6 +102,7 @@ class ReminderReceiver : BroadcastReceiver() {
             courseDate = courseDate,
             courseStartPeriod = courseStartPeriod,
             courseEndPeriod = courseEndPeriod,
+            digestDate = digestDate,
             targetAtMs = targetAtMs,
         )
     }
@@ -157,6 +159,7 @@ class ReminderReceiver : BroadcastReceiver() {
         const val EXTRA_PERSISTENT = "persistent"
         const val EXTRA_IMPORTANT = "important"
         const val EXTRA_DIGEST = "digest"
+        const val EXTRA_DIGEST_DATE = "digest_date"
         const val EXTRA_TARGET_AT_MS = "target_at_ms"
     }
 }

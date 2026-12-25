@@ -60,6 +60,8 @@ data class Reminder(
     val courseEndPeriod: Int? = null,
     /** 每日摘要：走温和的晨间提示音渠道。 */
     val digest: Boolean = false,
+    /** 摘要通知点击后直达的目标日程日期（晚间明日预告指向次日）。 */
+    val digestDate: LocalDate? = null,
     /** 目标开始节点（用于通知点击后快速稍后提醒的分段计算）。 */
     val targetAt: LocalDateTime? = null,
 )
@@ -132,8 +134,12 @@ class ReminderScheduler(
                 all
             } else {
                 val importantOnes = all.filter { it.important }
-                val remainingSlots = (MAX - importantOnes.size).coerceAtLeast(0)
-                (importantOnes.take(MAX) + all.filterNot { it.important }.take(remainingSlots)).sortedBy { it.triggerAt }
+                val nonDigestOnes = all.filter { !it.important && !it.digest }
+                val digestOnes = all.filter { !it.important && it.digest }
+                val afterImportant = (MAX - importantOnes.size).coerceAtLeast(0)
+                val takenNonDigest = nonDigestOnes.take(afterImportant)
+                val afterNonDigest = (afterImportant - takenNonDigest.size).coerceAtLeast(0)
+                (importantOnes.take(MAX) + takenNonDigest + digestOnes.take(afterNonDigest)).sortedBy { it.triggerAt }
             }
         val mutes = computeMuteSlots(days, st, now)
         stopLingering(snap, st, now)
@@ -170,6 +176,7 @@ class ReminderScheduler(
                         r.courseDate?.let { putExtra(ReminderReceiver.EXTRA_COURSE_DATE, it.toString()) }
                         r.courseStartPeriod?.let { putExtra(ReminderReceiver.EXTRA_COURSE_START_PERIOD, it) }
                         r.courseEndPeriod?.let { putExtra(ReminderReceiver.EXTRA_COURSE_END_PERIOD, it) }
+                        r.digestDate?.let { putExtra(ReminderReceiver.EXTRA_DIGEST_DATE, it.toString()) }
                         r.targetAt?.let { putExtra(ReminderReceiver.EXTRA_TARGET_AT_MS, it.atZone(zone).toInstant().toEpochMilli()) }
                     }
             val pi = PendingIntent.getBroadcast(ctx, i, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -424,6 +431,7 @@ class ReminderScheduler(
                 feed(r.courseStartPeriod?.toString())
                 feed(r.courseEndPeriod?.toString())
                 feed(if (r.digest) "1" else "0")
+                feed(r.digestDate?.toString())
                 feed(r.targetAt?.toString())
                 md.update(0x1E)
             }
@@ -526,30 +534,43 @@ class ReminderScheduler(
             val out = mutableListOf<Reminder>()
             val semById = snap.semesters.associateBy { it.id }
             val tasksByOccBySem = HashMap<String, Map<Pair<String, Int>, List<Task>>>()
-            for ((date, items) in days) {
-                if (st.dailyDigest) {
-                    val courses = items.count { it is CourseItem }
-                    val tasks =
-                        items
-                            .mapNotNull {
-                                when {
-                                    it is TaskItem && !it.task.done -> it.task.id
-                                    it is BlockItem && !it.task.done -> it.task.id
-                                    else -> null
-                                }
-                            }.toSet()
-                            .size
-                    if (courses + tasks > 0) {
-                        out +=
-                            Reminder(
-                                triggerAt = date.atTime(LocalTime.of(st.digestHour, st.digestMinute)),
-                                title = ctx.getString(R.string.digest_title),
-                                text = ctx.getString(R.string.today_summary, courses, tasks),
-                                key = "digest$date",
-                                digest = true,
-                            )
+            val startDate = now.toLocalDate()
+            val horizonEnd = startDate.plusDays(7)
+            if (st.dailyDigest || st.eveningDigest) {
+                for (offset in 0L..7L) {
+                    val date = startDate.plusDays(offset)
+                    if (st.dailyDigest) {
+                        val summary = formatDigestSummary(ctx, days[date].orEmpty(), isEvening = false)
+                        if (summary != null) {
+                            out +=
+                                Reminder(
+                                    triggerAt = date.atTime(LocalTime.of(st.digestHour, st.digestMinute)),
+                                    title = ctx.getString(R.string.digest_title),
+                                    text = summary,
+                                    key = "digest$date",
+                                    digest = true,
+                                )
+                        }
+                    }
+                    if (st.eveningDigest) {
+                        val nextDate = date.plusDays(1)
+                        val summary = formatDigestSummary(ctx, days[nextDate].orEmpty(), isEvening = true)
+                        if (summary != null) {
+                            out +=
+                                Reminder(
+                                    triggerAt = date.atTime(LocalTime.of(st.eveningDigestHour, st.eveningDigestMinute)),
+                                    title = ctx.getString(R.string.digest_evening_title),
+                                    text = summary,
+                                    key = "evening_digest$date",
+                                    digest = true,
+                                    digestDate = nextDate,
+                                )
+                        }
                     }
                 }
+            }
+            for ((date, items) in days) {
+                if (date.isAfter(horizonEnd)) continue
                 for (item in items) {
                     when (item) {
                         is CourseItem -> {
@@ -712,6 +733,50 @@ class ReminderScheduler(
                 }
             }
             return out.filter { it.triggerAt.isAfter(now) }.sortedBy { it.triggerAt }.distinctBy { it.key }
+        }
+
+        /**
+         * 格式化晨间摘要或晚间明日预告正文：含课程节数、首节课时间/名称/教室（非空时）与未完成待办数；
+         * 无课程且无待办时返回 null 以跳过打扰。
+         */
+        fun formatDigestSummary(
+            ctx: Context,
+            items: List<AgendaItem>,
+            isEvening: Boolean,
+        ): String? {
+            val courseItems = items.filterIsInstance<CourseItem>()
+            val courses = courseItems.size
+            val tasks =
+                items
+                    .mapNotNull {
+                        when {
+                            it is TaskItem && !it.task.done -> it.task.id
+                            it is BlockItem && !it.task.done -> it.task.id
+                            else -> null
+                        }
+                    }.toSet()
+                    .size
+            if (courses + tasks == 0) return null
+            val firstCourse =
+                courseItems.minWithOrNull(
+                    compareBy<CourseItem>({ it.occ.start }, { it.occ.startPeriod }, { it.occ.course.name }),
+                )
+            if (firstCourse == null) {
+                val res = if (isEvening) R.string.digest_evening_summary_tasks_only else R.string.digest_morning_summary_tasks_only
+                return ctx.getString(res, courses, tasks)
+            }
+            val startTime = "%02d:%02d".format(firstCourse.occ.start.hour, firstCourse.occ.start.minute)
+            val courseName =
+                firstCourse.occ.course.name
+                    .trim()
+            val room = firstCourse.occ.room.trim()
+            return if (room.isNotEmpty()) {
+                val res = if (isEvening) R.string.digest_evening_summary_with_room else R.string.digest_morning_summary_with_room
+                ctx.getString(res, courses, startTime, courseName, room, tasks)
+            } else {
+                val res = if (isEvening) R.string.digest_evening_summary_no_room else R.string.digest_morning_summary_no_room
+                ctx.getString(res, courses, startTime, courseName, tasks)
+            }
         }
 
         private fun examTaskText(

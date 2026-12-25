@@ -29,6 +29,7 @@ import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.hotwater.HotWaterShowerRecord
 import app.goke.widget.WidgetOverlayActivity
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
 /** 通知渠道与发送。 */
@@ -455,6 +456,7 @@ object Notifications {
         courseDate: String? = null,
         courseStartPeriod: Int? = null,
         courseEndPeriod: Int? = null,
+        digestDate: String? = null,
         silentForService: Boolean = false,
         targetAtMs: Long? = null,
         autoStopAtMs: Long? = null,
@@ -487,6 +489,12 @@ object Notifications {
                             endPeriod = courseEndPeriod,
                         ).setData("goke://notif/$id/open".toUri())
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+
+                digestDate != null -> {
+                    val parsedDate = runCatching { LocalDate.parse(digestDate) }.getOrNull()
+                    Intent(Intent.ACTION_VIEW, DeepLinks.calendarUri(parsedDate), ctx, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
 
                 else -> {
@@ -599,6 +607,7 @@ object Notifications {
         courseDate: String? = null,
         courseStartPeriod: Int? = null,
         courseEndPeriod: Int? = null,
+        digestDate: String? = null,
         targetAtMs: Long? = null,
     ) {
         if (!canPost(ctx)) return
@@ -622,6 +631,7 @@ object Notifications {
                 courseDate = courseDate,
                 courseStartPeriod = courseStartPeriod,
                 courseEndPeriod = courseEndPeriod,
+                digestDate = digestDate,
                 silentForService = throttled,
                 targetAtMs = targetAtMs,
             )

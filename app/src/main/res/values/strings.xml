@@ -788,8 +788,20 @@
 
     <string name="remind_course_tasks">课前要交：%1$s</string>
     <string name="digest_title">今日安排</string>
+    <string name="digest_evening_title">明日预告</string>
+    <string name="digest_morning_summary_with_room">今天 %1$d 节课 · 首节 %2$s %3$s @ %4$s · %5$d 项待办</string>
+    <string name="digest_morning_summary_no_room">今天 %1$d 节课 · 首节 %2$s %3$s · %4$d 项待办</string>
+    <string name="digest_morning_summary_tasks_only">今天 %1$d 节课 · %2$d 项待办</string>
+    <string name="digest_evening_summary_with_room">明天 %1$d 节课 · 首节 %2$s %3$s @ %4$s · %5$d 项待办</string>
+    <string name="digest_evening_summary_no_room">明天 %1$d 节课 · 首节 %2$s %3$s · %4$d 项待办</string>
+    <string name="digest_evening_summary_tasks_only">明天 %1$d 节课 · %2$d 项待办</string>
+    <string name="digest_evening_preview_sample">明天 3 节课 · 首节 08:00 高等数学 @ 教3-201 · 2 项待办</string>
+    <string name="digest_preview_label">通知预览</string>
     <string name="remind_digest">每日摘要</string>
-    <string name="remind_digest_desc">每天在所选时间提醒今天有几节课、几项待办（没有安排则不打扰）</string>
+    <string name="remind_digest_morning">晨间今日摘要</string>
+    <string name="remind_digest_desc">每天早上汇总当天课程与待办</string>
+    <string name="remind_evening_digest">晚间明日预告</string>
+    <string name="remind_evening_digest_desc">每晚提前预告次日首节课时间与教室</string>
     <string name="quick_notif_row">常驻快速添加</string>
     <string name="quick_notif_desc">在通知栏保留一个入口，点按直接新建待办</string>
     <string name="quick_notif_title">快速添加待办</string>
@@ -829,6 +841,7 @@
     <string name="detail_minutes_invalid">请输入 %1$d–%2$d 之间的整数</string>
     <string name="detail_remind_zero_hint">0 为准时提醒</string>
     <string name="digest_time">摘要时间</string>
+    <string name="evening_digest_time">预告时间</string>
     <string name="theme_saturation">饱和度</string>
     <string name="theme_lightness">明度</string>
     <string name="theme_hex">HEX 颜色</string>
@@ -1398,7 +1411,8 @@
     <string name="quick_remind_keyword_off">已关闭</string>
     <string name="quick_remind_keyword_hint">留空关闭</string>
     <string name="quick_add_remind">提醒</string>
-    <string name="reminders_section_assist">每日与快捷</string>
+    <string name="reminders_section_digest">每日摘要</string>
+    <string name="reminders_section_assist">辅助提醒</string>
     <string name="reminders_section_delivery">权限与送达</string>
     <string name="reminders_enabled_count">已开启 %1$d 项</string>
     <string name="reminders_status_off">未开启</string>
@@ -1818,7 +1832,7 @@
     <string name="settings_search_kw_remind_tasks">待办 任务 截止 提醒 task todo</string>
     <string name="settings_search_kw_remind_events">日程 活动 提醒 event</string>
     <string name="settings_search_kw_quick_add_remind">快速添加 简写 关键词 提醒 持续提醒 提前 quick add remind</string>
-    <string name="settings_search_kw_remind_digest">每日摘要 早报 定时 汇总 推送 digest</string>
+    <string name="settings_search_kw_remind_digest">每日摘要 晨间今日摘要 晚间明日预告 明日预告 早报 定时 汇总 推送 digest evening</string>
     <string name="settings_search_kw_quick_notif">常驻 通知栏 快捷 快速添加 quick</string>
     <string name="settings_search_kw_auto_mute">静音 勿扰 免打扰 上课 自动 mute dnd</string>
     <string name="settings_search_kw_reliability">权限 后台 保活 电池优化 精确闹钟 通知权限 自检 测试提醒 permission battery</string>
