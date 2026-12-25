@@ -358,6 +358,27 @@
     return text ? `切换子任务完成：${text}` : '切换子任务完成';
   }
 
+  function formatTimetableBlockAriaLabel({
+    visibleParts = [],
+    dayLabel = '',
+    periodLabel = '',
+    extraLabels = [],
+  } = {}) {
+    const normalize = (value) => (typeof value === 'string' ? value.trim() : '');
+    const visiblePrefix = (Array.isArray(visibleParts) ? visibleParts : [])
+      .map(normalize)
+      .filter(Boolean)
+      .join(' ');
+    const contextParts = [
+      dayLabel,
+      periodLabel,
+      ...(Array.isArray(extraLabels) ? extraLabels : []),
+    ]
+      .map(normalize)
+      .filter(Boolean);
+    return [visiblePrefix, ...contextParts].filter(Boolean).join(' · ');
+  }
+
   function renderSubtaskToggleButton({ title, done, onClick, dataset }) {
     const isDone = Boolean(done);
     const attrs = {
@@ -3543,22 +3564,18 @@
       const roomText = formatRoomCompact(occ.room);
       if (roomText) metaLines.appendChild(el('span', { className: 'truncate', text: roomText }));
       const timeLabel = range.custom ? `${range.start}-${range.end}` : `${startP}-${endP}节`;
-      metaLines.appendChild(el('span', { className: 'tabular', text: c.teacher ? `${timeLabel} · ${c.teacher}` : timeLabel }));
+      const timeAndTeacherText = c.teacher ? `${timeLabel} · ${c.teacher}` : timeLabel;
+      metaLines.appendChild(el('span', { className: 'tabular', text: timeAndTeacherText }));
 
       const dayLabel = DAY_NAMES[occ.dayOfWeek] || '';
       const periodLabel = startP === endP ? `第 ${startP} 节` : `第 ${startP}-${endP} 节`;
       const kindLabel = isExam ? '考试' : isShift ? '勤工' : '';
-      const courseAriaLabel = [
+      const courseAriaLabel = formatTimetableBlockAriaLabel({
+        visibleParts: [courseName, kindLabel, roomText, timeAndTeacherText],
         dayLabel,
         periodLabel,
-        range.custom ? `${range.start}-${range.end}` : '',
-        courseName,
-        kindLabel,
-        roomText,
-        c.teacher || '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
+        extraLabels: [!isExam && !isShift && c.remindPersistent ? '持续提醒' : ''],
+      });
 
       const block = el(
         'button',
@@ -3611,7 +3628,13 @@
       );
       const metaLines = el('div', { className: 'course-block-meta' });
       if (roomText) metaLines.appendChild(el('span', { className: 'truncate', text: roomText }));
-      metaLines.appendChild(el('span', { className: 'tabular', text: `${startP}-${endP}节` }));
+      const compactPeriodText = `${startP}-${endP}节`;
+      metaLines.appendChild(el('span', { className: 'tabular', text: compactPeriodText }));
+      const cancelledAriaLabel = formatTimetableBlockAriaLabel({
+        visibleParts: [courseName, '已停课', roomText, compactPeriodText],
+        dayLabel,
+        periodLabel,
+      });
 
       grid.appendChild(
         el(
@@ -3619,7 +3642,7 @@
           {
             type: 'button',
             className: 'course-block is-cancelled',
-            'aria-label': `已停课 · ${dayLabel} · ${periodLabel} · ${courseName}`,
+            'aria-label': cancelledAriaLabel,
             dataset: {
               cancelledCourseId: c.id,
               day: item.dayOfWeek,
