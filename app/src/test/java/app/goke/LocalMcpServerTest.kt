@@ -240,8 +240,8 @@ class LocalMcpServerTest {
         assertTrue("quick_add_task" in toolNames)
         assertTrue("list_trash" in toolNames)
         assertTrue("restore_trash" in toolNames)
-        assertTrue("list_changes" in toolNames)
-        assertTrue("redo_change" in toolNames)
+        assertFalse("list_changes" in toolNames)
+        assertFalse("redo_change" in toolNames)
         assertTrue("find_free_slots" in toolNames)
         assertTrue("refresh_campus_data" in toolNames)
         assertTrue("query_free_classrooms" in toolNames)
@@ -888,19 +888,28 @@ class LocalMcpServerTest {
         assertFalse(rtErr)
         assertTrue(rtRes["restored"]!!.jsonPrimitive.boolean)
 
-        // 4. list_changes -> undo_change -> redo_change
-        val (lcErr, lcRes) = callTool("list_changes", buildJsonObject { put("limit", 10) })
-        assertFalse(lcErr)
-        assertTrue(lcRes["total"]!!.jsonPrimitive.int >= 1)
+        // 4. single-step undo_change (list_changes / redo_change removed)
+        // restore_trash modified the same task as batch delete, so single-step undo safely rejects it
+        val (staleUndoErr, _) = callTool("undo_change")
+        assertTrue(staleUndoErr)
+
+        val (bcErr, _) =
+            callTool(
+                "batch_tasks",
+                buildJsonObject {
+                    put("ids", json.parseToJsonElement("""["$qaTaskId"]"""))
+                    put("action", "complete")
+                },
+            )
+        assertFalse(bcErr)
 
         val (uErr, uRes) = callTool("undo_change")
         assertFalse(uErr)
-        val undoneId = uRes["changeSetId"]!!.jsonPrimitive.content
         assertTrue(uRes["undone"]!!.jsonPrimitive.boolean)
+        assertTrue(uRes["changeSetId"]!!.jsonPrimitive.content.isNotBlank())
 
-        val (rErr, rRes) = callTool("redo_change", buildJsonObject { put("changeSetId", undoneId) })
-        assertFalse(rErr)
-        assertTrue(rRes["redone"]!!.jsonPrimitive.boolean)
+        val (u2Err, _) = callTool("undo_change")
+        assertTrue(u2Err)
 
         // 5. event CRUD + find_free_slots (use an empty date outside DemoData's semester)
         val (seErr, seRes) =

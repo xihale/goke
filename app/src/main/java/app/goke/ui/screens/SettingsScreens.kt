@@ -158,12 +158,10 @@ import app.goke.ui.icons.BatterySaver
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Checklist
-import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.Grade
-import app.goke.ui.icons.History
 import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping
 import app.goke.ui.icons.MeetingRoom
@@ -502,8 +500,6 @@ fun SettingsScreen() {
                         ExpressiveGroup(title = stringResource(R.string.me_section_data_connect)) {
                             item { CalendarSyncNavRow { nav.push(Route.CalendarSync) } }
                             item { NavRow(stringResource(R.string.data_title), null, Icons.Rounded.SwapVert) { nav.push(Route.Data) } }
-                            item { TrashNavRow { nav.push(Route.Trash) } }
-                            item { NavRow(stringResource(R.string.history_title), null, Icons.Rounded.History) { nav.push(Route.History) } }
                             item { DeveloperToolsNavRow { nav.push(Route.DeveloperTools) } }
                         }
                     }
@@ -1276,25 +1272,6 @@ private fun McpNavRow(onOpen: () -> Unit) {
         null,
         Icons.Rounded.Terminal,
         trailing = stringResource(if (mcpState.running) R.string.mcp_status_on else R.string.mcp_status_off),
-        onClick = onOpen,
-    )
-}
-
-@Composable
-private fun TrashNavRow(onOpen: () -> Unit) {
-    val snap = liveSnapshot()
-    val trashCount =
-        remember(snap) {
-            snap.courses.count { it.deletedAt != null } +
-                snap.tasks.count { it.deletedAt != null } +
-                snap.events.count { it.deletedAt != null } +
-                snap.lists.count { it.deletedAt != null }
-        }
-    NavRow(
-        stringResource(R.string.trash_title),
-        null,
-        Icons.Rounded.DeleteSweep,
-        trailing = if (trashCount > 0) stringResource(R.string.conflict_count, trashCount) else null,
         onClick = onOpen,
     )
 }

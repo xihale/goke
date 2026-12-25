@@ -53,8 +53,6 @@
     <string name="more_options">更多选项</string>
     <string name="deleted_toast">已删除</string>
     <string name="undone_toast">已撤销</string>
-    <string name="redone_toast">已重做</string>
-    <string name="redo">重做</string>
     <string name="copied_toast">已复制到新学期</string>
     <string name="imported_toast">已导入</string>
     <string name="applied_toast">已应用 %1$d 项修改</string>
@@ -473,8 +471,8 @@
     <string name="remind_task_text">待办到时间了</string>
     <string name="data_title">数据与备份</string>
     <string name="parcel_title">快递取件</string>
-    <string name="history_title">操作历史</string>
     <string name="trash_title">回收站</string>
+    <string name="trash_item_count">%1$d 项</string>
     <string name="about_title">关于</string>
     <string name="about_license_title">软件许可</string>
     <string name="import_file">导入文件</string>
@@ -482,7 +480,7 @@
     <string name="export_image">导出课表图片</string>
     <string name="export_json">导出备份（JSON）</string>
     <string name="restore_json">从备份恢复</string>
-    <string name="restore_confirm">将用备份覆盖当前全部数据（%1$d 门课、%2$d 个日程、%3$d 项待办），当前的操作历史也会清空。</string>
+    <string name="restore_confirm">将用备份覆盖当前全部数据（%1$d 门课、%2$d 个日程、%3$d 项待办）。</string>
     <string name="restore_action">覆盖并恢复</string>
     <string name="restore_failed">无法读取这个备份文件</string>
     <string name="restored_toast">已从备份恢复</string>
@@ -547,15 +545,7 @@
     <string name="trash_empty">回收站是空的</string>
     <string name="trash_empty_action">清空</string>
     <string name="trash_empty_confirm">回收站里的内容将被永久删除，无法恢复。</string>
-    <string name="history_empty">还没有操作记录</string>
     <string name="history_blocked_toast">内容已被后来的修改改动，无法操作</string>
-    <string name="history_unnamed">未命名操作</string>
-    <string name="history_undone">已撤销</string>
-    <string name="source_manual">手动</string>
-    <string name="source_code">代码</string>
-    <string name="source_ai">AI</string>
-    <string name="source_import">导入</string>
-    <string name="source_parcel">快递识别</string>
     <string name="parcel_enable">识别取件通知</string>
     <string name="parcel_enable_desc">通知使用权</string>
     <string name="parcel_grant">去授权</string>
@@ -1691,7 +1681,6 @@
     <string name="settings_search_kw_calendar_sync">系统日历 双向同步 日历账本 课程表日历 calendar</string>
     <string name="settings_search_kw_data">备份 导出 导入 恢复 数据 ics json backup export import</string>
     <string name="settings_search_kw_trash">回收站 删除 误删 还原 清空 trash</string>
-    <string name="settings_search_kw_history">操作历史 撤销 重做 记录 undo redo history</string>
     <string name="settings_search_kw_lan_web">局域网 网页 电脑端 web lan</string>
     <string name="settings_search_kw_mcp">本地接口 ai 助手 模型 mcp</string>
     <string name="settings_search_kw_dev_tools">开发者 调试 服务 mcp 局域网 网页 developer tools</string>

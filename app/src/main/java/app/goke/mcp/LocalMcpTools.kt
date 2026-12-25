@@ -324,11 +324,11 @@ internal class LocalMcpTools(
             ),
             McpToolDef(
                 name = "undo_change",
-                description = "撤销一次修改（默认撤销最近一次未撤销的修改，也可指定 changeSetId）",
+                description = "撤销最近一次可撤销的修改（单步内存撤销；若指定 changeSetId 则仅在匹配时撤销）",
                 inputSchema =
                     objectSchema(
                         required = emptyList(),
-                        "changeSetId" to prop("string", "要撤销的变更集 id；缺省撤销最近一条可撤销操作"),
+                        "changeSetId" to prop("string", "要撤销的变更集 id；须匹配最近一次可撤销操作"),
                     ),
                 handler = ::undoChange,
             ),
@@ -482,26 +482,6 @@ internal class LocalMcpTools(
                         "id" to prop("string", "回收站记录 id（必填）"),
                     ),
                 handler = ::restoreTrash,
-            ),
-            McpToolDef(
-                name = "list_changes",
-                description = "列出最近的操作历史记录，含是否可撤销（undoable）与可重做（redoable）标记",
-                inputSchema =
-                    objectSchema(
-                        required = emptyList(),
-                        "limit" to prop("integer", "最多返回条数，默认 20，上限 100"),
-                    ),
-                handler = ::listChanges,
-            ),
-            McpToolDef(
-                name = "redo_change",
-                description = "重做一次已撤销的修改（默认重做最近一条可重做操作，也可指定 changeSetId）",
-                inputSchema =
-                    objectSchema(
-                        required = emptyList(),
-                        "changeSetId" to prop("string", "要重做的变更集 id；缺省重做最近一条可重做操作"),
-                    ),
-                handler = ::redoChange,
             ),
             McpToolDef(
                 name = "find_free_slots",
@@ -1685,15 +1665,11 @@ internal class LocalMcpTools(
     }
 
     private suspend fun undoChange(args: JsonObject): JsonElement {
-        repo.ensureHistoryLoaded()
         val requestedId = args.str("changeSetId")?.trim()?.takeIf { it.isNotEmpty() }
-        val ops = repo.history.value
-        val target =
-            if (requestedId != null) {
-                ops.firstOrNull { it.id == requestedId } ?: throw McpToolError("未找到操作记录：$requestedId")
-            } else {
-                ops.firstOrNull { repo.undoable(it) } ?: throw McpToolError("当前没有可撤销的操作")
-            }
+        val target = repo.lastUndoable ?: throw McpToolError("当前没有可撤销的操作")
+        if (requestedId != null && target.id != requestedId) {
+            throw McpToolError("当前仅支持撤销最近一次操作（${target.id}），未匹配：$requestedId")
+        }
         val ok = repo.undo(target.id)
         if (!ok) throw McpToolError("无法撤销操作 ${target.id}（后续修改可能已覆盖同一记录）")
         return buildJsonObject {
@@ -2166,54 +2142,10 @@ internal class LocalMcpTools(
             repo.snapshot.value
                 .find(id)
                 ?.takeIf { it.deletedAt != null } ?: throw McpToolError("回收站中未找到记录：$id")
-        repo.restoreFromTrash(target)
+        repo.restoreFromTrash(listOf(target))
         return buildJsonObject {
             put("restored", true)
             put("id", id)
-        }
-    }
-
-    private suspend fun listChanges(args: JsonObject): JsonElement {
-        repo.ensureHistoryLoaded()
-        val limit = (args.int("limit") ?: 20).coerceIn(1, 100)
-        val snap = repo.snapshot.value
-        val ops = repo.history.value.take(limit)
-        return buildJsonObject {
-            put("total", ops.size)
-            putJsonArray("changes") {
-                for (op in ops) {
-                    add(
-                        buildJsonObject {
-                            put("changeSetId", op.id)
-                            put("time", op.createdAt)
-                            put("description", op.description)
-                            put("source", op.source)
-                            op.undoneAt?.let { put("undoneAt", it) }
-                            put("undoable", repo.undoable(op, snap))
-                            put("redoable", repo.redoable(op, snap))
-                        },
-                    )
-                }
-            }
-        }
-    }
-
-    private suspend fun redoChange(args: JsonObject): JsonElement {
-        repo.ensureHistoryLoaded()
-        val requestedId = args.str("changeSetId")?.trim()?.takeIf { it.isNotEmpty() }
-        val ops = repo.history.value
-        val target =
-            if (requestedId != null) {
-                ops.firstOrNull { it.id == requestedId } ?: throw McpToolError("未找到操作记录：$requestedId")
-            } else {
-                ops.firstOrNull { repo.redoable(it) } ?: throw McpToolError("当前没有可重做的操作")
-            }
-        val ok = repo.redo(target.id)
-        if (!ok) throw McpToolError("无法重做操作 ${target.id}（内容可能已发生变更）")
-        return buildJsonObject {
-            put("redone", true)
-            put("changeSetId", target.id)
-            put("description", target.description)
         }
     }
 

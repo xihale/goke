@@ -115,7 +115,6 @@ import app.goke.ui.screens.EditTimetableScreen
 import app.goke.ui.screens.EvaluationScreen
 import app.goke.ui.screens.ExamsScreen
 import app.goke.ui.screens.GradesScreen
-import app.goke.ui.screens.HistoryScreen
 import app.goke.ui.screens.HotWaterBillsScreen
 import app.goke.ui.screens.HotWaterScreen
 import app.goke.ui.screens.ImportScreen
@@ -925,10 +924,6 @@ private fun RouteContent(
 
         Route.Trash -> {
             TrashScreen(onBack)
-        }
-
-        Route.History -> {
-            HistoryScreen(onBack)
         }
 
         Route.Parcel -> {

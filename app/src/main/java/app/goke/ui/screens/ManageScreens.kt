@@ -83,7 +83,6 @@ import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.icons.DeleteOutline
-import app.goke.ui.icons.History
 import app.goke.ui.icons.Tune
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalReduceMotion
@@ -162,8 +161,7 @@ fun TrashScreen(onBack: () -> Unit) {
                                                 is Task -> snap.tasks.filter { it.parentId == r.id && it.deletedAt != null }
                                                 else -> emptyList()
                                             }
-                                        app.repo.restoreFromTrash(r)
-                                        deps.forEach { app.repo.restoreFromTrash(it) }
+                                        app.repo.restoreFromTrash(listOf(r) + deps)
                                         actions.feedback(FeedbackEvent.UNDO)
                                     }
                                 }) { Text(stringResource(R.string.restore)) }
@@ -204,73 +202,6 @@ fun TrashScreen(onBack: () -> Unit) {
             { purgeTarget = null },
             danger = true,
         )
-    }
-}
-
-@Composable
-fun HistoryScreen(onBack: () -> Unit) {
-    val ctx = LocalContext.current
-    val app = LocalApp.current
-    val actions = LocalActions.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    // oplog 按需加载：冷启动不再读 100 条大 JSON，进入本页时才读
-    androidx.compose.runtime.LaunchedEffect(Unit) { app.repo.ensureHistoryLoaded() }
-    val history by app.repo.history.collectAsStateWithLifecycle()
-    val snapshot by app.repo.snapshot.collectAsStateWithLifecycle()
-
-    MintScreen(title = stringResource(R.string.history_title), onBack = onBack) {
-        if (history.isEmpty()) {
-            EmptyState(stringResource(R.string.history_empty), Modifier.padding(top = 48.dp), icon = Icons.Rounded.History)
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize().navigationBarsPadding(),
-                contentPadding =
-                    androidx.compose.foundation.layout
-                        .PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                itemsIndexed(history, key = { _, op -> op.id }) { idx, op ->
-                    ExpressiveGroupItem(index = idx, count = history.size) {
-                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 10.dp)) {
-                            Text(op.description.ifBlank { stringResource(R.string.history_unnamed) }, style = MaterialTheme.typography.titleMedium)
-                            val src =
-                                when (op.source) {
-                                    "CODE" -> R.string.source_code
-                                    "AI" -> R.string.source_ai
-                                    "IMPORT" -> R.string.source_import
-                                    "PARCEL" -> R.string.source_parcel
-                                    else -> R.string.source_manual
-                                }
-                            Text(
-                                "${stamp(op.createdAt)} · ${ctx.getString(src)}" + if (op.undoneAt != null) " · " + ctx.getString(R.string.history_undone) else "",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            val canUndo = app.repo.undoable(op, snapshot)
-                            val canRedo = app.repo.redoable(op, snapshot)
-                            if (canUndo || canRedo) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(onClick = {
-                                        scope.launch {
-                                            val ok = if (canUndo) app.repo.undo(op.id) else app.repo.redo(op.id)
-                                            val msg =
-                                                if (!ok) {
-                                                    R.string.history_blocked_toast
-                                                } else if (canUndo) {
-                                                    R.string.undone_toast
-                                                } else {
-                                                    R.string.redone_toast
-                                                }
-                                            actions.toast(ctx.getString(msg))
-                                        }
-                                    }) { Text(stringResource(if (canUndo) R.string.undo else R.string.redo)) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

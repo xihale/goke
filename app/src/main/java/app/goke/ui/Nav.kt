@@ -48,8 +48,6 @@ sealed interface Route {
 
     @Serializable data object Trash : Route
 
-    @Serializable data object History : Route
-
     @Serializable data object Parcel : Route
 
     @Serializable data object ShowSms : Route
@@ -180,7 +178,6 @@ fun Route.screenKey(): String =
         Route.Reminders -> "reminders"
         Route.Widgets -> "widgets"
         Route.Trash -> "trash"
-        Route.History -> "history"
         Route.Parcel -> "parcel"
         Route.ShowSms -> "show_sms"
         Route.HotWater -> "hot_water"
