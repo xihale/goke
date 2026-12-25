@@ -117,6 +117,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -843,7 +845,8 @@ fun SwitchRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .mintClickable(enabled = enabled, pressedScale = 0.98f) { onChange(!checked) }
+            .mintClickable(enabled = enabled, pressedScale = 0.98f, role = Role.Switch) { onChange(!checked) }
+            .semantics { toggleableState = ToggleableState(checked) }
             .padding(horizontal = if (inGroup) 16.dp else 0.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -859,7 +862,7 @@ fun SwitchRow(
             Text(title, style = typography.bodyLarge, color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant)
             if (subtitle != null) Text(subtitle, style = typography.bodySmall, color = scheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

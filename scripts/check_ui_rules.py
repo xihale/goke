@@ -120,12 +120,17 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 )
             )
 
-    # 4. no-bare-clickable
+    # 4. no-bare-clickable & no-raw-switch
     if path.name != "Kit.kt":
         for i, line in enumerate(lines, 1):
             stripped = line.lstrip()
-            if stripped.startswith("//") or stripped.startswith("*"):
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
                 continue
+            code_part = line.split("//", 1)[0]
             if re.search(r"(?<!mint)(?<!combined)\.clickable\s*(\(|\{)", line) and not has_opt_out(
                 lines, i, KT_OPT_OUT
             ):
@@ -135,6 +140,17 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         rel,
                         i,
                         "禁止使用裸 .clickable，请改用 mintClickable / mintPressable",
+                    )
+                )
+            if re.search(r"(?<![.\w])Switch\s*\(", code_part) and not has_opt_out(
+                lines, i, KT_OPT_OUT
+            ):
+                violations.append(
+                    (
+                        "no-raw-switch",
+                        rel,
+                        i,
+                        "禁止直接使用原始 Switch，请改用 SwitchRow（拆分点击行需用 // ui-lint-ok: 显式豁免）",
                     )
                 )
 

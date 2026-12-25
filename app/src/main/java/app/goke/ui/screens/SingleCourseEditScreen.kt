@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,6 +64,7 @@ import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
+import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
@@ -417,23 +417,11 @@ fun SingleCourseEditScreen(
                         enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
                         exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
                     ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .mintClickable(pressedScale = 0.99f) { syncOtherSlots = !syncOtherSlots }
-                                .padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.course_edit_sync_other_slots, otherSlotsCount),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Switch(checked = syncOtherSlots, onCheckedChange = { syncOtherSlots = it })
-                        }
+                        SwitchRow(
+                            title = stringResource(R.string.course_edit_sync_other_slots, otherSlotsCount),
+                            checked = syncOtherSlots,
+                            onChange = { syncOtherSlots = it },
+                        )
                     }
                 },
             )

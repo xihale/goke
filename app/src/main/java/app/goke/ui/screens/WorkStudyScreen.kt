@@ -35,7 +35,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -902,40 +901,17 @@ private fun WorkStudyBalanceSection(
                 val primarySrc = carryInSources.first()
                 val totalCarryInHours = carryInSources.sumOf { it.hours }
                 ExpressiveGroupItem(index = idx++, count = rowCount) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .mintClickable(role = Role.Switch) { onIncludeCarryInChange(!includeCarryIn) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.work_study_balance_carry_in_row),
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                            )
-                            Text(
-                                stringResource(
-                                    R.string.work_study_balance_carry_in_meta,
-                                    primarySrc.sourceMonth.monthValue,
-                                    formatWorkStudyHours(totalCarryInHours),
-                                ),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Switch(checked = includeCarryIn, onCheckedChange = null)
-                    }
+                    SwitchRow(
+                        title = stringResource(R.string.work_study_balance_carry_in_row),
+                        subtitle =
+                            stringResource(
+                                R.string.work_study_balance_carry_in_meta,
+                                primarySrc.sourceMonth.monthValue,
+                                formatWorkStudyHours(totalCarryInHours),
+                            ),
+                        checked = includeCarryIn,
+                        onChange = onIncludeCarryInChange,
+                    )
                 }
             }
 
@@ -1336,73 +1312,36 @@ private fun WorkStudyPushSheet(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             var oIdx = 0
                             ExpressiveGroupItem(index = oIdx++, count = optCount) {
-                                Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 52.dp)
-                                            .mintClickable(role = Role.Switch) {
-                                                val next = !balanceEnabled
-                                                balanceEnabled = next
-                                                onBalanceEnabledChange(next)
-                                            }.padding(horizontal = 16.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(stringResource(R.string.work_study_push_opt_balance), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                                        Text(
-                                            stringResource(
-                                                R.string.work_study_push_opt_balance_meta,
-                                                formatWorkStudyHours(policy.weeklyCapHours),
-                                                formatWorkStudyHours(policy.monthlyCapHours),
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Switch(checked = balanceEnabled, onCheckedChange = null)
-                                }
+                                SwitchRow(
+                                    title = stringResource(R.string.work_study_push_opt_balance),
+                                    subtitle =
+                                        stringResource(
+                                            R.string.work_study_push_opt_balance_meta,
+                                            formatWorkStudyHours(policy.weeklyCapHours),
+                                            formatWorkStudyHours(policy.monthlyCapHours),
+                                        ),
+                                    checked = balanceEnabled,
+                                    onChange = { next ->
+                                        balanceEnabled = next
+                                        onBalanceEnabledChange(next)
+                                    },
+                                )
                             }
                             if (showCarryToggle) {
                                 val primarySrc = carryInSources.first()
                                 val totalCarryInHours = carryInSources.sumOf { it.hours }
                                 ExpressiveGroupItem(index = oIdx++, count = optCount) {
-                                    Row(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 52.dp)
-                                                .mintClickable(role = Role.Switch) { onIncludeCarryInChange(!includeCarryIn) }
-                                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.weight(1f),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Text(stringResource(R.string.work_study_balance_carry_in_row), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                                            Text(
-                                                stringResource(
-                                                    R.string.work_study_balance_carry_in_meta,
-                                                    primarySrc.sourceMonth.monthValue,
-                                                    formatWorkStudyHours(totalCarryInHours),
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                        Switch(checked = includeCarryIn, onCheckedChange = null)
-                                    }
+                                    SwitchRow(
+                                        title = stringResource(R.string.work_study_balance_carry_in_row),
+                                        subtitle =
+                                            stringResource(
+                                                R.string.work_study_balance_carry_in_meta,
+                                                primarySrc.sourceMonth.monthValue,
+                                                formatWorkStudyHours(totalCarryInHours),
+                                            ),
+                                        checked = includeCarryIn,
+                                        onChange = onIncludeCarryInChange,
+                                    )
                                 }
                             }
                             val moreSummary =
