@@ -76,15 +76,22 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val calState by app.calendarSync.state.collectAsStateWithLifecycle()
+    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
 
     MintScreen(title = stringResource(R.string.cal_sync_title), onBack = onBack) {
         PullToRefreshBox(
-            isRefreshing = calState.syncing,
+            isRefreshing = calState.syncing || subState.isRefreshingAll,
             onRefresh = {
                 scope.launch {
-                    runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
+                    val subRes = runCatching { app.calendarSubscriptions.refreshAll(dueOnly = false) }.getOrNull()
+                    if (calState.prefs.enabled && app.calendarSync.hasPermissions()) {
+                        runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
+                            actions.feedback(FeedbackEvent.SUCCESS)
+                            actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                        }
+                    } else if (subRes != null) {
                         actions.feedback(FeedbackEvent.SUCCESS)
-                        actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                        actions.toast(ctx.getString(R.string.cal_sub_refreshed_toast, subRes.refreshedCount, subRes.notModifiedCount))
                     }
                 }
             },
@@ -98,6 +105,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
+                CalendarSubscriptionSection()
                 SystemCalendarSection()
             }
         }

@@ -30,6 +30,7 @@ data class IcsCalendar(
     val prodId: String,
     val timeZone: String?,
     val components: List<IcsComponent>,
+    val calName: String? = null,
 ) {
     val events: List<IcsComponent> get() = components.filter { it.type == "VEVENT" }
     val todos: List<IcsComponent> get() = components.filter { it.type == "VTODO" }
@@ -46,6 +47,7 @@ object IcsParser {
         val lines = unfold(text)
         var prodId = ""
         var tz: String? = null
+        var calName: String? = null
         val comps = mutableListOf<IcsComponent>()
         var i = 0
         while (i < lines.size) {
@@ -57,6 +59,10 @@ object IcsParser {
 
                 line.startsWith("X-WR-TIMEZONE") -> {
                     tz = valueOf(line)
+                }
+
+                line.startsWith("X-WR-CALNAME") -> {
+                    calName = unescape(valueOf(line)).takeIf { it.isNotBlank() }
                 }
 
                 line == "BEGIN:VEVENT" || line == "BEGIN:VTODO" -> {
@@ -72,7 +78,7 @@ object IcsParser {
             }
             i++
         }
-        return ImportResult(IcsCalendar(prodId, tz, comps), warnings)
+        return ImportResult(IcsCalendar(prodId, tz, comps, calName), warnings)
     }
 
     private fun parseComponent(
