@@ -1,6 +1,6 @@
 package app.goke.ui.screens
 
-import android.content.Context
+import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +81,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun CalendarSubscriptionSection() {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -194,9 +194,9 @@ internal fun CalendarSubscriptionSection() {
                                 actions.feedback(FeedbackEvent.SUCCESS)
                                 val msg =
                                     if (res.failedCount > 0) {
-                                        ctx.getString(R.string.cal_sub_refreshed_with_err_toast, res.refreshedCount, res.failedCount)
+                                        resources.getString(R.string.cal_sub_refreshed_with_err_toast, res.refreshedCount, res.failedCount)
                                     } else {
-                                        ctx.getString(R.string.cal_sub_refreshed_toast, res.refreshedCount, res.notModifiedCount)
+                                        resources.getString(R.string.cal_sub_refreshed_toast, res.refreshedCount, res.notModifiedCount)
                                     }
                                 actions.toast(msg)
                             }
@@ -262,7 +262,7 @@ private fun SubscriptionFeedRow(
     onToggle: (Boolean) -> Unit,
     onRetry: () -> Unit,
 ) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val colors = MintTheme.colors
     val dotColor = if (sub.enabled) colors.fg(sub.colorIndex) else MaterialTheme.colorScheme.outline
 
@@ -294,7 +294,7 @@ private fun SubscriptionFeedRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = formatSubscriptionSubtitle(ctx, sub),
+                    text = formatSubscriptionSubtitle(resources, sub),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -347,7 +347,7 @@ private fun SubscriptionEditorSheet(
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
 ) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -505,7 +505,7 @@ private fun SubscriptionEditorSheet(
                             selected = interval == opt,
                             onClick = { interval = opt },
                             enabled = !saving,
-                            label = { Text(intervalLabel(ctx, opt)) },
+                            label = { Text(intervalLabel(resources, opt)) },
                         )
                     }
                 }
@@ -552,19 +552,19 @@ private fun SubscriptionEditorSheet(
                                 validationError =
                                     when (res.reason) {
                                         UrlInvalidReason.EMPTY -> {
-                                            ctx.getString(R.string.cal_sub_err_url_empty)
+                                            resources.getString(R.string.cal_sub_err_url_empty)
                                         }
 
                                         UrlInvalidReason.UNSUPPORTED_SCHEME -> {
-                                            ctx.getString(R.string.cal_sub_err_url_scheme)
+                                            resources.getString(R.string.cal_sub_err_url_scheme)
                                         }
 
                                         UrlInvalidReason.MALFORMED -> {
-                                            ctx.getString(R.string.cal_sub_err_url_invalid)
+                                            resources.getString(R.string.cal_sub_err_url_invalid)
                                         }
 
                                         UrlInvalidReason.INSECURE_HTTP_REQUIRES_CONFIRMATION -> {
-                                            ctx.getString(R.string.cal_sub_err_http_confirm)
+                                            resources.getString(R.string.cal_sub_err_http_confirm)
                                         }
                                     }
                             }
@@ -596,13 +596,13 @@ private fun SubscriptionEditorSheet(
                                         .onSuccess {
                                             actions.feedback(FeedbackEvent.SUCCESS)
                                             actions.toast(
-                                                ctx.getString(
+                                                resources.getString(
                                                     if (initial == null) R.string.cal_sub_added_toast else R.string.cal_sub_saved_toast,
                                                 ),
                                             )
                                             onSaved()
                                         }.onFailure {
-                                            validationError = ctx.getString(R.string.cal_sub_err_url_invalid)
+                                            validationError = resources.getString(R.string.cal_sub_err_url_invalid)
                                         }
                                 }
                             }
@@ -635,7 +635,7 @@ private fun SubscriptionEditorSheet(
                         scope.launch {
                             app.calendarSubscriptions.deleteSubscription(initial.id)
                             actions.feedback(FeedbackEvent.DELETE)
-                            actions.toast(ctx.getString(R.string.cal_sub_deleted_toast))
+                            actions.toast(resources.getString(R.string.cal_sub_deleted_toast))
                             onSaved()
                         }
                     },
@@ -653,36 +653,36 @@ private fun SubscriptionEditorSheet(
 }
 
 private fun intervalLabel(
-    ctx: Context,
+    res: Resources,
     interval: SubscriptionRefreshInterval,
 ): String =
     when (interval) {
-        SubscriptionRefreshInterval.HOURS_6 -> ctx.getString(R.string.cal_sub_interval_6h)
-        SubscriptionRefreshInterval.HOURS_12 -> ctx.getString(R.string.cal_sub_interval_12h)
-        SubscriptionRefreshInterval.HOURS_24 -> ctx.getString(R.string.cal_sub_interval_24h)
-        SubscriptionRefreshInterval.MANUAL -> ctx.getString(R.string.cal_sub_interval_manual)
+        SubscriptionRefreshInterval.HOURS_6 -> res.getString(R.string.cal_sub_interval_6h)
+        SubscriptionRefreshInterval.HOURS_12 -> res.getString(R.string.cal_sub_interval_12h)
+        SubscriptionRefreshInterval.HOURS_24 -> res.getString(R.string.cal_sub_interval_24h)
+        SubscriptionRefreshInterval.MANUAL -> res.getString(R.string.cal_sub_interval_manual)
     }
 
 private fun formatSubscriptionSubtitle(
-    ctx: Context,
+    res: Resources,
     sub: CalendarSubscription,
 ): String {
-    val freqText = intervalLabel(ctx, sub.refreshInterval)
+    val freqText = intervalLabel(res, sub.refreshInterval)
     val syncText =
         sub.lastCheckedAt?.let { ts ->
             val deltaMin = ((System.currentTimeMillis() - ts) / 60_000L).coerceAtLeast(0L)
             when {
-                deltaMin < 1L -> ctx.getString(R.string.cal_sub_synced_just_now)
-                deltaMin < 60L -> ctx.getString(R.string.cal_sub_synced_min_ago, deltaMin.toInt())
-                deltaMin < 24L * 60L -> ctx.getString(R.string.cal_sub_synced_hour_ago, (deltaMin / 60L).toInt())
-                else -> ctx.getString(R.string.cal_sub_synced_day_ago, (deltaMin / (24L * 60L)).toInt())
+                deltaMin < 1L -> res.getString(R.string.cal_sub_synced_just_now)
+                deltaMin < 60L -> res.getString(R.string.cal_sub_synced_min_ago, deltaMin.toInt())
+                deltaMin < 24L * 60L -> res.getString(R.string.cal_sub_synced_hour_ago, (deltaMin / 60L).toInt())
+                else -> res.getString(R.string.cal_sub_synced_day_ago, (deltaMin / (24L * 60L)).toInt())
             }
-        } ?: ctx.getString(R.string.cal_sub_not_synced)
+        } ?: res.getString(R.string.cal_sub_not_synced)
     val tailText =
         if (!sub.enabled) {
-            ctx.getString(R.string.cal_sub_hidden)
+            res.getString(R.string.cal_sub_hidden)
         } else {
-            ctx.getString(R.string.cal_sub_events_count, sub.eventCount)
+            res.getString(R.string.cal_sub_events_count, sub.eventCount)
         }
     return "$freqText · $syncText · $tailText"
 }

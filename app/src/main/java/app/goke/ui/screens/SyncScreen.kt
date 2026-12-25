@@ -37,7 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +71,7 @@ private fun syncStamp(ms: Long): String = LocalDateTime.ofInstant(Instant.ofEpoc
 /** 「系统日历同步」：独立的系统日历与桌面账号双向同步设置页（可直接从设置主页进入）。 */
 @Composable
 fun CalendarSyncScreen(onBack: () -> Unit) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -87,11 +87,11 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
                     if (calState.prefs.enabled && app.calendarSync.hasPermissions()) {
                         runCatching { app.calendarSync.syncNow() }.onSuccess { n ->
                             actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                            actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
                         }
                     } else if (subRes != null) {
                         actions.feedback(FeedbackEvent.SUCCESS)
-                        actions.toast(ctx.getString(R.string.cal_sub_refreshed_toast, subRes.refreshedCount, subRes.notModifiedCount))
+                        actions.toast(resources.getString(R.string.cal_sub_refreshed_toast, subRes.refreshedCount, subRes.notModifiedCount))
                     }
                 }
             },
@@ -114,7 +114,7 @@ fun CalendarSyncScreen(onBack: () -> Unit) {
 
 @Composable
 private fun SystemCalendarSection() {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -260,7 +260,7 @@ private fun SystemCalendarSection() {
                                     scope.launch {
                                         val n = app.calendarSync.syncNow()
                                         actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                                        actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
                                     }
                                 },
                             ) {
@@ -276,7 +276,7 @@ private fun SystemCalendarSection() {
                                         scope.launch {
                                             if (app.calendarSync.ensureLocalCalendar() != null) {
                                                 actions.feedback(FeedbackEvent.SUCCESS)
-                                                actions.toast(ctx.getString(R.string.cal_sync_local_created))
+                                                actions.toast(resources.getString(R.string.cal_sync_local_created))
                                             }
                                         }
                                     },
@@ -314,7 +314,7 @@ private fun SystemCalendarSection() {
                                     scope.launch {
                                         val n = app.calendarSync.syncNow()
                                         actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(ctx.getString(R.string.cal_sync_done_toast, n))
+                                        actions.toast(resources.getString(R.string.cal_sync_done_toast, n))
                                     }
                                 },
                                 primaryActionEnabled = !state.syncing,

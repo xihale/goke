@@ -162,7 +162,6 @@ internal fun CalendarTimelineView(
     today: LocalDate,
     nowState: State<LocalDateTime>,
     snap: Snapshot,
-    subscribedEvents: List<SubscribedEvent> = emptyList(),
     defaultBlockMinutes: Int,
     actions: Actions,
     nav: Nav,
@@ -173,9 +172,10 @@ internal fun CalendarTimelineView(
     onGotoToday: () -> Unit,
     onOpenCourse: (CourseOccurrence) -> Unit,
     onOpenEvent: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    subscribedEvents: List<SubscribedEvent> = emptyList(),
     onTapEmptySlot: (LocalDate, Int, Int) -> Unit = { _, _, _ -> },
     onQuickAdd: () -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
