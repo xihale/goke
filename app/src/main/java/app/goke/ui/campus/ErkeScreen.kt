@@ -89,9 +89,9 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
-import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Schedule
@@ -766,26 +766,15 @@ fun ErkeScreen(onBack: () -> Unit) {
                                 modifier = Modifier.padding(bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    TonalField(
-                                        label = "",
-                                        value = squareQuery,
-                                        onChange = { squareQuery = it },
-                                        placeholder = stringResource(R.string.erke_square_search_placeholder),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    FilledTonalButton(
-                                        enabled = !squareLoading,
-                                        onClick = { loadSquare(reset = true) },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.erke_search_action))
-                                    }
-                                }
+                                MintSearchBar(
+                                    value = squareQuery,
+                                    onValueChange = { squareQuery = it },
+                                    placeholder = stringResource(R.string.erke_square_search_placeholder),
+                                    clearContentDescription = stringResource(R.string.settings_search_clear_cd),
+                                    onSearch = { loadSquare(reset = true) },
+                                    submitContentDescription = stringResource(R.string.erke_search_action),
+                                    submitEnabled = !squareLoading,
+                                )
                                 InlineTabStrip(
                                     options = campusFilterOptions,
                                     selected = selectedCampusId,

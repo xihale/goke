@@ -142,8 +142,8 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.Tag
-import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.parcelCode
@@ -1556,11 +1556,11 @@ private fun ClassroomBuildingPickerSheet(
                 style = MaterialTheme.typography.titleLarge,
             )
 
-            TonalField(
-                label = "",
+            MintSearchBar(
                 value = query,
-                onChange = { query = it },
+                onValueChange = { query = it },
                 placeholder = stringResource(R.string.classroom_building_search_hint),
+                clearContentDescription = stringResource(R.string.settings_search_clear_cd),
             )
 
             if (query.isBlank()) {

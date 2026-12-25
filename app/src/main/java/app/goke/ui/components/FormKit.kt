@@ -301,6 +301,7 @@ fun MintSearchBar(
     onClear: (() -> Unit)? = { onValueChange("") },
     onSearch: (() -> Unit)? = null,
     submitContentDescription: String? = null,
+    submitEnabled: Boolean = true,
     focusRequester: FocusRequester? = null,
     inputTestTag: String? = null,
     clearTestTag: String? = null,
@@ -332,7 +333,7 @@ fun MintSearchBar(
             textStyle = typography.bodyLarge.copy(color = scheme.onSurface),
             cursorBrush = SolidColor(scheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
+            keyboardActions = KeyboardActions(onSearch = { if (submitEnabled) onSearch?.invoke() }),
             modifier =
                 Modifier
                     .weight(1f)
@@ -374,12 +375,13 @@ fun MintSearchBar(
         if (submitContentDescription != null && onSearch != null) {
             IconButton(
                 onClick = onSearch,
+                enabled = submitEnabled,
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     Icons.Rounded.Search,
                     contentDescription = submitContentDescription,
-                    tint = scheme.primary,
+                    tint = if (submitEnabled) scheme.primary else onSurfaceVariant.copy(alpha = 0.38f),
                     modifier = Modifier.size(20.dp),
                 )
             }
