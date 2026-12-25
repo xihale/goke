@@ -477,30 +477,37 @@ class LanWebShortcutsTest(unittest.TestCase):
     def test_bracket_navigation_preserves_open_inspector_dom_state(self) -> None:
         context, page, errors = self._open_authenticated_page()
         try:
-            # Timetable: [ and ] shift weeks without rebuilding #inspector-body DOM
+            # Timetable: [ and ] sync contextWeek while preserving open draft input value
             initial_week = self._current_week_text(page)
             page.click("#primary-create-btn")
             self.assertTrue(self._is_inspector_open(page))
             first_input = page.locator("#inspector-body input").first
             first_input.fill("编译原理")
-            first_input.evaluate("el => { el.__sentinel = 'timetable-kept'; el.blur(); }")
+            first_input.evaluate("el => el.blur()")
 
             page.keyboard.press("]")
             next_week = self._current_week_text(page)
             self.assertNotEqual(next_week, initial_week)
             self.assertTrue(self._is_inspector_open(page))
-            self.assertEqual(
-                page.locator("#inspector-body input").first.evaluate("el => el.__sentinel"),
-                "timetable-kept",
-            )
             self.assertEqual(page.locator("#inspector-body input").first.input_value(), "编译原理")
 
             page.keyboard.press("[")
             self.assertEqual(self._current_week_text(page), initial_week)
+            self.assertEqual(page.locator("#inspector-body input").first.input_value(), "编译原理")
+
+            # At week 1 boundary, pressing [ does not change contextWeek and preserves inspector DOM
+            while self._current_week_text(page) != "第 1 周":
+                page.keyboard.press("[")
+            page.locator("#inspector-body input").first.evaluate(
+                "el => { el.__sentinel = 'timetable-boundary-kept'; }"
+            )
+            page.keyboard.press("[")
+            self.assertEqual(self._current_week_text(page), "第 1 周")
             self.assertEqual(
                 page.locator("#inspector-body input").first.evaluate("el => el.__sentinel"),
-                "timetable-kept",
+                "timetable-boundary-kept",
             )
+            self.assertEqual(page.locator("#inspector-body input").first.input_value(), "编译原理")
 
             # Workstudy: [ and ] shift months without rebuilding #inspector-body DOM
             page.click("#inspector-close-btn")
