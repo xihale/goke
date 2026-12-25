@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -109,6 +110,7 @@ private data class ReliabilityState(
 @Composable
 fun ReliabilityScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
@@ -472,8 +474,8 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Start) {
                         Button(onClick = {
-                            val ok = app.reminders.scheduleTest(ctx.getString(R.string.reliability_test_title), ctx.getString(R.string.reliability_test_text), 60)
-                            actions.toast(ctx.getString(if (ok) R.string.reliability_test_scheduled else R.string.reliability_test_failed))
+                            val ok = app.reminders.scheduleTest(resources.getString(R.string.reliability_test_title), resources.getString(R.string.reliability_test_text), 60)
+                            actions.toast(resources.getString(if (ok) R.string.reliability_test_scheduled else R.string.reliability_test_failed))
                         }) { Text(stringResource(R.string.reliability_test_button)) }
                     }
                 }

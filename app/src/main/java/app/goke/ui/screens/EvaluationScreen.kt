@@ -192,6 +192,10 @@ fun EvaluationScreen(
         onRequestBatch = { showBatchConfirm = true },
         onOpenItem = onOpenItem,
         onStartCaptcha = captchaRecovery::start,
+        onPortalSelfCheck = {
+            app.portalChecker.requestAutoCheckOnNextOpen()
+            nav.push(Route.Reliability)
+        },
     )
 
     if (showBatchConfirm) {
@@ -294,6 +298,7 @@ internal fun EvaluationContent(
     onRequestBatch: () -> Unit,
     onOpenItem: (EvalItem) -> Unit,
     onStartCaptcha: () -> Unit,
+    onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     val pendingItems = remember(evalState.items) { evalState.items.filter { !it.evaluated } }
     val doneItems = remember(evalState.items) { evalState.items.filter { it.evaluated } }
@@ -371,6 +376,7 @@ internal fun EvaluationContent(
                             onOpenJxfw = onOpenJxfw,
                             onRefresh = onRefresh,
                             onStartCaptcha = onStartCaptcha,
+                            onPortalSelfCheck = onPortalSelfCheck,
                         )
                     }
                 }
@@ -527,6 +533,7 @@ private fun EvalErrorBanner(
     onOpenJxfw: () -> Unit,
     onRefresh: () -> Unit,
     onStartCaptcha: () -> Unit,
+    onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     MintCard(color = MintTheme.colors.conflictBg) {
         if (showTitle) {
@@ -542,6 +549,7 @@ private fun EvalErrorBanner(
             raw = evalState.lastError,
             onRetry = onRefresh,
             onStartCaptcha = onStartCaptcha,
+            onPortalSelfCheck = onPortalSelfCheck,
         )
         if (evalState.lastErrorKind == JxfwException.Kind.CREDENTIALS) {
             Row(
