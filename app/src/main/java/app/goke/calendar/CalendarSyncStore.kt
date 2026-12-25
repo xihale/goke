@@ -17,15 +17,34 @@ data class CalendarSyncPrefs(
 )
 
 /** 系统日历同步配置与本地映射表存储（不进入云端 Snapshot，避免跨设备日历 ID 冲突）。 */
-class CalendarSyncStore(
-    context: Context,
-    prefsName: String = "calendar_sync",
+class CalendarSyncStore internal constructor(
+    private val sp: SharedPreferences,
     private val courseLinksDecoder: (String) -> List<CourseExportLink> = DEFAULT_COURSE_LINKS_DECODER,
     private val taskLinksDecoder: (String) -> List<CalendarTaskLink> = DEFAULT_TASK_LINKS_DECODER,
+    private val courseLinksEncoder: (List<CourseExportLink>) -> String = DEFAULT_COURSE_LINKS_ENCODER,
+    private val taskLinksEncoder: (List<CalendarTaskLink>) -> String = DEFAULT_TASK_LINKS_ENCODER,
 ) {
-    private val sp: SharedPreferences = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    constructor(
+        context: Context,
+        prefsName: String = "calendar_sync",
+        courseLinksDecoder: (String) -> List<CourseExportLink> = DEFAULT_COURSE_LINKS_DECODER,
+        taskLinksDecoder: (String) -> List<CalendarTaskLink> = DEFAULT_TASK_LINKS_DECODER,
+        courseLinksEncoder: (List<CourseExportLink>) -> String = DEFAULT_COURSE_LINKS_ENCODER,
+        taskLinksEncoder: (List<CalendarTaskLink>) -> String = DEFAULT_TASK_LINKS_ENCODER,
+    ) : this(
+        sp = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE),
+        courseLinksDecoder = courseLinksDecoder,
+        taskLinksDecoder = taskLinksDecoder,
+        courseLinksEncoder = courseLinksEncoder,
+        taskLinksEncoder = taskLinksEncoder,
+    )
+
+    private val prefsLock = Any()
     private val taskLinksLock = Any()
     private val courseLinksLock = Any()
+
+    @Volatile
+    private var cachedPrefs: CalendarSyncPrefs? = null
 
     @Volatile
     private var cachedTaskLinks: List<CalendarTaskLink>? = null
@@ -37,31 +56,47 @@ class CalendarSyncStore(
     private var cachedHasCourseLinks: Boolean? = null
 
     fun readPrefs(): CalendarSyncPrefs {
-        val ids =
-            sp
-                .getStringSet("selected_ids", emptySet())
-                .orEmpty()
-                .mapNotNull { it.toLongOrNull() }
-                .toSet()
-        val primary = sp.getLong("primary_id", -1L).takeIf { it >= 0L }
-        val lastAt = sp.getLong("last_sync_at", -1L).takeIf { it > 0L }
-        return CalendarSyncPrefs(
-            enabled = sp.getBoolean("enabled", false),
-            selectedCalendarIds = ids,
-            primaryCalendarId = primary,
-            exportCourses = sp.getBoolean("export_courses", false),
-            lastSyncAt = lastAt,
-        )
+        cachedPrefs?.let { return it }
+        return synchronized(prefsLock) {
+            cachedPrefs?.let { return@synchronized it }
+            val ids =
+                sp
+                    .getStringSet("selected_ids", emptySet())
+                    .orEmpty()
+                    .mapNotNull { it.toLongOrNull() }
+                    .toSet()
+            val primary = sp.getLong("primary_id", -1L).takeIf { it >= 0L }
+            val lastAt = sp.getLong("last_sync_at", -1L).takeIf { it > 0L }
+            CalendarSyncPrefs(
+                enabled = sp.getBoolean("enabled", false),
+                selectedCalendarIds = ids,
+                primaryCalendarId = primary,
+                exportCourses = sp.getBoolean("export_courses", false),
+                lastSyncAt = lastAt,
+            ).also { cachedPrefs = it }
+        }
     }
 
     fun writePrefs(prefs: CalendarSyncPrefs) {
-        sp.edit {
-            putBoolean("enabled", prefs.enabled)
-            putStringSet("selected_ids", prefs.selectedCalendarIds.map { it.toString() }.toSet())
-            putLong("primary_id", prefs.primaryCalendarId ?: -1L)
-            putBoolean("export_courses", prefs.exportCourses)
-            putLong("last_sync_at", prefs.lastSyncAt ?: -1L)
+        val normalized = prefs.copy(selectedCalendarIds = prefs.selectedCalendarIds.toSet())
+        synchronized(prefsLock) {
+            if (cachedPrefs == normalized) return
+            cachedPrefs = normalized
+            sp.edit {
+                putBoolean("enabled", normalized.enabled)
+                putStringSet("selected_ids", normalized.selectedCalendarIds.map { it.toString() }.toSet())
+                putLong("primary_id", normalized.primaryCalendarId ?: -1L)
+                putBoolean("export_courses", normalized.exportCourses)
+                putLong("last_sync_at", normalized.lastSyncAt ?: -1L)
+            }
         }
+    }
+
+    fun readSuppressWorkerUntil(): Long = sp.getLong(KEY_SUPPRESS_WORKER_UNTIL, 0L)
+
+    fun writeSuppressWorkerUntil(untilMillis: Long) {
+        if (readSuppressWorkerUntil() == untilMillis) return
+        sp.edit { putLong(KEY_SUPPRESS_WORKER_UNTIL, untilMillis) }
     }
 
     fun hasCourseLinks(): Boolean {
@@ -91,8 +126,9 @@ class CalendarSyncStore(
 
     fun saveTaskLinks(links: List<CalendarTaskLink>) {
         val snapshot = links.toList()
-        val raw = MintJson.encodeToString(ListSerializer(CalendarTaskLink.serializer()), snapshot)
         synchronized(taskLinksLock) {
+            if (cachedTaskLinks == snapshot) return
+            val raw = taskLinksEncoder(snapshot)
             cachedTaskLinks = snapshot
             sp.edit { putString(KEY_TASK_LINKS, raw) }
         }
@@ -117,8 +153,9 @@ class CalendarSyncStore(
 
     fun saveCourseLinks(links: List<CourseExportLink>) {
         val snapshot = links.toList()
-        val raw = MintJson.encodeToString(ListSerializer(CourseExportLink.serializer()), snapshot)
         synchronized(courseLinksLock) {
+            if (cachedCourseLinks == snapshot) return
+            val raw = courseLinksEncoder(snapshot)
             cachedCourseLinks = snapshot
             cachedHasCourseLinks = snapshot.isNotEmpty()
             sp.edit { putString(KEY_COURSE_LINKS, raw) }
@@ -128,6 +165,7 @@ class CalendarSyncStore(
     companion object {
         private const val KEY_TASK_LINKS = "task_links"
         private const val KEY_COURSE_LINKS = "course_links"
+        private const val KEY_SUPPRESS_WORKER_UNTIL = "suppress_worker_until"
 
         private val DEFAULT_TASK_LINKS_DECODER: (String) -> List<CalendarTaskLink> = { raw ->
             MintJson.decodeFromString(ListSerializer(CalendarTaskLink.serializer()), raw)
@@ -135,6 +173,14 @@ class CalendarSyncStore(
 
         private val DEFAULT_COURSE_LINKS_DECODER: (String) -> List<CourseExportLink> = { raw ->
             MintJson.decodeFromString(ListSerializer(CourseExportLink.serializer()), raw)
+        }
+
+        private val DEFAULT_TASK_LINKS_ENCODER: (List<CalendarTaskLink>) -> String = { links ->
+            MintJson.encodeToString(ListSerializer(CalendarTaskLink.serializer()), links)
+        }
+
+        private val DEFAULT_COURSE_LINKS_ENCODER: (List<CourseExportLink>) -> String = { links ->
+            MintJson.encodeToString(ListSerializer(CourseExportLink.serializer()), links)
         }
     }
 }

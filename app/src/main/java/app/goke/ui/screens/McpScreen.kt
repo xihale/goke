@@ -81,6 +81,7 @@ fun McpScreen(onBack: () -> Unit) {
     var confirmRegen by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        app.mcp.ensureInitialized()
         app.mcp.refreshNetwork()
     }
 

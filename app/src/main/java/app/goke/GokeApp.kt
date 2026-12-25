@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.edit
 import app.goke.advanced.AdvancedController
 import app.goke.calendar.CalendarSyncStore
 import app.goke.calendar.SystemCalendarSync
@@ -71,6 +72,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 应用级容器：数据仓库、设置、密钥、提醒调度、本地 MCP 与高级修改预览控制器。open 仅为测试子类（SmokeTestApp）服务。 */
 open class GokeApp : Application() {
@@ -125,6 +128,8 @@ open class GokeApp : Application() {
     /** 有 Activity 在前台时为 true。小组件 tick / 开机 / 通知监听拉起的进程为 false：
      *  这些进程只需要读库刷新小组件与提醒，不需要网络同步和教务抓取。 */
     val uiActive = MutableStateFlow(false)
+
+    private val foregroundInitialized = AtomicBoolean(false)
 
     @OptIn(FlowPreview::class)
     override fun onCreate() {
@@ -213,23 +218,12 @@ open class GokeApp : Application() {
         scope.launch {
             loadJob.join()
             workStudySync.seedBaseline(repo.snapshot.value)
-            // 通知渠道 / 快捷方式 / 规则预热 / Keystore 校验与过期缓存清理放到首屏读库之后，不与首帧抢 IO 和 Binder
+            // 仅前台入口触发校园适配器全量水合、规则预热、快捷方式/通知渠道/过期更新包清理与一次性旧任务回收；
+            // 后台唤醒（小组件 tick / 通知监听 / Worker）只由具体入口按需水合自身依赖
             launch(Dispatchers.IO) {
-                parcelRules.preload()
-                jxfw.hydrate()
-                tzcs.hydrate()
-                hotWater.hydrate()
-                workStudy.hydrate()
-                erke.hydrate()
-                // 仅读取本机缓存快照，绝不在后台触发明文 HTTP 会话登录
-                repair.hydrate()
-                PeriodicSync.cancelLegacyCloudSync(this@GokeApp)
-                JxfwWeeklySyncWorker.cancelLegacyAlarm(this@GokeApp)
-                updateChecker.clearStalePendingUpdate(cacheDir)
-                Notifications.ensureChannels(this@GokeApp)
-                DeepLinks.publishShortcuts(this@GokeApp)
+                uiActive.first { it }
+                ensureForegroundInitialized()
             }
-            jxfw.ensureAlarm()
             // 首次进入前台且用户已确认首次提示后，按周期静默检测更新（小组件 / 闹钟拉起的后台进程不碰网络）
             launch(Dispatchers.IO) {
                 uiActive.first { it }
@@ -269,12 +263,6 @@ open class GokeApp : Application() {
                         calendarSync.updateObserving(uiActive.value)
                         PeriodicSync.followCalendar(this@GokeApp, it)
                     }
-            }
-            launch {
-                hotWater.state
-                    .map { it.isBound && it.config.arrearsTodoEnabled }
-                    .distinctUntilChanged()
-                    .collect { HotWaterArrearsWorker.follow(this@GokeApp, it) }
             }
             // 本地数据有变化后，稍后触发系统日历对账与勤工俭学本地 → 云端双向同步钩子
             launch {
@@ -330,15 +318,50 @@ open class GokeApp : Application() {
                     reminders.reschedule(snap, st)
                     LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
                     launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
-                    val refreshPlan = WidgetKit.planRefresh(prevSnap, snap, prevSettings, st)
+                    val previousSnap = prevSnap
+                    val previousSettings = prevSettings
                     prevSnap = snap
                     prevSettings = st
-                    if (!refreshPlan.isEmpty) {
-                        launch(Dispatchers.Default) {
+                    withContext(Dispatchers.Default) {
+                        val refreshPlan = WidgetKit.planRefresh(this@GokeApp, previousSnap, snap, previousSettings, st)
+                        if (!refreshPlan.isEmpty) {
                             WidgetKit.applyRefreshPlan(this@GokeApp, refreshPlan, snap, st)
                         }
                     }
                 }
+        }
+    }
+
+    /** 首次进入前台时在后台线程执行全量校园适配器水合与一次性/按版本门控的 UI 启动任务。 */
+    internal fun ensureForegroundInitialized() {
+        if (!foregroundInitialized.compareAndSet(false, true)) return
+        parcelRules.preload()
+        jxfw.hydrate()
+        tzcs.hydrate()
+        hotWater.hydrate()
+        workStudy.hydrate()
+        erke.hydrate()
+        // 仅读取本机缓存快照，绝不在后台触发明文 HTTP 会话登录
+        repair.hydrate()
+        jxfw.ensureAlarm()
+        scope.launch {
+            hotWater.state
+                .map { it.isBound && it.config.arrearsTodoEnabled }
+                .distinctUntilChanged()
+                .collect { HotWaterArrearsWorker.follow(this@GokeApp, it) }
+        }
+        PeriodicSync.cancelLegacyCloudSync(this)
+        JxfwWeeklySyncWorker.cancelLegacyAlarm(this)
+        updateChecker.clearStalePendingUpdate(cacheDir)
+        val sp = getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        val versionCode = BuildConfig.VERSION_CODE
+        if (sp.getInt(KEY_CHANNELS_VERSION_CODE, -1) != versionCode) {
+            Notifications.ensureChannels(this)
+            sp.edit { putInt(KEY_CHANNELS_VERSION_CODE, versionCode) }
+        }
+        if (sp.getInt(KEY_SHORTCUTS_VERSION_CODE, -1) != versionCode) {
+            DeepLinks.publishShortcuts(this)
+            sp.edit { putInt(KEY_SHORTCUTS_VERSION_CODE, versionCode) }
         }
     }
 
@@ -557,6 +580,8 @@ open class GokeApp : Application() {
                 "未找到勤工俭学项目",
             )
         private const val JXFW_NOTIFY_ID = 7422
+        internal const val KEY_CHANNELS_VERSION_CODE = "channels_version_code"
+        internal const val KEY_SHORTCUTS_VERSION_CODE = "shortcuts_version_code"
     }
 }
 

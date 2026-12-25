@@ -15,6 +15,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.edit
 import androidx.core.graphics.ColorUtils
 import androidx.core.os.BundleCompat
 import app.goke.GokeApp
@@ -37,9 +38,11 @@ import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.time.SemesterCalendar
 import app.goke.data.CourseColorMode
 import app.goke.data.Settings
+import app.goke.notify.ReminderScheduler
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.theme.mintColors
 import app.goke.ui.theme.resolveColorScheme
+import java.security.MessageDigest
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -57,6 +60,8 @@ internal object WidgetKit {
     /** 单行矮高阈值（dp）：小于此值时折叠顶栏/多行看板，让单行卡片占满 1 行高度（兼容 4×5 高屏网格 1 行约 135dp）。 */
     const val COMPACT_HEIGHT_DP = 145
     const val PROGRESS_MAX = 1000
+    internal const val SIG_PREFS_NAME = "goke_widget_state_sig"
+    internal const val KEY_STATE_SIGNATURE = "widget_state_sig"
 
     enum class WidgetTarget {
         TODAY,
@@ -480,6 +485,83 @@ internal object WidgetKit {
         return syncTickAlarm(ctx, snap, st, now, excludingProvider)
     }
 
+    /** 清除持久化的小组件状态签名（开机、升级、改时间/时区时由 [app.goke.notify.BootReceiver] 调用）。 */
+    fun clearPersistedSignature(ctx: Context) {
+        ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).edit {
+            remove(KEY_STATE_SIGNATURE)
+        }
+    }
+
+    internal fun computeStateSignature(
+        ctx: Context,
+        snap: Snapshot,
+        st: Settings,
+        now: LocalDateTime = LocalDateTime.now(),
+        bootCount: Int = ReminderScheduler.readBootCount(ctx),
+        zoneId: String = ZoneId.systemDefault().id,
+    ): String {
+        val md = MessageDigest.getInstance("SHA-256")
+
+        fun feed(value: String?) {
+            md.update((value ?: "\u0000").toByteArray(Charsets.UTF_8))
+            md.update(0x1F)
+        }
+
+        feed("v1")
+        feed(bootCount.toString())
+        feed(zoneId)
+        feed(now.toLocalDate().toString())
+        feed(st.defaultBlockMinutes.toString())
+        feed(if (st.showTeacher) "1" else "0")
+        feed(if (st.themeScopeWidgets) "1" else "0")
+        feed(st.courseColorMode.name)
+        if (st.themeScopeWidgets) {
+            feed(st.themeSource.name)
+            feed(st.seedColor.toString())
+        }
+        feed(snap.semesters.size.toString())
+        for (item in snap.semesters) feed(item.toString())
+        feed(snap.courses.size.toString())
+        for (item in snap.courses) feed(item.toString())
+        feed(snap.exceptions.size.toString())
+        for (item in snap.exceptions) feed(item.toString())
+        feed(snap.events.size.toString())
+        for (item in snap.events) feed(item.toString())
+        feed(snap.lists.size.toString())
+        for (item in snap.lists) feed(item.toString())
+        feed(snap.tasks.size.toString())
+        for (item in snap.tasks) feed(item.toString())
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * 带持久化冷启动签名检查的刷新计划：
+     * 冷启动（[prevSnap] 或 [prevSettings] 为 null）时，若与上次已落盘的小组件状态签名一致，
+     * 返回空计划以跳过全量小组件重建与闹钟重排。
+     */
+    fun planRefresh(
+        ctx: Context,
+        prevSnap: Snapshot?,
+        currSnap: Snapshot,
+        prevSettings: Settings?,
+        currSettings: Settings,
+        now: LocalDateTime = LocalDateTime.now(),
+        bootCount: Int = ReminderScheduler.readBootCount(ctx),
+    ): WidgetRefreshPlan {
+        if (prevSnap == null || prevSettings == null) {
+            val sig = computeStateSignature(ctx, currSnap, currSettings, now, bootCount)
+            val persisted = ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_STATE_SIGNATURE, null)
+            if (persisted == sig) {
+                return WidgetRefreshPlan(targets = emptySet(), rescheduleTick = false)
+            }
+            return WidgetRefreshPlan(
+                targets = WidgetTarget.entries.toSet(),
+                rescheduleTick = true,
+            )
+        }
+        return planRefresh(prevSnap, currSnap, prevSettings, currSettings)
+    }
+
     /** 对比前后快照切片与小组件相关设置，计算仅需刷新的小组件集合及是否需要重算共享边界闹钟。 */
     fun planRefresh(
         prevSnap: Snapshot?,
@@ -559,6 +641,10 @@ internal object WidgetKit {
         }
         if (plan.rescheduleTick) {
             syncTickAlarm(ctx, snap, st, now)
+        }
+        val sig = computeStateSignature(ctx, snap, st, now)
+        ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putString(KEY_STATE_SIGNATURE, sig)
         }
     }
 
