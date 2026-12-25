@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
+          persist-credentials: false
 
       - name: Resolve and validate adapters ref
         id: resolve
@@ -82,6 +83,7 @@ jobs:
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check private adapters secret
         env:
@@ -99,6 +101,7 @@ jobs:
           ref: ${{ needs.resolve-adapters.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
+          persist-credentials: false
 
       - name: Verify private adapters mounted
         run: |
@@ -151,6 +154,7 @@ jobs:
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check secrets and decode signing keystore
         env:
@@ -193,6 +197,7 @@ jobs:
           ref: ${{ needs.resolve-adapters.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
+          persist-credentials: false
 
       - name: Verify private adapters mounted
         run: |
