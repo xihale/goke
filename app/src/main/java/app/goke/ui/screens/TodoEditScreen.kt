@@ -112,6 +112,7 @@ import app.goke.R
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.Edits
+import app.goke.core.change.SlotClash
 import app.goke.core.change.clashesOf
 import app.goke.core.model.Course
 import app.goke.core.model.EventKind
@@ -168,7 +169,9 @@ import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -538,33 +541,60 @@ fun TodoEditScreen(
         }
     val nav = LocalNav.current
     // 时间块与课程 / 其它已排待办的重叠：重复规则（含精确间隔）一并展开，只报前几条
-    val clashInstances =
-        remember(whenPick?.date, whenPick?.start, whenPick?.block, freq, interval, until, byDays, byMonths) {
-            val w = whenPick
-            val f = freq
-            val iv = interval.coerceAtLeast(1)
-            val rule =
-                f?.let {
-                    Recurrence(
-                        freq = it,
-                        interval = iv,
-                        byDays = if (it == Freq.DAILY) emptySet() else byDays,
-                        until = until,
-                        byMonths = if (it == Freq.YEARLY) byMonths else emptySet(),
-                    )
+    var clashes by remember { mutableStateOf<List<SlotClash>>(emptyList()) }
+    LaunchedEffect(
+        snap,
+        existing?.id,
+        committed,
+        whenPick?.date,
+        whenPick?.start,
+        whenPick?.minutes,
+        whenPick?.block,
+        freq,
+        interval,
+        until,
+        byDays,
+        byMonths,
+    ) {
+        val w = whenPick
+        val ws = w?.start
+        val wm = w?.minutes
+        if (committed || w == null || ws == null || wm == null || !w.block) {
+            clashes = emptyList()
+            return@LaunchedEffect
+        }
+        val f = freq
+        val iv = interval.coerceAtLeast(1)
+        val u = until
+        val days = byDays
+        val months = byMonths
+        val excludeId = existing?.id
+        delay(220)
+        clashes =
+            withContext(Dispatchers.Default) {
+                val rule =
+                    f?.let {
+                        Recurrence(
+                            freq = it,
+                            interval = iv,
+                            byDays = if (it == Freq.DAILY) emptySet() else days,
+                            until = u,
+                            byMonths = if (it == Freq.YEARLY) months else emptySet(),
+                        )
+                    }
+                val instances =
+                    if (rule == null) {
+                        listOf(w.date)
+                    } else {
+                        RecurrenceEngine.dates(rule, w.date, w.date, u ?: w.date.plusMonths(6))
+                    }
+                if (instances.isEmpty()) {
+                    emptyList()
+                } else {
+                    clashesOf(snap, excludeId, instances, ws, wm)
                 }
-            when {
-                w == null || w.start == null || !w.block -> emptyList()
-                rule == null -> listOf(w.date)
-                else -> RecurrenceEngine.dates(rule, w.date, w.date, until ?: w.date.plusMonths(6))
             }
-        }
-    val clashes =
-        remember(clashInstances, whenPick?.start, whenPick?.minutes, snap, existing?.id, committed) {
-            val ws = whenPick?.start
-            val wm = whenPick?.minutes
-            if (committed || ws == null || wm == null || clashInstances.isEmpty()) emptyList() else clashesOf(snap, existing?.id, clashInstances, ws, wm)
-        }
+    }
     val title = text.trim()
     val usedSmartWhen = !cleared && picked == null && textWhen != null
     val usedSmartRemind = existing == null && !remindEdited && parsed?.remindMinutesList?.isNotEmpty() == true

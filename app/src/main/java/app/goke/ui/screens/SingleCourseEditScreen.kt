@@ -71,7 +71,9 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.liveSnapshot
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * 单节课程直接编辑页：
@@ -204,36 +206,41 @@ fun SingleCourseEditScreen(
 
     // 实时冲突预览
     var preview by remember { mutableStateOf<List<Conflict>?>(null) }
-    LaunchedEffect(name, dayOfWeek, startPeriod, endPeriod, scope, startTime, endTime, selectedWeeks) {
+    LaunchedEffect(snap, name, kind, dayOfWeek, startPeriod, endPeriod, scope, startTime, endTime, selectedWeeks) {
         if (!valid) {
             preview = null
             return@LaunchedEffect
         }
         delay(220)
-        val previewChanges =
-            CourseEditPlanner.planSave(
-                snap = snap,
-                targetId = target.id,
-                focusWeek = focusWeek,
-                scope = scope,
-                patch = currentPatch(),
-                maxWeeks = totalWeeks,
-            )
-        if (previewChanges.isEmpty()) {
-            preview = null
-        } else {
-            val previewSnap = snap.apply(ChangeSet("preview", changes = previewChanges), 0L)
-            val changedIds =
-                previewChanges
-                    .mapNotNull { ch ->
-                        when (ch) {
-                            is Change.Add -> ch.after.id
-                            is Change.Modify -> ch.after.id
-                            is Change.Remove -> null
-                        }
-                    }.toSet()
-            preview = Conflicts.detect(previewSnap, changedIds)
-        }
+        val patch = currentPatch()
+        val targetId = target.id
+        preview =
+            withContext(Dispatchers.Default) {
+                val previewChanges =
+                    CourseEditPlanner.planSave(
+                        snap = snap,
+                        targetId = targetId,
+                        focusWeek = focusWeek,
+                        scope = scope,
+                        patch = patch,
+                        maxWeeks = totalWeeks,
+                    )
+                if (previewChanges.isEmpty()) {
+                    null
+                } else {
+                    val previewSnap = snap.apply(ChangeSet("preview", changes = previewChanges), 0L)
+                    val changedIds =
+                        previewChanges
+                            .mapNotNull { ch ->
+                                when (ch) {
+                                    is Change.Add -> ch.after.id
+                                    is Change.Modify -> ch.after.id
+                                    is Change.Remove -> null
+                                }
+                            }.toSet()
+                    Conflicts.detect(previewSnap, changedIds)
+                }
+            }
     }
 
     fun persist(after: () -> Unit) {

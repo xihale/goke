@@ -309,6 +309,7 @@ class ExamsScreenResilienceTest {
 
     @Test
     fun `考试页点击添加打开新建考试弹窗并保存后立即展示在列表`() {
+        app.settings.update { it.copy(unifiedTasks = true) }
         runBlocking { app.repo.load() }
         lateinit var capturedNav: Nav
 
@@ -384,6 +385,7 @@ class ExamsScreenResilienceTest {
                 source = Source.IMPORT,
                 updatedAt = 100L,
             )
+        app.settings.update { it.copy(unifiedTasks = true) }
         runBlocking {
             app.repo.load()
             app.repo.commit(
@@ -430,7 +432,8 @@ class ExamsScreenResilienceTest {
         rule.waitUntil(5_000) {
             app.repo.snapshot.value.events
                 .firstOrNull { it.id == examEvent.id }
-                ?.deletedAt != null
+                ?.deletedAt != null &&
+                capturedActions.undo != null
         }
         rule.waitForIdle()
         rule.onNodeWithText("数据库系统").assertDoesNotExist()
@@ -475,6 +478,7 @@ class ExamsScreenResilienceTest {
                 source = Source.IMPORT,
                 updatedAt = 200L,
             )
+        app.settings.update { it.copy(unifiedTasks = true) }
         runBlocking {
             app.repo.load()
             app.repo.commit(
