@@ -438,7 +438,8 @@ class ExamsScreenResilienceTest {
         rule.waitForIdle()
         rule.onNodeWithText("数据库系统").assertDoesNotExist()
 
-        capturedActions.undoNow()
+        rule.runOnIdle { capturedActions.undoNow() }
+        rule.waitForIdle()
         rule.waitUntil(5_000) {
             app.repo.snapshot.value.events
                 .firstOrNull { it.id == examEvent.id }
@@ -509,13 +510,16 @@ class ExamsScreenResilienceTest {
         rule.waitForIdle()
 
         rule.onNodeWithText("软件工程").assertIsDisplayed().performClick()
-        rule.waitForIdle()
+        rule.waitUntil(5_000) {
+            runCatching {
+                rule.onNodeWithText(ctx.getString(R.string.exams_action_edit)).assertIsDisplayed()
+            }.isSuccess
+        }
         rule.onNodeWithText(ctx.getString(R.string.exams_action_edit)).performClick()
         rule.waitUntil(5_000) {
             runCatching {
                 rule.onNodeWithText(ctx.getString(R.string.exams_edit_event_title)).assertIsDisplayed()
-                true
-            }.getOrDefault(false)
+            }.isSuccess
         }
         rule
             .onNodeWithText(ctx.getString(R.string.delete))

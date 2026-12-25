@@ -81,6 +81,8 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.OnJxfwAuthReturn
+import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.EmptyState
@@ -96,6 +98,7 @@ import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.CalendarMonth
+import app.goke.ui.icons.UploadFile
 import app.goke.ui.icons.Work
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.theme.LocalThemeScope
@@ -132,6 +135,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     val snap by app.repo.snapshot.collectAsStateWithLifecycle()
     val settings by app.settings.flow.collectAsStateWithLifecycle()
     val wsState by app.workStudy.state.collectAsStateWithLifecycle()
+    val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val notice by app.workStudyNotice.collectAsStateWithLifecycle()
 
     var selectedMonthStr by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
@@ -160,6 +164,8 @@ fun WorkStudyScreen(onBack: () -> Unit) {
         }
     val isBusy = wsState.phase == WorkStudyPhase.LOADING || wsState.phase == WorkStudyPhase.SUBMITTING
     val isOffline = wsState.phase == WorkStudyPhase.ERROR
+    val needsRelogin = ErrorMessageMapper.suggestsRelogin(wsState.message)
+    val needsLogin = !jxfwState.loggedIn || needsRelogin
 
     fun requestRefresh(
         month: String,
@@ -176,6 +182,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     LaunchedEffect(selectedMonthStr, app.workStudy.isSupported) {
         if (!app.workStudy.isSupported) return@LaunchedEffect
         app.workStudy.hydrate()
+        if (!jxfwState.loggedIn) return@LaunchedEffect
         val cur = app.workStudy.state.value
         val hydratedJobId = settings.workStudyJobId.trim().ifEmpty { cur.jobApplicationId.trim() }
         val cached = cur.monthCache(selectedMonthStr)
@@ -185,6 +192,12 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 (System.currentTimeMillis() - cached.lastSyncAt) < REMOTE_FRESH_MS
         if (!isFresh && !(cur.phase == WorkStudyPhase.LOADING && loadingMonth == selectedMonthStr)) {
             requestRefresh(selectedMonthStr, hydratedJobId, clearNotice = false)
+        }
+    }
+
+    OnJxfwAuthReturn(nav = nav) {
+        if (app.workStudy.isSupported && !isBusy) {
+            requestRefresh(selectedMonthStr)
         }
     }
 
@@ -303,6 +316,9 @@ fun WorkStudyScreen(onBack: () -> Unit) {
         title = stringResource(R.string.work_study_title),
         onBack = onBack,
         actions = {
+            IconButton(onClick = { showShiftImport = true }) {
+                Icon(Icons.Rounded.UploadFile, contentDescription = stringResource(R.string.work_study_import_shifts))
+            }
             if (app.workStudy.isSupported) {
                 IconButton(
                     enabled = !isBusy,
@@ -404,6 +420,10 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                     remoteHours = remoteHours,
                     isCheckingCloud = isBusy,
                     isOffline = isOffline,
+                    needsLogin = needsLogin,
+                    needsRelogin = needsRelogin,
+                    onOpenJxfw = { nav.push(Route.Jxfw(returnToCaller = true)) },
+                    onRetry = { requestRefresh(selectedMonthStr) },
                 )
             }
 
@@ -667,6 +687,10 @@ private fun WorkStudySummaryCard(
     remoteHours: Double?,
     isCheckingCloud: Boolean,
     isOffline: Boolean,
+    needsLogin: Boolean,
+    needsRelogin: Boolean,
+    onOpenJxfw: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     val hasLocalData = summary.shifts.isNotEmpty()
     val workedHours = summary.workedHours
@@ -723,7 +747,7 @@ private fun WorkStudySummaryCard(
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        val showCloudRow = cloudSupported && (isCheckingCloud || remoteHours != null || isOffline)
+        val showCloudRow = cloudSupported && (isCheckingCloud || remoteHours != null || isOffline || needsLogin)
         if (showCloudRow) {
             Spacer(Modifier.height(10.dp))
             when {
@@ -790,19 +814,88 @@ private fun WorkStudySummaryCard(
                             }
                         }
                     val statusColor = if (isOffline) heroSubFg else heroFg
-                    Text(
-                        statusText,
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = statusColor,
-                    )
+                    if (isOffline || needsRelogin) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                statusText,
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                color = statusColor,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = if (needsLogin) onOpenJxfw else onRetry,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (needsLogin) R.string.work_study_go_login else R.string.error_banner_retry,
+                                    ),
+                                    color = heroFg,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            statusText,
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = statusColor,
+                        )
+                    }
+                }
+
+                needsLogin -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.work_study_cloud_need_login),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = heroSubFg,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onOpenJxfw,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.work_study_go_login),
+                                color = heroFg,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
 
                 isOffline -> {
-                    Text(
-                        stringResource(R.string.work_study_cloud_offline_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = heroSubFg,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.work_study_cloud_offline_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = heroSubFg,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onRetry,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.error_banner_retry),
+                                color = heroFg,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
