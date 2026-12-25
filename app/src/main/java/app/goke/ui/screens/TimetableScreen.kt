@@ -476,6 +476,7 @@ internal fun resolveTimetableTopBarLayout(
 fun TimetableScreen() {
     LocalRecompositionCounter.current?.invoke("TimetableScreen")
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -1169,6 +1170,7 @@ fun TimetableScreen() {
                             }
                         }
                     }
+                val effectiveShowWeekend = sem.showWeekendOverride ?: settings.showWeekend
                 Box(Modifier.clipToBounds()) {
                     WeekGrid(
                         sem,
@@ -1189,7 +1191,7 @@ fun TimetableScreen() {
                                 val off = (pager.currentPage - page) + pager.currentPageOffsetFraction
                                 translationX = off * 12.dp.toPx()
                             },
-                        showWeekend = settings.showWeekend,
+                        showWeekend = effectiveShowWeekend,
                         periods = periods,
                         cardStyle = settings.timetableCardStyle,
                         otherWeekCourses = otherWeekCourses,
@@ -1371,7 +1373,23 @@ fun TimetableScreen() {
         TimetableQuickSettingsSheet(
             visible = showQuickSettingsSheet,
             settings = settings,
-            onToggleWeekend = { v -> app.settings.update { it.copy(showWeekend = v) } },
+            weekendOverride = sem.showWeekendOverride,
+            onToggleWeekend = { v ->
+                if (sem.showWeekendOverride != null) {
+                    val upd = sem.copy(showWeekendOverride = v)
+                    val desc = resources.getString(R.string.edit_semester_desc)
+                    actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
+                } else {
+                    app.settings.update { it.copy(showWeekend = v) }
+                }
+            },
+            onResetWeekendOverride = {
+                if (sem.showWeekendOverride != null) {
+                    val upd = sem.copy(showWeekendOverride = null)
+                    val desc = resources.getString(R.string.timetable_weekend_reset_toast)
+                    actions.commit(Edits.save(snap, upd, desc, System.currentTimeMillis()), desc)
+                }
+            },
             onToggleTeacher = { v -> app.settings.update { it.copy(showTeacher = v) } },
             onToggleWeekStartsMonday = { v -> app.settings.update { it.copy(weekStartsMonday = v) } },
             onOpenStyle = {
@@ -4416,10 +4434,12 @@ private fun StepperCircleButton(
 }
 
 @Composable
-private fun TimetableQuickSettingsSheet(
+internal fun TimetableQuickSettingsSheet(
     visible: Boolean,
     settings: Settings,
+    weekendOverride: Boolean? = null,
     onToggleWeekend: (Boolean) -> Unit,
+    onResetWeekendOverride: () -> Unit = {},
     onToggleTeacher: (Boolean) -> Unit,
     onToggleWeekStartsMonday: (Boolean) -> Unit,
     onOpenStyle: () -> Unit,
@@ -4428,6 +4448,8 @@ private fun TimetableQuickSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
+    val hasWeekendOverride = weekendOverride != null
+    val effectiveShowWeekend = weekendOverride ?: settings.showWeekend
     MintBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier
@@ -4445,9 +4467,47 @@ private fun TimetableQuickSettingsSheet(
                 item {
                     SwitchRow(
                         title = stringResource(R.string.timetable_show_weekend),
-                        checked = settings.showWeekend,
+                        subtitle =
+                            if (hasWeekendOverride) {
+                                stringResource(R.string.timetable_weekend_override_active_hint)
+                            } else {
+                                null
+                            },
+                        checked = effectiveShowWeekend,
                         onChange = onToggleWeekend,
                     )
+                }
+                if (hasWeekendOverride) {
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onResetWeekendOverride)
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.timetable_weekend_reset_to_global),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text =
+                                    stringResource(
+                                        if (settings.showWeekend) {
+                                            R.string.timetable_weekend_global_on
+                                        } else {
+                                            R.string.timetable_weekend_global_off
+                                        },
+                                    ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 item {
                     SwitchRow(

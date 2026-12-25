@@ -511,8 +511,17 @@ class ExamsScreenResilienceTest {
         rule.onNodeWithText("软件工程").assertIsDisplayed().performClick()
         rule.waitForIdle()
         rule.onNodeWithText(ctx.getString(R.string.exams_action_edit)).performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText(ctx.getString(R.string.delete)).assertIsDisplayed().performClick()
+        rule.waitUntil(5_000) {
+            runCatching {
+                rule.onNodeWithText(ctx.getString(R.string.exams_edit_event_title)).assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        rule
+            .onNodeWithText(ctx.getString(R.string.delete))
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
 
         rule.waitUntil(5_000) {
             app.repo.snapshot.value.events
