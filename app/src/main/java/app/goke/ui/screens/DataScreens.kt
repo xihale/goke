@@ -1750,9 +1750,9 @@ fun ImportShareScreen(
                 val res = withContext(Dispatchers.Default) { SharedTimetable.toImport(payload, parseBaseSem, now) }
                 val value = res.value
                 if (!res.ok || value == null) {
-                    errorMsg = ctx.getString(R.string.import_failed)
+                    errorMsg = resources.getString(R.string.import_failed)
                 } else if (value.courses.isEmpty()) {
-                    errorMsg = ctx.getString(R.string.share_import_empty_courses)
+                    errorMsg = resources.getString(R.string.share_import_empty_courses)
                 } else {
                     fetchedPayload = payload
                     parsedImport = value
@@ -1761,7 +1761,7 @@ fun ImportShareScreen(
                     targetMode = ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true)
                     referenceName =
                         value.displayName.ifBlank {
-                            value.semesterName.ifBlank { ctx.getString(R.string.share_import_default_name) }
+                            value.semesterName.ifBlank { resources.getString(R.string.share_import_default_name) }
                         }
                 }
             } catch (e: ShareException) {

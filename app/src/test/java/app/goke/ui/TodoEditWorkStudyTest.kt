@@ -148,8 +148,16 @@ class TodoEditWorkStudyTest {
         rule.onNodeWithText("仅本周").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("确定").performClick()
-        rule.waitForIdle()
-
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value.courses.any {
+                it.deletedAt == null &&
+                    it.isShift &&
+                    it.dayOfWeek == 1 &&
+                    it.startPeriod == 1 &&
+                    it.endPeriod == 2 &&
+                    it.weeks == setOf(16)
+            }
+        }
         val savedShift =
             app.repo.snapshot.value.courses.any {
                 it.deletedAt == null &&
@@ -176,8 +184,16 @@ class TodoEditWorkStudyTest {
         rule.onNodeWithText("到月底").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("确定").performClick()
-        rule.waitForIdle()
-
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value.courses.any {
+                it.deletedAt == null &&
+                    it.isShift &&
+                    it.dayOfWeek == 1 &&
+                    it.startPeriod == 1 &&
+                    it.endPeriod == 2 &&
+                    it.weeks == setOf(16, 17, 18)
+            }
+        }
         val savedShift =
             app.repo.snapshot.value.courses.any {
                 it.deletedAt == null &&
