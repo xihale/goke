@@ -87,10 +87,11 @@ class CalendarSyncWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext.gokeApp
         if (!app.calendarSync.state.value.prefs.enabled) return Result.success()
-        runCatching { app.calendarSync.syncNow() }
-        if (inputData.getBoolean(PeriodicSync.KEY_CONTENT_TRIGGERED, false) &&
-            app.calendarSync.state.value.prefs.enabled
-        ) {
+        val contentTriggered = inputData.getBoolean(PeriodicSync.KEY_CONTENT_TRIGGERED, false)
+        if (!contentTriggered || !app.calendarSync.isWithinSelfWriteSuppressionWindow()) {
+            runCatching { app.calendarSync.syncNow() }
+        }
+        if (contentTriggered && app.calendarSync.state.value.prefs.enabled) {
             PeriodicSync.scheduleContentTrigger(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
         return Result.success()
