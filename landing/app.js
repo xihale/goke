@@ -635,12 +635,14 @@
       if (!lightbox || !card) return;
       activeCard = card;
       var img = card.querySelector('img');
+      var titleEl = card.querySelector('.shot-meta .shot-title');
+      var descEl = card.querySelector('.shot-meta .shot-desc');
+      var title = card.getAttribute('data-title') || (titleEl ? titleEl.textContent.trim() : '');
+      var desc = card.getAttribute('data-desc') || (descEl ? descEl.textContent.trim() : '');
       if (lbImg && img) {
         lbImg.setAttribute('src', img.getAttribute('src') || '');
-        lbImg.setAttribute('alt', img.getAttribute('alt') || card.getAttribute('data-title') || '');
+        lbImg.setAttribute('alt', img.getAttribute('alt') || title);
       }
-      var title = card.getAttribute('data-title') || '';
-      var desc = card.getAttribute('data-desc') || '';
       if (lbTitle) lbTitle.textContent = title;
       if (lbDesc) lbDesc.textContent = desc;
       if (!lightbox.open && typeof lightbox.showModal === 'function') {
