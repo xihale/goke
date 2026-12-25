@@ -369,4 +369,117 @@ class CourseEditPlannerTest {
         assertEquals(c1.id, after.exceptions.single { it.deletedAt == null }.courseId)
         assertEquals(c1.id, after.tasks.single { it.id == "t5" }.courseId)
     }
+
+    @Test
+    fun initialSlotForScopeResolvesRescheduleOnThisWeekAndFallsBackOnOtherScopes() {
+        val math = baseCourse(dow = 2, sp = 3, ep = 4, room = "教1-101", weeks = (1..8).toSet())
+        val ex5 =
+            CourseException(
+                id = "ex5",
+                courseId = math.id,
+                week = 5,
+                type = ExceptionType.RESCHEDULE,
+                newWeek = 5,
+                newDayOfWeek = 5,
+                newStartPeriod = 7,
+                newEndPeriod = 8,
+                newRoom = "实验楼-302",
+            )
+        val snap = Snapshot(semesters = listOf(sem), courses = listOf(math), exceptions = listOf(ex5))
+
+        assertEquals(
+            ScopeInitialSlot(dayOfWeek = 5, startPeriod = 7, endPeriod = 8, room = "实验楼-302"),
+            CourseEditPlanner.initialSlotForScope(snap, math, focusWeek = 5, scope = CourseEditScope.THIS_WEEK, periodCount = 12),
+        )
+        assertEquals(
+            ScopeInitialSlot(dayOfWeek = 2, startPeriod = 3, endPeriod = 4, room = "教1-101"),
+            CourseEditPlanner.initialSlotForScope(snap, math, focusWeek = 5, scope = CourseEditScope.ALL_SIMILAR, periodCount = 12),
+        )
+        assertEquals(
+            ScopeInitialSlot(dayOfWeek = 2, startPeriod = 3, endPeriod = 4, room = "教1-101"),
+            CourseEditPlanner.initialSlotForScope(snap, math, focusWeek = 5, scope = CourseEditScope.THIS_AND_FOLLOWING, periodCount = 12),
+        )
+        // Clamps out-of-range rescheduled periods to periodCount
+        assertEquals(
+            ScopeInitialSlot(dayOfWeek = 5, startPeriod = 6, endPeriod = 6, room = "实验楼-302"),
+            CourseEditPlanner.initialSlotForScope(snap, math, focusWeek = 5, scope = CourseEditScope.THIS_WEEK, periodCount = 6),
+        )
+    }
+
+    @Test
+    fun resolveSlotOnScopeSwitchPreservesUserEditedFieldsAndRefreshesUneditedFields() {
+        val current = ScopeInitialSlot(dayOfWeek = 2, startPeriod = 9, endPeriod = 10, room = "教1-101")
+        val rescheduled = ScopeInitialSlot(dayOfWeek = 5, startPeriod = 5, endPeriod = 6, room = "实验楼-302")
+
+        // User manually changed startPeriod/endPeriod before switching scope; dayOfWeek & room stay unedited
+        val resolved =
+            CourseEditPlanner.resolveSlotOnScopeSwitch(
+                current = current,
+                nextScopeInitial = rescheduled,
+                dayOfWeekEdited = false,
+                startPeriodEdited = true,
+                endPeriodEdited = true,
+                roomEdited = false,
+            )
+        assertEquals(
+            ScopeInitialSlot(dayOfWeek = 5, startPeriod = 9, endPeriod = 10, room = "实验楼-302"),
+            resolved,
+        )
+
+        // Switching back with room edited keeps room and restores unedited dayOfWeek/periods
+        val back =
+            CourseEditPlanner.resolveSlotOnScopeSwitch(
+                current = ScopeInitialSlot(dayOfWeek = 5, startPeriod = 5, endPeriod = 6, room = "自习室-201"),
+                nextScopeInitial = ScopeInitialSlot(dayOfWeek = 2, startPeriod = 3, endPeriod = 4, room = "教1-101"),
+                dayOfWeekEdited = false,
+                startPeriodEdited = false,
+                endPeriodEdited = false,
+                roomEdited = true,
+            )
+        assertEquals(
+            ScopeInitialSlot(dayOfWeek = 2, startPeriod = 3, endPeriod = 4, room = "自习室-201"),
+            back,
+        )
+    }
+
+    @Test
+    fun editThisWeekWithCrossWeekReschedulePlacesSplitCourseInNewWeekAndConsumesException() {
+        val math = baseCourse(dow = 2, sp = 3, ep = 4, room = "教1-101", weeks = (1..8).toSet())
+        val crossWeekEx =
+            CourseException(
+                id = "ex5to6",
+                courseId = math.id,
+                week = 5,
+                type = ExceptionType.RESCHEDULE,
+                newWeek = 6,
+                newDayOfWeek = 5,
+                newStartPeriod = 5,
+                newEndPeriod = 6,
+                newRoom = "教5-501",
+            )
+        val snap = Snapshot(semesters = listOf(sem), courses = listOf(math), exceptions = listOf(crossWeekEx))
+
+        val changes =
+            CourseEditPlanner.planSave(
+                snap = snap,
+                targetId = math.id,
+                focusWeek = 5,
+                scope = CourseEditScope.THIS_WEEK,
+                patch = patchOf(math, dow = 5, sp = 5, ep = 6, room = "教6-601"),
+                ids = seqIds("cw"),
+            )
+        val after = snap.apply(ChangeSet("cs-cw", changes = changes), 1000L)
+
+        assertTrue(after.exceptions.none { it.deletedAt == null })
+        val live = after.courses.filter { it.deletedAt == null }
+        assertEquals(2, live.size)
+        val remaining = live.single { it.id == math.id }
+        val split = live.single { it.id == "cw-1" }
+        assertEquals((1..8).toSet() - 5, remaining.weeks)
+        assertEquals(setOf(6), split.weeks)
+        assertEquals(5, split.dayOfWeek)
+        assertEquals(5, split.startPeriod)
+        assertEquals(6, split.endPeriod)
+        assertEquals("教6-601", split.room)
+    }
 }
