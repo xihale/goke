@@ -293,7 +293,12 @@ class TodayAndTodoTriageTest {
         rule.onNodeWithText("清除筛选").assertIsDisplayed().performClick()
         rule.waitForIdle()
 
-        // Clearing filters resets tagFilter and restores both tasks
+        // First clear resets non-search filters (tagFilter) while preserving the active search query
+        rule.onNodeWithText("全部标签").assertIsDisplayed()
+
+        // Second clear resets the search query and restores both tasks
+        rule.onNodeWithText("清除筛选").assertIsDisplayed().performClick()
+        rule.waitForIdle()
         rule.onNodeWithText("高数微积分作业").assertIsDisplayed()
         rule.onNodeWithText("物理实验报告").assertIsDisplayed()
         rule.onNodeWithText("全部标签").assertIsDisplayed()
