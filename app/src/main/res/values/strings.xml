@@ -894,6 +894,13 @@
     <string name="widget_next_desc">下一节课、日程或待办，点＋新建</string>
     <string name="widget_next_label">接下来</string>
     <string name="widget_exam_seat_suffix">座</string>
+    <string name="widget_exam_name">考试倒计时</string>
+    <string name="widget_exam_desc">追踪下一场考试的剩余天数、时间、考场与座位号</string>
+    <string name="widget_exam_total_upcoming">共 %1$d 场待考</string>
+    <string name="widget_exam_label_countdown">距离开考</string>
+    <string name="widget_exam_label_status">考试状态</string>
+    <string name="widget_exam_empty">暂无待考安排</string>
+    <string name="widget_exam_empty_hint">同步教务或添加考试后显示</string>
     <!-- 系统日历双向同步 -->
     <string name="cal_sync_title">系统日历同步</string>
     <string name="cal_sync_section">系统日历与桌面账号</string>
@@ -1126,6 +1133,12 @@
     <string name="widgets_sample_parcel_place">东门菜鸟驿站 · 顺丰</string>
     <string name="widgets_sample_due_today">今天 18:00</string>
     <string name="widgets_sample_due_parcel">今天 22:00</string>
+    <string name="widgets_sample_exam_badge">期末</string>
+    <string name="widgets_sample_exam_1_meta">06/18 周四 09:00–11:00 · 教3-208 · 34座</string>
+    <string name="widgets_sample_exam_2">大学物理</string>
+    <string name="widgets_sample_exam_2_meta">06/21 · 教4-101 · 12座</string>
+    <string name="widgets_sample_exam_3">线性代数</string>
+    <string name="widgets_sample_exam_3_meta">06/24 · 实验楼B-305 · 08座</string>
     <string name="widget_overlay_expand_app">展开完整编辑</string>
     <string name="widget_overlay_open_in_app">在应用内打开</string>
     <string name="widget_overlay_course_tasks">关联待办</string>

@@ -286,6 +286,10 @@ fun GokeRoot(
                 nav.push(Route.Grades)
             }
 
+            DeepLink.Exams -> {
+                nav.push(Route.Exams)
+            }
+
             is DeepLink.ShareImport -> {
                 nav.push(Route.ShareImport(l.input))
             }

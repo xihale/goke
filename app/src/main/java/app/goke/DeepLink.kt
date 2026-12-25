@@ -39,6 +39,8 @@ sealed interface DeepLink {
 
     data object Grades : DeepLink
 
+    data object Exams : DeepLink
+
     /** 打开课表分享链接/分享码导入页。 */
     data class ShareImport(
         val input: String,
@@ -127,6 +129,13 @@ object DeepLinks {
             .authority("grades")
             .build()
 
+    fun examsUri(): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("exams")
+            .build()
+
     fun parseUri(uri: Uri): DeepLink? {
         if (uri.scheme != SCHEME) return null
         return when (uri.host) {
@@ -168,6 +177,10 @@ object DeepLinks {
 
             "grades" -> {
                 DeepLink.Grades
+            }
+
+            "exams" -> {
+                DeepLink.Exams
             }
 
             "share" -> {
