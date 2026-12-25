@@ -122,7 +122,7 @@ jobs:
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
-          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest :app:lintDirectDebug --stacktrace
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :adapters:lintDebug :app:testDirectDebugUnitTest :app:lintDirectDebug --stacktrace
 
       - name: Upload test and lint reports on failure
         if: failure()
@@ -132,6 +132,7 @@ jobs:
           path: |
             core/build/reports/tests/
             adapters/build/reports/tests/
+            adapters/build/reports/lint-results-*.html
             app/build/reports/tests/
             app/build/reports/lint-results-*.html
           if-no-files-found: ignore
