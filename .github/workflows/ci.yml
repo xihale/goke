@@ -31,6 +31,7 @@ jobs:
       android: ${{ steps.scope.outputs.android }}
       landing: ${{ steps.scope.outputs.landing }}
       lanweb: ${{ steps.scope.outputs.lanweb }}
+      python: ${{ steps.scope.outputs.python }}
     steps:
       # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号并供 diff 判断
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +67,7 @@ jobs:
             echo "android=false" >> "$GITHUB_OUTPUT"
             echo "landing=false" >> "$GITHUB_OUTPUT"
             echo "lanweb=false" >> "$GITHUB_OUTPUT"
+            echo "python=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -74,6 +76,7 @@ jobs:
             echo "android=true" >> "$GITHUB_OUTPUT"
             echo "landing=true" >> "$GITHUB_OUTPUT"
             echo "lanweb=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -86,6 +89,7 @@ jobs:
               echo "android=true" >> "$GITHUB_OUTPUT"
               echo "landing=true" >> "$GITHUB_OUTPUT"
               echo "lanweb=true" >> "$GITHUB_OUTPUT"
+              echo "python=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           elif [ "$EVENT_NAME" = "push" ]; then
@@ -146,6 +150,7 @@ jobs:
               echo "android=true" >> "$GITHUB_OUTPUT"
               echo "landing=true" >> "$GITHUB_OUTPUT"
               echo "lanweb=true" >> "$GITHUB_OUTPUT"
+              echo "python=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           else
@@ -153,12 +158,14 @@ jobs:
             echo "android=true" >> "$GITHUB_OUTPUT"
             echo "landing=true" >> "$GITHUB_OUTPUT"
             echo "lanweb=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           ANDROID=false
           LANDING=false
           LANWEB=false
+          PYTHON=false
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
@@ -172,6 +179,11 @@ jobs:
                 ;;
             esac
             case "$file" in
+              scripts/*|ruff.toml|.pre-commit-config.yaml|.github/workflows/ci.yml)
+                PYTHON=true
+                ;;
+            esac
+            case "$file" in
               *.md|docs/*|landing/*|LICENSE*)
                 ;;
               *)
@@ -180,10 +192,11 @@ jobs:
             esac
           done <<< "$CHANGED_FILES"
 
-          echo "Detected scopes: android=${ANDROID} landing=${LANDING} lanweb=${LANWEB}"
+          echo "Detected scopes: android=${ANDROID} landing=${LANDING} lanweb=${LANWEB} python=${PYTHON}"
           echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
           echo "landing=${LANDING}" >> "$GITHUB_OUTPUT"
           echo "lanweb=${LANWEB}" >> "$GITHUB_OUTPUT"
+          echo "python=${PYTHON}" >> "$GITHUB_OUTPUT"
 
       - name: Validate .adapters-ref
         if: steps.release_gate.outputs.skip != 'true'
@@ -300,8 +313,30 @@ jobs:
           path: app/build/outputs/apk/direct/debug/app-direct-debug.apk
           retention-days: 7
 
+  python-lint:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Lint Python scripts with Ruff
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+        with:
+          version: "0.17.6"
+          src: "scripts"
+          args: "check"
+
+      - name: Check Python script formatting with Ruff
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+        with:
+          version: "0.17.6"
+          src: "scripts"
+          args: "format --check"
+
   ci-status:
-    needs: [changes, android, landing-check, lanweb-tests]
+    needs: [changes, android, landing-check, lanweb-tests, python-lint]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -312,10 +347,11 @@ jobs:
           ANDROID_RESULT: ${{ needs.android.result }}
           LANDING_RESULT: ${{ needs.landing-check.result }}
           LANWEB_RESULT: ${{ needs.lanweb-tests.result }}
+          PYTHON_LINT_RESULT: ${{ needs.python-lint.result }}
         run: |
           set -euo pipefail
-          echo "changes=${CHANGES_RESULT} android=${ANDROID_RESULT} landing-check=${LANDING_RESULT} lanweb-tests=${LANWEB_RESULT}"
-          for result in "$CHANGES_RESULT" "$ANDROID_RESULT" "$LANDING_RESULT" "$LANWEB_RESULT"; do
+          echo "changes=${CHANGES_RESULT} android=${ANDROID_RESULT} landing-check=${LANDING_RESULT} lanweb-tests=${LANWEB_RESULT} python-lint=${PYTHON_LINT_RESULT}"
+          for result in "$CHANGES_RESULT" "$ANDROID_RESULT" "$LANDING_RESULT" "$LANWEB_RESULT" "$PYTHON_LINT_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "::error::One or more required CI jobs did not succeed."
               exit 1

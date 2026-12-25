@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag or ref to build (e.g. v0.0.1-beta.14)'
+        description: 'Existing Android release tag to build (e.g. v0.0.1-beta.14)'
         required: true
         type: string
       adapters_ref:
@@ -28,11 +28,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      tag: ${{ steps.validate_tag.outputs.tag }}
       adapters_sha: ${{ steps.resolve.outputs.adapters_sha }}
     steps:
+      - name: Validate release tag
+        id: validate_tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            SOURCE="workflow_dispatch input (tag)"
+            RAW_TAG="$INPUT_TAG"
+          else
+            SOURCE="git tag ref (github.ref_name)"
+            RAW_TAG="$REF_NAME"
+          fi
+
+          TAG="$(printf '%s' "$RAW_TAG" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [[ "$TAG" == *$'\n'* ]] || [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid Android release tag from ${SOURCE}: '${TAG}'. Expected strict SemVer tag matching ^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$ (e.g. v0.0.1-beta.14)."
+            exit 1
+          fi
+
+          if ! git ls-remote --exit-code --tags \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::Release tag 'refs/tags/${TAG}' from ${SOURCE} does not exist in ${GITHUB_REPOSITORY}. Supply an existing Git tag (branch names and commit SHAs are not allowed)."
+            exit 1
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Validated Android release tag from ${SOURCE}: ${TAG}"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || '' }}
+          ref: refs/tags/${{ steps.validate_tag.outputs.tag }}
           persist-credentials: false
 
       - name: Resolve and validate adapters ref
@@ -81,7 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || '' }}
+          ref: refs/tags/${{ needs.resolve-adapters.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -153,7 +187,7 @@ jobs:
       # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || '' }}
+          ref: refs/tags/${{ needs.resolve-adapters.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -182,7 +216,7 @@ jobs:
 
       - name: Extract release changelog
         env:
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
         run: |
           mkdir -p release-payload
           python3 scripts/extract_changelog.py "$TAG_NAME" \
@@ -229,7 +263,7 @@ jobs:
       - name: Prepare release asset
         id: meta
         env:
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
           ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
         run: |
           VERSION="${TAG_NAME#v}"
@@ -302,7 +336,7 @@ jobs:
 
       - name: Record release metadata summary
         env:
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
           ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
         run: |
           set -euo pipefail
@@ -317,7 +351,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
           IS_PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           FLAGS=(--title "$TAG_NAME" --notes-file release-payload/release_notes.md)
