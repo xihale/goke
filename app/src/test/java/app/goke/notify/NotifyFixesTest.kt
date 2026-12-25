@@ -1186,7 +1186,7 @@ class NotifyFixesTest {
             awaitMainCondition { queryCount.get() >= 2 }
             assertEquals(2, queryCount.get())
         } finally {
-            ParcelCapture.cancelPendingCatchUpForTest()
+            runBlocking { ParcelCapture.cancelAndJoinPendingCatchUpForTest() }
             ParcelListenerService.elapsedRealtimeProvider = SystemClock::elapsedRealtime
             service.onDestroy()
         }

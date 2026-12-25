@@ -18,6 +18,7 @@ import app.goke.core.show.ShowParser
 import app.goke.gokeApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -265,12 +266,12 @@ object ParcelCapture {
      * 或部分系统在息屏/后台延迟/拦截广播时漏读取件短信的问题。
      */
     suspend fun scanRecentSmsInbox(ctx: Context): Int =
-        scanMutex.withLock {
-            val appCtx = ctx.applicationContext
-            val app = appCtx.gokeApp
-            if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return@withLock 0
-            withWakeLock(appCtx) {
-                withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
+            scanMutex.withLock {
+                val appCtx = ctx.applicationContext
+                val app = appCtx.gokeApp
+                if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return@withLock 0
+                withWakeLock(appCtx) {
                     val sp = appCtx.getSharedPreferences(SCAN_PREFS, Context.MODE_PRIVATE)
                     val lastScanMs = sp.getLong(KEY_LAST_SCAN_MS, 0L)
                     val seenIds =
@@ -362,7 +363,7 @@ object ParcelCapture {
         val app = appCtx.gokeApp
         if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return null
         val job =
-            app.scope.launch {
+            app.scope.launch(Dispatchers.IO) {
                 val first = scanRecentSmsInbox(appCtx)
                 if (first == 0 && retryDelayMs > 0L) {
                     delay(retryDelayMs)
@@ -376,5 +377,11 @@ object ParcelCapture {
     internal fun cancelPendingCatchUpForTest() {
         pendingCatchUpJob?.cancel()
         pendingCatchUpJob = null
+    }
+
+    internal suspend fun cancelAndJoinPendingCatchUpForTest() {
+        val job = pendingCatchUpJob
+        pendingCatchUpJob = null
+        job?.cancelAndJoin()
     }
 }
