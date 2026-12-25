@@ -3155,6 +3155,7 @@
 
   function openShortcutHelp() {
     closeWeekPopover(false, { restoreFocus: false });
+    closeCancelledModal({ restoreFocus: false });
     shortcutHelpFocus.captureTrigger();
     state.shortcutHelpOpen = true;
     renderShortcutHelp();
@@ -3232,6 +3233,7 @@
 
   function openCancelledWeekModal() {
     closeWeekPopover(false, { restoreFocus: false });
+    closeShortcutHelp({ restoreFocus: false });
     cancelledModalFocus.captureTrigger({ itemKind: 'cancelled-week' });
     state.cancelledModal = { mode: 'week' };
     renderCancelledModal();
@@ -3240,6 +3242,7 @@
   function openCancelledGhostModal(item) {
     if (!item || !item.course) return;
     closeWeekPopover(false, { restoreFocus: false });
+    closeShortcutHelp({ restoreFocus: false });
     const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
     cancelledModalFocus.captureTrigger({
       itemKind: 'course',
@@ -3406,6 +3409,10 @@
     if (!modal) return;
     const cfg = state.cancelledModal;
     if (!cfg || state.view !== 'timetable') {
+      if (cfg && state.view !== 'timetable') {
+        closeCancelledModal({ restoreFocus: false });
+        return;
+      }
       if (cfg) {
         closeCancelledModal({ restoreFocus: false });
       } else {
@@ -3431,7 +3438,7 @@
         const titleRow = el(
           'div',
           { className: 'course-block-top' },
-          el('span', { className: 'title-sm', text: c.name || '未命名课程' }),
+          el('span', { className: 'label-lg', text: c.name || '未命名课程' }),
         );
         if (isExam) {
           titleRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
@@ -3468,6 +3475,10 @@
                 onClick: () => {
                   closeCancelledModal({ restoreFocus: false });
                   openCourseInspector(c, item.week);
+                  const inspectorPanel = document.getElementById('inspector');
+                  if (state.inspector && inspectorPanel && !inspectorPanel.contains(document.activeElement)) {
+                    inspectorFocus.focusInitial();
+                  }
                 },
               }),
             ),
@@ -3493,6 +3504,7 @@
                 type: 'button',
                 className: 'icon-btn',
                 'aria-label': '关闭停课列表',
+                dataset: { overlayInitial: 'true' },
                 onClick: () => closeCancelledModal({ restoreFocus: true }),
               },
               icon('close', 'ic-18'),
@@ -3536,6 +3548,7 @@
               type: 'button',
               className: 'icon-btn',
               'aria-label': '关闭恢复弹窗',
+              dataset: { overlayInitial: 'true' },
               onClick: () => closeCancelledModal({ restoreFocus: true }),
             },
             icon('close', 'ic-18'),
@@ -3561,6 +3574,10 @@
             onClick: () => {
               closeCancelledModal({ restoreFocus: false });
               openCourseInspector(c, target.week);
+              const inspectorPanel = document.getElementById('inspector');
+              if (state.inspector && inspectorPanel && !inspectorPanel.contains(document.activeElement)) {
+                inspectorFocus.focusInitial();
+              }
             },
           }),
           el('button', {
@@ -3574,6 +3591,10 @@
                 startPeriod: startP,
                 endPeriod: endP,
               });
+              const inspectorPanel = document.getElementById('inspector');
+              if (state.inspector && inspectorPanel && !inspectorPanel.contains(document.activeElement)) {
+                inspectorFocus.focusInitial();
+              }
             },
           }),
         ),
@@ -7396,6 +7417,12 @@
     return document.activeElement === target;
   }
 
+  const registeredModalControllers = [];
+
+  function isAnyModalOpen() {
+    return registeredModalControllers.some((entry) => entry.isModalOpen());
+  }
+
   function createOverlayFocusController({
     mode = 'modal',
     getPanel,
@@ -7411,6 +7438,13 @@
     let trapBound = false;
 
     const isModalMode = () => mode === 'modal' && isOpen() && (typeof isModalActive === 'function' ? isModalActive() : true);
+
+    if (mode === 'modal') {
+      registeredModalControllers.push({
+        isModalOpen: isModalMode,
+        getBackgroundContainers,
+      });
+    }
 
     function getFocusableInside(panel) {
       if (!panel) return [];
@@ -7468,8 +7502,13 @@
 
       if (mode === 'modal') {
         for (const container of getBackgroundContainers()) {
-          container.inert = modal;
-          if (modal) container.setAttribute('inert', '');
+          const shouldInert =
+            modal ||
+            registeredModalControllers.some(
+              (entry) => entry.isModalOpen() && entry.getBackgroundContainers().includes(container),
+            );
+          container.inert = shouldInert;
+          if (shouldInert) container.setAttribute('inert', '');
           else container.removeAttribute('inert');
         }
         setTrapActive(modal);
@@ -7701,7 +7740,7 @@
     getPanel: () => document.getElementById('cancelled-recovery-modal'),
     getBackgroundContainers: () =>
       [document.getElementById('app-shell'), document.getElementById('gate-view')].filter(Boolean),
-    isOpen: () => Boolean(state.cancelledModal),
+    isOpen: () => Boolean(state.cancelledModal && state.view === 'timetable'),
     getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
     resolveTrigger: (desc) => {
       const stage = document.getElementById('main-stage');
@@ -10732,7 +10771,13 @@
           return;
         }
       }
-      if (!cancelledModalFocus.isModalOpen() && state.inspector && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if (
+        !shortcutHelpFocus.isModalOpen() &&
+        !cancelledModalFocus.isModalOpen() &&
+        state.inspector &&
+        (e.ctrlKey || e.metaKey) &&
+        e.key === 'Enter'
+      ) {
         const panel = document.getElementById('inspector');
         const form = document.getElementById('inspector-form');
         if (panel && !panel.classList.contains('hidden') && form && (panel.contains(target) || !inEditable)) {
@@ -10745,7 +10790,20 @@
         }
         return;
       }
-      if (isAnyBlockingModalOpen()) return;
+      if (
+        state.shortcutHelpOpen &&
+        state.shortcutsEnabled &&
+        !inEditable &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key === '?'
+      ) {
+        e.preventDefault();
+        closeShortcutHelp({ restoreFocus: true });
+        return;
+      }
+      if (isAnyModalOpen()) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
         if (!inEditable && state.undoStack.length > 0) {
           e.preventDefault();
@@ -10757,7 +10815,6 @@
 
       if (VIEW_SHORTCUT_MAP[e.key]) {
         e.preventDefault();
-        closeShortcutHelp({ restoreFocus: false });
         switchView(VIEW_SHORTCUT_MAP[e.key]);
       } else if (e.key === '?') {
         e.preventDefault();
@@ -10765,7 +10822,6 @@
       } else if (e.key === 'n' || e.key === 'N') {
         if (state.view === 'mcp') return;
         e.preventDefault();
-        closeShortcutHelp({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openWorkStudyShiftInspector();
         else {
@@ -10774,7 +10830,6 @@
         }
       } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        closeShortcutHelp({ restoreFocus: false });
         if (state.view !== 'tasks') {
           switchView('tasks');
           if (state.view !== 'tasks') return;
