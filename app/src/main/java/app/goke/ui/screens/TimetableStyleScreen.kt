@@ -85,6 +85,7 @@ import app.goke.core.time.SemesterCalendar
 import app.goke.data.TimetableCardStyle
 import app.goke.data.WallpaperScaleMode
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintScreen
@@ -152,8 +153,17 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
     var panelExpanded by rememberSaveable { mutableStateOf(true) }
     var adjustingWallpaper by remember { mutableStateOf(false) }
     var adjustDraft by remember { mutableStateOf(st.timetableCardStyle) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var showRemoveWallpaperConfirm by remember { mutableStateOf(false) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     val gridScroll = rememberScrollState()
+
+    LaunchedEffect(adjustingWallpaper) {
+        if (adjustingWallpaper) {
+            showResetConfirm = false
+            showRemoveWallpaperConfirm = false
+        }
+    }
 
     BackHandler(enabled = adjustingWallpaper) {
         adjustingWallpaper = false
@@ -312,15 +322,7 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                         )
                     }
                     if (showReset) {
-                        IconButton(
-                            onClick = {
-                                val hadWallpaper = draftStyle.hasWallpaper
-                                persistStyle(TimetableCardStyle.Default)
-                                if (hadWallpaper) {
-                                    scope.launch { clearTimetableWallpaper(ctx) }
-                                }
-                            },
-                        ) {
+                        IconButton(onClick = { showResetConfirm = true }) {
                             Icon(
                                 Icons.Rounded.RestartAlt,
                                 contentDescription = stringResource(R.string.reset_default),
@@ -488,10 +490,7 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                                                     adjustDraft = draftStyle
                                                     adjustingWallpaper = true
                                                 },
-                                                onRemoveWallpaper = {
-                                                    persistStyle(draftStyle.resetWallpaperTransform().copy(wallpaperUpdatedAt = 0L))
-                                                    scope.launch { clearTimetableWallpaper(ctx) }
-                                                },
+                                                onRemoveWallpaper = { showRemoveWallpaperConfirm = true },
                                             )
                                         }
 
@@ -528,6 +527,44 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+
+        if (showResetConfirm) {
+            ConfirmDialog(
+                title = stringResource(R.string.timetable_style_reset_confirm_title),
+                text =
+                    stringResource(
+                        if (draftStyle.hasWallpaper) {
+                            R.string.timetable_style_reset_confirm_text_with_wallpaper
+                        } else {
+                            R.string.timetable_style_reset_confirm_text
+                        },
+                    ),
+                confirm = stringResource(R.string.reset_default),
+                danger = true,
+                onConfirm = {
+                    val hadWallpaper = draftStyle.hasWallpaper
+                    persistStyle(TimetableCardStyle.Default)
+                    if (hadWallpaper) {
+                        scope.launch { clearTimetableWallpaper(ctx) }
+                    }
+                },
+                onDismiss = { showResetConfirm = false },
+            )
+        }
+
+        if (showRemoveWallpaperConfirm) {
+            ConfirmDialog(
+                title = stringResource(R.string.timetable_wallpaper_remove_confirm_title),
+                text = stringResource(R.string.timetable_wallpaper_remove_confirm_text),
+                confirm = stringResource(R.string.timetable_wallpaper_remove),
+                danger = true,
+                onConfirm = {
+                    persistStyle(draftStyle.resetWallpaperTransform().copy(wallpaperUpdatedAt = 0L))
+                    scope.launch { clearTimetableWallpaper(ctx) }
+                },
+                onDismiss = { showRemoveWallpaperConfirm = false },
+            )
         }
     }
 }

@@ -26,6 +26,8 @@ import app.goke.data.WallpaperScaleMode
 import app.goke.ui.components.clearWallpaperCache
 import app.goke.ui.screens.TimetableStyleScreen
 import app.goke.ui.theme.GokeTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +46,16 @@ class TimetableStyleScreenTest {
     private fun clearWallpaperFile(app: GokeApp) {
         clearWallpaperCache()
         File(app.filesDir, "timetable_wallpaper.jpg").delete()
+    }
+
+    private fun createDummyWallpaperFile(app: GokeApp): File {
+        clearWallpaperCache()
+        val file = File(app.filesDir, "timetable_wallpaper.jpg")
+        val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(43, 108, 176))
+        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        bmp.recycle()
+        return file
     }
 
     private fun saveShot(name: String) {
@@ -164,5 +176,157 @@ class TimetableStyleScreenTest {
         rule.waitForIdle()
         rule.onNodeWithText(app.getString(R.string.timetable_wallpaper_mode_fit)).assertIsSelected()
         rule.onNodeWithText("100%").assertIsDisplayed()
+    }
+
+    @Test
+    fun resetWithoutWallpaperRequiresConfirmation() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        clearWallpaperFile(app)
+        val customStyle =
+            TimetableCardStyle.Default.copy(
+                cornerRadiusDp = 16f,
+                cardOpacity = 0.72f,
+            )
+        val settings =
+            Settings(
+                darkMode = DarkMode.LIGHT,
+                themeSource = ThemeSource.CUSTOM,
+                timetableCardStyle = customStyle,
+            )
+        app.settings.update { settings }
+
+        rule.setContent {
+            GokeTheme(settings = settings) {
+                CompositionLocalProvider(LocalApp provides app) {
+                    TimetableStyleScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Tap top-bar reset button -> shows non-wallpaper confirmation dialog
+        rule.onNodeWithContentDescription(app.getString(R.string.reset_default)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.timetable_style_reset_confirm_title)).assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.timetable_style_reset_confirm_text)).assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.timetable_style_reset_confirm_text_with_wallpaper)).assertDoesNotExist()
+
+        // Cancel preserves custom style
+        rule.onNodeWithText(app.getString(R.string.cancel)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.timetable_style_reset_confirm_title)).assertDoesNotExist()
+        assertEquals(customStyle.normalized(), app.settings.flow.value.timetableCardStyle)
+
+        // Confirm resets style to default
+        rule.onNodeWithContentDescription(app.getString(R.string.reset_default)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.reset_default)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.timetable_style_reset_confirm_title)).assertDoesNotExist()
+        assertEquals(TimetableCardStyle.Default, app.settings.flow.value.timetableCardStyle)
+    }
+
+    @Test
+    fun resetWithWallpaperWarnsAndDeletesWallpaperOnlyOnConfirm() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val wallpaperFile = createDummyWallpaperFile(app)
+        val customStyle =
+            TimetableCardStyle.Default.copy(
+                cornerRadiusDp = 16f,
+                wallpaperUpdatedAt = 1_000L,
+                wallpaperScale = 1.4f,
+            )
+        val settings =
+            Settings(
+                darkMode = DarkMode.LIGHT,
+                themeSource = ThemeSource.CUSTOM,
+                timetableCardStyle = customStyle,
+            )
+        app.settings.update { settings }
+
+        rule.setContent {
+            GokeTheme(settings = settings) {
+                CompositionLocalProvider(LocalApp provides app) {
+                    TimetableStyleScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Tap top-bar reset button -> shows wallpaper warning variant
+        rule.onNodeWithContentDescription(app.getString(R.string.reset_default)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.timetable_style_reset_confirm_title)).assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.timetable_style_reset_confirm_text_with_wallpaper)).assertIsDisplayed()
+        saveShot("timetable_style_reset_confirm")
+
+        // Cancel preserves style and wallpaper file
+        rule.onNodeWithText(app.getString(R.string.cancel)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.timetable_style_reset_confirm_title)).assertDoesNotExist()
+        assertEquals(customStyle.normalized(), app.settings.flow.value.timetableCardStyle)
+        assertTrue(wallpaperFile.exists())
+
+        // Confirm resets style and deletes wallpaper file
+        rule.onNodeWithContentDescription(app.getString(R.string.reset_default)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.reset_default)).performClick()
+        rule.waitUntil(timeoutMillis = 5_000L) { !wallpaperFile.exists() }
+        rule.waitForIdle()
+        assertEquals(TimetableCardStyle.Default, app.settings.flow.value.timetableCardStyle)
+        assertFalse(wallpaperFile.exists())
+    }
+
+    @Test
+    fun removeWallpaperRequiresConfirmationAndPreservesOtherStyles() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val wallpaperFile = createDummyWallpaperFile(app)
+        val customStyle =
+            TimetableCardStyle.Default.copy(
+                cornerRadiusDp = 16f,
+                wallpaperUpdatedAt = 1_000L,
+                wallpaperScale = 1.4f,
+            )
+        val settings =
+            Settings(
+                darkMode = DarkMode.LIGHT,
+                themeSource = ThemeSource.CUSTOM,
+                timetableCardStyle = customStyle,
+            )
+        app.settings.update { settings }
+
+        rule.setContent {
+            GokeTheme(settings = settings) {
+                CompositionLocalProvider(LocalApp provides app) {
+                    TimetableStyleScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Tap remove wallpaper icon -> shows confirmation dialog
+        rule.onNodeWithContentDescription(app.getString(R.string.timetable_wallpaper_remove)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.timetable_wallpaper_remove_confirm_title)).assertIsDisplayed()
+        rule.onNodeWithText(app.getString(R.string.timetable_wallpaper_remove_confirm_text)).assertIsDisplayed()
+        saveShot("timetable_style_remove_wallpaper_confirm")
+
+        // Cancel preserves wallpaper state and file
+        rule.onNodeWithText(app.getString(R.string.cancel)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.timetable_wallpaper_remove_confirm_title)).assertDoesNotExist()
+        assertTrue(app.settings.flow.value.timetableCardStyle.hasWallpaper)
+        assertTrue(wallpaperFile.exists())
+
+        // Confirm removes wallpaper and deletes file while preserving other style settings
+        rule.onNodeWithContentDescription(app.getString(R.string.timetable_wallpaper_remove)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.timetable_wallpaper_remove)).performClick()
+        rule.waitUntil(timeoutMillis = 5_000L) { !wallpaperFile.exists() }
+        rule.waitForIdle()
+        val updatedStyle = app.settings.flow.value.timetableCardStyle
+        assertFalse(updatedStyle.hasWallpaper)
+        assertEquals(16f, updatedStyle.cornerRadiusDp, 0.001f)
+        assertFalse(wallpaperFile.exists())
     }
 }

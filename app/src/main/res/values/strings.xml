@@ -385,6 +385,11 @@
     <string name="timetable_wallpaper_mode_fit">完整显示</string>
     <string name="timetable_wallpaper_mode_stretch">拉伸填充</string>
     <string name="timetable_wallpaper_remove">移除背景图</string>
+    <string name="timetable_style_reset_confirm_title">恢复默认课表样式？</string>
+    <string name="timetable_style_reset_confirm_text">将恢复所有课表样式为默认设置，且无法撤销。</string>
+    <string name="timetable_style_reset_confirm_text_with_wallpaper">将恢复所有课表样式为默认设置，并删除当前课表背景图，且无法撤销。</string>
+    <string name="timetable_wallpaper_remove_confirm_title">移除当前背景图？</string>
+    <string name="timetable_wallpaper_remove_confirm_text">将删除已保存的课表背景图并恢复默认背景，其他样式设置将保留。</string>
     <string name="timetable_wallpaper_dim">背景遮罩</string>
     <string name="timetable_show_room">显示教室</string>
     <string name="timetable_show_grid_lines">显示网格线</string>
