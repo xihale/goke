@@ -15,6 +15,7 @@ data class Snapshot(
     val events: List<Event> = emptyList(),
     val tasks: List<Task> = emptyList(),
     val lists: List<TaskList> = emptyList(),
+    val focusSessions: List<FocusSession> = emptyList(),
 ) {
     val currentSemester: Semester?
         get() =
@@ -54,7 +55,8 @@ data class Snapshot(
             exceptions.any { it.deletedAt != null } ||
             events.any { it.deletedAt != null } ||
             tasks.any { it.deletedAt != null } ||
-            lists.any { it.deletedAt != null }
+            lists.any { it.deletedAt != null } ||
+            focusSessions.any { it.deletedAt != null }
     }
 
     fun live(): Snapshot =
@@ -68,6 +70,7 @@ data class Snapshot(
                 events.filter { it.deletedAt == null },
                 tasks.filter { it.deletedAt == null },
                 lists.filter { it.deletedAt == null },
+                focusSessions.filter { it.deletedAt == null },
             )
         }
 
@@ -78,7 +81,7 @@ data class Snapshot(
 
     /** 按 id 懒建索引，首次 [find] 后 O(1) 命中。声明在类体中，不参与 data class 相等性、copy 与序列化。 */
     private val byId: Map<String, Record> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val total = semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size
+        val total = semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size
         if (total == 0) {
             emptyMap()
         } else {
@@ -89,18 +92,20 @@ data class Snapshot(
                 for (r in events) putIfAbsent(r.id, r)
                 for (r in tasks) putIfAbsent(r.id, r)
                 for (r in lists) putIfAbsent(r.id, r)
+                for (r in focusSessions) putIfAbsent(r.id, r)
             }
         }
     }
 
     fun allRecords(): List<Record> {
-        val out = ArrayList<Record>(semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size)
+        val out = ArrayList<Record>(semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size)
         out.addAll(semesters)
         out.addAll(courses)
         out.addAll(exceptions)
         out.addAll(events)
         out.addAll(tasks)
         out.addAll(lists)
+        out.addAll(focusSessions)
         return out
     }
 
@@ -115,6 +120,7 @@ data class Snapshot(
             is Event -> copy(events = events.upsert(r))
             is Task -> copy(tasks = tasks.upsert(r))
             is TaskList -> copy(lists = lists.upsert(r))
+            is FocusSession -> copy(focusSessions = focusSessions.upsert(r))
         }
 
     /** 物理移除（仅用于撤销「新增」）。 */
@@ -126,6 +132,7 @@ data class Snapshot(
             is Event -> copy(events = events.filterNot { it.id == r.id })
             is Task -> copy(tasks = tasks.filterNot { it.id == r.id })
             is TaskList -> copy(lists = lists.filterNot { it.id == r.id })
+            is FocusSession -> copy(focusSessions = focusSessions.filterNot { it.id == r.id })
         }
 
     /** 批量插入或替换（按 id），仅对涉及的实体类型物化一次 LinkedHashMap，保持原顺序语义。 */
@@ -156,6 +163,7 @@ data class Snapshot(
         private var events: LinkedHashMap<String, Event>? = null
         private var tasks: LinkedHashMap<String, Task>? = null
         private var lists: LinkedHashMap<String, TaskList>? = null
+        private var focusSessions: LinkedHashMap<String, FocusSession>? = null
 
         private fun <T : Record> List<T>.toLinkedMap(): LinkedHashMap<String, T> {
             val map = LinkedHashMap<String, T>((size * 4) / 3 + 1)
@@ -177,6 +185,8 @@ data class Snapshot(
 
         private fun listsMap(): LinkedHashMap<String, TaskList> = lists ?: base.lists.toLinkedMap().also { lists = it }
 
+        private fun focusSessionsMap(): LinkedHashMap<String, FocusSession> = focusSessions ?: base.focusSessions.toLinkedMap().also { focusSessions = it }
+
         fun put(r: Record) {
             when (r) {
                 is Semester -> semestersMap()[r.id] = r
@@ -185,6 +195,7 @@ data class Snapshot(
                 is Event -> eventsMap()[r.id] = r
                 is Task -> tasksMap()[r.id] = r
                 is TaskList -> listsMap()[r.id] = r
+                is FocusSession -> focusSessionsMap()[r.id] = r
             }
         }
 
@@ -196,11 +207,12 @@ data class Snapshot(
                 is Event -> eventsMap().remove(r.id)
                 is Task -> tasksMap().remove(r.id)
                 is TaskList -> listsMap().remove(r.id)
+                is FocusSession -> focusSessionsMap().remove(r.id)
             }
         }
 
         internal fun build(): Snapshot {
-            if (semesters == null && courses == null && exceptions == null && events == null && tasks == null && lists == null) {
+            if (semesters == null && courses == null && exceptions == null && events == null && tasks == null && lists == null && focusSessions == null) {
                 return base
             }
             return Snapshot(
@@ -210,6 +222,7 @@ data class Snapshot(
                 events = events?.values?.let(::ArrayList) ?: base.events,
                 tasks = tasks?.values?.let(::ArrayList) ?: base.tasks,
                 lists = lists?.values?.let(::ArrayList) ?: base.lists,
+                focusSessions = focusSessions?.values?.let(::ArrayList) ?: base.focusSessions,
             )
         }
     }
@@ -221,7 +234,7 @@ data class Snapshot(
 }
 
 /** 实体类型名（用于变更集展示）。 */
-enum class EntityType { SEMESTER, COURSE, EXCEPTION, EVENT, TASK, LIST }
+enum class EntityType { SEMESTER, COURSE, EXCEPTION, EVENT, TASK, LIST, FOCUS_SESSION }
 
 val Record.entityType: EntityType
     get() =
@@ -232,6 +245,7 @@ val Record.entityType: EntityType
             is Event -> EntityType.EVENT
             is Task -> EntityType.TASK
             is TaskList -> EntityType.LIST
+            is FocusSession -> EntityType.FOCUS_SESSION
         }
 
 val Record.displayTitle: String
@@ -259,5 +273,9 @@ val Record.displayTitle: String
 
             is TaskList -> {
                 name
+            }
+
+            is FocusSession -> {
+                "${focusedMinutes}m"
             }
         }

@@ -181,6 +181,14 @@ sealed interface Route {
         val tags: List<String> = emptyList(),
         val pendingListName: String? = null,
     ) : Route
+
+    /** 任务关联专注计时器（番茄钟 / 正计时）。 */
+    @Serializable data class FocusTimer(
+        val taskId: String? = null,
+    ) : Route
+
+    /** 专注统计与时间线。 */
+    @Serializable data object FocusStats : Route
 }
 
 /** 顶层 Tab 的白名单页面键，供匿名页面统计使用，不含任何业务参数。 */
@@ -232,6 +240,8 @@ fun Route.screenKey(): String =
         is Route.ShareImport -> "share_import"
         is Route.CourseEdit -> "course_edit"
         is Route.TodoEdit -> "todo_edit"
+        is Route.FocusTimer -> "focus_timer"
+        Route.FocusStats -> "focus_stats"
     }
 
 /**

@@ -84,6 +84,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
+import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
@@ -99,6 +100,7 @@ import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
+import app.goke.ui.icons.History
 import app.goke.ui.icons.LocalOffer
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.liveSnapshot
@@ -552,6 +554,7 @@ fun TodoScreen() {
                     onPickPriorityFilter = onPickPriorityFilter,
                     onPriorityMenuOpenChange = onPriorityMenuOpenChange,
                     onEnterSelect = onEnterSelect,
+                    onOpenFocusStats = { nav.push(Route.FocusStats) },
                 )
             }
             item(key = "filters", contentType = "filters") {
@@ -675,6 +678,7 @@ fun TodoScreen() {
                                         onSwipeLeft = onTaskSwipeLeft,
                                         onToggleExpand = onToggleExpand,
                                         onAddSubtask = onAddSubtaskFor,
+                                        onStartFocus = { nav.push(Route.FocusTimer(it.id)) },
                                         shape = itemShape,
                                         containerColor = cardColor,
                                     )
@@ -886,6 +890,7 @@ private fun TodoTopBar(
     onPickPriorityFilter: (Int) -> Unit,
     onPriorityMenuOpenChange: (Boolean) -> Unit,
     onEnterSelect: () -> Unit,
+    onOpenFocusStats: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
@@ -957,6 +962,9 @@ private fun TodoTopBar(
                                 },
                     )
                 }
+            }
+            IconButton(onClick = onOpenFocusStats) {
+                Icon(Icons.Rounded.History, stringResource(R.string.focus_stats_title))
             }
             IconButton(onClick = onToggleSearch) {
                 Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, stringResource(if (searching) R.string.cancel else R.string.todo_search))

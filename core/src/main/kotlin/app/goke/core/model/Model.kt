@@ -319,6 +319,34 @@ data class Task(
     ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
 }
 
+@Serializable
+enum class FocusMode { POMODORO, STOPWATCH }
+
+@Serializable
+enum class FocusSessionStatus { COMPLETED, CANCELLED }
+
+/** 任务关联的专注会话记录（番茄钟 / 正计时），支持跨设备同步与统计分析。 */
+@Serializable
+@SerialName("focusSession")
+data class FocusSession(
+    override val id: String,
+    val taskId: String,
+    val courseId: String? = null,
+    val mode: FocusMode = FocusMode.POMODORO,
+    val startedAt: Long,
+    val endedAt: Long,
+    val focusedMinutes: Int,
+    val status: FocusSessionStatus = FocusSessionStatus.COMPLETED,
+    override val updatedAt: Long = 0,
+    override val deletedAt: Long? = null,
+    override val userId: String? = null,
+) : Record {
+    override fun withMeta(
+        updatedAt: Long,
+        deletedAt: Long?,
+    ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
+}
+
 /** 广工全校统一作息节次时间（08:30 / 13:50 / 18:30，见学校作息时间表）。 */
 object GdutPeriods {
     val default: List<PeriodTime> =

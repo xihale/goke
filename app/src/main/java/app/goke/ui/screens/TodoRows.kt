@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.change.Edits
+import app.goke.core.focus.FocusAnalytics
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
@@ -67,6 +69,7 @@ import app.goke.core.util.Ids
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
+import app.goke.ui.Route
 import app.goke.ui.components.LocalInExpressiveGroup
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.ParcelCodeCopyButton
@@ -99,6 +102,7 @@ data class TodoIndex(
     val courseById: Map<String, app.goke.core.model.Course>,
     val subtasksByParent: Map<String, List<Task>> = emptyMap(),
     val topTasks: List<Task> = emptyList(),
+    val focusedMinutesByTask: Map<String, Int> = emptyMap(),
 )
 
 fun todoIndexOf(
@@ -152,6 +156,7 @@ fun todoIndexOf(
         courseById = snap.courses.associateBy { it.id },
         subtasksByParent = subtasks,
         topTasks = topTasks,
+        focusedMinutesByTask = FocusAnalytics.focusedMinutesByTask(snap),
     )
 }
 
@@ -208,11 +213,20 @@ fun buildTodoRowModel(
     val code = task.parcelCode()
     val station = if (code != null) task.parcelLabel()?.takeIf { it.isNotBlank() } else null
     val examTag = if (task.isExam) context.getString(R.string.kind_exam) else null
+    val focusedMin = index.focusedMinutesByTask[task.id] ?: 0
     val meta =
         buildList {
             if (task.dropped) add(context.getString(R.string.todo_dropped_mark))
             if (course != null && !(task.dueBeforeNextClass && due != null)) add(course.name)
             list?.let { add(it.name) }
+            if (focusedMin > 0) {
+                val est = task.estimateMinutes?.takeIf { it > 0 }
+                if (est != null) {
+                    add(context.getString(R.string.focus_task_vs_estimate, focusedMin, est))
+                } else {
+                    add(context.getString(R.string.focus_task_summary, focusedMin))
+                }
+            }
             if (total > 0) add(context.getString(R.string.subtasks_progress, done, total))
             task.tags
                 .filter { it != examTag }
@@ -288,6 +302,7 @@ fun TodoLine(
     onLongClick: ((Task) -> Unit)? = null,
     onToggleExpand: ((String) -> Unit)? = null,
     onAddSubtask: ((Task) -> Unit)? = null,
+    onStartFocus: ((Task) -> Unit)? = null,
 ) {
     val colors = MintTheme.colors
     val scheme = MaterialTheme.colorScheme
@@ -506,6 +521,19 @@ fun TodoLine(
         if (code != null && !selectMode) {
             ParcelCodeCopyButton(code)
         }
+        if (code == null && !selectMode && !isDone && onStartFocus != null) {
+            IconButton(
+                onClick = { onStartFocus(model.task) },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.focus_start),
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
         if ((model.hasSubtasks || expanded) && onToggleExpand != null) {
             val chevronMod = if (expanded) Modifier else Modifier.rotate(-90f)
             IconButton(onClick = { onToggleExpand(model.task.id) }, Modifier.size(48.dp)) {
@@ -557,6 +585,7 @@ fun TodoLine(
         onClick = { if (onClick != null) onClick() else nav.openTask(task.id) },
         onLongClick = onLongClick?.let { l -> { l() } },
         onToggleExpand = onToggleExpand?.let { e -> { e() } },
+        onStartFocus = { nav.push(Route.FocusTimer(it.id)) },
     )
 }
 
@@ -575,6 +604,7 @@ internal fun TodoRow(
     onSwipeLeft: (Task) -> Unit,
     onToggleExpand: ((String) -> Unit)? = null,
     onAddSubtask: ((Task) -> Unit)? = null,
+    onStartFocus: ((Task) -> Unit)? = null,
     modifier: Modifier = Modifier,
     shape: Shape = RowSwipeShape,
     containerColor: Color = Color.Unspecified,
@@ -667,6 +697,7 @@ internal fun TodoRow(
             onLongClick = onLongClick,
             onToggleExpand = onToggleExpand,
             onAddSubtask = onAddSubtask,
+            onStartFocus = onStartFocus,
         )
     }
 }
