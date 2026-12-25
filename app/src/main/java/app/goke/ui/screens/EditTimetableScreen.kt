@@ -115,21 +115,22 @@ fun EditTimetableScreen(
     val nav = LocalNav.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
+    var activeSemesterId by remember(semesterId) { mutableStateOf(semesterId) }
     val sem =
-        if (semesterId != null) {
-            snap.semesters.firstOrNull { it.id == semesterId && it.deletedAt == null }
+        if (activeSemesterId != null) {
+            snap.semesters.firstOrNull { it.id == activeSemesterId && it.deletedAt == null }
         } else {
             snap.currentSemester
         }
     if (sem == null) {
-        if (semesterId != null) {
-            LaunchedEffect(semesterId) { onBack() }
+        if (activeSemesterId != null) {
+            LaunchedEffect(activeSemesterId) { onBack() }
             return
         }
         CreateSemesterScreen(snap = snap, onBack = onBack)
         return
     }
-    val isPrimary = snap.currentSemester?.id == sem.id
+    val isPrimary = !sem.isReference && snap.currentSemester?.id == sem.id
 
     var name by remember(sem.id) { mutableStateOf(sem.name) }
     var week1 by remember(sem.id) { mutableStateOf(sem.week1Monday) }
@@ -138,6 +139,7 @@ fun EditTimetableScreen(
     var pickDate by remember { mutableStateOf(false) }
     var copyDlg by remember { mutableStateOf(false) }
     var switchDlg by remember { mutableStateOf(false) }
+    var switchConfirmTarget by remember { mutableStateOf<Semester?>(null) }
     var deleteTarget by remember { mutableStateOf<Semester?>(null) }
 
     // 离开页面时自动保存学期信息（有改动才写）
@@ -215,8 +217,9 @@ fun EditTimetableScreen(
         ) {
             if (!isPrimary) {
                 TargetSemesterHeaderBanner(semester = sem)
+            } else {
+                JxfwSyncCard(sem)
             }
-            JxfwSyncCard(sem)
 
             ExpressiveGroup(
                 title = stringResource(R.string.section_semester),
@@ -285,7 +288,7 @@ fun EditTimetableScreen(
             }
 
             ExpressiveGroup(title = stringResource(R.string.section_more)) {
-                if (snap.semesters.size > 1) {
+                if (isPrimary && snap.semesters.size > 1) {
                     item {
                         NavRow(
                             stringResource(R.string.semester_switch_title),
@@ -299,7 +302,7 @@ fun EditTimetableScreen(
                         stringResource(R.string.import_timetable_file),
                         stringResource(R.string.import_timetable_file_desc),
                         Icons.Rounded.UploadFile,
-                    ) { nav.push(Route.Import(null)) }
+                    ) { nav.push(Route.Import(null, targetSemesterId = sem.id)) }
                 }
                 item {
                     NavRow(
@@ -360,19 +363,8 @@ fun EditTimetableScreen(
                                     if (target.isReference) {
                                         actions.toast(ctx.getString(R.string.timetable_reference_primary_blocked))
                                     } else if (!isCur) {
-                                        val (updatedSnap, _) = flushPendingSemesterEdit()
-                                        skipDisposeFlush = true
-                                        val nowMs = System.currentTimeMillis()
-                                        val changes =
-                                            updatedSnap.semesters.mapNotNull { s ->
-                                                val want = s.id == target.id
-                                                if (s.isCurrent != want) Change.Modify(s, s.copy(isCurrent = want)) else null
-                                            }
-                                        if (changes.isNotEmpty()) {
-                                            val desc = ctx.getString(R.string.semester_switched_toast, target.name)
-                                            actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, nowMs, changes), desc)
-                                        }
                                         switchDlg = false
+                                        switchConfirmTarget = target
                                     } else {
                                         switchDlg = false
                                     }
@@ -419,6 +411,34 @@ fun EditTimetableScreen(
             },
             confirmButton = { TextButton(onClick = { switchDlg = false }) { Text(stringResource(R.string.close)) } },
             shape = RoundedCornerShape(28.dp),
+        )
+    }
+    switchConfirmTarget?.let { target ->
+        ConfirmDialog(
+            title = stringResource(R.string.semester_switch_confirm_title),
+            text = stringResource(R.string.semester_switch_confirm_msg, target.name),
+            confirm = stringResource(R.string.semester_switch_confirm_action),
+            onConfirm = {
+                if (!target.isReference) {
+                    val (updatedSnap, _) = flushPendingSemesterEdit()
+                    skipDisposeFlush = true
+                    val nowMs = System.currentTimeMillis()
+                    val changes =
+                        updatedSnap.semesters.mapNotNull { s ->
+                            val want = s.id == target.id
+                            if (s.isCurrent != want) Change.Modify(s, s.copy(isCurrent = want)) else null
+                        }
+                    if (changes.isNotEmpty()) {
+                        val desc = ctx.getString(R.string.semester_switched_toast, target.name)
+                        actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, nowMs, changes), desc)
+                    }
+                    if (activeSemesterId != null) {
+                        activeSemesterId = target.id
+                    }
+                }
+                switchConfirmTarget = null
+            },
+            onDismiss = { switchConfirmTarget = null },
         )
     }
     deleteTarget?.let { target ->

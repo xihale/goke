@@ -1031,11 +1031,11 @@ private fun RouteContent(
         }
 
         is Route.Import -> {
-            ImportScreen(route.uri, onBack)
+            ImportScreen(route.uri, onBack, targetSemesterId = route.targetSemesterId)
         }
 
         is Route.ShareImport -> {
-            ImportShareScreen(route.initialInput, onBack)
+            ImportShareScreen(route.initialInput, onBack, targetSemesterId = route.targetSemesterId)
         }
 
         is Route.CourseEdit -> {

@@ -1057,7 +1057,7 @@ fun TimetableScreen() {
             ) {
                 EmptyTimetableBanner(
                     onImportJxfw = { nav.push(Route.Jxfw()) },
-                    onImportFile = { nav.push(Route.Import(null)) },
+                    onImportFile = { nav.push(Route.Import(null, targetSemesterId = sem.id)) },
                     onDismiss = { emptyBannerDismissed = true },
                 )
             }
@@ -1345,18 +1345,18 @@ fun TimetableScreen() {
             },
             onImportFile = {
                 showImportSheet = false
-                nav.push(Route.Import(null))
+                nav.push(Route.Import(null, targetSemesterId = sem.id))
             },
             onImportShare = {
                 showImportSheet = false
-                nav.push(Route.ShareImport())
+                nav.push(Route.ShareImport(targetSemesterId = sem.id))
             },
             onImportShift = {
                 showImportSheet = false
                 showShiftImport = true
             },
         )
-        if (showShiftImport) ShiftImportSheet(onDismiss = { showShiftImport = false })
+        if (showShiftImport) ShiftImportSheet(onDismiss = { showShiftImport = false }, targetSemesterId = sem.id)
         TimetableExportSheet(
             visible = showExportSheet,
             onDismiss = { showExportSheet = false },
