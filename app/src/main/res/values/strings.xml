@@ -701,11 +701,12 @@
     <string name="todo_select_all">全选</string>
     <string name="todo_search">搜索</string>
     <string name="todo_multi_select">多选</string>
-    <string name="todo_search_hint">搜索标题</string>
+    <string name="todo_search_hint">搜索标题、#清单、@标签</string>
     <string name="todo_priority_all">全部优先级</string>
     <string name="todo_search_empty">没有符合条件的待办</string>
     <string name="todo_clear">清除</string>
     <string name="todo_all_lists">全部清单</string>
+    <string name="todo_all_tags">全部标签</string>
     <string name="list_new_title">新建清单</string>
     <string name="list_rename_title">重命名清单</string>
     <string name="list_name_hint">清单名称</string>

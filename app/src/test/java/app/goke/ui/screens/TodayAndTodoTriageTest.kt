@@ -235,4 +235,67 @@ class TodayAndTodoTriageTest {
                 .first { it.id == "t-single-od" }
         assertEquals(today.plusDays(1), updated.due?.toLocalDate())
     }
+
+    @Test
+    fun todoTagFilterPillHiddenWhenNoTagsAndFiltersAndClearsWhenPresent() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val today = LocalDate.now()
+        seedTasks(
+            app,
+            listOf(
+                Task(id = "t-no-tag", title = "无标签待办", due = today.atStartOfDay(), dueHasTime = false),
+            ),
+        )
+
+        val lightSettings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    TodoScreen()
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Tag pill is hidden when workspace has zero tags
+        rule.onAllNodesWithText("全部标签").assertCountEquals(0)
+
+        // Seed tasks with tags -> tag pill appears
+        seedTasks(
+            app,
+            listOf(
+                Task(id = "t-math", title = "高数微积分作业", due = today.atStartOfDay(), dueHasTime = false, tags = listOf("高数", "期末")),
+                Task(id = "t-lab", title = "物理实验报告", due = today.atStartOfDay(), dueHasTime = false, tags = listOf("实验")),
+            ),
+        )
+        rule.waitForIdle()
+
+        rule.onNodeWithText("全部标签").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        saveShot("android_todo_tag_tray_open")
+
+        // Pick "高数" from the tag tray -> only matching task remains visible
+        rule.onAllNodesWithText("高数").onFirst().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("高数微积分作业").assertIsDisplayed()
+        rule.onAllNodesWithText("物理实验报告").assertCountEquals(0)
+        saveShot("android_todo_tag_filtered")
+
+        // Open search bar -> hint mentions @标签, combining with non-matching search shows EmptyState with clear filter
+        rule.onNodeWithContentDescription("搜索").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("搜索标题、#清单、@标签").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).performTextInput("不存在的词")
+        rule.waitForIdle()
+        rule.onNodeWithText("清除筛选").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        // Clearing filters resets tagFilter and restores both tasks
+        rule.onNodeWithText("高数微积分作业").assertIsDisplayed()
+        rule.onNodeWithText("物理实验报告").assertIsDisplayed()
+        rule.onNodeWithText("全部标签").assertIsDisplayed()
+    }
 }
