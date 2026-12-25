@@ -536,6 +536,64 @@ class LanWebTimetableA11yTest(unittest.TestCase):
         finally:
             context.close()
 
+    def test_week_scrubber_close_restores_focus_on_enter_escape_and_not_outside_click(
+        self,
+    ) -> None:
+        context, page, page_errors, console_errors = self._open_timetable(
+            viewport={"width": 1280, "height": 800},
+            semester_count=1,
+            include_courses=True,
+        )
+        try:
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+
+            week_btn = page.locator("#topbar-left .week-label-btn")
+            popover = page.locator("#topbar-left .week-jump-popover")
+            scrubber = page.locator("#topbar-left .week-scrubber-track")
+
+            for close_key in ("Enter", "Escape"):
+                with self.subTest(close_key=close_key):
+                    week_btn.click()
+                    popover.wait_for(state="visible")
+                    self.assertEqual(week_btn.get_attribute("aria-expanded"), "true")
+
+                    scrubber.focus()
+                    self.assertTrue(
+                        page.evaluate(
+                            "() => document.activeElement === document.querySelector('#topbar-left .week-scrubber-track')"
+                        )
+                    )
+
+                    if close_key == "Enter":
+                        page.keyboard.press("ArrowRight")
+
+                    page.keyboard.press(close_key)
+                    self.assertEqual(popover.count(), 0)
+                    self.assertEqual(week_btn.get_attribute("aria-expanded"), "false")
+                    self.assertTrue(
+                        page.evaluate(
+                            "() => document.activeElement === document.querySelector('#topbar-left .week-label-btn')"
+                        )
+                    )
+
+            # Clicking outside .week-switcher closes the popover without moving focus back to .week-label-btn
+            week_btn.click()
+            popover.wait_for(state="visible")
+            scrubber.focus()
+            page.locator("#timetable-heading").click()
+            self.assertEqual(popover.count(), 0)
+            self.assertEqual(week_btn.get_attribute("aria-expanded"), "false")
+            self.assertFalse(
+                page.evaluate(
+                    "() => document.activeElement === document.querySelector('#topbar-left .week-label-btn')"
+                )
+            )
+            self.assertEqual(page_errors, [])
+            self.assertEqual(console_errors, [])
+        finally:
+            context.close()
+
 
 if __name__ == "__main__":
     unittest.main()
