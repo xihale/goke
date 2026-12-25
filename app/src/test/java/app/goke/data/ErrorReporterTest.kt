@@ -17,6 +17,7 @@ import app.goke.SmokeTestApp
 import app.goke.jxfw.JxfwException
 import app.goke.ui.GokeRoot
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ErrorLogListDialog
 import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,8 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.time.Instant
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
@@ -465,5 +468,82 @@ class ErrorReporterTest {
         app.recordCampusError("Jxfw.refreshGrades", JxfwException("unexpected html", JxfwException.Kind.PROTOCOL))
         assertEquals(1, app.errors.reports.value.size)
         assertNotNull(app.errors.pendingModal.value)
+    }
+
+    @Test
+    fun `breadcrumb and report detail format exact timestamps and reflect runtime timezone changes`() {
+        val previousTz = TimeZone.getDefault()
+        try {
+            val fixedEpochMs = Instant.parse("2026-03-15T08:09:05.123Z").toEpochMilli()
+
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val utcReporter = ErrorReporter { fixedEpochMs }
+            utcReporter.attach(ctx)
+            utcReporter.breadcrumb("Sync", "started")
+            assertEquals(listOf("08:09:05.123 [Sync] started"), utcReporter.recentBreadcrumbs())
+            utcReporter.record("Sync", IllegalStateException("utc boom"), fatal = false, threadName = "main")
+            val utcDetail = utcReporter.pendingModal.value!!.detail
+            assertTrue(utcDetail.contains("Time: 2026-03-15 08:09:05"))
+            assertTrue(utcDetail.contains("08:09:05.123 [Sync] started"))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"))
+            val shanghaiReporter = ErrorReporter { fixedEpochMs }
+            shanghaiReporter.attach(ctx)
+            shanghaiReporter.breadcrumb("Sync", "started-shanghai")
+            assertEquals(listOf("16:09:05.123 [Sync] started-shanghai"), shanghaiReporter.recentBreadcrumbs())
+            shanghaiReporter.record("Sync", IllegalStateException("shanghai boom"), fatal = false, threadName = "main")
+            val shanghaiDetail = shanghaiReporter.pendingModal.value!!.detail
+            assertTrue(shanghaiDetail.contains("Time: 2026-03-15 16:09:05"))
+            assertTrue(shanghaiDetail.contains("16:09:05.123 [Sync] started-shanghai"))
+        } finally {
+            TimeZone.setDefault(previousTz)
+        }
+    }
+
+    @Test
+    fun `ErrorLogListDialog formats report timestamps with MM-dd HH-mm-ss`() {
+        val previousTz = TimeZone.getDefault()
+        try {
+            val fixedEpochMs = Instant.parse("2026-03-15T08:09:05.123Z").toEpochMilli()
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+
+            val reports =
+                listOf(
+                    ErrorReport(
+                        id = "r1",
+                        timestampMs = fixedEpochMs,
+                        source = "Sync",
+                        summary = "IllegalStateException: boom",
+                        detail = "detail",
+                        fatal = false,
+                    ),
+                    ErrorReport(
+                        id = "r2",
+                        timestampMs = fixedEpochMs,
+                        source = "Jxfw",
+                        summary = "RuntimeException: uploaded",
+                        detail = "detail2",
+                        fatal = true,
+                        uploadedCode = "AB12CD",
+                    ),
+                )
+
+            rule.setContent {
+                val st by app.settings.flow.collectAsState()
+                GokeTheme(st) {
+                    ErrorLogListDialog(
+                        reports = reports,
+                        onClear = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+            rule.waitForIdle()
+
+            rule.onNodeWithText("Sync · 03-15 08:09:05").assertIsDisplayed()
+            rule.onNodeWithText("Jxfw · 03-15 08:09:05 · AB12CD").assertIsDisplayed()
+        } finally {
+            TimeZone.setDefault(previousTz)
+        }
     }
 }

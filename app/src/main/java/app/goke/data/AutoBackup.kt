@@ -6,8 +6,9 @@ import app.goke.core.export.ExportBundle
 import app.goke.core.model.Snapshot
 import java.io.File
 import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -22,6 +23,8 @@ object AutoBackup {
     private const val MANUAL_PREFIX = "goke-manual-"
     private const val PRE_RESTORE_PREFIX = "pre-restore-"
     private const val JSON_SUFFIX = ".json"
+    private val AUTO_STAMP_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.US)
+    private val SECOND_STAMP_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
 
     enum class BackupKind {
         AUTO,
@@ -39,6 +42,12 @@ object AutoBackup {
 
     internal fun backupDir(ctx: Context): File? = ctx.getExternalFilesDir(null)?.resolve("backup")
 
+    internal fun formatAutoBackupStamp(epochMs: Long): String =
+        Instant
+            .ofEpochMilli(epochMs)
+            .atZone(ZoneId.systemDefault())
+            .format(AUTO_STAMP_FORMATTER)
+
     fun maybeRun(
         ctx: Context,
         snap: Snapshot,
@@ -51,7 +60,7 @@ object AutoBackup {
         val dir = backupDir(ctx) ?: return
         runCatching {
             dir.mkdirs()
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(now))
+            val stamp = formatAutoBackupStamp(now)
             File(dir, "$AUTO_PREFIX$stamp$JSON_SUFFIX").writeText(
                 ExportBundle(exportedAt = now, snapshot = snap).toJson(),
                 Charsets.UTF_8,
@@ -116,7 +125,11 @@ object AutoBackup {
             if (!dir.exists() && !dir.mkdirs()) {
                 throw IOException("Failed to create backup directory")
             }
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
+            val stamp =
+                Instant
+                    .ofEpochMilli(now)
+                    .atZone(ZoneId.systemDefault())
+                    .format(SECOND_STAMP_FORMATTER)
             var target = File(dir, "$MANUAL_PREFIX$stamp$JSON_SUFFIX")
             var suffix = 1
             while (target.exists()) {
@@ -148,7 +161,11 @@ object AutoBackup {
             if (!dir.exists() && !dir.mkdirs()) {
                 throw IOException("Failed to create backup directory")
             }
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
+            val stamp =
+                Instant
+                    .ofEpochMilli(now)
+                    .atZone(ZoneId.systemDefault())
+                    .format(SECOND_STAMP_FORMATTER)
             var target = File(dir, "$PRE_RESTORE_PREFIX$stamp$JSON_SUFFIX")
             var suffix = 1
             while (target.exists()) {

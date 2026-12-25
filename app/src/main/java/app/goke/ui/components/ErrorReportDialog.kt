@@ -48,9 +48,11 @@ import app.goke.data.ErrorReport
 import app.goke.data.ErrorReporter
 import app.goke.data.ErrorUploadResult
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val ERROR_LOG_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
 
 /**
  * 异常堆栈诊断弹窗：展示异常摘要与完整堆栈，支持一键匿名上报生成识别码或复制到剪贴板。
@@ -234,8 +236,6 @@ fun ErrorLogListDialog(
         return
     }
 
-    val formatter = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
-
     MintAlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(28.dp),
@@ -265,12 +265,17 @@ fun ErrorLogListDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                val formattedTime =
+                                    Instant
+                                        .ofEpochMilli(item.timestampMs)
+                                        .atZone(ZoneId.systemDefault())
+                                        .format(ERROR_LOG_TIME_FORMATTER)
                                 Text(
                                     text =
                                         if (item.uploadedCode.isNotEmpty()) {
-                                            "${item.source} · ${formatter.format(Date(item.timestampMs))} · ${item.uploadedCode}"
+                                            "${item.source} · $formattedTime · ${item.uploadedCode}"
                                         } else {
-                                            "${item.source} · ${formatter.format(Date(item.timestampMs))}"
+                                            "${item.source} · $formattedTime"
                                         },
                                     style = MaterialTheme.typography.labelMedium,
                                     color =
