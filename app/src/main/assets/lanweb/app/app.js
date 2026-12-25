@@ -4539,7 +4539,7 @@
 
     const p1hBtn = renderToggleButton(
       {
-        className: 'chip',
+        className: 'inline-tab-item',
         onClick: () => {
           state.onePeriodOneHour = !state.onePeriodOneHour;
           state.wsOnePeriodOneHourTouched = true;

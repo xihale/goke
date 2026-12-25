@@ -434,7 +434,7 @@ textarea:focus-visible {
 }
 
 .badge--tag {
-  border-radius: 6px;
+  border-radius: var(--r-xs);
 }
 
 .badge--xs {
@@ -605,7 +605,7 @@ textarea:focus-visible {
 .seg-group--grid-3 .seg-option,
 .seg-group--grid-4 .seg-option {
   padding: 7px 6px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 
 .gate-host-label {
@@ -1442,38 +1442,6 @@ textarea:focus-visible {
   color: var(--error);
 }
 
-.seg-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--r-sm);
-  background: var(--surface-high);
-}
-
-.seg-grid-4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--r-sm);
-  background: var(--surface-high);
-}
-
-.seg-grid-btn {
-  padding: 7px 6px;
-  border-radius: var(--r-sm);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--on-surface-variant);
-}
-
-.seg-grid-btn.is-active {
-  background: var(--surface);
-  color: var(--primary);
-  font-weight: 600;
-}
-
 .week-picker-head {
   display: flex;
   flex-direction: column;
@@ -1519,9 +1487,9 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 10px;
   border-radius: var(--r-sm);
-  background: var(--surface);
+  background: var(--surface-high);
 }
 
 .exception-info {
@@ -1557,22 +1525,6 @@ textarea:focus-visible {
   gap: 8px;
   padding-top: 8px;
   border-top: 0.5px solid var(--outline-variant);
-}
-
-.chip {
-  padding: 4px 10px;
-  border-radius: var(--r-pill);
-  font-size: 12px;
-  font-weight: 500;
-  background: var(--surface-high);
-  color: var(--on-surface-variant);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.chip.is-active {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-  font-weight: 600;
 }
 
 /* Borderless Horizontal Preset Strip (DESIGN.md InlineTabStrip) */
@@ -1642,7 +1594,7 @@ textarea:focus-visible {
   width: 100%;
   min-height: 40px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--on-surface);
   font-size: 14px;
@@ -1787,8 +1739,9 @@ textarea:focus-visible {
 }
 
 .timetable-scroll-wrap:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
+  box-shadow: var(--focus-ring-shadow);
 }
 
 .timetable-card {
@@ -2098,26 +2051,6 @@ textarea:focus-visible {
   font-size: 11px;
 }
 
-.kind-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--r-xs);
-  font-size: 10px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.kind-badge-exam {
-  background: var(--error);
-  color: var(--on-primary);
-}
-
-.kind-badge-shift {
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
 /* ==================== Centered Page Containers (Tasks / Today / WorkStudy / MCP) ==================== */
 .page-center {
   width: 100%;
@@ -2319,8 +2252,9 @@ textarea:focus-visible {
 }
 
 .row-trigger:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
+  box-shadow: var(--focus-ring-shadow);
 }
 
 .interactive-row > .mint-check,
@@ -2657,30 +2591,6 @@ textarea:focus-visible {
 
 .subtask-add-btn {
   flex-shrink: 0;
-}
-
-/* Course Exceptions in Inspector */
-.exception-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.exception-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: var(--r-sm);
-  background: var(--surface-high);
-}
-
-.exception-info {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--on-surface);
 }
 
 /* ==================== Connection & MCP Hub ==================== */
@@ -3034,7 +2944,9 @@ textarea:focus-visible {
   .week-scrubber-track:focus-visible,
   .week-range-track:focus-visible,
   .inline-tab-item:focus-visible,
-  .flat-option-row:focus-visible {
+  .flat-option-row:focus-visible,
+  .timetable-scroll-wrap:focus-visible,
+  .row-trigger:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
