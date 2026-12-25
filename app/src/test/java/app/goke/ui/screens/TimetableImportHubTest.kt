@@ -214,6 +214,6 @@ class TimetableImportHubTest {
 
         rule.onNodeWithText(ctx.getString(R.string.timetable_import_share)).performClick()
         rule.waitForIdle()
-        assertEquals(Route.ShareImport(), nav.topEntry?.route)
+        assertEquals(Route.ShareImport(targetSemesterId = sem.id), nav.topEntry?.route)
     }
 }

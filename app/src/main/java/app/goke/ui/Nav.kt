@@ -196,7 +196,7 @@ fun Tab.screenKey(): String =
 /** 二级页 Route 的白名单页面键，供匿名页面统计使用，不含任何业务参数。 */
 fun Route.screenKey(): String =
     when (this) {
-        Route.EditTimetable -> "edit_timetable"
+        is Route.EditTimetable -> "edit_timetable"
         Route.Appearance -> "appearance"
         Route.TimetableStyle -> "timetable_style"
         Route.Preferences -> "preferences"
@@ -213,12 +213,13 @@ fun Route.screenKey(): String =
         Route.Mcp -> "mcp"
         Route.LanWeb -> "lan_web"
         Route.DeveloperTools -> "developer_tools"
-        Route.Periods -> "periods"
+        is Route.Periods -> "periods"
         Route.About -> "about"
+        is Route.Faq -> "faq"
         Route.Data -> "data"
-        Route.TimetableShare -> "timetable_share"
+        is Route.TimetableShare -> "timetable_share"
         Route.CalendarSync -> "calendar_sync"
-        Route.Jxfw -> "jxfw"
+        is Route.Jxfw -> "jxfw"
         Route.JxfwNotices -> "jxfw_notices"
         Route.Grades -> "grades"
         Route.Exams -> "exams"
@@ -278,6 +279,7 @@ class Nav(
 
     /** 从「今日」逾期摘要跳转待办并立即拉起整理面板（一次性消费）。 */
     var openTodoTidy by mutableStateOf(false)
+
     /** 再次点按当前 Tab 时自增，供各 Tab 内滚动回顶部。 */
     var reselect by mutableIntStateOf(0)
 

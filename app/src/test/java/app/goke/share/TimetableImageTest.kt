@@ -302,18 +302,18 @@ class TimetableImageTest {
             )
         val snap = Snapshot(semesters = listOf(primarySem, refSem), courses = listOf(primaryCourse, refCourse))
 
-        val icsFile = Sharing.exportTimetableIcs(ctx, snap, displayName = "ref", semesterId = refSem.id)
+        val icsFile = checkNotNull(Sharing.exportTimetableIcs(ctx, snap, displayName = "ref", semesterId = refSem.id))
         val icsText = icsFile.readText(Charsets.UTF_8)
         assertTrue(icsText.contains("同学参考课表"))
         assertTrue(icsText.contains("参考课表编译原理"))
         assertFalse(icsText.contains("主课表算法"))
 
-        val jsonFile = Sharing.exportTimetableJson(ctx, snap, displayName = "ref", semesterId = refSem.id)
+        val jsonFile = checkNotNull(Sharing.exportTimetableJson(ctx, snap, displayName = "ref", semesterId = refSem.id))
         val payload = SharedTimetable.fromJson(jsonFile.readText(Charsets.UTF_8))
         assertEquals("同学参考课表", payload.semester.name)
         assertEquals(listOf("参考课表编译原理"), payload.courses.map { it.name })
 
-        val xlsxFile = Sharing.exportTimetableXlsx(ctx, snap, showTeacher = true, displayName = "ref", semesterId = refSem.id)
+        val xlsxFile = checkNotNull(Sharing.exportTimetableXlsx(ctx, snap, showTeacher = true, displayName = "ref", semesterId = refSem.id))
         val sharedStrings =
             ZipInputStream(ByteArrayInputStream(xlsxFile.readBytes())).use { zip ->
                 var xml = ""

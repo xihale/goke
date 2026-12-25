@@ -160,7 +160,6 @@ open class GokeApp : Application() {
                 JxfwSync.migrateExamTasksToCourses(repo.snapshot.value, System.currentTimeMillis())?.let { repo.commit(it) }
             }
         parcelRules = ParcelRuleStore(this)
-        errors.portalSummaryProvider = { portalChecker.latestCompactSummary() }
         secrets = SecretStore(this)
         reminders = ReminderScheduler(this)
         advanced = AdvancedController(this)
@@ -205,7 +204,6 @@ open class GokeApp : Application() {
                     !getSharedPreferences("jxfw", Context.MODE_PRIVATE).getString("user", null).isNullOrBlank() &&
                         !secrets.jxfwPassword().isNullOrBlank()
                 },
-                networkAllowed = { true },
                 courseTitle = { getString(R.string.shift_course_name) },
                 scope = scope,
             )

@@ -48,6 +48,7 @@ class Repository(
     private val lock = Mutex()
 
     internal var loadCount = 0
+
     suspend fun load() =
         withContext(Dispatchers.IO) {
             lock.withLock {

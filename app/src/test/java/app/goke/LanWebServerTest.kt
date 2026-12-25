@@ -3,6 +3,7 @@ package app.goke
 import androidx.test.core.app.ApplicationProvider
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Course
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
@@ -1083,9 +1084,8 @@ class LanWebServerTest {
             parcelRev = parcelRev2
             cursor = p2["cursor"]!!.jsonPrimitive.long
 
-            // 3. Undo edit & add -> parcel highlights becomes empty and advances rev
+            // 3. Undo edit (single-step undo) -> parcel highlights reverts to place1 and advances rev
             assertTrue(app.repo.undo(editCs.id))
-            assertTrue(app.repo.undo(addCs.id))
 
             val p3 =
                 MintJson
@@ -1097,7 +1097,10 @@ class LanWebServerTest {
                         ).body,
                     ).jsonObject
             assertTrue("parcelHighlights" in p3)
-            assertEquals(0, p3["parcelHighlights"]!!.jsonObject.size)
+            assertEquals(
+                ParcelPlaceHighlight.extractKeyLocation(place1),
+                p3["parcelHighlights"]!!.jsonObject[parcel1.id]!!.jsonPrimitive.content,
+            )
             assertTrue(p3["parcelHighlightsRev"]!!.jsonPrimitive.content != parcelRev)
         }
 

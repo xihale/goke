@@ -326,6 +326,7 @@ class LanWebModalFocusTest(unittest.TestCase):
             self.assertTrue(initial["isInitial"])
 
             # Shift+Tab from first control wraps to last control inside the modal
+            page.locator('#cancelled-recovery-modal button[aria-label="关闭停课列表"]').focus()
             page.keyboard.press("Shift+Tab")
             after_shift_tab = self._focus_in_modal(page, "cancelled-recovery-modal")
             self.assertTrue(after_shift_tab["inside"])
@@ -335,7 +336,11 @@ class LanWebModalFocusTest(unittest.TestCase):
             page.keyboard.press("Tab")
             after_wrap = self._focus_in_modal(page, "cancelled-recovery-modal")
             self.assertTrue(after_wrap["inside"])
-            self.assertTrue(after_wrap["isInitial"])
+            self.assertTrue(
+                page.evaluate(
+                    "() => document.activeElement?.getAttribute('aria-label') === '关闭停课列表'"
+                )
+            )
 
             # Escape closes modal, removes inert, and restores focus to trigger
             page.keyboard.press("Escape")
@@ -348,7 +353,7 @@ class LanWebModalFocusTest(unittest.TestCase):
             # Close button also removes inert and restores focus to trigger
             trigger.click()
             page.wait_for_selector("#cancelled-recovery-modal:not(.hidden)")
-            page.locator('#cancelled-recovery-modal [data-overlay-initial="true"]').click()
+            page.locator('#cancelled-recovery-modal button[aria-label="关闭停课列表"]').click()
             page.locator("#cancelled-recovery-modal").wait_for(state="hidden")
             self.assertFalse(self._inert_state(page)["appShell"])
             self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
@@ -381,6 +386,7 @@ class LanWebModalFocusTest(unittest.TestCase):
             self.assertTrue(initial["isInitial"])
 
             # Tab stays trapped inside ghost modal
+            page.locator('#cancelled-recovery-modal button[aria-label="关闭恢复弹窗"]').focus()
             page.keyboard.press("Shift+Tab")
             wrapped = self._focus_in_modal(page, "cancelled-recovery-modal")
             self.assertTrue(wrapped["inside"])

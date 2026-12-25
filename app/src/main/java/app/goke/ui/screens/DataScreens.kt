@@ -117,6 +117,7 @@ import app.goke.ui.components.mintClickable
 import app.goke.ui.fullDate
 import app.goke.ui.icons.DeleteOutline
 import app.goke.ui.icons.DeleteSweep
+import app.goke.ui.icons.History
 import app.goke.ui.icons.Image
 import app.goke.ui.icons.IosShare
 import app.goke.ui.icons.Restore
@@ -680,9 +681,9 @@ fun DataScreen(onBack: () -> Unit) {
                                 }
                             }
                         }
-                    }
-                    item {
-                        TrashNavRow { nav.push(Route.Trash) }
+                        item {
+                            TrashNavRow { nav.push(Route.Trash) }
+                        }
                     }
                 }
                 item(key = "demo_data") {
@@ -1496,19 +1497,12 @@ fun ImportScreen(
                                         imported.suggestedTotalWeeks?.let { add(resources.getString(R.string.import_meta_weeks, it)) }
                                         if (imported.suggestedPeriods.isNotEmpty()) add(resources.getString(R.string.import_meta_periods, imported.suggestedPeriods.size))
                                     }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(stringResource(R.string.import_wakeup_apply_meta), style = MaterialTheme.typography.bodyMedium)
-                                        if (parts.isNotEmpty()) {
-                                            Text(
-                                                stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · ")),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    Switch(applySemesterMeta, { applySemesterMeta = it })
-                                }
+                                SwitchRow(
+                                    title = stringResource(R.string.import_wakeup_apply_meta),
+                                    subtitle = if (parts.isNotEmpty()) stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · ")) else null,
+                                    checked = applySemesterMeta,
+                                    onChange = { applySemesterMeta = it },
+                                )
                             }
                         }
 

@@ -110,20 +110,20 @@ class ZeroSemesterColdStartTest {
             }
         }
 
-        rule.onNodeWithText(ctx.getString(R.string.timetable_empty_title)).assertIsDisplayed()
-        rule.onNodeWithText(ctx.getString(R.string.timetable_import_jxfw)).performClick()
+        rule.onNodeWithText(ctx.getString(R.string.timetable_import_hub_title)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.import_jw)).performClick()
         assertTrue(nav.topEntry?.route is Route.Jxfw)
         nav.pop()
 
-        rule.onNodeWithText(ctx.getString(R.string.timetable_create_semester)).performClick()
+        rule.onNodeWithText(ctx.getString(R.string.timetable_import_hub_manual_title)).performClick()
         assertTrue(nav.topEntry?.route is Route.EditTimetable)
         nav.pop()
 
-        rule.onNodeWithText(ctx.getString(R.string.import_file)).performClick()
+        rule.onNodeWithText(ctx.getString(R.string.timetable_import_file)).performClick()
         assertTrue(nav.topEntry?.route is Route.Import)
         nav.pop()
 
-        rule.onNodeWithText(ctx.getString(R.string.share_import_title)).performClick()
+        rule.onNodeWithText(ctx.getString(R.string.timetable_import_share)).performClick()
         assertTrue(nav.topEntry?.route is Route.ShareImport)
     }
 }

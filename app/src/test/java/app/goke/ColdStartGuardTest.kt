@@ -275,7 +275,12 @@ class ColdStartGuardTest {
             clearAlarms(am)
 
             BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
-            waitUntil { shadowAm.scheduledAlarms.isNotEmpty() }
+            waitUntil {
+                shadowAm.scheduledAlarms.size >= 2 &&
+                    shadowAm.scheduledAlarms.any {
+                        shadowOf(it.operation).savedIntent.action == WidgetTickReceiver.ACTION_TICK
+                    }
+            }
 
             // Verify both reminder alarms and widget tick alarm were rescheduled
             val hasTickAlarm =

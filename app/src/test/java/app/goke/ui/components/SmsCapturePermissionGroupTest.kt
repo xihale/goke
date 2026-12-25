@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.data.Settings
+import app.goke.notify.ParcelCapture
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -69,7 +70,13 @@ class SmsCapturePermissionGroupTest {
 
         rule.onNodeWithText(ctx.getString(R.string.parcel_enable_desc)).assertIsDisplayed()
         rule.onNodeWithText(ctx.getString(R.string.parcel_sms_perm)).assertIsDisplayed()
-        rule.onNodeWithText(ctx.getString(R.string.parcel_restricted_settings_hint)).assertIsDisplayed()
+        val expectedHint =
+            if (ParcelCapture.redactedDetected.value) {
+                R.string.parcel_redacted_sms_hint
+            } else {
+                R.string.parcel_restricted_settings_hint
+            }
+        rule.onNodeWithText(ctx.getString(expectedHint)).assertIsDisplayed()
         rule.onNodeWithText(ctx.getString(R.string.parcel_open_app_details)).assertIsDisplayed()
     }
 

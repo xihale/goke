@@ -300,7 +300,8 @@ class EditTimetableSemesterRoutingTest {
         }
 
         rule.onNodeWithText(ctx.getString(R.string.timetable_badge_archive)).assertIsDisplayed()
-        rule.onAllNodesWithText(ctx.getString(R.string.jxfw_card_title)).assertCountEquals(0)
+        // 非主课表（非参考课表）仍展示绑定自身学期的教务同步卡片，但隐藏全局学期切换入口。
+        rule.onNodeWithText(ctx.getString(R.string.jxfw_card_title)).assertIsDisplayed()
         rule.onAllNodesWithText(ctx.getString(R.string.semester_switch_title)).assertCountEquals(0)
 
         rule.onNodeWithText(ctx.getString(R.string.import_timetable_file)).performClick()

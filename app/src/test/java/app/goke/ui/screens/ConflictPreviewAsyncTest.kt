@@ -72,6 +72,7 @@ class ConflictPreviewAsyncTest {
     ): String =
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val sem = app.repo.snapshot.value.currentSemester!!
             val changes =
                 buildList<Change> {
@@ -207,6 +208,7 @@ class ConflictPreviewAsyncTest {
         val sem =
             runBlocking {
                 app.repo.load()
+                app.repo.ensureDefaultSemester()
                 app.repo.snapshot.value.currentSemester!!
             }
         val monday = sem.week1Monday

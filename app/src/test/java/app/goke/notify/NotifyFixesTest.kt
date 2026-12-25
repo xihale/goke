@@ -36,7 +36,10 @@ import app.goke.core.model.Task
 import app.goke.core.show.ShowParser
 import app.goke.data.Settings
 import app.goke.widget.WidgetOverlayActivity
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -66,6 +69,7 @@ class NotifyFixesTest {
 
     @Before
     fun setUp() {
+        ParcelCapture.cancelPendingCatchUpForTest()
         runBlocking {
             app.repo.load()
             app.repo.ensureDefaultSemester()
@@ -82,6 +86,12 @@ class NotifyFixesTest {
             .commit()
         CountingNotificationManagerShadow.reset()
         CountingPendingIntentShadow.reset()
+    }
+
+    @After
+    fun tearDown() {
+        ParcelCapture.cancelPendingCatchUpForTest()
+        app.scope.coroutineContext.cancelChildren()
     }
 
     @Test
@@ -784,7 +794,7 @@ class NotifyFixesTest {
             }
         ShadowContentResolver.registerProviderInternal("sms", provider)
 
-        val captured1 = runBlocking { ParcelCapture.scanRecentSmsInbox(app) }
+        val captured1 = runBlocking { withTimeout(5_000L) { ParcelCapture.scanRecentSmsInbox(app) } }
         assertEquals(1, captured1)
         val created =
             app.repo.snapshot.value.tasks
@@ -801,7 +811,7 @@ class NotifyFixesTest {
             .clear()
             .commit()
 
-        val captured2 = runBlocking { ParcelCapture.scanRecentSmsInbox(app) }
+        val captured2 = runBlocking { withTimeout(5_000L) { ParcelCapture.scanRecentSmsInbox(app) } }
         assertEquals(0, captured2)
         val allMatches =
             app.repo.snapshot.value.tasks

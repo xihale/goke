@@ -3557,7 +3557,6 @@
                 type: 'button',
                 className: 'icon-btn',
                 'aria-label': '关闭停课列表',
-                dataset: { overlayInitial: 'true' },
                 onClick: () => closeCancelledModal({ restoreFocus: true }),
               },
               icon('close', 'ic-18'),
@@ -3601,7 +3600,6 @@
               type: 'button',
               className: 'icon-btn',
               'aria-label': '关闭恢复弹窗',
-              dataset: { overlayInitial: 'true' },
               onClick: () => closeCancelledModal({ restoreFocus: true }),
             },
             icon('close', 'ic-18'),
@@ -4461,7 +4459,7 @@
         visibleParts: [entry.title, kindLabel, entry.location, metaTimeText],
         dayLabel,
         periodLabel,
-        extraLabels: [entry.customTime ? entry.timeLabel : '', persistentLabel, overlapLabel],
+        extraLabels: [persistentLabel, overlapLabel],
       });
 
       const clusterSelected =

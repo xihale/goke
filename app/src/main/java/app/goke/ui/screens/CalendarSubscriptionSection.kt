@@ -304,7 +304,7 @@ private fun SubscriptionFeedRow(
             if (isRefreshing) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
-            Switch(
+            Switch( // ui-lint-ok: 拆分点击行，外层点击编辑订阅，开关独立切换启用状态
                 checked = sub.enabled,
                 onCheckedChange = onToggle,
             )

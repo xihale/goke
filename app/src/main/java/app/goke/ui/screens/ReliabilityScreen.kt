@@ -81,7 +81,7 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.QqGroupCardDialog
-import app.goke.ui.components.copyErrorText
+import app.goke.ui.components.copyPlainText
 import app.goke.ui.components.mintClickable
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
@@ -293,7 +293,7 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                                             networkSummary = "n/a",
                                             recentErrorSummary = null,
                                         )
-                                    copyErrorText(ctx, summary, ctx.getString(R.string.portal_copy_summary_done))
+                                    copyPlainText(ctx, "goke_portal_summary", summary, ctx.getString(R.string.portal_copy_summary_done))
                                     copiedSummary = true
                                 },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

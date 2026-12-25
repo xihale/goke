@@ -6,8 +6,6 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
-      - 'ios/**'
-      - '.github/workflows/ios*.yml'
       - 'LICENSE*'
   pull_request:
     branches: [main]
@@ -24,144 +22,59 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
     outputs:
       android: ${{ steps.scope.outputs.android }}
       landing: ${{ steps.scope.outputs.landing }}
       lanweb: ${{ steps.scope.outputs.lanweb }}
       python: ${{ steps.scope.outputs.python }}
     steps:
-      # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号并供 diff 判断
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Check if release tag already triggers Release workflow
-        id: release_gate
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "push" ]; then
-            TAGS=$(git tag --points-at HEAD 'v*' | tr '\n' ' ' | sed 's/[[:space:]]*$//')
-            if [ -n "$TAGS" ]; then
-              echo "Release tag(s) pointing at HEAD ($TAGS); skipping duplicate CI run (covered by Release workflow)."
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
-          echo "skip=false" >> "$GITHUB_OUTPUT"
-
-      - name: Detect changed paths
+      - name: Detect changed scopes
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
-          RELEASE_SKIP: ${{ steps.release_gate.outputs.skip }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [ "$RELEASE_SKIP" = "true" ]; then
-            echo "android=false" >> "$GITHUB_OUTPUT"
-            echo "landing=false" >> "$GITHUB_OUTPUT"
-            echo "lanweb=false" >> "$GITHUB_OUTPUT"
-            echo "python=false" >> "$GITHUB_OUTPUT"
+          emit_all() {
+            {
+              echo "android=$1"
+              echo "landing=$1"
+              echo "lanweb=$1"
+              echo "python=$1"
+            } >> "$GITHUB_OUTPUT"
+          }
+
+          # Skip duplicate CI run when a v* release tag triggers release.yml.
+          if [ "$EVENT_NAME" = "push" ] && [ -n "$(git tag --points-at HEAD 'v*')" ]; then
+            echo "Release tag points at HEAD; skipping CI."
+            emit_all false
             exit 0
           fi
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "workflow_dispatch event: enabling all CI scopes."
-            echo "android=true" >> "$GITHUB_OUTPUT"
-            echo "landing=true" >> "$GITHUB_OUTPUT"
-            echo "lanweb=true" >> "$GITHUB_OUTPUT"
-            echo "python=true" >> "$GITHUB_OUTPUT"
+            emit_all true
             exit 0
           fi
 
-          CHANGED_FILES=""
+          BASE_SHA=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            if [ -n "$PR_BASE_SHA" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
-              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "${PR_BASE_SHA}...HEAD")
-            else
-              echo "Base commit unavailable for pull_request; enabling all CI scopes."
-              echo "android=true" >> "$GITHUB_OUTPUT"
-              echo "landing=true" >> "$GITHUB_OUTPUT"
-              echo "lanweb=true" >> "$GITHUB_OUTPUT"
-              echo "python=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+            BASE_SHA="$PR_BASE_SHA"
           elif [ "$EVENT_NAME" = "push" ]; then
-            BASE_SHA=""
-            CANDIDATE_SHAS=""
-            FALLBACK_REASON=""
-            API_URL="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs"
-            if [ -z "${GH_TOKEN:-}" ]; then
-              FALLBACK_REASON="GH_TOKEN is unavailable"
-            elif ! RESPONSE=$(curl -fsSL --connect-timeout 10 --max-time 20 --get \
-              -H "Accept: application/vnd.github+json" \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              --data-urlencode "branch=${GITHUB_REF_NAME}" \
-              --data-urlencode "event=push" \
-              --data-urlencode "status=completed" \
-              --data-urlencode "per_page=100" \
-              "$API_URL" 2>/dev/null); then
-              FALLBACK_REASON="failed to query GitHub Actions workflow runs API"
-            elif ! CANDIDATE_SHAS=$(printf '%s' "$RESPONSE" | jq -r \
-              --arg run_id "${GITHUB_RUN_ID:-}" \
-              --arg head_sha "${GITHUB_SHA:-}" \
-              '(if (.workflow_runs | type) == "array" then .workflow_runs else error("missing workflow_runs") end)
-               | map(select(
-                   (.id | tostring) != $run_id
-                   and (.conclusion == "success")
-                   and (.head_sha != null)
-                   and (.head_sha != "")
-                   and (.head_sha != $head_sha)
-                 ) | .head_sha)
-               | .[]' 2>/dev/null); then
-              FALLBACK_REASON="failed to parse GitHub Actions workflow runs API response"
-            else
-              while IFS= read -r CANDIDATE_SHA; do
-                [ -z "$CANDIDATE_SHA" ] && continue
-                if ! git cat-file -e "${CANDIDATE_SHA}^{commit}" 2>/dev/null; then
-                  continue
-                fi
-                if ! git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD 2>/dev/null; then
-                  continue
-                fi
-                if [ -n "$(git tag --points-at "$CANDIDATE_SHA" 'v*' 2>/dev/null || true)" ]; then
-                  continue
-                fi
-                BASE_SHA="$CANDIDATE_SHA"
-                break
-              done <<< "$CANDIDATE_SHAS"
-              if [ -z "$BASE_SHA" ]; then
-                FALLBACK_REASON="no qualifying verified green non-release ancestor commit found in recent push runs"
-              fi
-            fi
+            BASE_SHA="$PUSH_BEFORE_SHA"
+          fi
 
-            if [ -n "$BASE_SHA" ]; then
-              echo "Resolved push diff base from last verified green push run: $BASE_SHA"
-              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$BASE_SHA" HEAD)
-            else
-              echo "Verified green push base commit unavailable for ${GITHUB_REF_NAME} (${FALLBACK_REASON}); enabling all CI scopes."
-              echo "android=true" >> "$GITHUB_OUTPUT"
-              echo "landing=true" >> "$GITHUB_OUTPUT"
-              echo "lanweb=true" >> "$GITHUB_OUTPUT"
-              echo "python=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          else
-            echo "Unhandled event '$EVENT_NAME': enabling all CI scopes."
-            echo "android=true" >> "$GITHUB_OUTPUT"
-            echo "landing=true" >> "$GITHUB_OUTPUT"
-            echo "lanweb=true" >> "$GITHUB_OUTPUT"
-            echo "python=true" >> "$GITHUB_OUTPUT"
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "Base commit unavailable; enabling all scopes."
+            emit_all true
             exit 0
           fi
 
+          CHANGED_FILES="$(git -c core.quotepath=false diff --name-only "${BASE_SHA}...HEAD")"
           ANDROID=false
           LANDING=false
           LANWEB=false
@@ -192,15 +105,124 @@ jobs:
             esac
           done <<< "$CHANGED_FILES"
 
-          echo "Detected scopes: android=${ANDROID} landing=${LANDING} lanweb=${LANWEB} python=${PYTHON}"
-          echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
-          echo "landing=${LANDING}" >> "$GITHUB_OUTPUT"
-          echo "lanweb=${LANWEB}" >> "$GITHUB_OUTPUT"
-          echo "python=${PYTHON}" >> "$GITHUB_OUTPUT"
+          echo "Scopes: android=${ANDROID} landing=${LANDING} lanweb=${LANWEB} python=${PYTHON}"
+          {
+            echo "android=${ANDROID}"
+            echo "landing=${LANDING}"
+            echo "lanweb=${LANWEB}"
+            echo "python=${PYTHON}"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Validate .adapters-ref
-        if: steps.release_gate.outputs.skip != 'true'
-        run: python3 scripts/check_adapters_ref.py
+  static-checks:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate .adapters-ref, strings, UI rules and MCP script tests
+        run: |
+          python3 scripts/check_adapters_ref.py
+          python3 scripts/check_strings.py
+          python3 scripts/check_ui_rules.py
+          python3 -m unittest discover -s scripts/mcp/goke-errors -v
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.event_name != 'push' }}
+
+      - name: Spotless format check and :core JVM tests
+        run: ./gradlew spotlessCheck :core:test --stacktrace
+
+      - name: Upload :core test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-test-reports
+          path: core/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  android-tests:
+    needs: [changes, static-checks]
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # fetch-depth: 0 keeps full history/tags for git describe versioning.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.event_name != 'push' }}
+
+      - name: Run Debug unit tests and Android Lint
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --stacktrace
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-*.html
+          if-no-files-found: ignore
+          retention-days: 7
+
+  android-build:
+    needs: [changes, android-tests]
+    if: needs.changes.outputs.android == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.event_name != 'push' }}
+
+      - name: Assemble Debug APK and compile benchmark
+        run: |
+          GRADLE_TASKS=(:app:assembleDebug)
+          if [ -d benchmark ]; then
+            GRADLE_TASKS+=(:benchmark:compileBenchmarkKotlin)
+          fi
+          ./gradlew "${GRADLE_TASKS[@]}" --stacktrace
+
+      - name: Upload debug APK (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: goke-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
 
   landing-check:
     needs: changes
@@ -253,66 +275,6 @@ jobs:
       - name: Run LAN Web Playwright tests
         run: python3 -m unittest discover -s scripts -p "test_lanweb_*.py" -v
 
-  android:
-    needs: changes
-    if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      # fetch-depth: 0 拉全量历史和 tag，构建脚本用 git describe 派生版本号并供 diff 判断
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-
-      - name: Check string resources, UI rules and Python script tests
-        run: |
-          python3 scripts/check_strings.py
-          python3 scripts/check_ui_rules.py
-          python3 -m unittest discover -s scripts/mcp/goke-errors -v
-
-      - name: Format, lint, unit tests, debug build and benchmark compile
-        run: |
-          GRADLE_TASKS=(
-            spotlessCheck
-            :core:test
-            :app:testDebugUnitTest
-            :app:lintDebug
-            :app:assembleDebug
-          )
-          if [ -d benchmark ]; then
-            GRADLE_TASKS+=(:benchmark:compileBenchmarkKotlin)
-          fi
-          ./gradlew "${GRADLE_TASKS[@]}" --stacktrace
-
-      - name: Upload test and lint reports on failure
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-test-reports
-          path: |
-            core/build/reports/tests/
-            app/build/reports/tests/
-            app/build/reports/lint-results-*.html
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload debug APK (manual dispatch)
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: goke-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
-
   python-lint:
     needs: changes
     if: needs.changes.outputs.python == 'true'
@@ -334,26 +296,3 @@ jobs:
           version: "0.17.6"
           src: "scripts"
           args: "format --check"
-
-  ci-status:
-    needs: [changes, android, landing-check, lanweb-tests, python-lint]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Aggregate CI job results
-        env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          ANDROID_RESULT: ${{ needs.android.result }}
-          LANDING_RESULT: ${{ needs.landing-check.result }}
-          LANWEB_RESULT: ${{ needs.lanweb-tests.result }}
-          PYTHON_LINT_RESULT: ${{ needs.python-lint.result }}
-        run: |
-          set -euo pipefail
-          echo "changes=${CHANGES_RESULT} android=${ANDROID_RESULT} landing-check=${LANDING_RESULT} lanweb-tests=${LANWEB_RESULT} python-lint=${PYTHON_LINT_RESULT}"
-          for result in "$CHANGES_RESULT" "$ANDROID_RESULT" "$LANDING_RESULT" "$LANWEB_RESULT" "$PYTHON_LINT_RESULT"; do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "::error::One or more required CI jobs did not succeed."
-              exit 1
-            fi
-          done
