@@ -83,6 +83,7 @@ fun ParcelRulesSection(store: ParcelRuleStore) {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    // ui-lint-ok: 拆分点击行，点击整行编辑规则，右侧开关独立启停
                     Switch(rule.enabled, onCheckedChange = { store.upsert(rule.copy(enabled = it)) })
                 }
             }
@@ -124,6 +125,7 @@ fun ParcelRulesSection(store: ParcelRuleStore) {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    // ui-lint-ok: 拆分点击行，点击整行编辑规则，右侧开关独立启停
                     Switch(b.id !in cfg.disabledBuiltins, onCheckedChange = { store.setBuiltinEnabled(b.id, it) })
                 }
             }

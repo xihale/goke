@@ -40,7 +40,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -1533,19 +1532,17 @@ fun ImportScreen(
                                     wu.suggestedTotalWeeks?.let { add(ctx.getString(R.string.import_meta_weeks, it)) }
                                     if (wu.suggestedPeriods.isNotEmpty()) add(ctx.getString(R.string.import_meta_periods, wu.suggestedPeriods.size))
                                 }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(stringResource(R.string.import_wakeup_apply_meta), style = MaterialTheme.typography.bodyMedium)
+                            SwitchRow(
+                                title = stringResource(R.string.import_wakeup_apply_meta),
+                                subtitle =
                                     if (parts.isNotEmpty()) {
-                                        Text(
-                                            stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · ")),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                Switch(applyWakeUpMeta, { applyWakeUpMeta = it })
-                            }
+                                        stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · "))
+                                    } else {
+                                        null
+                                    },
+                                checked = applyWakeUpMeta,
+                                onChange = { applyWakeUpMeta = it },
+                            )
                         }
                     }
                     if (s.kind == ImportState.Kind.ICS && cal != null) {
@@ -1572,13 +1569,12 @@ fun ImportScreen(
                     }
                     if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null && suggested != null && suggested != selectedExistingSem.week1Monday && isTimetableImport) {
                         if (s.kind == ImportState.Kind.ICS) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(stringResource(R.string.import_use_week1, ctx.fullDate(suggested)), style = MaterialTheme.typography.bodyMedium)
-                                    Text(stringResource(R.string.import_current_week1, ctx.fullDate(selectedExistingSem.week1Monday)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Switch(useSuggestedWeek1, { useSuggestedWeek1 = it })
-                            }
+                            SwitchRow(
+                                title = stringResource(R.string.import_use_week1, ctx.fullDate(suggested)),
+                                subtitle = stringResource(R.string.import_current_week1, ctx.fullDate(selectedExistingSem.week1Monday)),
+                                checked = useSuggestedWeek1,
+                                onChange = { useSuggestedWeek1 = it },
+                            )
                         }
                     }
                     val p = plan
@@ -1916,19 +1912,17 @@ fun ImportShareScreen(
                                 imported.suggestedTotalWeeks?.let { add(resources.getString(R.string.import_meta_weeks, it)) }
                                 if (imported.suggestedPeriods.isNotEmpty()) add(resources.getString(R.string.import_meta_periods, imported.suggestedPeriods.size))
                             }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(R.string.share_import_apply_semester), style = MaterialTheme.typography.bodyMedium)
+                        SwitchRow(
+                            title = stringResource(R.string.share_import_apply_semester),
+                            subtitle =
                                 if (parts.isNotEmpty()) {
-                                    Text(
-                                        stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · ")),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Switch(applySemesterMeta, { applySemesterMeta = it })
-                        }
+                                    stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · "))
+                                } else {
+                                    null
+                                },
+                            checked = applySemesterMeta,
+                            onChange = { applySemesterMeta = it },
+                        )
                     }
                 }
 

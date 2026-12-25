@@ -32,7 +32,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,6 +65,7 @@ import app.goke.ui.components.FieldText
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.SegmentedPill
+import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
@@ -537,25 +537,12 @@ private fun CreateTimetableDialog(
                     { ctx.getString(R.string.week_n_total, it) },
                 ) { totalWeeks = it }
                 if (hasExistingPrimary) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                stringResource(R.string.timetable_reference_toggle),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                stringResource(R.string.timetable_reference_toggle_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = isReference, onCheckedChange = { isReference = it })
-                    }
+                    SwitchRow(
+                        title = stringResource(R.string.timetable_reference_toggle),
+                        subtitle = stringResource(R.string.timetable_reference_toggle_desc),
+                        checked = isReference,
+                        onChange = { isReference = it },
+                    )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(

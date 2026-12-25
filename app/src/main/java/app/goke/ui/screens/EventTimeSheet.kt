@@ -39,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,6 +69,7 @@ import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MinutesDialSheet
 import app.goke.ui.components.MonthPager
+import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TimeDialSheet
 import app.goke.ui.components.mintClickable
 import app.goke.ui.hm
@@ -740,24 +740,13 @@ internal fun RemindPickDialog(
                 }
             }
             if (!customPage && showPersistent) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(stringResource(R.string.remind_persistent), style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            stringResource(R.string.remind_persistent_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = nag && selected.isNotEmpty(),
-                        onCheckedChange = { nag = it },
-                        enabled = selected.isNotEmpty(),
-                    )
-                }
+                SwitchRow(
+                    title = stringResource(R.string.remind_persistent),
+                    subtitle = stringResource(R.string.remind_persistent_desc),
+                    checked = nag && selected.isNotEmpty(),
+                    enabled = selected.isNotEmpty(),
+                    onChange = { nag = it },
+                )
             }
             Row(Modifier.fillMaxWidth().padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = {
