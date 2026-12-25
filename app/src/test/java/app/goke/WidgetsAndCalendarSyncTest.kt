@@ -42,6 +42,7 @@ import app.goke.ui.screens.WidgetPinOutcome
 import app.goke.ui.screens.WidgetSpec
 import app.goke.ui.screens.requestPinWidget
 import app.goke.ui.screens.totalAddedWidgets
+import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
 import app.goke.widget.OverlayTarget
@@ -670,6 +671,7 @@ class WidgetsAndCalendarSyncTest {
                     TodoWidgetProvider::class.java,
                     ParcelWidgetProvider::class.java,
                     NextWidgetProvider::class.java,
+                    ExamWidgetProvider::class.java,
                     HotWaterWidgetProvider::class.java,
                 ),
                 WidgetSpec.entries.map { it.providerClass }.toSet(),
@@ -689,6 +691,7 @@ class WidgetsAndCalendarSyncTest {
                 R.xml.widget_todo_info,
                 R.xml.widget_parcel_info,
                 R.xml.widget_next_info,
+                R.xml.widget_exam_info,
                 R.xml.widget_hotwater_info,
             )
         val expectedPx = WidgetKit.dp(app, 40).toFloat()

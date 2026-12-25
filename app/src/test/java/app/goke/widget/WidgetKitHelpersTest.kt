@@ -400,11 +400,11 @@ class WidgetKitHelpersTest {
         val noopPlan = WidgetKit.planRefresh(baseSnap, baseSnap, baseSettings, baseSettings)
         assertTrue(noopPlan.isEmpty)
 
-        // 3. Mutating only non-parcel tasks refreshes Todo, Today, Next (skips Schedule and Parcel)
+        // 3. Mutating only non-parcel tasks refreshes Todo, Today, Next, Exam (skips Schedule and Parcel)
         val nonParcelSnap = baseSnap.put(baseTask.copy(done = true))
         val nonParcelPlan = WidgetKit.planRefresh(baseSnap, nonParcelSnap, baseSettings, baseSettings)
         assertEquals(
-            setOf(WidgetKit.WidgetTarget.TODO, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT),
+            setOf(WidgetKit.WidgetTarget.TODO, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT, WidgetKit.WidgetTarget.EXAM),
             nonParcelPlan.targets,
         )
         assertTrue(nonParcelPlan.rescheduleTick)
@@ -434,6 +434,8 @@ class WidgetKitHelpersTest {
                 baseSettings,
             )
         val expectedCourseTargets =
+            setOf(WidgetKit.WidgetTarget.SCHEDULE, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT, WidgetKit.WidgetTarget.EXAM)
+        val expectedCourseAppearanceOnlyTargets =
             setOf(WidgetKit.WidgetTarget.SCHEDULE, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT)
         assertEquals(expectedCourseTargets, coursePlan.targets)
         assertEquals(expectedCourseTargets, semesterPlan.targets)
@@ -442,7 +444,7 @@ class WidgetKitHelpersTest {
         assertTrue(semesterPlan.rescheduleTick)
         assertTrue(exceptionPlan.rescheduleTick)
 
-        // 6. Mutating only events refreshes Today and Next
+        // 6. Mutating only events refreshes Today, Next, and Exam
         val eventSnap =
             baseSnap.put(
                 Event(
@@ -453,7 +455,7 @@ class WidgetKitHelpersTest {
                 ),
             )
         val eventPlan = WidgetKit.planRefresh(baseSnap, eventSnap, baseSettings, baseSettings)
-        assertEquals(setOf(WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT), eventPlan.targets)
+        assertEquals(setOf(WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT, WidgetKit.WidgetTarget.EXAM), eventPlan.targets)
         assertTrue(eventPlan.rescheduleTick)
 
         // 7. Mutating only lists refreshes Todo, Today, Next without rescheduling alarm
@@ -472,7 +474,7 @@ class WidgetKitHelpersTest {
 
         val teacherPlan =
             WidgetKit.planRefresh(baseSnap, baseSnap, baseSettings, baseSettings.copy(showTeacher = !baseSettings.showTeacher))
-        assertEquals(expectedCourseTargets, teacherPlan.targets)
+        assertEquals(expectedCourseAppearanceOnlyTargets, teacherPlan.targets)
         assertFalse(teacherPlan.rescheduleTick)
 
         val themeScopePlan =
@@ -492,8 +494,18 @@ class WidgetKitHelpersTest {
                 baseSettings,
                 baseSettings.copy(courseColorMode = CourseColorMode.PLANT_CLASSIC),
             )
-        assertEquals(expectedCourseTargets, colorModePlan.targets)
+        assertEquals(expectedCourseAppearanceOnlyTargets, colorModePlan.targets)
         assertFalse(colorModePlan.rescheduleTick)
+
+        val deferredExamPlan =
+            WidgetKit.planRefresh(
+                baseSnap,
+                baseSnap,
+                baseSettings,
+                baseSettings.copy(deferredExamKeys = setOf("course:c1:1")),
+            )
+        assertEquals(setOf(WidgetKit.WidgetTarget.EXAM), deferredExamPlan.targets)
+        assertTrue(deferredExamPlan.rescheduleTick)
 
         val unrelatedSettingsPlan =
             WidgetKit.planRefresh(

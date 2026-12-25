@@ -326,6 +326,8 @@ open class GokeApp : Application() {
                             showSmsEnabled = st.showSmsEnabled,
                             showTeacher = st.showTeacher,
                             themeScopeWidgets = st.themeScopeWidgets,
+                            deferredExamKeys = st.deferredExamKeys,
+                            dismissedAutoDeferredExamKeys = st.dismissedAutoDeferredExamKeys,
                         ) to st
                     }.distinctUntilChanged { old, new -> old.first == new.first }
             var prevSnap: Snapshot? = null
@@ -412,6 +414,8 @@ open class GokeApp : Application() {
         val showSmsEnabled: Boolean,
         val showTeacher: Boolean,
         val themeScopeWidgets: Boolean,
+        val deferredExamKeys: Set<String>,
+        val dismissedAutoDeferredExamKeys: Set<String>,
     )
 
     private fun loadCampusAdapterFactory(): CampusAdapterFactory =
