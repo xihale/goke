@@ -271,6 +271,9 @@ class Nav(
     /** 要求课表跳到某一天（冲突面板「去查看」用），课表消费后清空。 */
     var focusDate by mutableStateOf<java.time.LocalDate?>(null)
 
+    /** 要求日历跳到某一天（晚间明日预告通知点击用），日历消费后清空。 */
+    var pendingCalendarDate by mutableStateOf<java.time.LocalDate?>(null)
+
     /** 要求课表打开某门课程的只读详情抽屉（DeepLink.Course 用），课表消费后清空。 */
     var pendingCourseId by mutableStateOf<String?>(null)
 

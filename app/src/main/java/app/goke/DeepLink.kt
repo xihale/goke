@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import java.time.LocalDate
 
 /** 从外部（通知、小组件、桌面快捷方式、磁贴、分享菜单、划词）进入应用时要做的事。 */
 sealed interface DeepLink {
@@ -30,6 +31,10 @@ sealed interface DeepLink {
     data object Todo : DeepLink
 
     data object Timetable : DeepLink
+
+    data class Calendar(
+        val date: LocalDate? = null,
+    ) : DeepLink
 
     data object Parcel : DeepLink
 
@@ -99,6 +104,15 @@ object DeepLinks {
             .authority("timetable")
             .build()
 
+    fun calendarUri(date: LocalDate? = null): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("calendar")
+            .apply {
+                if (date != null) appendQueryParameter("date", date.toString())
+            }.build()
+
     fun parcelUri(): Uri =
         Uri
             .Builder()
@@ -152,6 +166,11 @@ object DeepLinks {
 
             "timetable" -> {
                 DeepLink.Timetable
+            }
+
+            "calendar" -> {
+                val date = uri.getQueryParameter("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                DeepLink.Calendar(date)
             }
 
             "parcel" -> {

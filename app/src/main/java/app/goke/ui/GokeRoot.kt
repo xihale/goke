@@ -270,6 +270,12 @@ fun GokeRoot(
                 nav.tab = Tab.TIMETABLE
             }
 
+            is DeepLink.Calendar -> {
+                nav.clearToRoot()
+                nav.tab = Tab.CALENDAR
+                nav.pendingCalendarDate = l.date
+            }
+
             DeepLink.Parcel -> {
                 nav.push(Route.Parcel)
             }
