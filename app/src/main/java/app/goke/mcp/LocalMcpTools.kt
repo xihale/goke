@@ -2071,6 +2071,8 @@ internal class LocalMcpTools(
                 put("title", parsed.title)
                 parsed.due?.let { put("due", if (parsed.dueHasTime) it.format(DT_FMT) else it.toLocalDate().toString()) }
                 put("dueHasTime", parsed.dueHasTime)
+                parsed.blockStart?.let { put("blockStart", it.format(DT_FMT)) }
+                parsed.blockMinutes?.let { put("blockMinutes", it) }
                 put("priority", parsed.priority)
                 parsed.listName?.let { put("listName", it) }
                 matchedList?.let { put("listId", it.id) }
@@ -2096,6 +2098,8 @@ internal class LocalMcpTools(
                 priority = parsed.priority,
                 due = parsed.due,
                 dueHasTime = parsed.dueHasTime,
+                blockStart = parsed.blockStart,
+                blockMinutes = parsed.blockMinutes,
                 remindMinutes = parsed.remindMinutesList.firstOrNull(),
                 remindMinutesList = parsed.remindMinutesList,
                 remindPersistent = parsed.remindPersistent,

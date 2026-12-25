@@ -241,4 +241,33 @@ class QuickAddDismissTokenTest {
         assertNull(batch[1].result.repeat)
         assertNull(batch[1].result.due)
     }
+
+    @Test
+    fun dismissTimeRangeTokenDoesNotRematchTimeSubstring() {
+        val r =
+            QuickAdd.parse(
+                "明天 14:00-16:00 组会",
+                now,
+                ignoredTokens = setOf(QuickToken("14:00-16:00", QuickTokenKind.TIME)),
+            )
+        assertEquals("14:00-16:00 组会", r.title)
+        assertEquals(LocalDateTime.of(2026, 10, 27, 0, 0), r.due)
+        assertFalse(r.dueHasTime)
+        assertNull(r.blockStart)
+        assertNull(r.blockMinutes)
+        assertEquals(listOf(QuickToken("明天", QuickTokenKind.DATE)), r.tokens)
+
+        val cn =
+            QuickAdd.parse(
+                "下午2点-4点 实验",
+                now,
+                ignoredTokens = setOf(QuickToken("下午2点-4点", QuickTokenKind.TIME)),
+            )
+        assertEquals("下午2点-4点 实验", cn.title)
+        assertNull(cn.due)
+        assertFalse(cn.dueHasTime)
+        assertNull(cn.blockStart)
+        assertNull(cn.blockMinutes)
+        assertTrue(cn.tokens.isEmpty())
+    }
 }
