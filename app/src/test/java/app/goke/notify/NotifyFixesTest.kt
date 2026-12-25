@@ -68,6 +68,7 @@ class NotifyFixesTest {
     fun setUp() {
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
         }
         app
             .getSharedPreferences("mute", Context.MODE_PRIVATE)

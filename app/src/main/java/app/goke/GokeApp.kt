@@ -407,7 +407,7 @@ open class GokeApp : Application() {
                 .newInstance() as CampusAdapterFactory
         }.getOrElse { UnavailableCampusAdapterFactory }
 
-    private fun createCampusHost(): CampusHost =
+    internal fun createCampusHost(): CampusHost =
         object : CampusHost {
             override val vault: CampusVault get() = secrets
             override val repo: CampusRepoPort =
@@ -419,10 +419,7 @@ open class GokeApp : Application() {
                     }
 
                     override suspend fun loadIfEmpty() {
-                        if (this@GokeApp
-                                .repo.snapshot.value.semesters
-                                .isEmpty()
-                        ) {
+                        if (!this@GokeApp.repo.ready.value) {
                             this@GokeApp.repo.load()
                         }
                     }

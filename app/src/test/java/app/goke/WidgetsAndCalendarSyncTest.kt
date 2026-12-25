@@ -132,6 +132,7 @@ class WidgetsAndCalendarSyncTest {
     fun allFiveWidgetsInflateAndExtractDataCleanly(): Unit =
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val today = LocalDate.of(2026, 9, 14) // 周一
             val now = LocalDateTime.of(today, java.time.LocalTime.of(8, 45))
             val snap0 = app.repo.snapshot.value

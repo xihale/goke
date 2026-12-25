@@ -51,7 +51,8 @@ object Sharing {
         showTeacher: Boolean = true,
         displayName: String? = null,
         semesterId: String? = null,
-    ): File {
+    ): File? {
+        if (snap.live().resolveSemester(semesterId) == null) return null
         val prefix = sanitizeFilenamePrefix(displayName)
         val bytes = XlsxTimetableWriter.write(snap, includeTeacher = showTeacher, semesterId = semesterId)
         return File(dir(ctx), "$prefix.xlsx").also { it.writeBytes(bytes) }
@@ -62,9 +63,9 @@ object Sharing {
         snap: Snapshot,
         displayName: String? = null,
         semesterId: String? = null,
-    ): File {
+    ): File? {
         val live = snap.live()
-        val sem = live.resolveSemester(semesterId) ?: error(if (semesterId != null) "semester_not_found" else "no_current_semester")
+        val sem = live.resolveSemester(semesterId) ?: return null
         val prefix = sanitizeFilenamePrefix(displayName)
         val content = IcsWriter.writeTimetable(sem, live.courses, live.exceptions)
         return File(dir(ctx), "$prefix.ics").also { it.writeText(content, Charsets.UTF_8) }
@@ -75,7 +76,8 @@ object Sharing {
         snap: Snapshot,
         displayName: String,
         semesterId: String? = null,
-    ): File {
+    ): File? {
+        if (snap.live().resolveSemester(semesterId) == null) return null
         val prefix = sanitizeFilenamePrefix(displayName)
         val name = displayName.trim()
         val json = SharedTimetable.fromSnapshot(snap, name, semesterId = semesterId).toJson()

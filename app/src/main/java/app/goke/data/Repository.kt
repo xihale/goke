@@ -77,9 +77,12 @@ class Repository(
         return parsed
     }
 
+    internal var loadCount = 0
+
     suspend fun load() =
         withContext(Dispatchers.IO) {
             lock.withLock {
+                loadCount += 1
                 val records = db.loadRecords()
                 // 一次性分组构建快照（旧实现逐条 put()：每条都全表线性查重 + 整表复制，O(N²)）
                 val semesters = ArrayList<Semester>()
@@ -107,8 +110,7 @@ class Repository(
                     }
                 }
                 if (expiredIds.isNotEmpty()) db.write(emptyList(), expiredIds)
-                var snap = Snapshot(semesters, courses, exceptions, events, tasks, lists)
-                snap = withDefaultSemester(snap, now)
+                val snap = Snapshot(semesters, courses, exceptions, events, tasks, lists)
                 _snapshot.value = snap
                 // 历史不在这里读：ensureHistoryLoaded() 由历史页首次进入时触发
                 _ready.value = true

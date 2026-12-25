@@ -581,6 +581,10 @@ fun DataScreen(onBack: () -> Unit) {
                                     busy = true
                                     try {
                                         val curSnap = app.repo.snapshot.value
+                                        if (curSnap.live().currentSemester == null) {
+                                            actions.toast(ctx.getString(R.string.timetable_export_no_semester))
+                                            return@launch
+                                        }
                                         val shareName =
                                             app.timetableShare.state.value.displayName
                                                 .takeIf { it.isNotBlank() }
@@ -588,7 +592,11 @@ fun DataScreen(onBack: () -> Unit) {
                                             withContext(Dispatchers.IO) {
                                                 Sharing.exportTimetableXlsx(ctx, curSnap, showTeacher = st.showTeacher, displayName = shareName)
                                             }
-                                        Sharing.share(ctx, f, Sharing.MIME_XLSX)
+                                        if (f != null) {
+                                            Sharing.share(ctx, f, Sharing.MIME_XLSX)
+                                        } else {
+                                            actions.toast(ctx.getString(R.string.timetable_export_no_semester))
+                                        }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Throwable) {
@@ -625,8 +633,12 @@ fun DataScreen(onBack: () -> Unit) {
                                     busy = true
                                     try {
                                         val curSnap = app.repo.snapshot.value
-                                        val sem = curSnap.currentSemester
-                                        val week = sem?.let { SemesterCalendar(it).currentWeek(LocalDate.now()) } ?: 1
+                                        val sem = curSnap.live().currentSemester
+                                        if (sem == null) {
+                                            actions.toast(ctx.getString(R.string.timetable_export_no_semester))
+                                            return@launch
+                                        }
+                                        val week = SemesterCalendar(sem).currentWeek(LocalDate.now())
                                         val f = withContext(Dispatchers.Default) { Sharing.exportTimetableImage(ctx, curSnap, st, week) }
                                         if (f != null) Sharing.share(ctx, f, Sharing.MIME_PNG) else actions.toast(ctx.getString(R.string.export_failed))
                                     } catch (e: CancellationException) {

@@ -80,6 +80,7 @@ class SystemCalendarSyncTest {
     fun semesterCourseExportUsesChunkedApplyBatchAndSkipsReminderDeleteOnInsert() =
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val today = LocalDate.now()
             val snap0 = app.repo.snapshot.value
             val sem0 = snap0.currentSemester!!
@@ -141,6 +142,7 @@ class SystemCalendarSyncTest {
     fun updateOnlyWritesRemindersWhenNormalizedRemindersDiffer() =
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val today = LocalDate.now()
             val snap0 = app.repo.snapshot.value
             val sem0 = snap0.currentSemester!!
@@ -272,6 +274,7 @@ class SystemCalendarSyncTest {
     fun chunkFailureFallsBackToPerItemWritesAndPreservesLinks() =
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val today = LocalDate.now()
             val snap0 = app.repo.snapshot.value
             val sem0 = snap0.currentSemester!!

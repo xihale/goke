@@ -81,6 +81,7 @@ class LanWebServerTest {
         runBlocking {
             app = ApplicationProvider.getApplicationContext()
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             server =
                 LanWebServer(
                     repo = app.repo,

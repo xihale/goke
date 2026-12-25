@@ -1506,6 +1506,8 @@ fun EmptyState(
     onSecondary: (() -> Unit)? = null,
     tertiaryLabel: String? = null,
     onTertiary: (() -> Unit)? = null,
+    quaternaryLabel: String? = null,
+    onQuaternary: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
@@ -1525,6 +1527,9 @@ fun EmptyState(
                 TextButton(onClick = onSecondary) { Text(secondaryLabel) }
                 if (tertiaryLabel != null && onTertiary != null) {
                     TextButton(onClick = onTertiary) { Text(tertiaryLabel) }
+                }
+                if (quaternaryLabel != null && onQuaternary != null) {
+                    TextButton(onClick = onQuaternary) { Text(quaternaryLabel) }
                 }
             } else {
                 TextButton(onClick = onAction) { Text(actionLabel) }

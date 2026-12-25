@@ -71,6 +71,7 @@ class CourseEditScreenTest {
     ): String =
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val sem = app.repo.snapshot.value.currentSemester!!
             if (courses.isNotEmpty()) {
                 val ts = System.currentTimeMillis()
