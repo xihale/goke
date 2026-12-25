@@ -18,9 +18,7 @@ class JxfwReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.Default + app.errors.coroutineExceptionHandler).launch {
             try {
-                if (app.repo.snapshot.value.semesters
-                        .isEmpty()
-                ) {
+                if (!app.repo.ready.value) {
                     app.repo.load()
                 }
                 app.jxfw.hydrate()

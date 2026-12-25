@@ -519,6 +519,8 @@ fun TimetableScreen() {
                 onSecondary = { nav.push(Route.EditTimetable()) },
                 tertiaryLabel = stringResource(R.string.import_file),
                 onTertiary = { nav.push(Route.Import(null)) },
+                quaternaryLabel = stringResource(R.string.share_import_title),
+                onQuaternary = { nav.push(Route.ShareImport()) },
             )
         }
         return

@@ -82,6 +82,7 @@ class SingleCourseEditScreenTest {
     ): Pair<String, Int> =
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val sem = app.repo.snapshot.value.currentSemester!!
             val changes =
                 buildList<Change> {

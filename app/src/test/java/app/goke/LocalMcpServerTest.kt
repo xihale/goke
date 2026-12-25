@@ -78,6 +78,7 @@ class LocalMcpServerTest {
         runBlocking {
             app = ApplicationProvider.getApplicationContext()
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val sem = app.repo.snapshot.value.currentSemester!!
             val demo =
                 DemoData.build(

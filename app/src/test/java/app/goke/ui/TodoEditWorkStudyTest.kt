@@ -54,6 +54,7 @@ class TodoEditWorkStudyTest {
         val targetDate = LocalDate.of(2026, 12, 14) // 周一
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val snap0 = app.repo.snapshot.value
             val sem0 = snap0.currentSemester!!
             val sem =

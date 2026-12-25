@@ -148,6 +148,7 @@ class WorkStudyBalancePreviewShotsTest {
             )
         runBlocking {
             app.repo.load()
+            app.repo.ensureDefaultSemester()
             val snap0 = app.repo.snapshot.value
             val sem0 = snap0.currentSemester!!
             val sem =

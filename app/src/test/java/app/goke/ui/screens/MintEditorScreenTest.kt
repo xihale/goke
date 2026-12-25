@@ -195,7 +195,10 @@ class MintEditorScreenTest {
     @Test
     fun courseSlotGridPickerGuardsDirtyBackAndConfirmsWithTextButton() {
         val app = ApplicationProvider.getApplicationContext<GokeApp>()
-        runBlocking { app.repo.load() }
+        runBlocking {
+            app.repo.load()
+            app.repo.ensureDefaultSemester()
+        }
         val sem = app.repo.snapshot.value.currentSemester!!
         val initial =
             listOf(
