@@ -99,7 +99,9 @@ class CalendarTimelinePolishTest {
                     add(Task(id = "t-inbox-1", title = "收集箱待整理", estimateMinutes = 45))
                 }
             }
+        app.settings.update { it.copy(unifiedTasks = true) }
         runBlocking {
+            app.repo.load()
             val sem0 = app.repo.snapshot.value.currentSemester
             val semChange = if (sem0 != null) Change.Modify(sem0, sem.copy(id = sem0.id)) else Change.Add(sem)
             val resolvedSemId = sem0?.id ?: sem.id
