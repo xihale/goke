@@ -26,9 +26,12 @@ python3 -m unittest discover -s scripts -p "test_lanweb_*.py" -v
 # 只跑单一用例，避免每次全量：
 ./gradlew :benchmark:connectedBenchmarkAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=app.goke.benchmark.TabSwitchBenchmark
+# 默认使用静态版本号（0.0.1-bench / 900_000_000）以复用 Gradle 配置与构建缓存；
+# 如需在基准包中写入当前提交的 git describe 版本元数据，显式传入 -PgitVersion=true：
+./gradlew :benchmark:connectedBenchmarkAndroidTest -PgitVersion=true
 ```
 
-- **目标包名 `app.goke.bench`**：`:app` 的 `benchmark` 变体开启 R8/资源收缩与 `profileable`，使用 debug 签名，不会覆盖 `app.goke` 或 `app.goke.debug`。
+- **目标包名 `app.goke.bench`**：`:app` 的 `benchmark` 变体开启 R8/资源收缩与 `profileable`，使用 debug 签名，不会覆盖 `app.goke` 或 `app.goke.debug`。默认固定静态版本号，需要提交级版本元数据时附加 `-PgitVersion=true`。
 - **测试数据**：首次启动由 `BenchSeed`（`BuildConfig.BENCHMARK` 分支）写入可滚动的课表与待办；`release` / `debug` 下该分支被常量折叠并在 R8 阶段移除。
 - **用例清单（`benchmark/src/main/java/app/goke/benchmark/`）**：
   - `StartupBenchmark`：冷/温/热启动及无 Baseline Profile 对照（`StartupTimingMetric`）
