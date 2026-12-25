@@ -191,7 +191,7 @@ class ColdStartGuardTest {
             clearAlarms(am)
             val originalTz = TimeZone.getDefault()
             try {
-                TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+                TimeZone.setDefault(TimeZone.getTimeZone(if (originalTz.id == "UTC") "Asia/Shanghai" else "UTC"))
                 val afterTz = ReminderScheduler(app, bootCountProvider = { bootCount.get() })
                 afterTz.reschedule(snap, st, now)
                 assertTrue("Timezone change must force alarm rescheduling", shadowAm.scheduledAlarms.isNotEmpty())
@@ -275,7 +275,11 @@ class ColdStartGuardTest {
             clearAlarms(am)
 
             BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
-            waitUntil { shadowAm.scheduledAlarms.isNotEmpty() }
+            waitUntil {
+                val alarms = shadowAm.scheduledAlarms
+                alarms.any { shadowOf(it.operation).savedIntent.action == WidgetTickReceiver.ACTION_TICK } &&
+                    alarms.size >= 2
+            }
 
             // Verify both reminder alarms and widget tick alarm were rescheduled
             val hasTickAlarm =

@@ -137,6 +137,12 @@ class CalendarTimelinePolishTest {
         // Switch to Day mode
         rule.onAllNodesWithText("日").onFirst().performClick()
         rule.waitForIdle()
+        // 进入 Day 模式后 all-day 条等首帧快照/自动滚动落定，三枚事件 chip 与溢出徽标都进入语义树后再断言
+        rule.waitUntil(timeoutMillis = 5_000) {
+            listOf("全天事件1", "全天事件2", "全天事件3", "+2").all { label ->
+                rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
 
         // 5 all-day items -> 3 visible chips + "+2" overflow badge
         rule.onNodeWithText("全天事件1").assertIsDisplayed()
