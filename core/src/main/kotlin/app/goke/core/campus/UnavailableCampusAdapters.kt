@@ -200,6 +200,7 @@ private class UnavailableJxfwAdapter(
     override suspend fun fullSync(
         termCode: String?,
         forceReset: Boolean,
+        promoteToCurrent: Boolean?,
     ): JxfwPlan = throw unsupported()
 
     override suspend fun weeklySync(auto: Boolean): JxfwPlan? = null

@@ -14,6 +14,7 @@ import app.goke.core.jxfw.EvalPreset
 import app.goke.core.jxfw.EvalSubmission
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
+import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.JxfwPlan
 import app.goke.core.jxfw.JxfwSliderChallenge
 import app.goke.core.jxfw.JxfwSliderTrack
@@ -116,6 +117,8 @@ interface JxfwStrings {
         week: Int,
         changes: Int,
     ): String
+
+    fun termName(term: String): String = JxfwParse.termLabel(term)
 }
 
 /** 体测同步文案回调（由宿主从 strings.xml 注入）。 */
@@ -208,6 +211,7 @@ interface JxfwAdapter {
     suspend fun fullSync(
         termCode: String? = null,
         forceReset: Boolean = false,
+        promoteToCurrent: Boolean? = null,
     ): JxfwPlan
 
     suspend fun weeklySync(auto: Boolean = false): JxfwPlan?
