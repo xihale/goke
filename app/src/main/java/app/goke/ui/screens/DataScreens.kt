@@ -12,7 +12,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,15 +22,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,7 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -70,6 +79,8 @@ import app.goke.core.export.SharedTimetable
 import app.goke.core.export.SharedTimetableImport
 import app.goke.core.export.SharedTimetablePayload
 import app.goke.core.export.UnsupportedBackupVersionException
+import app.goke.core.importer.CourseCsvImporter
+import app.goke.core.importer.EasHtmlTimetableImporter
 import app.goke.core.importer.IcsCalendar
 import app.goke.core.importer.IcsImporter
 import app.goke.core.importer.IcsParser
@@ -144,7 +155,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 internal const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
-internal const val MAX_IMPORT_BYTES = 16 * 1024 * 1024
+internal const val MAX_IMPORT_BYTES = 10 * 1024 * 1024
 
 private val BACKUP_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
@@ -275,12 +286,6 @@ internal fun readBytesBounded(
     maxBytes: Int,
     tooLargeMessage: String,
 ): ByteArray = readIntoBoundedBuffer(input, maxBytes, tooLargeMessage).toByteArray()
-
-private fun readUtf8Bounded(
-    input: InputStream,
-    maxBytes: Int,
-    tooLargeMessage: String,
-): String = readIntoBoundedBuffer(input, maxBytes, tooLargeMessage).toString(Charsets.UTF_8.name())
 
 @Composable
 fun DataScreen(onBack: () -> Unit) {
@@ -1001,7 +1006,7 @@ internal sealed interface ImportState {
         val sharedTimetable: SharedTimetablePayload? = null,
     ) : ImportState
 
-    enum class Kind { XLSX, WAKEUP, ICS, SHIFT_CSV, SHIFT_XLSX, BACKUP_JSON, TIMETABLE_JSON }
+    enum class Kind { XLSX, WAKEUP, ICS, COURSE_CSV, EAS_HTML, SHIFT_CSV, SHIFT_XLSX, BACKUP_JSON, TIMETABLE_JSON }
 }
 
 internal fun classifyTextImport(
@@ -1011,6 +1016,14 @@ internal fun classifyTextImport(
     unsupportedVersionMessage: (Int) -> String = { unsupportedMessage },
 ): ImportState =
     when {
+        CourseCsvImporter.looksLikeCourseCsv(text) -> {
+            ImportState.Ready(ImportState.Kind.COURSE_CSV, null, text)
+        }
+
+        EasHtmlTimetableImporter.looksLikeHtml(name, text) -> {
+            ImportState.Ready(ImportState.Kind.EAS_HTML, null, text)
+        }
+
         ShiftCsvImporter.looksLikeShiftCsv(text) -> {
             ImportState.Ready(ImportState.Kind.SHIFT_CSV, null, text)
         }
@@ -1145,8 +1158,8 @@ fun ImportScreen(
                                 }
                                 input.reset()
                                 val isZip = headerLen == 4 && ShiftCsvImporter.isZipBytes(header)
+                                val bytes = readBytesBounded(input, MAX_IMPORT_BYTES, tooLargeMsg)
                                 if (isZip) {
-                                    val bytes = readBytesBounded(input, MAX_IMPORT_BYTES, tooLargeMsg)
                                     val kind =
                                         if (ShiftCsvImporter.looksLikeShiftXlsx(bytes)) {
                                             ImportState.Kind.SHIFT_XLSX
@@ -1154,8 +1167,10 @@ fun ImportScreen(
                                             ImportState.Kind.XLSX
                                         }
                                     ImportState.Ready(kind, bytes, null)
+                                } else if (EasHtmlTimetableImporter.looksLikeHtmlBytes(name, bytes)) {
+                                    ImportState.Ready(ImportState.Kind.EAS_HTML, bytes, null)
                                 } else {
-                                    val text = readUtf8Bounded(input, MAX_IMPORT_BYTES, tooLargeMsg)
+                                    val text = EasHtmlTimetableImporter.decodeTextBytes(bytes)
                                     classifyTextImport(
                                         name = name,
                                         text = text,
@@ -1176,10 +1191,34 @@ fun ImportScreen(
         }
     }
     LaunchedEffect(uri) { if (uri != null) load(uri.toUri()) }
-    val pickerMimes = arrayOf("application/json", "text/calendar", "text/csv", "text/comma-separated-values", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream", "*/*")
+    val pickerMimes =
+        arrayOf(
+            "text/csv",
+            "text/comma-separated-values",
+            "text/tab-separated-values",
+            "text/html",
+            "application/json",
+            "text/calendar",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/octet-stream",
+            "*/*",
+        )
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) load(u) }
-    // 从课表「课表文件」进来时直接弹出系统选择器，不再先看一页空状态
-    LaunchedEffect(Unit) { if (uri == null) picker.launch(pickerMimes) }
+    var exportingTemplate by remember { mutableStateOf(false) }
+
+    fun exportCsvTemplate() {
+        if (exportingTemplate) return
+        exportingTemplate = true
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { runCatching { Sharing.exportCourseCsvTemplate(ctx) }.getOrNull() }
+            exportingTemplate = false
+            if (file != null) {
+                Sharing.share(ctx, file, Sharing.MIME_CSV)
+            } else {
+                actions.toast(resources.getString(R.string.import_csv_template_export_failed))
+            }
+        }
+    }
 
     MintScreen(title = stringResource(R.string.import_file), onBack = onBack) {
         Column(
@@ -1193,14 +1232,11 @@ fun ImportScreen(
         ) {
             when (val s = state) {
                 ImportState.Pick -> {
-                    EmptyState(
-                        title = stringResource(R.string.import_file),
-                        hint = stringResource(R.string.import_pick_hint),
-                        icon = Icons.Rounded.UploadFile,
-                        actionLabel = stringResource(R.string.import_pick),
-                        onAction = {
-                            picker.launch(pickerMimes)
-                        },
+                    ImportHubCards(
+                        exportingTemplate = exportingTemplate,
+                        onPickFile = { picker.launch(pickerMimes) },
+                        onOpenShareImport = { nav.push(Route.ShareImport(targetSemesterId = targetSemesterId)) },
+                        onDownloadTemplate = ::exportCsvTemplate,
                     )
                 }
 
@@ -1681,7 +1717,12 @@ fun ImportScreen(
                     LaunchedEffect(cal) {
                         if (cal != null) mode = if (IcsImporter.looksLikeTimetable(cal)) IcsMode.COURSES else IcsMode.EVENTS
                     }
-                    val isTimetableImport = s.kind == ImportState.Kind.XLSX || s.kind == ImportState.Kind.WAKEUP || mode == IcsMode.COURSES
+                    val isTimetableImport =
+                        s.kind == ImportState.Kind.XLSX ||
+                            s.kind == ImportState.Kind.WAKEUP ||
+                            s.kind == ImportState.Kind.COURSE_CSV ||
+                            s.kind == ImportState.Kind.EAS_HTML ||
+                            mode == IcsMode.COURSES
                     val defaultSemName = stringResource(R.string.semester_create_default_name)
                     val todayMonday = remember { LocalDate.now().with(DayOfWeek.MONDAY) }
                     val selectedExistingSem: Semester? =
@@ -1724,6 +1765,47 @@ fun ImportScreen(
                             withContext(Dispatchers.Default) {
                                 runCatching {
                                     when {
+                                        s.kind == ImportState.Kind.COURSE_CSV -> {
+                                            val r = CourseCsvImporter.import(s.text.orEmpty(), usedSem, now)
+                                            val mappedErrors =
+                                                if (r.errors.isNotEmpty()) {
+                                                    listOf(ctx.getString(R.string.import_parse_csv_failed))
+                                                } else {
+                                                    emptyList()
+                                                }
+                                            PlanResult(
+                                                r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
+                                                r.warnings,
+                                                mappedErrors,
+                                                r.value?.skipped.orEmpty(),
+                                                r.value?.maxWeek ?: 0,
+                                                r.value?.courses?.size ?: 0,
+                                            )
+                                        }
+
+                                        s.kind == ImportState.Kind.EAS_HTML -> {
+                                            val r =
+                                                if (s.bytes != null) {
+                                                    EasHtmlTimetableImporter.import(s.bytes, usedSem, now)
+                                                } else {
+                                                    EasHtmlTimetableImporter.importHtml(s.text.orEmpty(), usedSem, now)
+                                                }
+                                            val mappedErrors =
+                                                if (r.errors.isNotEmpty()) {
+                                                    listOf(ctx.getString(R.string.import_parse_html_failed))
+                                                } else {
+                                                    emptyList()
+                                                }
+                                            PlanResult(
+                                                r.value?.let { ImportPlanner.planCourses(snap, usedSem, it.courses, now, desc, replaceImported = effectiveReplaceImported) },
+                                                r.warnings,
+                                                mappedErrors,
+                                                r.value?.skipped.orEmpty(),
+                                                r.value?.maxWeek ?: 0,
+                                                r.value?.courses?.size ?: 0,
+                                            )
+                                        }
+
                                         s.kind == ImportState.Kind.XLSX -> {
                                             val r = XlsxTimetableImporter.import(s.bytes ?: ByteArray(0), usedSem, now)
                                             PlanResult(
@@ -1806,6 +1888,8 @@ fun ImportScreen(
                             when (s.kind) {
                                 ImportState.Kind.XLSX -> R.string.import_kind_xlsx
                                 ImportState.Kind.WAKEUP -> R.string.import_kind_wakeup
+                                ImportState.Kind.COURSE_CSV -> R.string.import_kind_csv
+                                ImportState.Kind.EAS_HTML -> R.string.import_kind_html
                                 else -> R.string.import_kind_ics
                             }
                         Text(stringResource(kindRes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1813,6 +1897,12 @@ fun ImportScreen(
                         if (s.kind == ImportState.Kind.WAKEUP && wu != null) {
                             Text(
                                 stringResource(R.string.import_wakeup_summary, wu.courses.size, wu.maxWeek),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if ((s.kind == ImportState.Kind.COURSE_CSV || s.kind == ImportState.Kind.EAS_HTML) && (plan?.courseCount ?: 0) > 0) {
+                            Text(
+                                stringResource(R.string.import_wakeup_summary, plan?.courseCount ?: 0, plan?.maxWeek ?: 0),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1946,7 +2036,134 @@ private data class PlanResult(
     val errors: List<String>,
     val skipped: List<String>,
     val maxWeek: Int,
+    val courseCount: Int = 0,
 )
+
+@Composable
+internal fun ImportHubCards(
+    exportingTemplate: Boolean,
+    onPickFile: () -> Unit,
+    onOpenShareImport: () -> Unit,
+    onDownloadTemplate: () -> Unit,
+) {
+    MintCard {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                modifier = Modifier.size(56.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.UploadFile,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = stringResource(R.string.timetable_import_file),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.import_pick_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = onPickFile,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.import_pick))
+            }
+            Spacer(Modifier.height(10.dp))
+            FilledTonalButton(
+                onClick = onOpenShareImport,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.share_import_title))
+            }
+        }
+    }
+
+    MintCard {
+        Text(
+            text = stringResource(R.string.import_csv_template_title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.import_csv_template_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.import_csv_template_columns),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        OutlinedButton(
+            onClick = onDownloadTemplate,
+            enabled = !exportingTemplate,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(R.string.import_csv_template_download))
+        }
+    }
+
+    MintCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.import_html_recovery_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.import_html_recovery_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 
 /** 从同学分享的工课链接、分享码或 `goke://share` 深链拉取课表，预览后按标准 ChangeSet 导入。 */
 @Composable

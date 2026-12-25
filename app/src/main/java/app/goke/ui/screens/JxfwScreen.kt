@@ -171,12 +171,14 @@ internal fun JxfwErrorGuidance(
     onStartCaptcha: (() -> Unit)? = null,
     captchaActionColor: Color = Color.Unspecified,
     onPortalSelfCheck: (() -> Unit)? = null,
+    onOfflineImport: (() -> Unit)? = null,
 ) {
     val msg = jxfwErrorText(kind, raw) ?: return
     val ctx = LocalContext.current
     val app = LocalApp.current
     val isUnexpected = isUnexpectedJxfwError(kind)
     val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(raw, kind) && onPortalSelfCheck != null
+    val suggestsOfflineImport = (isUnexpected || kind == JxfwException.Kind.UNSUPPORTED) && onOfflineImport != null
     val host = app.jxfw.portalHost
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (isUnexpected) {
@@ -209,7 +211,7 @@ internal fun JxfwErrorGuidance(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        if ((kind == JxfwException.Kind.NETWORK && onRetry != null) || suggestsSelfCheck) {
+        if ((kind == JxfwException.Kind.NETWORK && onRetry != null) || suggestsSelfCheck || suggestsOfflineImport) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (kind == JxfwException.Kind.NETWORK && onRetry != null) {
                     TextButton(
@@ -228,6 +230,14 @@ internal fun JxfwErrorGuidance(
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.error_banner_portal_check))
+                    }
+                }
+                if (suggestsOfflineImport) {
+                    TextButton(
+                        onClick = onOfflineImport,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.jxfw_offline_import_fallback))
                     }
                 }
             }
@@ -413,6 +423,12 @@ private fun LoginPanel(
                 app.portalChecker.requestAutoCheckOnNextOpen()
                 nav.push(Route.Reliability)
             },
+            onOfflineImport =
+                if (!returnToCaller) {
+                    { nav.push(Route.Import(null)) }
+                } else {
+                    null
+                },
         )
         Spacer(Modifier.height(4.dp))
         Button(
@@ -572,6 +588,7 @@ private fun AccountPanel(
                     app.portalChecker.requestAutoCheckOnNextOpen()
                     nav.push(Route.Reliability)
                 },
+                onOfflineImport = { nav.push(Route.Import(null)) },
             )
         }
         Spacer(Modifier.height(14.dp))
