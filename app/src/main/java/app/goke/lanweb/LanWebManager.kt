@@ -26,8 +26,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.security.SecureRandom
 
 data class LanWebUiState(
@@ -335,27 +333,6 @@ class LanWebManager internal constructor(
         const val IDLE_TIMEOUT_MS = 20L * 60_000L
         private const val WATCHDOG_POLL_MS = 30_000L
 
-        fun detectLanIpv4(): String? =
-            runCatching {
-                val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
-                var fallback: String? = null
-                while (ifaces.hasMoreElements()) {
-                    val iface = ifaces.nextElement()
-                    if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
-                    val name = iface.name.lowercase()
-                    val addrs = iface.inetAddresses
-                    while (addrs.hasMoreElements()) {
-                        val addr = addrs.nextElement()
-                        if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                            val ip = addr.hostAddress ?: continue
-                            if (name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("ap")) {
-                                return ip
-                            }
-                            if (fallback == null) fallback = ip
-                        }
-                    }
-                }
-                fallback
-            }.getOrNull()
+        fun detectLanIpv4(): String? = app.goke.http.detectLanIpv4()
     }
 }

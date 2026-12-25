@@ -16,21 +16,14 @@ import app.goke.data.Repository
 import app.goke.data.Settings
 import app.goke.http.BadRequestException
 import app.goke.http.HttpRequest
+import app.goke.http.LocalTcpServer
 import app.goke.http.PayloadTooLargeException
 import app.goke.http.readHttpRequest
 import app.goke.http.writeHeadResponse
 import app.goke.http.writeResponse
 import app.goke.mcp.McpPrefs
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -42,11 +35,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
-import java.net.SocketException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.LocalDateTime
@@ -84,7 +73,7 @@ internal data class McpStatusPayload(
 }
 
 /**
- * 局域网电脑端控制台 HTTP 服务端：基于 JDK [ServerSocket]，提供静态 Web 资源、
+ * 局域网电脑端控制台 HTTP 服务端：基于 [LocalTcpServer]，提供静态 Web 资源、
  * 6 位连接码登录、以及与云端服务端协议一致的增量同步接口（写入走 [Repository.commit]，支持手机端撤销）。
  */
 internal class LanWebServer(
@@ -101,16 +90,17 @@ internal class LanWebServer(
     private val nowProvider: () -> LocalDateTime = LocalDateTime::now,
     private val mcpStatusProvider: () -> McpStatusPayload = { McpStatusPayload.unavailable() },
 ) {
-    private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var acceptJob: Job? = null
-
-    @Volatile
-    private var serverSocket: ServerSocket? = null
+    private val tcpServer =
+        LocalTcpServer(
+            host = host,
+            port = port,
+            maxConcurrentConnections = MAX_CONCURRENT_CONNECTIONS,
+            onClient = ::handleClient,
+        )
 
     private val sessionUserId: Long = nextSessionId(clock())
     private val random = SecureRandom()
     private val activeTokens = LinkedHashMap<String, Long>(16, 0.75f, true)
-    private val connectionSemaphore = Semaphore(MAX_CONCURRENT_CONNECTIONS)
     private val rateLimiter =
         PinRateLimiter(
             maxAttempts = MAX_PIN_FAILS,
@@ -122,52 +112,18 @@ internal class LanWebServer(
     private val seqTracker = SessionSeqTracker(clock)
 
     val boundPort: Int
-        get() = serverSocket?.localPort ?: port
+        get() = tcpServer.boundPort
 
     val isRunning: Boolean
-        get() = serverSocket?.let { !it.isClosed } == true
+        get() = tcpServer.isRunning
 
     fun start() {
-        if (isRunning) return
-        val socket =
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getByName(host), port), 32)
-            }
-        serverSocket = socket
-        acceptJob =
-            serverScope.launch {
-                while (isActive && !socket.isClosed) {
-                    val client =
-                        try {
-                            socket.accept()
-                        } catch (_: SocketException) {
-                            break
-                        } catch (_: Throwable) {
-                            continue
-                        }
-                    if (!connectionSemaphore.tryAcquire()) {
-                        runCatching { client.close() }
-                        continue
-                    }
-                    launch {
-                        try {
-                            handleClient(client)
-                        } finally {
-                            connectionSemaphore.release()
-                        }
-                    }
-                }
-            }
+        tcpServer.start()
     }
 
     fun stop() {
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        acceptJob?.cancel()
-        acceptJob = null
+        tcpServer.stop()
         synchronized(activeTokens) { activeTokens.clear() }
-        serverScope.cancel()
     }
 
     private suspend fun handleClient(client: Socket) {
