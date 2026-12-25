@@ -67,6 +67,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ steps.validate_tag.outputs.tag }}
+          persist-credentials: false
 
       - name: Resolve and validate adapters ref
         id: resolve
@@ -116,6 +117,7 @@ jobs:
         with:
           ref: refs/tags/${{ needs.resolve-adapters.outputs.tag }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check private adapters secret
         env:
@@ -133,6 +135,7 @@ jobs:
           ref: ${{ needs.resolve-adapters.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
+          persist-credentials: false
 
       - name: Verify private adapters mounted
         run: |
@@ -156,7 +159,7 @@ jobs:
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
-          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDirectDebugUnitTest :app:lintDirectDebug --stacktrace
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :adapters:lintDebug :app:testDirectDebugUnitTest :app:lintDirectDebug --stacktrace
 
       - name: Upload test and lint reports on failure
         if: failure()
@@ -166,6 +169,7 @@ jobs:
           path: |
             core/build/reports/tests/
             adapters/build/reports/tests/
+            adapters/build/reports/lint-results-*.html
             app/build/reports/tests/
             app/build/reports/lint-results-*.html
           if-no-files-found: ignore
@@ -185,6 +189,7 @@ jobs:
         with:
           ref: refs/tags/${{ needs.resolve-adapters.outputs.tag }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check secrets and decode signing keystore
         env:
@@ -227,6 +232,7 @@ jobs:
           ref: ${{ needs.resolve-adapters.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
+          persist-credentials: false
 
       - name: Verify private adapters mounted
         run: |

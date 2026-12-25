@@ -278,6 +278,7 @@ fun TodoScreen() {
         remember {
             { t ->
                 if (!t.done) {
+                    quickAddOpen = false
                     selecting = true
                     if (t.id !in currentSelected) selectedCsv = (currentSelected + t.id).toCsv()
                 }
@@ -316,8 +317,9 @@ fun TodoScreen() {
             }
         }
     val onAddSection: (Bucket) -> Unit =
-        remember {
+        remember(focusManager) {
             { b ->
+                focusManager.clearFocus()
                 addTarget = b.name
                 quickAddOpen = true
                 focusSignal++
@@ -361,14 +363,29 @@ fun TodoScreen() {
                 val next = !currentSearching
                 searching = next
                 if (!next) {
+                    quickAddOpen = false
                     queryText = ""
                     focusManager.clearFocus()
                 }
             }
         }
-    val onEnterSelect: () -> Unit = remember { { selecting = true } }
+    val onEnterSelect: () -> Unit =
+        remember {
+            {
+                quickAddOpen = false
+                selecting = true
+            }
+        }
     val onQueryChange: (String) -> Unit = remember { { queryText = it } }
     val onClearQuery: () -> Unit = remember { { queryText = "" } }
+    val onClearNonSearchFilters: () -> Unit =
+        remember {
+            {
+                listFilter = null
+                priorityFilter = 0
+                listMenu = false
+            }
+        }
     val onClearFilters: () -> Unit =
         remember(focusManager) {
             {
@@ -408,8 +425,9 @@ fun TodoScreen() {
             }
         }
     val onOpenQuickAddDefault: () -> Unit =
-        remember {
+        remember(focusManager) {
             {
+                focusManager.clearFocus()
                 addTarget = null
                 quickAddOpen = true
             }
@@ -430,13 +448,9 @@ fun TodoScreen() {
         }
     }
 
-    val quickAddVisible = quickAddOpen && !selecting && !searching
-    BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && (quickAddOpen || selecting || searching || listMenu)) {
+    val quickAddVisible = quickAddOpen && !selecting
+    BackHandler(enabled = LocalTabVisible.current.value && !quickAddVisible && (selecting || searching || listMenu)) {
         when {
-            quickAddOpen -> {
-                quickAddOpen = false
-            }
-
             listMenu -> {
                 listMenu = false
             }
@@ -508,7 +522,14 @@ fun TodoScreen() {
             }
             if (sections.isEmpty()) {
                 // 有搜索词或清单筛选时是「没匹配到」，否则是真空白；有筛选时优先给「清除筛选」与新建两条出路
-                val hasActiveFilter = !q.isEmpty || listFilter != null || priorityFilter != 0
+                val hasNonSearchFilter = listFilter != null || priorityFilter != 0
+                val hasActiveFilter = searchActive || hasNonSearchFilter
+                val emptyPrimaryAction =
+                    when {
+                        searchActive && hasNonSearchFilter -> onClearNonSearchFilters
+                        hasActiveFilter -> onClearFilters
+                        else -> onOpenQuickAddDefault
+                    }
                 item(key = "empty", contentType = "empty") {
                     EmptyState(
                         if (hasActiveFilter) {
@@ -518,7 +539,7 @@ fun TodoScreen() {
                         },
                         hint = null,
                         actionLabel = stringResource(if (hasActiveFilter) R.string.todo_clear_filter else R.string.shortcut_add_task),
-                        onAction = if (hasActiveFilter) onClearFilters else onOpenQuickAddDefault,
+                        onAction = emptyPrimaryAction,
                         secondaryLabel = if (hasActiveFilter) stringResource(R.string.shortcut_add_task) else null,
                         onSecondary = if (hasActiveFilter) onOpenQuickAddDefault else null,
                     )

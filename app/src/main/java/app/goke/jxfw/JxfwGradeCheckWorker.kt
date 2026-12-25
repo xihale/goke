@@ -88,9 +88,10 @@ class JxfwGradeCheckWorker(
             Constraints
                 .Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
                 .build()
 
-        /** 跟随「教务已登录 && 考后自动查成绩开启」排/撤唯一 24h 周期任务（KEEP）。 */
+        /** 跟随「教务已登录 && 考后自动查成绩开启」排/撤唯一 24h 周期任务（4h flex，NetworkType.CONNECTED + 非低电量，UPDATE）。 */
         fun follow(
             context: Context,
             enabled: Boolean,
@@ -98,11 +99,11 @@ class JxfwGradeCheckWorker(
             val wm = WorkManager.getInstance(context)
             if (enabled) {
                 val req =
-                    PeriodicWorkRequestBuilder<JxfwGradeCheckWorker>(24, TimeUnit.HOURS)
+                    PeriodicWorkRequestBuilder<JxfwGradeCheckWorker>(24, TimeUnit.HOURS, 4, TimeUnit.HOURS)
                         .setConstraints(networkConstraints)
                         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
                         .build()
-                wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, req)
+                wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
             } else {
                 wm.cancelUniqueWork(WORK_NAME)
             }

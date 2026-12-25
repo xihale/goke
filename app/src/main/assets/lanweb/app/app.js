@@ -1394,13 +1394,19 @@
   }
 
   /* ==================== Domain Logic ==================== */
+  function getDefaultCurrentSemester() {
+    const all = Array.from(state.semesters.values());
+    if (all.length === 0) return null;
+    return all.find((s) => s.isCurrent) || all[0];
+  }
+
   function getActiveSemester() {
     const all = Array.from(state.semesters.values());
     if (all.length === 0) return null;
     if (state.selectedSemesterId && state.semesters.has(state.selectedSemesterId)) {
       return state.semesters.get(state.selectedSemesterId);
     }
-    const cur = all.find((s) => s.isCurrent) || all[0];
+    const cur = getDefaultCurrentSemester();
     state.selectedSemesterId = cur.id;
     return cur;
   }
@@ -1646,18 +1652,88 @@
     return container;
   }
 
+  function resolveWorkStudyShiftContext(ym, sem) {
+    const totalWeeks = Math.max(1, (sem && Number(sem.totalWeeks)) || 20);
+    const targetMonth = String(ym || state.workStudyMonth || currentYearMonth());
+    const m = /^(\d{4})-(\d{2})$/.exec(targetMonth);
+    if (!m) {
+      return {
+        week: Math.min(Math.max(Number(state.currentWeek) || 1, 1), totalWeeks),
+        dayOfWeek: isoDayOfWeek(new Date()),
+        outOfRange: false,
+        month: currentYearMonth(),
+      };
+    }
+
+    const semStart = (sem && sem.week1Monday ? parseLocalDate(sem.week1Monday) : null) || getThisMonday();
+    const semEnd = addDays(semStart, totalWeeks * 7 - 1);
+    const toWeekDay = (d) => {
+      const offset = diffDays(d, semStart);
+      return {
+        week: Math.floor(offset / 7) + 1,
+        dayOfWeek: (offset % 7) + 1,
+      };
+    };
+
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const monthStart = new Date(year, month - 1, 1);
+    const monthEnd = new Date(year, month, 0);
+
+    if (targetMonth === currentYearMonth()) {
+      const today = new Date();
+      const todayOffset = diffDays(today, semStart);
+      if (todayOffset >= 0 && todayOffset < totalWeeks * 7) {
+        return Object.assign(toWeekDay(today), { outOfRange: false, month: targetMonth });
+      }
+    }
+
+    if (diffDays(monthEnd, semStart) >= 0 && diffDays(monthStart, semEnd) <= 0) {
+      const firstValid = diffDays(monthStart, semStart) >= 0 ? monthStart : semStart;
+      return Object.assign(toWeekDay(firstValid), { outOfRange: false, month: targetMonth });
+    }
+
+    if (diffDays(monthEnd, semStart) < 0) {
+      return { week: 1, dayOfWeek: 1, outOfRange: true, month: targetMonth };
+    }
+    return { week: totalWeeks, dayOfWeek: 7, outOfRange: true, month: targetMonth };
+  }
+
+  function openWorkStudyShiftInspector() {
+    const sem = getActiveSemester();
+    const ctx = resolveWorkStudyShiftContext(state.workStudyMonth, sem);
+    let contextNotice = null;
+    if (ctx.outOfRange) {
+      const [y, m] = String(ctx.month || state.workStudyMonth || '').split('-').map(Number);
+      const monthLabel = y && m ? `${y} 年 ${m} 月` : ctx.month;
+      contextNotice = `所选月份（${monthLabel}）超出当前学期周次范围，已默认定位到第 ${ctx.week} 周`;
+    }
+    openCourseInspector(
+      null,
+      ctx.week,
+      'SHIFT',
+      { dayOfWeek: ctx.dayOfWeek },
+      contextNotice ? { contextNotice } : {},
+    );
+  }
+
   function summarizeWorkStudyMonth(ym) {
+    const sem = getActiveSemester();
+    const defaultSem = getDefaultCurrentSemester();
+    const isDefaultCurrentSemester = Boolean(sem && defaultSem && sem.id === defaultSem.id);
     const sws = state.serverWorkStudy;
     if (
       sws &&
+      isDefaultCurrentSemester &&
       sws.month === ym &&
       Math.abs((sws.hourlyWage ?? state.hourlyWage) - state.hourlyWage) < 1e-4 &&
       Boolean(sws.onePeriodOneHour) === Boolean(state.onePeriodOneHour) &&
-      Array.isArray(sws.shifts)
+      Array.isArray(sws.shifts) &&
+      sws.shifts.every((s) => s && state.courses.has(s.courseId))
     ) {
       const shifts = sws.shifts
         .map((s) => {
-          const course = state.courses.get(s.courseId) || { id: s.courseId, name: '排班', room: '', kind: 'SHIFT' };
+          const course = state.courses.get(s.courseId);
           const dt = parseLocalDate(s.date) || new Date();
           return {
             course,
@@ -1680,7 +1756,6 @@
       };
     }
 
-    const sem = getActiveSemester();
     if (!sem) {
       return { shifts: [], workedHours: 0, totalHours: 0, estimatedWage: 0 };
     }
@@ -2162,9 +2237,18 @@
         return false;
       }
       let touchedSemester = false;
+      let touchedWorkStudy = false;
       for (const w of wireRecords) {
         const applied = applyWireRecord(w);
-        if (applied && applied.kind === 'semester') touchedSemester = true;
+        if (applied) {
+          if (applied.kind === 'semester') touchedSemester = true;
+          if (applied.kind === 'course' || applied.kind === 'courseexception' || applied.kind === 'semester') {
+            touchedWorkStudy = true;
+          }
+        }
+      }
+      if (touchedWorkStudy) {
+        state.serverWorkStudy = null;
       }
       state.lastSyncAt = new Date();
       setConnectionState('online');
@@ -2934,6 +3018,7 @@
           'aria-label': '选择学期',
           onChange: (e) => {
             state.selectedSemesterId = e.target.value;
+            state.serverWorkStudy = null;
             const nextSem = getActiveSemester();
             if (nextSem) state.currentWeek = computeCurrentWeek(nextSem);
             state.weekPopoverOpen = false;
@@ -4417,7 +4502,7 @@
             type: 'button',
             className: 'btn btn-tonal btn-pill',
             text: '+ 新增排班',
-            onClick: () => openCourseInspector(null, state.currentWeek, 'SHIFT'),
+            onClick: () => openWorkStudyShiftInspector(),
           }),
         ),
       );
@@ -4767,8 +4852,8 @@
       return;
     }
 
-    const { pendingAction, remoteNotice } = state.inspector;
-    if (!pendingAction && !remoteNotice) {
+    const { pendingAction, remoteNotice, contextNotice } = state.inspector;
+    if (!pendingAction && !remoteNotice && !contextNotice) {
       container.classList.add('hidden');
       return;
     }
@@ -4866,6 +4951,27 @@
           { className: 'inspector-banner is-info', role: 'status' },
           el('div', { className: 'inspector-banner-text', text: '手机端已删除此内容，保存可重新同步' }),
           el('div', { className: 'inspector-banner-actions' }, keepBtn, closeBtn),
+        ),
+      );
+    }
+
+    if (contextNotice) {
+      const dismissBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-soft btn-pill btn-sm',
+        text: '知道了',
+        onClick: () => {
+          if (!state.inspector) return;
+          state.inspector.contextNotice = null;
+          renderInspectorBanners();
+        },
+      });
+      container.appendChild(
+        el(
+          'div',
+          { id: 'inspector-context-notice', className: 'inspector-banner is-info', role: 'status' },
+          el('div', { className: 'inspector-banner-text', text: contextNotice }),
+          el('div', { className: 'inspector-banner-actions' }, dismissBtn),
         ),
       );
     }
@@ -5305,7 +5411,7 @@
     if (!options.force && isInspectorDirty()) {
       requestInspectorAction({
         label: '切换课程',
-        run: () => openCourseInspector(course, contextWeek, defaultKind, slotDefaults, { force: true }),
+        run: () => openCourseInspector(course, contextWeek, defaultKind, slotDefaults, Object.assign({}, options, { force: true })),
       });
       return;
     }
@@ -5333,6 +5439,7 @@
           ? slotStart
           : 2;
 
+    const hasSlotPeriod = Boolean(slotDefaults && (slotDefaults.startPeriod != null || slotDefaults.endPeriod != null));
     const base = course
       ? JSON.parse(JSON.stringify(course))
       : {
@@ -5350,8 +5457,8 @@
           remindMinutesList: [15],
           remindPersistent: false,
           kind: resolvedKind,
-          startTime: resolvedKind === 'SHIFT' && !slotDefaults ? '14:30' : null,
-          endTime: resolvedKind === 'SHIFT' && !slotDefaults ? '17:30' : null,
+          startTime: resolvedKind === 'SHIFT' && !hasSlotPeriod ? '14:30' : null,
+          endTime: resolvedKind === 'SHIFT' && !hasSlotPeriod ? '17:30' : null,
           note: '',
           source: 'MANUAL',
           updatedAt: 0,
@@ -5369,6 +5476,7 @@
       remoteBaseline: course ? baseline : null,
       pendingAction: null,
       remoteNotice: null,
+      contextNotice: options.contextNotice || null,
       subtaskDraftText: '',
       shouldFocusPrimary: true,
       errors: {},
@@ -7705,7 +7813,7 @@
 
     document.getElementById('primary-create-btn').addEventListener('click', () => {
       if (state.view === 'timetable') openCourseInspector(null);
-      else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
+      else if (state.view === 'workstudy') openWorkStudyShiftInspector();
       else if (state.view === 'mcp') fetchMcpStatus(false);
       else {
         const defaults = buildTaskContextDefaults();
@@ -7789,7 +7897,7 @@
         e.preventDefault();
         closeShortcutHelp({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
-        else if (state.view === 'workstudy') openCourseInspector(null, state.currentWeek, 'SHIFT');
+        else if (state.view === 'workstudy') openWorkStudyShiftInspector();
         else {
           const defaults = buildTaskContextDefaults();
           openTaskInspector(null, defaults.source === 'PARCEL', { defaults });

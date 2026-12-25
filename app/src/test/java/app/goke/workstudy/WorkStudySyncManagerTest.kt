@@ -7,17 +7,22 @@ import app.goke.core.campus.WorkStudyState
 import app.goke.core.campus.WorkStudyTimesheetItem
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
+import app.goke.core.model.Event
 import app.goke.core.model.EventKind
 import app.goke.core.model.ExceptionType
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
+import app.goke.core.model.Task
+import app.goke.core.model.TaskList
 import app.goke.core.workstudy.PlannedTimesheetEntry
 import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Settings
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +32,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
+import kotlin.coroutines.CoroutineContext
 
 class WorkStudySyncManagerTest {
     private val periods =
@@ -178,6 +185,245 @@ class WorkStudySyncManagerTest {
             assertTrue(adapter.deletedIds.isEmpty())
         }
 
+    @Test
+    fun taskListAndEventEditsSkipDiffingAndDoNotScheduleSyncWork() {
+        val adapter = FakeWorkStudyAdapter()
+        val shift =
+            Course(
+                id = "c-shift",
+                semesterId = sem.id,
+                name = "图书馆助理",
+                dayOfWeek = 3,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(13),
+                source = Source.IMPORT,
+                kind = EventKind.SHIFT,
+            )
+        var currentSnap = Snapshot(semesters = listOf(sem), courses = listOf(shift))
+        val dispatcher = RecordingQueueDispatcher()
+        var courseTitleCalls = 0
+        val manager =
+            WorkStudySyncManager(
+                workStudy = adapter,
+                settingsProvider = { Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f) },
+                snapshotProvider = { currentSnap },
+                hasCredentials = { true },
+                courseTitle = {
+                    courseTitleCalls++
+                    "排班"
+                },
+                scope = CoroutineScope(SupervisorJob() + dispatcher),
+                ioDispatcher = dispatcher,
+                todayProvider = { LocalDate.of(2026, 12, 10) },
+                debounceMs = 0L,
+            )
+        manager.seedBaseline(currentSnap)
+
+        currentSnap = currentSnap.put(Task(id = "t1", title = "提交报告"))
+        manager.onLocalSnapshotChanged(currentSnap)
+        currentSnap = currentSnap.put(TaskList(id = "l1", name = "日常"))
+        manager.onLocalSnapshotChanged(currentSnap)
+        currentSnap =
+            currentSnap.put(
+                Event(
+                    id = "e1",
+                    title = "班会",
+                    start = LocalDateTime.of(2026, 12, 3, 18, 0),
+                    end = LocalDateTime.of(2026, 12, 3, 19, 0),
+                ),
+            )
+        manager.onLocalSnapshotChanged(currentSnap)
+
+        assertEquals(0, dispatcher.dispatchCount)
+        assertEquals(0, courseTitleCalls)
+        assertEquals(0, adapter.hydrateCount)
+        assertEquals(0, adapter.fetchCount)
+        assertTrue(adapter.submittedDates.isEmpty())
+    }
+
+    @Test
+    fun shiftEditsOffloadDiffingToIoDispatcher() {
+        val adapter = FakeWorkStudyAdapter()
+        var currentSnap = Snapshot(semesters = listOf(sem))
+        val dispatcher = RecordingQueueDispatcher()
+        var courseTitleCalls = 0
+        val manager =
+            WorkStudySyncManager(
+                workStudy = adapter,
+                settingsProvider = { Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f) },
+                snapshotProvider = { currentSnap },
+                hasCredentials = { true },
+                courseTitle = {
+                    courseTitleCalls++
+                    "排班"
+                },
+                scope = CoroutineScope(SupervisorJob() + dispatcher),
+                ioDispatcher = dispatcher,
+                todayProvider = { LocalDate.of(2026, 12, 10) },
+                debounceMs = 0L,
+            )
+        manager.seedBaseline(currentSnap)
+
+        val cWed =
+            Course(
+                id = "c-wed",
+                semesterId = sem.id,
+                name = "图书馆助理",
+                dayOfWeek = 3,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(13),
+                source = Source.IMPORT,
+                kind = EventKind.SHIFT,
+            )
+        currentSnap = currentSnap.put(cWed)
+        manager.onLocalSnapshotChanged(currentSnap)
+
+        // Diffing must not execute synchronously on the calling thread during onLocalSnapshotChanged.
+        assertEquals(1, dispatcher.dispatchCount)
+        assertEquals(0, courseTitleCalls)
+        assertEquals(0, adapter.fetchCount)
+        assertTrue(adapter.submittedDates.isEmpty())
+
+        dispatcher.drainAll()
+
+        assertEquals(1, courseTitleCalls)
+        assertEquals(1, adapter.fetchCount)
+        assertEquals(listOf("2026-12-02"), adapter.submittedDates)
+    }
+
+    @Test
+    fun rapidSemesterSwitchFollowedByShiftEditPreservesShiftEditInOrder() {
+        val adapter = FakeWorkStudyAdapter()
+        val sem2 =
+            Semester(
+                id = "s2",
+                name = "2027春",
+                week1Monday = LocalDate.of(2027, 3, 1),
+                totalWeeks = 20,
+                periods = periods,
+                isCurrent = true,
+            )
+        val oldShift =
+            Course(
+                id = "c-old",
+                semesterId = sem.id,
+                name = "图书馆助理",
+                dayOfWeek = 3,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(13),
+                source = Source.IMPORT,
+                kind = EventKind.SHIFT,
+            )
+        var currentSnap = Snapshot(semesters = listOf(sem), courses = listOf(oldShift))
+        val dispatcher = RecordingQueueDispatcher()
+        val manager =
+            WorkStudySyncManager(
+                workStudy = adapter,
+                settingsProvider = { Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f) },
+                snapshotProvider = { currentSnap },
+                hasCredentials = { true },
+                courseTitle = { "排班" },
+                scope = CoroutineScope(SupervisorJob() + dispatcher),
+                ioDispatcher = dispatcher,
+                todayProvider = { LocalDate.of(2027, 3, 20) },
+                debounceMs = 0L,
+            )
+        manager.seedBaseline(currentSnap)
+
+        // 1. Switch current semester from s1 to s2 within the debounce window
+        currentSnap = currentSnap.copy(semesters = listOf(sem.copy(isCurrent = false), sem2))
+        manager.onLocalSnapshotChanged(currentSnap)
+
+        // 2. Immediately add a new shift in s2 (week 1 Wednesday = 2027-03-03) before draining
+        val newShift =
+            Course(
+                id = "c-new",
+                semesterId = sem2.id,
+                name = "图书馆助理",
+                dayOfWeek = 3,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1),
+                source = Source.IMPORT,
+                kind = EventKind.SHIFT,
+            )
+        currentSnap = currentSnap.put(newShift)
+        manager.onLocalSnapshotChanged(currentSnap)
+
+        // Drain queued IO tasks: pair 1 (s1 -> s2) yields empty delta, pair 2 (s2 -> s2 + newShift) yields 2027-03-03.
+        dispatcher.drainAll()
+
+        assertEquals(listOf("2027-03-03"), adapter.submittedDates)
+        assertTrue(adapter.deletedIds.isEmpty())
+    }
+
+    @Test
+    fun missingCredentialsClearsQueuedSnapshotPairsSoStaleDiffsDoNotReplayLater() =
+        runBlocking {
+            val adapter = FakeWorkStudyAdapter()
+            var currentSnap = Snapshot(semesters = listOf(sem))
+            var credsAvailable = false
+            val manager =
+                WorkStudySyncManager(
+                    workStudy = adapter,
+                    settingsProvider = { Settings(workStudyJobId = "job1", workStudyHourlyWage = 23.7f) },
+                    snapshotProvider = { currentSnap },
+                    hasCredentials = { credsAvailable },
+                    courseTitle = { "排班" },
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    todayProvider = { LocalDate.of(2026, 12, 30) },
+                    debounceMs = 0L,
+                )
+            manager.seedBaseline(currentSnap)
+
+            val c1 =
+                Course(
+                    id = "c1",
+                    semesterId = sem.id,
+                    name = "图书馆助理",
+                    dayOfWeek = 3,
+                    startPeriod = 3,
+                    endPeriod = 4,
+                    weeks = setOf(13),
+                    source = Source.IMPORT,
+                    kind = EventKind.SHIFT,
+                )
+            currentSnap = currentSnap.put(c1)
+            manager.onLocalSnapshotChanged(currentSnap)
+            manager.flushPendingLocalChanges()
+            assertEquals(0, adapter.fetchCount)
+
+            // Enabling credentials later and flushing without new changes must not replay the stale pair.
+            credsAvailable = true
+            manager.flushPendingLocalChanges()
+            assertEquals(0, adapter.fetchCount)
+            assertTrue(adapter.submittedDates.isEmpty())
+        }
+
+    private class RecordingQueueDispatcher : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Runnable>()
+        var dispatchCount: Int = 0
+            private set
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            dispatchCount++
+            queue.addLast(block)
+        }
+
+        fun drainAll() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
+    }
+
     private class FakeWorkStudyAdapter : WorkStudyAdapter {
         override val isSupported: Boolean = true
         private val _state = MutableStateFlow(WorkStudyState(jobApplicationId = "job1", jobName = "图书馆助理"))
@@ -186,10 +432,13 @@ class WorkStudySyncManagerTest {
         val remoteByMonth = LinkedHashMap<String, MutableList<WorkStudyTimesheetItem>>()
         val submittedDates = mutableListOf<String>()
         val deletedIds = mutableListOf<String>()
+        var hydrateCount = 0
         var fetchCount = 0
         private var nextRemoteId = 1
 
-        override fun hydrate() = Unit
+        override fun hydrate() {
+            hydrateCount++
+        }
 
         override fun refresh(
             month: String,

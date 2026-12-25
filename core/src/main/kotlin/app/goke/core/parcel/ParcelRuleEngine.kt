@@ -28,6 +28,8 @@ object ParcelRuleEngine {
     private val ADDRESS_SUFFIX_REGEX =
         Regex("(?:^|[，,。；;\\s])(?:取件|详细|具体)?地址\\s*[:：]\\s*((?:(?<=\\d)\\.(?=\\d)|[^，。,.；;！!\\n]){2,40})")
 
+    private val CLOSING_TIME_REGEX = Regex("(\\d{1,2})[:：](\\d{2})")
+
     /** 内置种子（spec S014 表，顺序即优先级；语料回放 374 命中 / 46 噪声 / 76 正确忽略）。 */
     val BUILTIN =
         listOf(
@@ -60,11 +62,58 @@ object ParcelRuleEngine {
         val names: Set<String>,
     )
 
-    private val CACHE = ConcurrentHashMap<String, Compiled>()
+    private sealed interface CacheEntry {
+        data object Invalid : CacheEntry
 
-    fun regexFor(template: String): Regex = compiledFor(template).regex
+        class Valid(
+            val compiled: Compiled,
+        ) : CacheEntry
+    }
 
-    private fun compiledFor(template: String): Compiled = CACHE.computeIfAbsent(template) { Compiled(RuleTemplate.compile(it), RuleTemplate.placeholders(it)) }
+    private class CompiledRule(
+        val rule: ParcelRule,
+        val compiled: Compiled,
+    )
+
+    private val CACHE = ConcurrentHashMap<String, CacheEntry>()
+
+    private val COMPILED_BUILTIN: List<CompiledRule> =
+        BUILTIN.map { rule ->
+            val compiled =
+                requireNotNull(compiledOrNull(rule.template)) {
+                    "Invalid builtin rule: ${rule.id}"
+                }
+            val cap = rule.deadline.requiredCap()
+            require(cap == null || cap in compiled.names) {
+                "Invalid builtin rule deadline cap: ${rule.id}"
+            }
+            CompiledRule(rule, compiled)
+        }
+
+    fun regexFor(template: String): Regex = compiledOrNull(template)?.regex ?: RuleTemplate.compile(template)
+
+    private fun compiledOrNull(template: String): Compiled? =
+        when (
+            val entry =
+                CACHE.computeIfAbsent(template) {
+                    if (RuleTemplate.validate(it, DeadlineSpec.None) != null) {
+                        CacheEntry.Invalid
+                    } else {
+                        CacheEntry.Valid(Compiled(RuleTemplate.compile(it), RuleTemplate.placeholders(it)))
+                    }
+                }
+        ) {
+            is CacheEntry.Valid -> entry.compiled
+            CacheEntry.Invalid -> null
+        }
+
+    private fun DeadlineSpec.requiredCap(): String? =
+        when (this) {
+            is DeadlineSpec.None, is DeadlineSpec.Const -> null
+            is DeadlineSpec.AtTime -> cap
+            is DeadlineSpec.AddHours -> cap
+            is DeadlineSpec.Closing -> cap
+        }
 
     /** 模板没有该占位符时返回 null（JVM 的命名组访问对未知组名会抛异常，必须先查名字）。 */
     private fun MatchResult.group(
@@ -80,27 +129,59 @@ object ParcelRuleEngine {
         rejects: List<String> = DEFAULT_REJECTS,
     ): ParcelInfo? {
         if (text.isBlank() || rejects.any { text.contains(it) }) return null
-        for (rule in userRules + BUILTIN) {
+        matchUserRules(text, now, userRules, disabledBuiltins)?.let { return it }
+        return matchBuiltins(text, now, disabledBuiltins)
+    }
+
+    private fun matchUserRules(
+        text: String,
+        now: LocalDateTime,
+        userRules: List<ParcelRule>,
+        disabledBuiltins: Set<String>,
+    ): ParcelInfo? {
+        for (rule in userRules) {
             if (!rule.enabled || rule.builtin && rule.id in disabledBuiltins) continue
-            if (RuleTemplate.validate(rule.template, rule.deadline) != null) continue
-            val c = compiledFor(rule.template)
-            val m = c.regex.find(text) ?: continue
-            val code = m.group(c, "code")?.takeIf { it.isNotBlank() } ?: continue
-            val rawPlace =
-                m
-                    .group(c, "place")
-                    ?.trim()
-                    ?.replace(FEE_SUFFIX_REGEX, "")
-                    ?.trim()
-                    .orEmpty()
-            val place = resolvePlace(rawPlace, rule.template, text.substring(m.range.last + 1))
-            val company =
-                rule.company
-                    ?: m.group(c, "company")
-                    ?: resolveCompany(text)
-            return ParcelInfo(code, place, company, deadline(rule.deadline, c, m, now), text, rule.id)
+            val c = compiledOrNull(rule.template) ?: continue
+            val cap = rule.deadline.requiredCap()
+            if (cap != null && cap !in c.names) continue
+            matchRule(rule, c, text, now)?.let { return it }
         }
         return null
+    }
+
+    private fun matchBuiltins(
+        text: String,
+        now: LocalDateTime,
+        disabledBuiltins: Set<String>,
+    ): ParcelInfo? {
+        for (entry in COMPILED_BUILTIN) {
+            if (!entry.rule.enabled || entry.rule.id in disabledBuiltins) continue
+            matchRule(entry.rule, entry.compiled, text, now)?.let { return it }
+        }
+        return null
+    }
+
+    private fun matchRule(
+        rule: ParcelRule,
+        c: Compiled,
+        text: String,
+        now: LocalDateTime,
+    ): ParcelInfo? {
+        val m = c.regex.find(text) ?: return null
+        val code = m.group(c, "code")?.takeIf { it.isNotBlank() } ?: return null
+        val rawPlace =
+            m
+                .group(c, "place")
+                ?.trim()
+                ?.replace(FEE_SUFFIX_REGEX, "")
+                ?.trim()
+                .orEmpty()
+        val place = resolvePlace(rawPlace, rule.template, text.substring(m.range.last + 1))
+        val company =
+            rule.company
+                ?: m.group(c, "company")
+                ?: resolveCompany(text)
+        return ParcelInfo(code, place, company, deadline(rule.deadline, c, m, now), text, rule.id)
     }
 
     private fun resolvePlace(
@@ -161,7 +242,7 @@ object ParcelRuleEngine {
 
             is DeadlineSpec.Closing -> {
                 val cap = m.group(c, spec.cap) ?: return null
-                val last = Regex("(\\d{1,2})[:：](\\d{2})").findAll(cap).lastOrNull() ?: return null
+                val last = CLOSING_TIME_REGEX.findAll(cap).lastOrNull() ?: return null
                 runCatching {
                     val end = now.toLocalDate().atTime(last.groupValues[1].toInt(), last.groupValues[2].toInt())
                     if (!end.isAfter(now)) end.plusDays(1) else end

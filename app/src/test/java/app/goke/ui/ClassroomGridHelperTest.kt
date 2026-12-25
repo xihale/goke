@@ -1,19 +1,25 @@
 package app.goke.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.ClassroomOccupancy
+import app.goke.core.jxfw.ClassroomRoom
 import app.goke.core.jxfw.OccupancyType
 import app.goke.core.model.GdutPeriods
 import app.goke.data.Settings
+import app.goke.ui.screens.ClassroomFinderView
 import app.goke.ui.screens.ClassroomGridHelper
 import app.goke.ui.screens.TodoEditScreen
 import app.goke.ui.theme.GokeTheme
@@ -348,5 +354,108 @@ class ClassroomGridHelperTest {
             "Expected grouped room-scoped lookup (${groupedNanos / 1_000_000.0} ms) to be faster than flat scanning (${flatNanos / 1_000_000.0} ms)",
             groupedNanos < flatNanos,
         )
+    }
+
+    @Test
+    fun roomStatusScopesToTargetPeriodsWhenProvided() {
+        val occupancies =
+            listOf(
+                ClassroomOccupancy(id = "1", roomCode = "R1", periods = listOf(1, 2, 3), type = OccupancyType.COURSE),
+                ClassroomOccupancy(id = "2", roomCode = "R1", periods = listOf(6), type = OccupancyType.BORROWED),
+            )
+
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.PARTIAL_FREE,
+            ClassroomGridHelper.roomStatus(occupancies, "R1", emptySet()),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.ALL_FREE,
+            ClassroomGridHelper.roomStatus(occupancies, "R1", setOf(4, 5)),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.PARTIAL_FREE,
+            ClassroomGridHelper.roomStatus(occupancies, "R1", setOf(3, 4)),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.BUSY,
+            ClassroomGridHelper.roomStatus(occupancies, "R1", setOf(1, 2)),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.BUSY,
+            ClassroomGridHelper.roomStatus(occupancies, "R1", setOf(6)),
+        )
+        assertEquals(
+            ClassroomGridHelper.RoomStatus.ALL_FREE,
+            ClassroomGridHelper.roomStatus(occupancies, "R1", setOf(0, 13)),
+        )
+    }
+
+    @Test
+    fun classroomFinderFiltersRoomsBySelectedPeriodsAndShowsClearEmptyState() {
+        val building = ClassroomBuilding(code = "B1", name = "教3", campusCode = "1", campusName = "大学城校区")
+        val roomFree = ClassroomRoom(code = "R1", name = "教3-101", capacity = 60)
+        val roomBusy = ClassroomRoom(code = "R2", name = "教3-102", capacity = 60)
+        val occupanciesByRoom =
+            mapOf(
+                "R1" to listOf(ClassroomOccupancy(id = "1", roomCode = "R1", periods = listOf(5, 6), type = OccupancyType.COURSE)),
+                "R2" to listOf(ClassroomOccupancy(id = "2", roomCode = "R2", periods = listOf(1, 2, 5, 6), type = OccupancyType.COURSE)),
+            )
+        val selectedPeriodsState = mutableStateOf(setOf(1, 2))
+        val weekStart = LocalDate.of(2026, 9, 7)
+
+        rule.setContent {
+            var periods by remember { selectedPeriodsState }
+            val freeCount =
+                listOf(roomFree, roomBusy).count { r ->
+                    ClassroomGridHelper.isRoomFree(occupanciesByRoom[r.code].orEmpty(), periods)
+                }
+            GokeTheme(settings = Settings()) {
+                ClassroomFinderView(
+                    campuses = listOf("大学城校区"),
+                    activeCampus = "大学城校区",
+                    allBuildings = listOf(building),
+                    activeBuilding = building,
+                    hotspots = emptyList(),
+                    onSelectBuilding = {},
+                    week = 1,
+                    maxWeeks = 20,
+                    weekStart = weekStart,
+                    today = weekStart,
+                    onWeekChange = {},
+                    selectedDayOfWeek = 1,
+                    onSelectDayOfWeek = {},
+                    selectedPeriods = periods,
+                    onSelectedPeriodsChange = { periods = it },
+                    rooms = listOf(roomFree, roomBusy),
+                    totalRoomsCount = 2,
+                    freeRoomsCount = freeCount,
+                    occupanciesByRoom = occupanciesByRoom,
+                    hasOccupancyData = true,
+                    targetPeriods = periods,
+                    loading = false,
+                    error = null,
+                    errorKind = null,
+                    onRetry = {},
+                    onOpenJxfw = {},
+                    onStartCaptcha = {},
+                    onSelectRoom = {},
+                )
+            }
+        }
+
+        // With periods {1, 2} selected: R1 is free in {1, 2} and shown with period-scoped "空闲"; R2 is hidden.
+        rule.onNodeWithText("教3-101").assertIsDisplayed()
+        rule.onNodeWithText("教3-102").assertDoesNotExist()
+        rule.onNodeWithText("空闲").assertIsDisplayed()
+
+        // Selecting periods {5, 6} leaves zero free rooms -> period-aware empty state with Clear action.
+        rule.runOnIdle { selectedPeriodsState.value = setOf(5, 6) }
+        rule.onNodeWithText("所选节次暂无空闲教室").assertIsDisplayed()
+        rule.onNodeWithText("清空节次").assertIsDisplayed().performClick()
+
+        // Clearing periods restores all rooms and whole-day status badges.
+        assertTrue(selectedPeriodsState.value.isEmpty())
+        rule.onNodeWithText("教3-101").assertIsDisplayed()
+        rule.onNodeWithText("教3-102").assertIsDisplayed()
     }
 }
