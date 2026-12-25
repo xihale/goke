@@ -5,16 +5,47 @@ import android.content.Context
 import android.content.Intent
 import app.goke.gokeApp
 import app.goke.widget.WidgetKit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** 开机 / 升级 / 改时间或时区后：冷启动由 GokeApp 首帧自动刷新；热进程立即刷新活跃小组件并重排边界闹钟。 */
+/** 开机 / 升级 / 改时间或时区后：清空持久化排期与小组件签名，待仓库就绪后全量重排闹钟并刷新活跃小组件。 */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(
         context: Context,
         intent: Intent,
     ) {
+        if (intent.action !in HANDLED_ACTIONS) return
         val app = context.gokeApp
-        if (app.repo.ready.value) {
-            WidgetKit.refreshActiveTimeAwareWidgets(context, app.repo.snapshot.value, app.settings.value)
+        val appCtx = context.applicationContext
+        app.reminders.clearPersistedSignature()
+        WidgetKit.clearPersistedSignature(appCtx)
+        val pending = goAsync()
+        app.scope.launch(Dispatchers.Default) {
+            try {
+                app.repo.ready.first { it }
+                val snap = app.repo.snapshot.value
+                val st = app.settings.value
+                app.reminders.reschedule(snap, st)
+                WidgetKit.refreshActiveTimeAwareWidgets(appCtx, snap, st)
+                withContext(Dispatchers.IO) {
+                    app.jxfw.hydrate()
+                    app.jxfw.ensureAlarm()
+                }
+            } finally {
+                pending?.finish()
+            }
         }
+    }
+
+    companion object {
+        internal val HANDLED_ACTIONS =
+            setOf(
+                Intent.ACTION_BOOT_COMPLETED,
+                Intent.ACTION_MY_PACKAGE_REPLACED,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED,
+            )
     }
 }
