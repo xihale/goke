@@ -163,6 +163,10 @@ jobs:
           echo "landing=${LANDING}" >> "$GITHUB_OUTPUT"
           echo "lanweb=${LANWEB}" >> "$GITHUB_OUTPUT"
 
+      - name: Validate .adapters-ref
+        if: steps.release_gate.outputs.skip != 'true'
+        run: python3 scripts/check_adapters_ref.py
+
   landing-check:
     needs: changes
     if: needs.changes.outputs.landing == 'true'
