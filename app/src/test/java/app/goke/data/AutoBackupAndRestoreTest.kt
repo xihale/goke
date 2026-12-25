@@ -28,6 +28,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.time.Instant
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SmokeTestApp::class, sdk = [35])
@@ -253,5 +255,32 @@ class AutoBackupAndRestoreTest {
         val unknownState = classifyTextImport("notes.txt", "hello world plain text", "unsupported")
         assertTrue(unknownState is ImportState.Failed)
         assertEquals("unsupported", (unknownState as ImportState.Failed).message)
+    }
+
+    @Test
+    fun `backup filename timestamps format deterministically and follow runtime default timezone`() {
+        val dir = Files.createTempDirectory("goke-backup-stamp-test").toFile()
+        val previousTz = TimeZone.getDefault()
+        try {
+            val fixedEpochMs = Instant.parse("2026-03-15T08:09:05.123Z").toEpochMilli()
+            val snap = Snapshot(tasks = listOf(Task("t-stamp", "Stamp test")))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            assertEquals("20260315-0809", AutoBackup.formatAutoBackupStamp(fixedEpochMs))
+            val utcManual = AutoBackup.saveManualBackupToDir(dir, snap, keep = 5, now = fixedEpochMs).getOrThrow()
+            assertEquals("goke-manual-20260315-080905.json", utcManual.name)
+            val utcPreRestore = AutoBackup.savePreRestoreSnapshotToDir(dir, snap, keep = 5, now = fixedEpochMs).getOrThrow()
+            assertEquals("pre-restore-20260315-080905.json", utcPreRestore.name)
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"))
+            assertEquals("20260315-1609", AutoBackup.formatAutoBackupStamp(fixedEpochMs))
+            val shanghaiManual = AutoBackup.saveManualBackupToDir(dir, snap, keep = 5, now = fixedEpochMs).getOrThrow()
+            assertEquals("goke-manual-20260315-160905.json", shanghaiManual.name)
+            val shanghaiPreRestore = AutoBackup.savePreRestoreSnapshotToDir(dir, snap, keep = 5, now = fixedEpochMs).getOrThrow()
+            assertEquals("pre-restore-20260315-160905.json", shanghaiPreRestore.name)
+        } finally {
+            TimeZone.setDefault(previousTz)
+            dir.deleteRecursively()
+        }
     }
 }

@@ -25,8 +25,9 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import javax.net.ssl.SSLException
@@ -89,7 +90,11 @@ class ErrorReporter(
         message: String,
     ) {
         val body = message.replace('\n', ' ').take(MAX_BREADCRUMB_CHARS)
-        val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date(clock()))
+        val time =
+            Instant
+                .ofEpochMilli(clock())
+                .atZone(ZoneId.systemDefault())
+                .format(BREADCRUMB_TIME_FORMATTER)
         val line = "$time [$tag] $body"
         if (BuildConfig.DEBUG) Log.i(BREADCRUMB_LOG_TAG, line)
         synchronized(lock) {
@@ -247,7 +252,11 @@ class ErrorReporter(
         timestampMs: Long,
         threadName: String,
     ): String {
-        val timeText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(timestampMs))
+        val timeText =
+            Instant
+                .ofEpochMilli(timestampMs)
+                .atZone(ZoneId.systemDefault())
+                .format(REPORT_TIME_FORMATTER)
         val abi =
             Build.SUPPORTED_ABIS
                 .firstOrNull()
@@ -347,6 +356,8 @@ class ErrorReporter(
         private val SENSITIVE_KEY_REGEX =
             Regex("""(password|passwd|pwd|cookie|token|secret|authorization)""", RegexOption.IGNORE_CASE)
         private val PAREN_CONTENT_REGEX = Regex("""[（(]([^()（）]+)[）)]""")
+        private val BREADCRUMB_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US)
+        private val REPORT_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
 
         internal fun isSensitiveContextKey(key: String): Boolean = SENSITIVE_KEY_REGEX.containsMatchIn(key)
 
