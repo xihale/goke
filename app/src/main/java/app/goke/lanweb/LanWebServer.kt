@@ -3,10 +3,13 @@ package app.goke.lanweb
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.model.Course
+import app.goke.core.model.CourseException
 import app.goke.core.model.Record
 import app.goke.core.model.Recurrence
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
+import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.sync.SyncCodec
@@ -19,6 +22,7 @@ import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
 import app.goke.core.workstudy.WorkStudyLogic
+import app.goke.core.workstudy.WorkStudyMonthSummary
 import app.goke.data.Repository
 import app.goke.data.Settings
 import app.goke.http.BadRequestException
@@ -32,7 +36,9 @@ import app.goke.mcp.McpPrefs
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -49,6 +55,7 @@ import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.TreeMap
 import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
@@ -96,6 +103,15 @@ internal class LanWebServer(
     private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
     private val nowProvider: () -> LocalDateTime = LocalDateTime::now,
     private val mcpStatusProvider: () -> McpStatusPayload = { McpStatusPayload.unavailable() },
+    private val parcelKeyLocationExtractor: (String) -> String = ParcelPlaceHighlight::extractKeyLocation,
+    private val workStudySummarizer: (
+        Snapshot,
+        YearMonth,
+        Double,
+        String,
+        Boolean,
+        LocalDateTime,
+    ) -> WorkStudyMonthSummary = WorkStudyLogic::summarizeMonth,
 ) {
     private val tcpServer =
         LocalTcpServer(
@@ -117,6 +133,15 @@ internal class LanWebServer(
         )
     private val syncMutex = Mutex()
     private val seqTracker = SessionSeqTracker(clock)
+    private val parcelCacheLock = Any()
+    private var parcelHighlightsCache: CachedParcelHighlights? = null
+    private var parcelHighlightsRevSeq: Long = 0L
+    private val workStudyCacheLock = Any()
+    private var workStudyCache: CachedWorkStudy? = null
+    private var workStudyRevSeq: Long = 0L
+
+    internal val reconcileDiffCount: Int
+        get() = seqTracker.reconcileDiffCount
 
     val boundPort: Int
         get() = tcpServer.boundPort
@@ -409,28 +434,65 @@ internal class LanWebServer(
                 rawLimit > MAX_PULL_LIMIT -> MAX_PULL_LIMIT
                 else -> rawLimit
             }
+        val reqParcelRev = req.queryParams["parcelHighlightsRev"]?.trim()?.takeIf { it.isNotEmpty() }
+        val reqWorkStudyRev = req.queryParams["workStudyRev"]?.trim()?.takeIf { it.isNotEmpty() }
 
         repo.ready.first { it }
-        val resp =
+        val slice =
             syncMutex.withLock {
                 val snapshot = repo.snapshot.value
                 seqTracker.reconcile(snapshot)
-                val matched = seqTracker.since(since)
-                val page = matched.take(limit)
-                val more = matched.size > limit
+                val (page, more) = seqTracker.sincePage(since, limit)
                 val cursor = if (page.isEmpty()) since else page.last().seq
-                val wireRecords = page.map { SyncCodec.encode(it.record).copy(seq = it.seq) }
-                PullResponse(
-                    records = wireRecords,
-                    cursor = cursor,
-                    more = more,
-                    parcelHighlights = buildParcelHighlights(snapshot),
-                    workStudy = buildWorkStudySummary(snapshot),
-                )
+                PullSlice(snapshot = snapshot, page = page, cursor = cursor, more = more)
             }
-        val jsonBytes = MintJson.encodeToString(PullResponse.serializer(), resp).toByteArray(Charsets.UTF_8)
+
+        val wireRecords = slice.page.map { SyncCodec.encode(it.record).copy(seq = it.seq) }
+        val parcelCached = getOrComputeParcelHighlights(slice.snapshot)
+        val workStudyCached = getOrComputeWorkStudy(slice.snapshot)
+
+        val isIncremental = since > 0L
+        val includeParcelHighlights = !isIncremental || reqParcelRev != parcelCached.rev
+        val includeWorkStudy = !isIncremental || reqWorkStudyRev != workStudyCached.rev
+
+        val resp =
+            PullResponse(
+                records = wireRecords,
+                cursor = slice.cursor,
+                more = slice.more,
+                parcelHighlights = if (includeParcelHighlights) parcelCached.highlights else null,
+                workStudy = if (includeWorkStudy) workStudyCached.summary else null,
+                parcelHighlightsRev = parcelCached.rev,
+                workStudyRev = workStudyCached.rev,
+            )
+        val jsonBytes = PullResponseJson.encodeToString(PullResponse.serializer(), resp).toByteArray(Charsets.UTF_8)
         writeResponse(output, 200, "OK", extraHeaders = apiHeaders(), contentType = JSON_CONTENT_TYPE, body = jsonBytes)
     }
+
+    private fun getOrComputeParcelHighlights(snapshot: Snapshot): CachedParcelHighlights =
+        synchronized(parcelCacheLock) {
+            val cached = parcelHighlightsCache
+            if (cached != null && (cached.snapshot === snapshot || cached.tasksRef === snapshot.tasks)) {
+                return cached
+            }
+            val computed = buildParcelHighlights(snapshot)
+            val rev =
+                if (cached != null && cached.highlights == computed) {
+                    cached.rev
+                } else {
+                    parcelHighlightsRevSeq += 1L
+                    parcelHighlightsRevSeq.toString()
+                }
+            val next =
+                CachedParcelHighlights(
+                    snapshot = snapshot,
+                    tasksRef = snapshot.tasks,
+                    highlights = computed,
+                    rev = rev,
+                )
+            parcelHighlightsCache = next
+            next
+        }
 
     private fun buildParcelHighlights(snapshot: Snapshot): Map<String, String> {
         val out = LinkedHashMap<String, String>()
@@ -440,7 +502,7 @@ internal class LanWebServer(
                     ?: task.extra["pickupPlace"]?.takeIf { it.isNotBlank() }
                     ?: continue
             if (task.source != Source.PARCEL && "code" !in task.extra && "pickupCode" !in task.extra) continue
-            val keyLocation = ParcelPlaceHighlight.extractKeyLocation(rawPlace)
+            val keyLocation = parcelKeyLocationExtractor(rawPlace)
             if (keyLocation.isNotBlank()) {
                 out[task.id] = keyLocation
             }
@@ -448,23 +510,100 @@ internal class LanWebServer(
         return out
     }
 
-    private fun buildWorkStudySummary(snapshot: Snapshot): WorkStudyPullSummary {
-        val st = settingsProvider()
-        val now = nowProvider()
-        val month = YearMonth.from(now)
-        val summary =
-            WorkStudyLogic.summarizeMonth(
-                snapshot = snapshot,
-                month = month,
-                hourlyWage = st.workStudyHourlyWage.toDouble(),
-                courseTitle = shiftCourseTitle(),
-                onePeriodOneHour = st.workStudyOnePeriodOneHour,
-                now = now,
-            )
-        return WorkStudyPullSummary(
+    private fun getOrComputeWorkStudy(snapshot: Snapshot): CachedWorkStudy =
+        synchronized(workStudyCacheLock) {
+            val st = settingsProvider()
+            val hourlyWage = st.workStudyHourlyWage.toDouble()
+            val onePeriodOneHour = st.workStudyOnePeriodOneHour
+            val courseTitle = shiftCourseTitle()
+            val now = nowProvider()
+            val month = YearMonth.from(now)
+
+            val cached = workStudyCache
+            if (cached != null &&
+                (
+                    cached.snapshot === snapshot ||
+                        (
+                            cached.semestersRef === snapshot.semesters &&
+                                cached.coursesRef === snapshot.courses &&
+                                cached.exceptionsRef === snapshot.exceptions
+                        )
+                ) &&
+                cached.hourlyWage == hourlyWage &&
+                cached.onePeriodOneHour == onePeriodOneHour &&
+                cached.courseTitle == courseTitle &&
+                cached.month == month &&
+                !now.isBefore(cached.validFromInclusive) &&
+                now.isBefore(cached.validUntilExclusive)
+            ) {
+                return cached
+            }
+
+            val summary =
+                workStudySummarizer(
+                    snapshot,
+                    month,
+                    hourlyWage,
+                    courseTitle,
+                    onePeriodOneHour,
+                    now,
+                )
+            var maxWorkedEnd: LocalDateTime? = null
+            var minUnworkedEnd: LocalDateTime? = null
+            for (shift in summary.shifts) {
+                val shiftEnd = LocalDateTime.of(shift.date, shift.endTime)
+                if (shift.worked) {
+                    if (maxWorkedEnd == null || shiftEnd.isAfter(maxWorkedEnd)) {
+                        maxWorkedEnd = shiftEnd
+                    }
+                } else {
+                    if (minUnworkedEnd == null || shiftEnd.isBefore(minUnworkedEnd)) {
+                        minUnworkedEnd = shiftEnd
+                    }
+                }
+            }
+            val monthStart = month.atDay(1).atStartOfDay()
+            val nextMonthStart = month.plusMonths(1).atDay(1).atStartOfDay()
+            val validFromInclusive =
+                if (maxWorkedEnd != null && maxWorkedEnd.isAfter(monthStart)) maxWorkedEnd else monthStart
+            val validUntilExclusive =
+                if (minUnworkedEnd != null && minUnworkedEnd.isBefore(nextMonthStart)) minUnworkedEnd else nextMonthStart
+
+            val pullSummary = buildWorkStudySummary(summary, onePeriodOneHour)
+            val rev =
+                if (cached != null && cached.summary == pullSummary) {
+                    cached.rev
+                } else {
+                    workStudyRevSeq += 1L
+                    workStudyRevSeq.toString()
+                }
+            val next =
+                CachedWorkStudy(
+                    snapshot = snapshot,
+                    semestersRef = snapshot.semesters,
+                    coursesRef = snapshot.courses,
+                    exceptionsRef = snapshot.exceptions,
+                    hourlyWage = hourlyWage,
+                    onePeriodOneHour = onePeriodOneHour,
+                    courseTitle = courseTitle,
+                    month = month,
+                    validFromInclusive = validFromInclusive,
+                    validUntilExclusive = validUntilExclusive,
+                    summary = pullSummary,
+                    rev = rev,
+                )
+            workStudyCache = next
+            next
+        }
+
+    private fun buildWorkStudySummary(
+        summary: WorkStudyMonthSummary,
+        onePeriodOneHour: Boolean,
+    ): WorkStudyPullSummary =
+        WorkStudyPullSummary(
             month = summary.month.toString(),
             hourlyWage = summary.hourlyWage,
-            onePeriodOneHour = st.workStudyOnePeriodOneHour,
+            onePeriodOneHour = onePeriodOneHour,
             workedHours = summary.workedHours,
             workedWage = summary.workedWage,
             totalHours = summary.totalHours,
@@ -484,7 +623,6 @@ internal class LanWebServer(
                     )
                 },
         )
-    }
 
     private suspend fun handlePush(
         req: HttpRequest,
@@ -859,13 +997,44 @@ internal class LanWebServer(
         val shifts: List<WorkStudyShiftItem>,
     )
 
+    private class PullSlice(
+        val snapshot: Snapshot,
+        val page: List<SessionSeqTracker.Entry>,
+        val cursor: Long,
+        val more: Boolean,
+    )
+
+    private class CachedParcelHighlights(
+        val snapshot: Snapshot,
+        val tasksRef: List<Task>,
+        val highlights: Map<String, String>,
+        val rev: String,
+    )
+
+    private class CachedWorkStudy(
+        val snapshot: Snapshot,
+        val semestersRef: List<Semester>,
+        val coursesRef: List<Course>,
+        val exceptionsRef: List<CourseException>,
+        val hourlyWage: Double,
+        val onePeriodOneHour: Boolean,
+        val courseTitle: String,
+        val month: YearMonth,
+        val validFromInclusive: LocalDateTime,
+        val validUntilExclusive: LocalDateTime,
+        val summary: WorkStudyPullSummary,
+        val rev: String,
+    )
+
     @Serializable
     private data class PullResponse(
         val records: List<WireRecord>,
         val cursor: Long,
         val more: Boolean,
-        val parcelHighlights: Map<String, String> = emptyMap(),
+        val parcelHighlights: Map<String, String>? = null,
         val workStudy: WorkStudyPullSummary? = null,
+        val parcelHighlightsRev: String,
+        val workStudyRev: String,
     )
 
     @Serializable
@@ -937,6 +1106,12 @@ internal class LanWebServer(
         private const val MAX_PULL_LIMIT = 1000
         private const val MAX_PUSH_BATCH = 1000
         private const val JSON_CONTENT_TYPE = "application/json; charset=utf-8"
+
+        @OptIn(ExperimentalSerializationApi::class)
+        private val PullResponseJson: Json =
+            Json(MintJson) {
+                explicitNulls = false
+            }
         private val HHMM_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
         private val ISO_LOCAL_DT_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
         private const val CSP_POLICY =
@@ -1008,15 +1183,30 @@ private class SessionSeqTracker(
         val seq: Long,
         val record: Record,
         val tombstonedAtMs: Long? = null,
+        val isDetachedTombstone: Boolean = false,
     )
 
     var currentSeq: Long = 0L
         private set
 
-    private val entries = LinkedHashMap<String, Entry>()
+    var reconcileDiffCount: Int = 0
+        private set
+
+    private var lastSnapshot: Snapshot? = null
+    private var nextTombstoneExpiryAtMs: Long = Long.MAX_VALUE
+    private val entries = HashMap<String, Entry>()
+    private val entriesBySeq = TreeMap<Long, Entry>()
 
     fun reconcile(snapshot: Snapshot) {
         val now = clock()
+        if (snapshot === lastSnapshot) {
+            if (now >= nextTombstoneExpiryAtMs) {
+                pruneExpiredDetachedTombstones(now)
+            }
+            return
+        }
+
+        reconcileDiffCount += 1
         val all = snapshot.allRecords()
         val liveIds = HashSet<String>(all.size * 2)
         for (r in all) {
@@ -1025,47 +1215,115 @@ private class SessionSeqTracker(
             if (prev == null || prev.record != r) {
                 currentSeq += 1L
                 val tombstonedAt = if (r.deletedAt != null) now else null
-                entries[r.id] = Entry(currentSeq, r, tombstonedAt)
+                putEntry(r.id, Entry(currentSeq, r, tombstonedAt, isDetachedTombstone = false), prev)
+            } else if (prev.isDetachedTombstone) {
+                putEntry(r.id, prev.copy(isDetachedTombstone = false), prev)
             }
         }
         // 若手机端物理移除了记录（例如撤销「新增」或清空回收站），补一条墓碑通知 Web 端删除。
         for (id in entries.keys.toList()) {
             val prev = entries[id] ?: continue
-            if (id !in liveIds && prev.record.deletedAt == null) {
-                val ts = maxOf(now, prev.record.updatedAt + 1L)
-                currentSeq += 1L
-                entries[id] = Entry(currentSeq, prev.record.withMeta(ts, ts), now)
+            if (id !in liveIds) {
+                if (prev.record.deletedAt == null) {
+                    val ts = maxOf(now, prev.record.updatedAt + 1L)
+                    currentSeq += 1L
+                    putEntry(
+                        id,
+                        Entry(currentSeq, prev.record.withMeta(ts, ts), tombstonedAtMs = now, isDetachedTombstone = true),
+                        prev,
+                    )
+                } else if (!prev.isDetachedTombstone) {
+                    putEntry(
+                        id,
+                        prev.copy(tombstonedAtMs = prev.tombstonedAtMs ?: now, isDetachedTombstone = true),
+                        prev,
+                    )
+                }
             }
         }
-        pruneTombstones(liveIds, now)
+        pruneTombstones(now)
+        lastSnapshot = snapshot
     }
 
-    private fun pruneTombstones(
-        liveIds: Set<String>,
-        now: Long,
+    private fun putEntry(
+        id: String,
+        entry: Entry,
+        prev: Entry?,
     ) {
+        if (prev != null && prev.seq != entry.seq) {
+            entriesBySeq.remove(prev.seq)
+        }
+        entries[id] = entry
+        entriesBySeq[entry.seq] = entry
+    }
+
+    private fun pruneExpiredDetachedTombstones(now: Long) {
+        var earliestExpiry = Long.MAX_VALUE
         val expiredIt = entries.entries.iterator()
         while (expiredIt.hasNext()) {
-            val (id, entry) = expiredIt.next()
-            if (id !in liveIds && entry.tombstonedAtMs != null && now - entry.tombstonedAtMs >= tombstoneTtlMs) {
+            val (_, entry) = expiredIt.next()
+            if (!entry.isDetachedTombstone) continue
+            val tombAt = entry.tombstonedAtMs ?: continue
+            if (now - tombAt >= tombstoneTtlMs) {
+                entriesBySeq.remove(entry.seq)
                 expiredIt.remove()
+            } else {
+                val expiresAt = tombAt + tombstoneTtlMs
+                if (expiresAt < earliestExpiry) earliestExpiry = expiresAt
             }
         }
+        nextTombstoneExpiryAtMs = earliestExpiry
+    }
+
+    private fun pruneTombstones(now: Long) {
+        pruneExpiredDetachedTombstones(now)
         val extraTombstones =
             entries.entries
-                .filter { (id, entry) -> id !in liveIds && entry.record.deletedAt != null }
+                .filter { (_, entry) -> entry.isDetachedTombstone && entry.record.deletedAt != null }
         if (extraTombstones.size > maxTombstones) {
             val toEvict =
                 extraTombstones
                     .sortedBy { it.value.seq }
                     .take(extraTombstones.size - maxTombstones)
-            for ((id, _) in toEvict) {
+            for ((id, entry) in toEvict) {
                 entries.remove(id)
+                entriesBySeq.remove(entry.seq)
             }
+            var earliestExpiry = Long.MAX_VALUE
+            for ((_, entry) in entries) {
+                if (!entry.isDetachedTombstone) continue
+                val tombAt = entry.tombstonedAtMs ?: continue
+                val expiresAt = tombAt + tombstoneTtlMs
+                if (expiresAt < earliestExpiry) earliestExpiry = expiresAt
+            }
+            nextTombstoneExpiryAtMs = earliestExpiry
         }
     }
 
-    fun since(seq: Long): List<Entry> = entries.values.filter { it.seq > seq }.sortedBy { it.seq }
+    fun since(seq: Long): List<Entry> {
+        if (seq >= currentSeq) return emptyList()
+        return entriesBySeq.tailMap(seq, false).values.toList()
+    }
+
+    fun sincePage(
+        seq: Long,
+        limit: Int,
+    ): Pair<List<Entry>, Boolean> {
+        if (seq >= currentSeq || limit <= 0) return emptyList<Entry>() to false
+        val tail = entriesBySeq.tailMap(seq, false).values
+        if (tail.isEmpty()) return emptyList<Entry>() to false
+        val page = ArrayList<Entry>(minOf(limit, tail.size))
+        var more = false
+        for (entry in tail) {
+            if (page.size < limit) {
+                page.add(entry)
+            } else {
+                more = true
+                break
+            }
+        }
+        return page to more
+    }
 
     fun seqOf(id: String): Long? = entries[id]?.seq
 
