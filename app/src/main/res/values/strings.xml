@@ -497,11 +497,11 @@
     <string name="local_backup_deleted_toast">已删除备份</string>
     <string name="local_backup_delete_failed_toast">删除备份失败</string>
     <string name="import_no_semester">还没有学期，请先在课表里创建。</string>
-    <string name="import_pick_hint">Excel 课表（.xlsx）、WakeUp 备份（.wakeup_schedule）、排班表（Excel / CSV）、ICS 日历（.ics）或 JSON 备份（.json）</string>
+    <string name="import_pick_hint">Excel 课表（.xlsx）、WakeUp 备份（.wakeup_schedule）、排班表（Excel / CSV）、ICS 日历（.ics）、JSON 课表或 JSON 备份（.json）</string>
     <string name="import_pick">选择文件</string>
     <string name="import_pick_again">重新选择</string>
     <string name="import_failed">无法读取这个文件</string>
-    <string name="import_unsupported_format">无法识别该文件格式，支持 Excel（.xlsx）、WakeUp 备份、排班表、ICS 日历及 JSON 备份</string>
+    <string name="import_unsupported_format">无法识别该文件格式，支持 Excel（.xlsx）、WakeUp 备份、排班表、ICS 日历、JSON 课表及 JSON 备份</string>
     <string name="import_parse_ics_failed">这个 ICS 文件无法解析</string>
     <string name="import_parse_wakeup_failed">这个 WakeUp 备份文件无法解析，请重新导出后再试</string>
     <string name="import_kind_xlsx">Excel 课表</string>
@@ -510,6 +510,7 @@
     <string name="import_kind_shift_csv">排班表（CSV）</string>
     <string name="import_kind_shift_xlsx">排班表（Excel）</string>
     <string name="import_kind_backup_json">JSON 备份</string>
+    <string name="import_kind_timetable_json">JSON 课表</string>
     <string name="import_wakeup_summary">已识别 %1$d 门课程，最多第 %2$d 周</string>
     <string name="import_wakeup_apply_meta">同步应用文件中的学期设置</string>
     <string name="import_wakeup_meta_detail">%1$s</string>
@@ -531,7 +532,7 @@
     <string name="timetable_import_hub_subtitle">选择一种方式，几秒钟生成本周课表</string>
     <string name="timetable_import_hub_jxfw_desc">自动同步学校教务系统课表</string>
     <string name="timetable_import_file">导入课表文件</string>
-    <string name="timetable_import_hub_file_desc">支持 .wakeup_schedule、.xlsx、.ics 迁移</string>
+    <string name="timetable_import_hub_file_desc">支持 .wakeup_schedule、.xlsx、.ics、.json 迁移</string>
     <string name="timetable_import_share">分享链接 / 分享码 / 二维码</string>
     <string name="timetable_import_hub_share_desc">从同学分享的工课链接一键导入</string>
     <string name="timetable_import_hub_manual_title">手动新建学期</string>

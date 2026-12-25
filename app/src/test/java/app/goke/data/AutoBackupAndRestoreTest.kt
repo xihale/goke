@@ -6,7 +6,13 @@ import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.export.ExportBundle
+import app.goke.core.export.SharedTimetable
+import app.goke.core.model.Course
+import app.goke.core.model.CourseException
 import app.goke.core.model.Event
+import app.goke.core.model.ExceptionType
+import app.goke.core.model.GdutPeriods
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
@@ -32,6 +38,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.time.Instant
+import java.time.LocalDate
 import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
@@ -446,5 +453,97 @@ class AutoBackupAndRestoreTest {
             TimeZone.setDefault(previousTz)
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `classifyTextImport detects Android and iOS goke timetable v1 JSON and preserves legacy backup`() {
+        val sem =
+            Semester(
+                id = "sem-1",
+                name = "2026秋",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 18,
+                periods = GdutPeriods.default,
+                isCurrent = true,
+            )
+        val course =
+            Course(
+                id = "c1",
+                semesterId = sem.id,
+                name = "高等数学",
+                teacher = "张老师",
+                room = "教1-101",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2, 3),
+                colorIndex = 0,
+            )
+        val ex =
+            CourseException(
+                id = "ex1",
+                courseId = course.id,
+                week = 2,
+                type = ExceptionType.CANCEL,
+            )
+        val androidJson = SharedTimetable.fromSnapshot(Snapshot(semesters = listOf(sem), courses = listOf(course), exceptions = listOf(ex)), "我的课表", updatedAt = 1000L).toJson()
+        val androidState = classifyTextImport("我的课表.json", androidJson, "unsupported")
+        assertTrue(androidState is ImportState.Ready)
+        val readyAndroid = androidState as ImportState.Ready
+        assertEquals(ImportState.Kind.TIMETABLE_JSON, readyAndroid.kind)
+        assertNotNull(readyAndroid.sharedTimetable)
+        assertEquals(1, readyAndroid.sharedTimetable?.courses?.size)
+        assertEquals(1, readyAndroid.sharedTimetable?.exceptions?.size)
+
+        // iOS JSONEncoder omits nil optionals (code, expiresAt, startTime, endTime) and sorts keys
+        val iosJson =
+            """
+            {"courses":[{"colorIndex":1,"dayOfWeek":2,"endPeriod":4,"kind":"NORMAL","name":"操作系统","note":"","room":"教2-201","startPeriod":3,"teacher":"李老师","weeks":[1,2,3]}],"exceptions":[],"name":"iOS导出课表","schema":"goke.timetable.v1","semester":{"name":"2026秋","periods":[{"end":"09:15","index":1,"start":"08:30"}],"totalWeeks":18,"week1Monday":"2026-09-07"},"updatedAt":1700000000000}
+            """.trimIndent()
+        val iosState = classifyTextImport("Goke_2026_timetable.json", iosJson, "unsupported")
+        assertTrue(iosState is ImportState.Ready)
+        val readyIos = iosState as ImportState.Ready
+        assertEquals(ImportState.Kind.TIMETABLE_JSON, readyIos.kind)
+        assertEquals(
+            "操作系统",
+            readyIos.sharedTimetable
+                ?.courses
+                ?.single()
+                ?.name,
+        )
+
+        // Legacy mintcal-web JSON still classifies as BACKUP_JSON
+        val legacyWebJson = """{"app":"mintcal-web","exportedAt":1700000000000,"records":[]}"""
+        val legacyState = classifyTextImport("mintcal.json", legacyWebJson, "unsupported")
+        assertTrue(legacyState is ImportState.Ready)
+        assertEquals(ImportState.Kind.BACKUP_JSON, (legacyState as ImportState.Ready).kind)
+    }
+
+    @Test
+    fun `classifyTextImport rejects unsupported timetable schema version and malformed JSON cleanly`() {
+        val v2Json =
+            """
+            {"schema":"goke.timetable.v2","name":"Future","updatedAt":1,"semester":{"name":"2027","week1Monday":"2027-03-01","totalWeeks":16,"periods":[]},"courses":[],"exceptions":[]}
+            """.trimIndent()
+        val v2State = classifyTextImport("future.json", v2Json, "unsupported")
+        assertTrue(v2State is ImportState.Failed)
+        assertEquals("unsupported", (v2State as ImportState.Failed).message)
+
+        val malformedState = classifyTextImport("broken.json", "{not valid json", "unsupported")
+        assertTrue(malformedState is ImportState.Failed)
+        assertEquals("unsupported", (malformedState as ImportState.Failed).message)
+
+        val randomJsonState = classifyTextImport("random.json", """{"hello":"world"}""", "unsupported")
+        assertTrue(randomJsonState is ImportState.Failed)
+        assertEquals("unsupported", (randomJsonState as ImportState.Failed).message)
+
+        // Empty course list with v1 schema is classified as TIMETABLE_JSON; toImport yields empty courses
+        val emptyCoursesJson =
+            """
+            {"schema":"goke.timetable.v1","name":"空课表","updatedAt":1,"semester":{"name":"2026秋","week1Monday":"2026-09-07","totalWeeks":18,"periods":[]},"courses":[],"exceptions":[]}
+            """.trimIndent()
+        val emptyState = classifyTextImport("empty.json", emptyCoursesJson, "unsupported")
+        assertTrue(emptyState is ImportState.Ready)
+        assertEquals(ImportState.Kind.TIMETABLE_JSON, (emptyState as ImportState.Ready).kind)
     }
 }
