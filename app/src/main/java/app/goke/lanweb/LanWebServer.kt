@@ -2,6 +2,8 @@ package app.goke.lanweb
 
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.jxfw.JxfwSync
+import app.goke.core.model.Course
 import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
@@ -572,10 +574,11 @@ internal class LanWebServer(
                         rejected += SyncCodec.encode(local).copy(seq = seq)
                         continue
                     }
-                    val change = buildChange(local, incoming)
+                    val normalized = normalizeIncomingRecord(local, incoming)
+                    val change = buildChange(local, normalized)
                     if (change != null) {
                         changes += change
-                        currentById[incoming.id] = incoming
+                        currentById[normalized.id] = normalized
                     }
                     accepted += wire.id
                 }
@@ -593,15 +596,42 @@ internal class LanWebServer(
                     seqTracker.reconcile(repo.snapshot.value)
                 }
 
+                val committedSnap = repo.snapshot.value
+                val committed =
+                    accepted
+                        .distinct()
+                        .mapNotNull { id ->
+                            committedSnap.find(id)?.let { rec ->
+                                SyncCodec.encode(rec).copy(seq = seqTracker.seqOf(rec.id) ?: seqTracker.currentSeq)
+                            }
+                        }
+
                 PushResponse(
                     accepted = accepted,
                     rejected = rejected,
                     cursor = seqTracker.currentSeq,
+                    records = committed,
                 )
             }
 
         val jsonBytes = MintJson.encodeToString(PushResponse.serializer(), resp).toByteArray(Charsets.UTF_8)
         writeResponse(output, 200, "OK", extraHeaders = apiHeaders(), contentType = JSON_CONTENT_TYPE, body = jsonBytes)
+    }
+
+    private fun normalizeIncomingRecord(
+        local: Record?,
+        incoming: Record,
+    ): Record {
+        if (local is Course && incoming is Course && incoming.deletedAt == null) {
+            val markUserModified =
+                incoming.userModified ||
+                    local.userModified ||
+                    (local.source == Source.IMPORT && JxfwSync.hasAcademicFieldDiff(local, incoming))
+            if (markUserModified != incoming.userModified) {
+                return incoming.copy(userModified = markUserModified)
+            }
+        }
+        return incoming
     }
 
     private fun buildChange(
@@ -802,6 +832,7 @@ internal class LanWebServer(
         val accepted: List<String>,
         val rejected: List<WireRecord>,
         val cursor: Long,
+        val records: List<WireRecord> = emptyList(),
     )
 
     companion object {
