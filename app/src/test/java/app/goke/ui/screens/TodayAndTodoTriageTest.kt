@@ -290,10 +290,15 @@ class TodayAndTodoTriageTest {
         rule.onNodeWithText("搜索标题、#清单、@标签").assertIsDisplayed()
         rule.onNode(hasSetTextAction()).performTextInput("不存在的词")
         rule.waitForIdle()
+        // First "清除筛选" clears tagFilter while preserving the search query
         rule.onNodeWithText("清除筛选").assertIsDisplayed().performClick()
         rule.waitForIdle()
+        rule.onNodeWithText("全部标签").assertIsDisplayed()
+        rule.onNodeWithText("不存在的词").assertIsDisplayed()
 
-        // Clearing filters resets tagFilter and restores both tasks
+        // Second "清除筛选" clears the search query and restores both tasks
+        rule.onNodeWithText("清除筛选").assertIsDisplayed().performClick()
+        rule.waitForIdle()
         rule.onNodeWithText("高数微积分作业").assertIsDisplayed()
         rule.onNodeWithText("物理实验报告").assertIsDisplayed()
         rule.onNodeWithText("全部标签").assertIsDisplayed()
