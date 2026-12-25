@@ -350,4 +350,210 @@ class JxfwGradesTest {
         val roundTripped = JxfwParse.json.decodeFromString(serializer, JxfwParse.json.encodeToString(serializer, withBreakdown))
         assertEquals(withBreakdown, roundTripped)
     }
+
+    @Test
+    fun deriveGpaFromScoreSupportsAllFourScalesAndGradeGpaFallback() {
+        // Standard 4.0
+        assertEquals(4.0, JxfwParse.deriveGpaFromScore("95", app.goke.core.jxfw.GpaScale.STANDARD_4)!!, 1e-9)
+        assertEquals(4.0, JxfwParse.deriveGpaFromScore("90", app.goke.core.jxfw.GpaScale.STANDARD_4)!!, 1e-9)
+        assertEquals(3.0, JxfwParse.deriveGpaFromScore("85", app.goke.core.jxfw.GpaScale.STANDARD_4)!!, 1e-9)
+        assertEquals(2.0, JxfwParse.deriveGpaFromScore("75", app.goke.core.jxfw.GpaScale.STANDARD_4)!!, 1e-9)
+        assertEquals(1.0, JxfwParse.deriveGpaFromScore("60", app.goke.core.jxfw.GpaScale.STANDARD_4)!!, 1e-9)
+        assertEquals(0.0, JxfwParse.deriveGpaFromScore("59", app.goke.core.jxfw.GpaScale.STANDARD_4)!!, 1e-9)
+        assertEquals(4.0, JxfwParse.deriveGpaFromScore("优秀", app.goke.core.jxfw.GpaScale.STANDARD_4)!!, 1e-9)
+        assertEquals(3.0, JxfwParse.deriveGpaFromScore("良好", app.goke.core.jxfw.GpaScale.STANDARD_4)!!, 1e-9)
+
+        // WES 4.0
+        assertEquals(4.0, JxfwParse.deriveGpaFromScore("85", app.goke.core.jxfw.GpaScale.WES_4)!!, 1e-9)
+        assertEquals(3.0, JxfwParse.deriveGpaFromScore("84", app.goke.core.jxfw.GpaScale.WES_4)!!, 1e-9)
+        assertEquals(3.0, JxfwParse.deriveGpaFromScore("75", app.goke.core.jxfw.GpaScale.WES_4)!!, 1e-9)
+        assertEquals(2.0, JxfwParse.deriveGpaFromScore("74", app.goke.core.jxfw.GpaScale.WES_4)!!, 1e-9)
+        assertEquals(2.0, JxfwParse.deriveGpaFromScore("60", app.goke.core.jxfw.GpaScale.WES_4)!!, 1e-9)
+        assertEquals(0.0, JxfwParse.deriveGpaFromScore("59", app.goke.core.jxfw.GpaScale.WES_4)!!, 1e-9)
+        assertEquals(3.5, JxfwParse.deriveGpaFromScore("良好", app.goke.core.jxfw.GpaScale.WES_4)!!, 1e-9)
+
+        // 100-point weighted average
+        assertEquals(88.6, JxfwParse.deriveGpaFromScore("88.6", app.goke.core.jxfw.GpaScale.PERCENTAGE_100)!!, 1e-9)
+        assertEquals(100.0, JxfwParse.deriveGpaFromScore("105", app.goke.core.jxfw.GpaScale.PERCENTAGE_100)!!, 1e-9)
+        assertEquals(0.0, JxfwParse.deriveGpaFromScore("-5", app.goke.core.jxfw.GpaScale.PERCENTAGE_100)!!, 1e-9)
+        assertEquals(95.0, JxfwParse.deriveGpaFromScore("优秀", app.goke.core.jxfw.GpaScale.PERCENTAGE_100)!!, 1e-9)
+
+        // gradeGpa keeps non-GPA (gpa == null) excluded on all scales
+        val nonGpaCourse = JxfwGrade(term = "202501", name = "军训", credit = 2.0, score = "优秀", gpa = null)
+        for (scale in app.goke.core.jxfw.GpaScale.entries) {
+            assertNull(JxfwParse.gradeGpa(nonGpaCourse, scale))
+        }
+
+        // gradeGpa summarizes consistently across scales
+        val grades =
+            listOf(
+                JxfwGrade(term = "202501", code = "A", name = "高数", credit = 4.0, score = "92", gpa = 4.2),
+                JxfwGrade(term = "202501", code = "B", name = "英语", credit = 2.0, score = "86", gpa = 3.6),
+            )
+        val s5 = JxfwParse.summarizeGrades(grades, scale = app.goke.core.jxfw.GpaScale.GDUT_5)
+        val s4 = JxfwParse.summarizeGrades(grades, scale = app.goke.core.jxfw.GpaScale.STANDARD_4)
+        val sWes = JxfwParse.summarizeGrades(grades, scale = app.goke.core.jxfw.GpaScale.WES_4)
+        val s100 = JxfwParse.summarizeGrades(grades, scale = app.goke.core.jxfw.GpaScale.PERCENTAGE_100)
+        assertEquals((4.0 * 4.2 + 2.0 * 3.6) / 6.0, s5.weightedGpa!!, 1e-9)
+        assertEquals((4.0 * 4.0 + 2.0 * 3.0) / 6.0, s4.weightedGpa!!, 1e-9)
+        assertEquals((4.0 * 4.0 + 2.0 * 4.0) / 6.0, sWes.weightedGpa!!, 1e-9)
+        assertEquals((4.0 * 92.0 + 2.0 * 86.0) / 6.0, s100.weightedGpa!!, 1e-9)
+    }
+
+    @Test
+    fun summarizeTermTrendsOrdersChronologicallyAndHonorsPlanAndSupersededRules() {
+        val grades =
+            listOf(
+                // Unsorted input order
+                JxfwGrade(term = "202502", code = "CS201", name = "操作系统", credit = 4.0, score = "90", gpa = 4.0),
+                JxfwGrade(term = "202401", code = "MA101", name = "高数", credit = 4.0, score = "80", gpa = 3.0),
+                // Superseded deferred placeholder in 202402 (should be skipped)
+                JxfwGrade(term = "202402", code = "EE101", name = "电路", credit = 2.0, score = "0", gpa = 0.0, status = "缓考"),
+                JxfwGrade(term = "202402", code = "CS101", name = "数据结构", credit = 2.0, score = "86", gpa = 3.6),
+                // Outside plan non-elective (should be excluded when planCourseCodes is provided)
+                JxfwGrade(term = "202401", code = "OLD01", name = "原专业课", credit = 3.0, score = "70", gpa = 2.0),
+                // Public elective outside plan (still counted)
+                JxfwGrade(term = "202501", code = "GE01", name = "音乐鉴赏", credit = 2.0, score = "95", gpa = 4.5, category = JxfwParse.ELECTIVE_CATEGORY),
+                // Later passed retake for EE101 in 202501
+                JxfwGrade(term = "202501", code = "EE101", name = "电路", credit = 2.0, score = "85", gpa = 3.5),
+            )
+
+        val planCodes = listOf("MA101", "CS101", "EE101", "CS201")
+        val trends = JxfwParse.summarizeTermTrends(grades, planCourseCodes = planCodes)
+        assertEquals(listOf("202401", "202402", "202501", "202502"), trends.map { it.term })
+
+        // 202401: MA101 (4cr, 3.0)
+        assertEquals(3.0, trends[0].termGpa, 1e-9)
+        assertEquals(3.0, trends[0].cumulativeGpa, 1e-9)
+        assertEquals(4.0, trends[0].termCredits, 1e-9)
+
+        // 202402: CS101 (2cr, 3.6) -> cum = (12 + 7.2) / 6 = 3.2
+        assertEquals(3.6, trends[1].termGpa, 1e-9)
+        assertEquals(3.2, trends[1].cumulativeGpa, 1e-9)
+        assertEquals(2.0, trends[1].termCredits, 1e-9)
+
+        // 202501: GE01 (2cr, 4.5) + EE101 (2cr, 3.5) -> term = 4.0, cum = (19.2 + 16.0) / 10 = 3.52
+        assertEquals(4.0, trends[2].termGpa, 1e-9)
+        assertEquals(3.52, trends[2].cumulativeGpa, 1e-9)
+
+        // 202502: CS201 (4cr, 4.0) -> term = 4.0, cum = (35.2 + 16.0) / 14
+        assertEquals(4.0, trends[3].termGpa, 1e-9)
+        assertEquals(51.2 / 14.0, trends[3].cumulativeGpa, 1e-9)
+
+        // Scale conversion on trend points
+        val trends4 = JxfwParse.summarizeTermTrends(grades, planCourseCodes = planCodes, scale = app.goke.core.jxfw.GpaScale.STANDARD_4)
+        assertEquals(3.0, trends4[0].termGpa, 1e-9) // 80 -> 3.0
+        assertEquals(3.0, trends4[1].termGpa, 1e-9) // 86 -> 3.0
+        assertEquals(3.5, trends4[2].termGpa, 1e-9) // 95 (4.0) + 85 (3.0) -> 3.5
+        assertEquals(4.0, trends4[3].termGpa, 1e-9) // 90 -> 4.0
+    }
+
+    @Test
+    fun applySimulationOverlaysOverridesAndHypotheticalsWithoutMutatingOriginals() {
+        val original =
+            listOf(
+                JxfwGrade(term = "202502", code = "CS101", name = "数据结构", credit = 4.0, score = "84", gpa = 3.4),
+                JxfwGrade(term = "202502", code = "CS102", name = "操作系统", credit = 2.0, score = "", gpa = null, unevaluated = true),
+            )
+        val overrides =
+            mapOf(
+                original[0].filterKey to "95",
+                original[1].filterKey to "90",
+            )
+        val hypotheticals =
+            listOf(
+                app.goke.core.jxfw
+                    .JxfwHypotheticalGrade(id = "h1", name = "机器学习", credit = 3.0, score = "90"),
+            )
+
+        val simulated = JxfwParse.applySimulation(original, scoreOverrides = overrides, hypotheticals = hypotheticals)
+        // Original untouched
+        assertEquals("84", original[0].score)
+        assertEquals(3.4, original[0].gpa!!, 1e-9)
+        assertTrue(original[1].unevaluated)
+
+        // Simulated contains override + unlocked unevaluated + hypothetical
+        assertEquals(3, simulated.size)
+        assertEquals("95", simulated[0].score)
+        assertEquals(4.5, simulated[0].gpa!!, 1e-9)
+        assertFalse(simulated[1].unevaluated)
+        assertEquals(4.0, simulated[1].gpa!!, 1e-9)
+        assertEquals("机器学习", simulated[2].name)
+        assertEquals(4.0, simulated[2].gpa!!, 1e-9)
+
+        val summary = JxfwParse.summarizeGrades(simulated)
+        assertEquals(9.0, summary.gpaCredits, 1e-9)
+        assertEquals((4.0 * 4.5 + 2.0 * 4.0 + 3.0 * 4.0) / 9.0, summary.weightedGpa!!, 1e-9)
+    }
+
+    @Test
+    fun solveTargetGpaHandlesBoundaryCasesAcrossScales() {
+        // Achievable: current 3.80 over 60 cr, want 3.90 over +12 cr -> need (3.9*72 - 3.8*60)/12 = 4.40
+        val achievable =
+            JxfwParse.solveTargetGpa(
+                currentGpaCredits = 60.0,
+                currentWeightedGpa = 3.80,
+                targetGpa = 3.90,
+                plannedCredits = 12.0,
+                scale = app.goke.core.jxfw.GpaScale.GDUT_5,
+            )
+        assertEquals(app.goke.core.jxfw.JxfwTargetGpaResult.Status.ACHIEVABLE, achievable.status)
+        assertEquals(4.40, achievable.requiredGpa!!, 1e-9)
+
+        // Impossible on 4.0 scale: need 4.40 > 4.0
+        val impossible =
+            JxfwParse.solveTargetGpa(
+                currentGpaCredits = 60.0,
+                currentWeightedGpa = 3.80,
+                targetGpa = 3.90,
+                plannedCredits = 12.0,
+                scale = app.goke.core.jxfw.GpaScale.STANDARD_4,
+            )
+        assertEquals(app.goke.core.jxfw.JxfwTargetGpaResult.Status.IMPOSSIBLE, impossible.status)
+        assertEquals(4.40, impossible.requiredGpa!!, 1e-9)
+
+        // Already met: current 4.0 over 60 cr, target 3.0 over +10 cr -> required = (210 - 240)/10 = -3.0 <= 0
+        val alreadyMet =
+            JxfwParse.solveTargetGpa(
+                currentGpaCredits = 60.0,
+                currentWeightedGpa = 4.0,
+                targetGpa = 3.0,
+                plannedCredits = 10.0,
+            )
+        assertEquals(app.goke.core.jxfw.JxfwTargetGpaResult.Status.ALREADY_MET, alreadyMet.status)
+        assertEquals(0.0, alreadyMet.requiredGpa!!, 1e-9)
+
+        // Invalid inputs: zero credits or target > scale max
+        val zeroCredits =
+            JxfwParse.solveTargetGpa(
+                currentGpaCredits = 60.0,
+                currentWeightedGpa = 3.8,
+                targetGpa = 3.9,
+                plannedCredits = 0.0,
+            )
+        assertEquals(app.goke.core.jxfw.JxfwTargetGpaResult.Status.INVALID_INPUT, zeroCredits.status)
+        assertNull(zeroCredits.requiredGpa)
+
+        val aboveMax =
+            JxfwParse.solveTargetGpa(
+                currentGpaCredits = 60.0,
+                currentWeightedGpa = 3.8,
+                targetGpa = 4.5,
+                plannedCredits = 10.0,
+                scale = app.goke.core.jxfw.GpaScale.STANDARD_4,
+            )
+        assertEquals(app.goke.core.jxfw.JxfwTargetGpaResult.Status.INVALID_INPUT, aboveMax.status)
+
+        // Zero current credits -> required == target
+        val freshStudent =
+            JxfwParse.solveTargetGpa(
+                currentGpaCredits = 0.0,
+                currentWeightedGpa = null,
+                targetGpa = 88.5,
+                plannedCredits = 15.0,
+                scale = app.goke.core.jxfw.GpaScale.PERCENTAGE_100,
+            )
+        assertEquals(app.goke.core.jxfw.JxfwTargetGpaResult.Status.ACHIEVABLE, freshStudent.status)
+        assertEquals(88.5, freshStudent.requiredGpa!!, 1e-9)
+    }
 }

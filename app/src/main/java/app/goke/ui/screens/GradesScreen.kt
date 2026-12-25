@@ -1,6 +1,7 @@
 package app.goke.ui.screens
 
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,14 +19,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,9 +54,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.core.jxfw.GpaScale
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwGradeBreakdown
 import app.goke.core.jxfw.JxfwGradeSummary
+import app.goke.core.jxfw.JxfwHypotheticalGrade
 import app.goke.core.jxfw.JxfwParse
 import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwGradesState
@@ -76,6 +80,7 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
@@ -88,6 +93,8 @@ import kotlinx.coroutines.launch
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
 
 /** 「成绩与绩点」：本地只读查询教务成绩、按学期筛选并汇总加权均绩。 */
 @Composable
@@ -217,11 +224,29 @@ internal fun GradesContent(
     onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedScale by remember { mutableStateOf(GpaScale.GDUT_5) }
+    var trendExpanded by remember { mutableStateOf(true) }
+    var simulatorMode by remember { mutableStateOf(false) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
     var excludedCategories by remember { mutableStateOf(emptySet<String>()) }
+    var scoreOverrides by remember { mutableStateOf(emptyMap<String, String>()) }
+    var hypotheticals by remember { mutableStateOf(emptyList<JxfwHypotheticalGrade>()) }
+    var targetGpaText by remember { mutableStateOf("") }
+    var plannedCreditsText by remember { mutableStateOf("") }
+    var showAddPlannedSheet by remember { mutableStateOf(false) }
+    var editingHypothetical by remember { mutableStateOf<JxfwHypotheticalGrade?>(null) }
     var inspectedGrade by remember { mutableStateOf<JxfwGrade?>(null) }
     var showTranscriptConfirm by remember { mutableStateOf(false) }
     val isBusy = gradesState.busy || transcriptBusy
+
+    val resetSimulation: () -> Unit = {
+        excludedKeys = emptySet()
+        excludedCategories = emptySet()
+        scoreOverrides = emptyMap()
+        hypotheticals = emptyList()
+        targetGpaText = ""
+        plannedCreditsText = ""
+    }
 
     // 口径对齐教务官方成绩单：只汇总当前专业培养方案命中的课程；抓不到方案时保持全课程口径、不分组。
     val planCodes = gradesState.plan?.courseCodes.orEmpty()
@@ -292,24 +317,79 @@ internal fun GradesContent(
             val validKeys = termGrades.mapTo(HashSet()) { it.filterKey }
             excludedKeys.intersect(validKeys)
         }
-    val supersededKeys =
+    val officialSupersededKeys =
         remember(gradesState.grades) {
             JxfwParse.supersededGradeKeys(gradesState.grades)
+        }
+    val effectiveSupersededKeys =
+        remember(officialSupersededKeys, scoreOverrides) {
+            officialSupersededKeys - scoreOverrides.keys
+        }
+    val simulatedTermGrades =
+        remember(termGrades, scoreOverrides, hypotheticals) {
+            JxfwParse.applySimulation(
+                grades = termGrades,
+                scoreOverrides = scoreOverrides,
+                hypotheticals = hypotheticals,
+            )
+        }
+    val simulatedCurrentForTrend =
+        remember(currentGrades, scoreOverrides) {
+            JxfwParse.applySimulation(
+                grades = currentGrades,
+                scoreOverrides = scoreOverrides,
+            )
         }
     val visibleGrades =
         remember(termGrades, activeExcludedCategories) {
             JxfwParse.filterGrades(termGrades, excludedCategories = activeExcludedCategories)
         }
-    val summary =
-        remember(termGrades, activeExcludedKeys, activeExcludedCategories, supersededKeys) {
+    val officialSummary =
+        remember(termGrades, officialSupersededKeys, selectedScale) {
             JxfwParse.summarizeGrades(
                 termGrades,
+                supersededKeys = officialSupersededKeys,
+                scale = selectedScale,
+            )
+        }
+    val summary =
+        remember(simulatedTermGrades, activeExcludedKeys, activeExcludedCategories, effectiveSupersededKeys, selectedScale) {
+            JxfwParse.summarizeGrades(
+                simulatedTermGrades,
                 excludedKeys = activeExcludedKeys,
                 excludedCategories = activeExcludedCategories,
-                supersededKeys = supersededKeys,
+                supersededKeys = effectiveSupersededKeys,
+                scale = selectedScale,
+            )
+        }
+    val weightedAverageScore =
+        remember(simulatedTermGrades, activeExcludedKeys, activeExcludedCategories, effectiveSupersededKeys) {
+            JxfwParse.weightedAverageScore(
+                simulatedTermGrades,
+                excludedKeys = activeExcludedKeys,
+                excludedCategories = activeExcludedCategories,
+                supersededKeys = effectiveSupersededKeys,
+            )
+        }
+    val trendPoints =
+        remember(simulatedCurrentForTrend, activeExcludedKeys, activeExcludedCategories, effectiveSupersededKeys, selectedScale) {
+            JxfwParse.summarizeTermTrends(
+                grades = simulatedCurrentForTrend,
+                excludedKeys = activeExcludedKeys,
+                excludedCategories = activeExcludedCategories,
+                supersededKeys = effectiveSupersededKeys,
+                scale = selectedScale,
             )
         }
     val hasFilter = activeExcludedKeys.isNotEmpty() || activeExcludedCategories.isNotEmpty()
+    val hasSimulationEdits = scoreOverrides.isNotEmpty() || hypotheticals.isNotEmpty()
+    val hasAnyModification = hasFilter || hasSimulationEdits
+    val gpaDelta =
+        remember(hasAnyModification, summary.weightedGpa, officialSummary.weightedGpa) {
+            val sim = summary.weightedGpa
+            val off = officialSummary.weightedGpa
+            if (hasAnyModification && sim != null && off != null) sim - off else null
+        }
 
     MintScreen(
         title = stringResource(R.string.grades_title),
@@ -338,6 +418,27 @@ internal fun GradesContent(
                     Text(stringResource(R.string.me_hub_transcript_title), maxLines = 1)
                 }
             }
+            if (loggedIn) {
+                IconButton(
+                    enabled = !isBusy,
+                    onClick = onRefresh,
+                ) {
+                    if (gradesState.busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription =
+                                stringResource(
+                                    if (gradesState.busy) R.string.grades_refreshing else R.string.grades_refresh,
+                                ),
+                        )
+                    }
+                }
+            }
         },
     ) {
         if (!loggedIn) {
@@ -360,12 +461,50 @@ internal fun GradesContent(
             item(key = "summary") {
                 GradesSummaryCard(
                     summary = summary,
+                    officialSummary = officialSummary,
+                    weightedAverageScore = weightedAverageScore,
+                    gpaDelta = gpaDelta,
+                    scale = selectedScale,
+                    onSelectScale = { selectedScale = it },
                     gradesState = gradesState,
-                    busy = isBusy,
                     filteredByTerm = activeTerm != null,
                     hasFilter = hasFilter,
-                    onRefresh = onRefresh,
+                    hasSimulationEdits = hasSimulationEdits,
                 )
+            }
+
+            if (trendPoints.size >= 2) {
+                item(key = "trend") {
+                    GradesTrendCard(
+                        points = trendPoints,
+                        scale = selectedScale,
+                        selectedTerm = activeTerm,
+                        expanded = trendExpanded,
+                        onToggleExpanded = { trendExpanded = !trendExpanded },
+                        onSelectTerm = { selectedTerm = it },
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+
+            if (gradesState.grades.isNotEmpty()) {
+                item(key = "simulator") {
+                    GradesSimulatorCard(
+                        enabled = simulatorMode,
+                        onToggleEnabled = { simulatorMode = it },
+                        scale = selectedScale,
+                        currentGpaCredits = summary.gpaCredits,
+                        currentWeightedGpa = summary.weightedGpa,
+                        targetGpaText = targetGpaText,
+                        onTargetGpaChange = { targetGpaText = it },
+                        plannedCreditsText = plannedCreditsText,
+                        onPlannedCreditsChange = { plannedCreditsText = it },
+                        hasModifications = hasAnyModification,
+                        onAddPlannedCourse = { showAddPlannedSheet = true },
+                        onResetSimulation = resetSimulation,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             }
 
             if (transcriptBusy) {
@@ -466,16 +605,32 @@ internal fun GradesContent(
                     )
                 }
             } else {
+                val totalListedCount = visibleGrades.size + hypotheticals.size
                 item(key = "list-header") {
                     Column(
                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        SectionLabel(stringResource(R.string.grades_list_section, visibleGrades.size))
+                        SectionLabel(stringResource(R.string.grades_list_section, totalListedCount))
                         Text(
-                            stringResource(R.string.grades_filter_toggle_hint),
+                            stringResource(
+                                if (simulatorMode) R.string.grades_sim_hint else R.string.grades_filter_toggle_hint,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (hypotheticals.isNotEmpty()) {
+                    itemsIndexed(
+                        hypotheticals,
+                        key = { _, h -> "hyp|${h.id}" },
+                    ) { idx, hyp ->
+                        HypotheticalGradeRow(
+                            item = hyp,
+                            scale = selectedScale,
+                            shape = expressiveItemShape(idx, totalListedCount),
+                            onClick = { editingHypothetical = hyp },
                         )
                     }
                 }
@@ -484,13 +639,16 @@ internal fun GradesContent(
                     key = { index, g -> "$index|${g.filterKey}" },
                 ) { idx, grade ->
                     val excluded = grade.filterKey in activeExcludedKeys
-                    val superseded = grade.filterKey in supersededKeys
+                    val overriddenScore = scoreOverrides[grade.filterKey]
+                    val superseded = grade.filterKey in effectiveSupersededKeys
                     GradeRow(
                         grade = grade,
+                        scale = selectedScale,
+                        overriddenScore = overriddenScore,
                         showTerm = activeTerm == null,
                         excluded = excluded,
                         superseded = superseded,
-                        shape = expressiveItemShape(idx, visibleGrades.size),
+                        shape = expressiveItemShape(idx + hypotheticals.size, totalListedCount),
                         onOpenEval = { onOpenEval(grade) },
                         onClick = { inspectedGrade = grade },
                     )
@@ -511,9 +669,11 @@ internal fun GradesContent(
                         ) { idx, grade ->
                             GradeRow(
                                 grade = grade,
+                                scale = selectedScale,
+                                overriddenScore = scoreOverrides[grade.filterKey],
                                 showTerm = true,
                                 excluded = grade.filterKey in excludedKeys,
-                                superseded = grade.filterKey in supersededKeys,
+                                superseded = grade.filterKey in effectiveSupersededKeys,
                                 shape = expressiveItemShape(idx, preTransferVisible.size),
                                 onOpenEval = { onOpenEval(grade) },
                                 onClick = { inspectedGrade = grade },
@@ -531,9 +691,11 @@ internal fun GradesContent(
                     ) { idx, grade ->
                         GradeRow(
                             grade = grade,
+                            scale = selectedScale,
+                            overriddenScore = scoreOverrides[grade.filterKey],
                             showTerm = true,
                             excluded = grade.filterKey in excludedKeys,
-                            superseded = grade.filterKey in supersededKeys,
+                            superseded = grade.filterKey in effectiveSupersededKeys,
                             shape = expressiveItemShape(idx, otherExcludedVisible.size),
                             onOpenEval = { onOpenEval(grade) },
                             onClick = { inspectedGrade = grade },
@@ -554,12 +716,67 @@ internal fun GradesContent(
         )
     }
 
+    if (showAddPlannedSheet || editingHypothetical != null) {
+        val currentEditing = editingHypothetical
+        HypotheticalCourseSheet(
+            editing = currentEditing,
+            scale = selectedScale,
+            onSave = { name, credit, score ->
+                if (currentEditing == null) {
+                    hypotheticals =
+                        hypotheticals +
+                        JxfwHypotheticalGrade(
+                            id = UUID.randomUUID().toString(),
+                            name = name,
+                            credit = credit,
+                            score = score,
+                        )
+                } else {
+                    hypotheticals =
+                        hypotheticals.map { item ->
+                            if (item.id == currentEditing.id) {
+                                item.copy(name = name, credit = credit, score = score)
+                            } else {
+                                item
+                            }
+                        }
+                }
+                showAddPlannedSheet = false
+                editingHypothetical = null
+            },
+            onDelete =
+                if (currentEditing != null) {
+                    {
+                        hypotheticals = hypotheticals.filterNot { it.id == currentEditing.id }
+                        editingHypothetical = null
+                    }
+                } else {
+                    null
+                },
+            onDismiss = {
+                showAddPlannedSheet = false
+                editingHypothetical = null
+            },
+        )
+    }
+
     inspectedGrade?.let { detail ->
         val key = detail.filterKey
         GradeDetailSheet(
             grade = detail,
+            scale = selectedScale,
+            simulatorMode = simulatorMode,
+            overriddenScore = scoreOverrides[key],
             excluded = key in excludedKeys,
-            superseded = key in supersededKeys,
+            superseded = key in effectiveSupersededKeys,
+            onApplyScoreOverride = { newScore ->
+                scoreOverrides =
+                    if (newScore.isNullOrBlank()) {
+                        scoreOverrides - key
+                    } else {
+                        scoreOverrides + (key to newScore.trim())
+                    }
+            },
             onToggleExclude = {
                 excludedKeys =
                     if (key in excludedKeys) {
@@ -631,16 +848,20 @@ private fun TranscriptLookupConfirmSheet(
 @Composable
 private fun GradesSummaryCard(
     summary: JxfwGradeSummary,
+    officialSummary: JxfwGradeSummary,
+    weightedAverageScore: Double?,
+    gpaDelta: Double?,
+    scale: GpaScale,
+    onSelectScale: (GpaScale) -> Unit,
     gradesState: JxfwGradesState,
-    busy: Boolean,
     filteredByTerm: Boolean,
     hasFilter: Boolean,
-    onRefresh: () -> Unit,
+    hasSimulationEdits: Boolean,
 ) {
     val dash = stringResource(R.string.grades_dash)
     val gpaDisplay =
         summary.weightedGpa?.let {
-            String.format(Locale.US, "%.2f", it)
+            formatGpaForScale(it, scale)
         } ?: dash
     val earnedCreditsText = stringResource(R.string.grades_earned_credits, formatCompactDecimal(summary.earnedCredits))
     val creditsText = stringResource(R.string.grades_total_credits, formatCompactDecimal(summary.totalCredits))
@@ -649,8 +870,21 @@ private fun GradesSummaryCard(
         gradesState.fetchedAt?.let {
             stringResource(R.string.grades_last_fetched, jxfwStamp(it))
         } ?: stringResource(R.string.grades_never_fetched)
+    val avgText =
+        weightedAverageScore?.let {
+            stringResource(R.string.grades_weighted_avg, String.format(Locale.US, "%.1f", it))
+        }
+    val officialBaselineText =
+        if (hasSimulationEdits) {
+            officialSummary.weightedGpa?.let {
+                stringResource(R.string.grades_official_baseline, formatGpaForScale(it, scale))
+            }
+        } else {
+            null
+        }
     val gpaTitleRes =
         when {
+            hasSimulationEdits -> R.string.grades_simulated_gpa
             hasFilter -> R.string.grades_filtered_gpa
             filteredByTerm -> R.string.grades_weighted_gpa_term
             else -> R.string.grades_weighted_gpa
@@ -664,7 +898,7 @@ private fun GradesSummaryCard(
     ExpressiveHeroCard(containerColor = heroBg) {
         Row(
             Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -675,40 +909,51 @@ private fun GradesSummaryCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    gpaDisplay,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = heroFg,
-                )
-            }
-            FilledTonalButton(
-                enabled = !busy,
-                onClick = onRefresh,
-                modifier = Modifier.heightIn(min = 48.dp),
-                colors =
-                    ButtonDefaults.filledTonalButtonColors(
-                        containerColor = scheme.surfaceContainerHigh,
-                        contentColor = scheme.onSurface,
-                    ),
-            ) {
-                if (gradesState.busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        gpaDisplay,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = heroFg,
+                        maxLines = 1,
                     )
-                    Spacer(Modifier.size(8.dp))
-                    Text(stringResource(R.string.grades_refreshing), maxLines = 1)
-                } else {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(stringResource(R.string.grades_refresh), maxLines = 1)
+                    if (gpaDelta != null && (hasSimulationEdits || abs(gpaDelta) >= 0.005)) {
+                        val positive = gpaDelta >= -1e-9
+                        Surface(
+                            shape = CircleShape,
+                            color = if (positive) scheme.primary else MintTheme.colors.removed,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.grades_simulated_delta_badge, formatSignedDelta(gpaDelta, scale)),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (positive) scheme.onPrimary else scheme.onError,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
+            GpaScaleSwitcher(
+                selectedScale = scale,
+                onSelectScale = onSelectScale,
+            )
         }
         Spacer(Modifier.height(10.dp))
+        val metaLine =
+            listOfNotNull(
+                officialBaselineText,
+                avgText,
+                earnedCreditsText,
+                creditsText,
+                countText,
+                fetchedText,
+            ).joinToString(" · ")
         Text(
-            "$earnedCreditsText · $creditsText · $countText · $fetchedText",
+            metaLine,
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = heroSubFg,
         )
@@ -739,8 +984,83 @@ internal fun GradesErrorBanner(
 }
 
 @Composable
+private fun HypotheticalGradeRow(
+    item: JxfwHypotheticalGrade,
+    scale: GpaScale,
+    shape: Shape,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val scaledGpa = remember(item, scale) { JxfwParse.deriveGpaFromScore(item.score, scale) }
+    Surface(
+        shape = shape,
+        color = scheme.surfaceContainerLow,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = stringResource(R.string.grades_sim_planned_name_prefix, item.name),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.grades_sim_planned_meta, formatCompactDecimal(item.credit)),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                ) {
+                    Text(
+                        text = stringResource(R.string.grades_sim_planned_est_score, item.score),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.primary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                scaledGpa?.let { gpa ->
+                    Text(
+                        text =
+                            if (scale == GpaScale.PERCENTAGE_100) {
+                                stringResource(R.string.grades_scale_100_value, formatGpaForScale(gpa, scale))
+                            } else {
+                                stringResource(R.string.grades_gpa_value, formatGpaForScale(gpa, scale))
+                            },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun GradeRow(
     grade: JxfwGrade,
+    scale: GpaScale = GpaScale.GDUT_5,
+    overriddenScore: String? = null,
     showTerm: Boolean,
     excluded: Boolean,
     superseded: Boolean = false,
@@ -750,9 +1070,19 @@ private fun GradeRow(
 ) {
     val ctx = LocalContext.current
     val dash = stringResource(R.string.grades_dash)
-    val isDeferred = JxfwParse.isDeferredGrade(grade)
-    val isUngraded = JxfwParse.isUngradedGrade(grade)
-    val unevaluated = grade.unevaluated
+    val effectiveGrade =
+        remember(grade, overriddenScore) {
+            if (overriddenScore.isNullOrBlank()) {
+                grade
+            } else {
+                JxfwParse.applySimulation(listOf(grade), scoreOverrides = mapOf(grade.filterKey to overriddenScore)).first()
+            }
+        }
+    val hasOverride = !overriddenScore.isNullOrBlank()
+    val isDeferred = JxfwParse.isDeferredGrade(effectiveGrade)
+    val isUngraded = JxfwParse.isUngradedGrade(effectiveGrade)
+    val unevaluated = effectiveGrade.unevaluated
+    val scaledGpa = remember(effectiveGrade, scale) { JxfwParse.gradeGpa(effectiveGrade, scale) }
     val metaParts =
         remember(grade, ctx) {
             buildList {
@@ -770,13 +1100,13 @@ private fun GradeRow(
             unevaluated -> stringResource(R.string.grades_unevaluated_tag)
             isDeferred -> stringResource(R.string.grades_deferred)
             isUngraded -> dash
-            else -> grade.score.ifBlank { dash }
+            else -> effectiveGrade.score.ifBlank { dash }
         }
     val failed =
         !isDeferred &&
             !isUngraded &&
             !superseded &&
-            (grade.gpa == 0.0 || grade.score.toDoubleOrNull()?.let { it < 60.0 } == true)
+            (effectiveGrade.gpa == 0.0 || effectiveGrade.score.toDoubleOrNull()?.let { it < 60.0 } == true)
     val scoreColor =
         when {
             excluded || isDeferred || isUngraded || superseded -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -829,14 +1159,31 @@ private fun GradeRow(
                 }
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    scoreText,
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = scoreColor,
-                    textDecoration = if (superseded && !isDeferred && !isUngraded) TextDecoration.LineThrough else null,
-                    maxLines = 1,
-                )
+                if (hasOverride) {
+                    val originalLabel = grade.score.ifBlank { dash }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.grades_sim_score_override_badge, scoreText, originalLabel),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        scoreText,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = scoreColor,
+                        textDecoration = if (superseded && !isDeferred && !isUngraded) TextDecoration.LineThrough else null,
+                        maxLines = 1,
+                    )
+                }
                 if (superseded) {
                     Text(
                         stringResource(R.string.grades_superseded_tag),
@@ -856,9 +1203,14 @@ private fun GradeRow(
                                 .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onOpenEval),
                     )
                 } else if (!isDeferred && !isUngraded) {
-                    grade.gpa?.let { gpa ->
+                    scaledGpa?.let { gpa ->
                         Text(
-                            stringResource(R.string.grades_gpa_value, formatCompactDecimal(gpa)),
+                            text =
+                                if (scale == GpaScale.PERCENTAGE_100) {
+                                    stringResource(R.string.grades_scale_100_value, formatGpaForScale(gpa, scale))
+                                } else {
+                                    stringResource(R.string.grades_gpa_value, formatCompactDecimal(gpa))
+                                },
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -875,30 +1227,47 @@ private fun formatCompactDecimal(value: Double): String = DecimalFormat("0.##", 
 @Composable
 private fun GradeDetailSheet(
     grade: JxfwGrade,
+    scale: GpaScale = GpaScale.GDUT_5,
+    simulatorMode: Boolean = false,
+    overriddenScore: String? = null,
     excluded: Boolean,
     superseded: Boolean,
+    onApplyScoreOverride: (String?) -> Unit = {},
     onToggleExclude: () -> Unit,
     onOpenEval: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val dash = stringResource(R.string.grades_dash)
-    val isDeferred = JxfwParse.isDeferredGrade(grade)
-    val isUngraded = JxfwParse.isUngradedGrade(grade)
+    var overrideDraft by remember(grade.filterKey, overriddenScore) {
+        mutableStateOf(overriddenScore ?: grade.score)
+    }
+    val effectiveGrade =
+        remember(grade, overriddenScore) {
+            if (overriddenScore.isNullOrBlank()) {
+                grade
+            } else {
+                JxfwParse.applySimulation(listOf(grade), scoreOverrides = mapOf(grade.filterKey to overriddenScore)).first()
+            }
+        }
+    val isDeferred = JxfwParse.isDeferredGrade(effectiveGrade)
+    val isUngraded = JxfwParse.isUngradedGrade(effectiveGrade)
+    val scaledGpa = remember(effectiveGrade, scale) { JxfwParse.gradeGpa(effectiveGrade, scale) }
+    val draftGpa = remember(overrideDraft, scale) { JxfwParse.deriveGpaFromScore(overrideDraft, scale) }
     val scoreText =
         when {
-            grade.unevaluated -> stringResource(R.string.grades_unevaluated_tag)
+            effectiveGrade.unevaluated -> stringResource(R.string.grades_unevaluated_tag)
             isDeferred -> stringResource(R.string.grades_deferred)
             isUngraded -> dash
-            else -> grade.score.ifBlank { dash }
+            else -> effectiveGrade.score.ifBlank { dash }
         }
     val failed =
         !isDeferred &&
             !isUngraded &&
             !superseded &&
-            (grade.gpa == 0.0 || grade.score.toDoubleOrNull()?.let { it < 60.0 } == true)
+            (effectiveGrade.gpa == 0.0 || effectiveGrade.score.toDoubleOrNull()?.let { it < 60.0 } == true)
     val scoreColor =
         when {
-            excluded || isDeferred || isUngraded || superseded || grade.unevaluated -> MaterialTheme.colorScheme.onSurfaceVariant
+            excluded || isDeferred || isUngraded || superseded || effectiveGrade.unevaluated -> MaterialTheme.colorScheme.onSurfaceVariant
             failed -> MintTheme.colors.removed
             else -> MaterialTheme.colorScheme.primary
         }
@@ -935,14 +1304,83 @@ private fun GradeDetailSheet(
                         color = scoreColor,
                         maxLines = 1,
                     )
-                    if (!grade.unevaluated && !isDeferred && !isUngraded) {
-                        grade.gpa?.let { gpa ->
+                    if (!effectiveGrade.unevaluated && !isDeferred && !isUngraded) {
+                        scaledGpa?.let { gpa ->
                             Text(
-                                stringResource(R.string.grades_gpa_value, formatCompactDecimal(gpa)),
+                                text =
+                                    if (scale == GpaScale.PERCENTAGE_100) {
+                                        stringResource(R.string.grades_scale_100_value, formatGpaForScale(gpa, scale))
+                                    } else {
+                                        stringResource(R.string.grades_gpa_value, formatCompactDecimal(gpa))
+                                    },
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
+                        }
+                    }
+                }
+            }
+
+            if (simulatorMode || !overriddenScore.isNullOrBlank()) {
+                SectionLabel(
+                    stringResource(R.string.grades_sim_override_section),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                MintCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = stringResource(R.string.grades_sim_override_official_hint, grade.score.ifBlank { dash }),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TonalField(
+                            label = stringResource(R.string.grades_sim_override_field_label),
+                            value = overrideDraft,
+                            onChange = { overrideDraft = it },
+                            isError = overrideDraft.isNotBlank() && draftGpa == null,
+                            supporting =
+                                if (draftGpa != null) {
+                                    if (scale == GpaScale.PERCENTAGE_100) {
+                                        stringResource(R.string.grades_scale_100_value, formatGpaForScale(draftGpa, scale))
+                                    } else {
+                                        stringResource(R.string.grades_gpa_value, formatGpaForScale(draftGpa, scale))
+                                    }
+                                } else if (overrideDraft.isNotBlank()) {
+                                    stringResource(R.string.grades_sim_override_invalid)
+                                } else {
+                                    null
+                                },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (!overriddenScore.isNullOrBlank()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        overrideDraft = grade.score
+                                        onApplyScoreOverride(null)
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                ) {
+                                    Text(stringResource(R.string.grades_sim_override_restore), maxLines = 1)
+                                }
+                            }
+                            Button(
+                                enabled = draftGpa != null && overrideDraft.trim() != (overriddenScore ?: grade.score).trim(),
+                                onClick = {
+                                    val trimmed = overrideDraft.trim()
+                                    if (trimmed == grade.score.trim()) {
+                                        onApplyScoreOverride(null)
+                                    } else {
+                                        onApplyScoreOverride(trimmed)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            ) {
+                                Text(stringResource(R.string.grades_sim_override_apply), maxLines = 1)
+                            }
                         }
                     }
                 }
