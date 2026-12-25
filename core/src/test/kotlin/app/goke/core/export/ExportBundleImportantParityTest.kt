@@ -1,5 +1,6 @@
 package app.goke.core.export
 
+import app.goke.core.model.Event
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.util.MintJson
@@ -7,8 +8,10 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.LocalDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -179,5 +182,136 @@ class ExportBundleImportantParityTest {
         val task = decoded.snapshot.tasks.single()
         assertTrue(task.important)
         assertTrue(task.isImportant)
+    }
+
+    @Test
+    fun `decoding iOS ExportBundle with Event important true preserves flag across round trip`() {
+        val iosJson =
+            """
+            {
+              "app": "goke-ios",
+              "version": 1,
+              "exportedAt": 1766486400000,
+              "snapshot": {
+                "semesters": [],
+                "courses": [],
+                "exceptions": [],
+                "events": [
+                  {
+                    "id": "ios-ev-1",
+                    "title": "Defense",
+                    "start": "2026-06-15T09:00",
+                    "end": "2026-06-15T11:00",
+                    "important": true,
+                    "updatedAt": 1766486400000
+                  },
+                  {
+                    "id": "ios-ev-2",
+                    "title": "Casual meeting",
+                    "start": "2026-06-16T14:00",
+                    "end": "2026-06-16T15:00",
+                    "updatedAt": 1766486400000
+                  }
+                ],
+                "tasks": [],
+                "lists": []
+              }
+            }
+            """.trimIndent()
+
+        val decoded = ExportBundle.fromJson(iosJson)
+        val importantEvent = decoded.snapshot.events.first { it.id == "ios-ev-1" }
+        val normalEvent = decoded.snapshot.events.first { it.id == "ios-ev-2" }
+
+        assertTrue(importantEvent.important)
+        assertFalse(normalEvent.important)
+
+        val reExported = decoded.toJson(pretty = false)
+        val eventsArr =
+            MintJson
+                .parseToJsonElement(reExported)
+                .jsonObject
+                .getValue("snapshot")
+                .jsonObject
+                .getValue("events")
+                .jsonArray
+        val exportedImportant = eventsArr.first { it.jsonObject["id"]?.jsonPrimitive?.content == "ios-ev-1" }.jsonObject
+        assertEquals(true, exportedImportant["important"]?.jsonPrimitive?.booleanOrNull)
+
+        val roundTripped = ExportBundle.fromJson(reExported)
+        assertTrue(
+            roundTripped.snapshot.events
+                .first { it.id == "ios-ev-1" }
+                .important,
+        )
+        assertFalse(
+            roundTripped.snapshot.events
+                .first { it.id == "ios-ev-2" }
+                .important,
+        )
+
+        val constructed =
+            Event(
+                id = "ev-new",
+                title = "Exam review",
+                start = LocalDateTime.of(2026, 6, 17, 10, 0),
+                end = LocalDateTime.of(2026, 6, 17, 12, 0),
+                important = true,
+            )
+        val exportedNew = ExportBundle(exportedAt = 1L, snapshot = Snapshot(events = listOf(constructed))).toJson(pretty = false)
+        assertTrue(
+            ExportBundle
+                .fromJson(exportedNew)
+                .snapshot.events
+                .single()
+                .important,
+        )
+    }
+
+    @Test
+    fun `fromJson rejects unsupported backup schema versions above or below 1`() {
+        val futureJson =
+            """
+            {
+              "app": "goke",
+              "version": 2,
+              "exportedAt": 1766486400000,
+              "snapshot": {
+                "semesters": [],
+                "courses": [],
+                "exceptions": [],
+                "events": [],
+                "tasks": [],
+                "lists": []
+              }
+            }
+            """.trimIndent()
+
+        val futureEx = assertFailsWith<UnsupportedBackupVersionException> { ExportBundle.fromJson(futureJson) }
+        assertEquals(2, futureEx.foundVersion)
+
+        val zeroJson =
+            """
+            {
+              "app": "goke",
+              "version": 0,
+              "exportedAt": 1766486400000,
+              "snapshot": {}
+            }
+            """.trimIndent()
+        val zeroEx = assertFailsWith<UnsupportedBackupVersionException> { ExportBundle.fromJson(zeroJson) }
+        assertEquals(0, zeroEx.foundVersion)
+
+        val negativeJson =
+            """
+            {
+              "app": "goke",
+              "version": -1,
+              "exportedAt": 1766486400000,
+              "snapshot": {}
+            }
+            """.trimIndent()
+        val negEx = assertFailsWith<UnsupportedBackupVersionException> { ExportBundle.fromJson(negativeJson) }
+        assertEquals(-1, negEx.foundVersion)
     }
 }

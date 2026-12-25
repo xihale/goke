@@ -70,17 +70,7 @@ class MintDb(
     ) {
         val db = writableDatabase
         db.transaction {
-            for (r in upserts) {
-                val v =
-                    ContentValues().apply {
-                        put("id", r.id)
-                        put("kind", r::class.simpleName ?: "")
-                        put("json", MintJson.encodeToString(Record.serializer(), r))
-                        put("updated_at", r.updatedAt)
-                        if (r.deletedAt != null) put("deleted_at", r.deletedAt) else putNull("deleted_at")
-                    }
-                insertWithOnConflict("records", null, v, SQLiteDatabase.CONFLICT_REPLACE)
-            }
+            upsertRecords(this, upserts)
             for (id in deletes) delete("records", "id = ?", arrayOf(id))
             if (op != null) {
                 val v =
@@ -105,6 +95,32 @@ class MintDb(
             if (markUndone != null) {
                 execSQL("UPDATE oplog SET undone_at = ? WHERE id = ?", arrayOf<Any?>(markUndone.second, markUndone.first))
             }
+        }
+    }
+
+    /** 单事务原子替换：清空 records/oplog 并写入全量记录；中途失败时整体回滚。 */
+    fun replaceAll(records: Collection<Record>) {
+        writableDatabase.transaction {
+            delete("records", null, null)
+            delete("oplog", null, null)
+            upsertRecords(this, records)
+        }
+    }
+
+    private fun upsertRecords(
+        db: SQLiteDatabase,
+        upserts: Collection<Record>,
+    ) {
+        for (r in upserts) {
+            val v =
+                ContentValues().apply {
+                    put("id", r.id)
+                    put("kind", r::class.simpleName ?: "")
+                    put("json", MintJson.encodeToString(Record.serializer(), r))
+                    put("updated_at", r.updatedAt)
+                    if (r.deletedAt != null) put("deleted_at", r.deletedAt) else putNull("deleted_at")
+                }
+            db.replaceOrThrow("records", null, v)
         }
     }
 

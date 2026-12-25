@@ -70,6 +70,7 @@ import app.goke.core.export.ExportBundle
 import app.goke.core.export.SharedTimetable
 import app.goke.core.export.SharedTimetableImport
 import app.goke.core.export.SharedTimetablePayload
+import app.goke.core.export.UnsupportedBackupVersionException
 import app.goke.core.importer.IcsCalendar
 import app.goke.core.importer.IcsImporter
 import app.goke.core.importer.IcsParser
@@ -157,6 +158,11 @@ internal sealed class BackupLoadException(
         cause: Throwable? = null,
     ) : BackupLoadException(cause)
 
+    class UnsupportedVersion(
+        val version: Int,
+        cause: Throwable? = null,
+    ) : BackupLoadException(cause)
+
     class IoError(
         cause: Throwable? = null,
     ) : BackupLoadException(cause)
@@ -197,6 +203,8 @@ internal fun parseBackupStream(
         }
     return try {
         ExportBundle.fromJson(text)
+    } catch (e: UnsupportedBackupVersionException) {
+        throw BackupLoadException.UnsupportedVersion(e.foundVersion, e)
     } catch (e: SerializationException) {
         throw BackupLoadException.InvalidFormat(e)
     } catch (e: IllegalArgumentException) {
@@ -213,6 +221,7 @@ internal fun backupLoadErrorMessage(
     when (error) {
         is BackupLoadException.TooLarge -> ctx.getString(R.string.restore_failed_too_large)
         is BackupLoadException.InvalidFormat -> ctx.getString(R.string.restore_failed_invalid_json)
+        is BackupLoadException.UnsupportedVersion -> ctx.getString(R.string.restore_failed_unsupported_version, error.version)
         is BackupLoadException.IoError, is IOException -> ctx.getString(R.string.restore_failed_io)
         else -> ctx.getString(R.string.restore_failed)
     }
@@ -962,6 +971,7 @@ internal fun classifyTextImport(
     name: String,
     text: String,
     unsupportedMessage: String,
+    unsupportedVersionMessage: (Int) -> String = { unsupportedMessage },
 ): ImportState =
     when {
         ShiftCsvImporter.looksLikeShiftCsv(text) -> {
@@ -977,19 +987,16 @@ internal fun classifyTextImport(
         }
 
         else -> {
-            val bundle =
-                try {
-                    ExportBundle.fromJson(text)
-                } catch (_: SerializationException) {
-                    null
-                } catch (_: IllegalArgumentException) {
-                    null
-                } catch (_: IllegalStateException) {
-                    null
-                }
-            if (bundle != null) {
+            try {
+                val bundle = ExportBundle.fromJson(text)
                 ImportState.Ready(ImportState.Kind.BACKUP_JSON, null, text, backupBundle = bundle)
-            } else {
+            } catch (e: UnsupportedBackupVersionException) {
+                ImportState.Failed(unsupportedVersionMessage(e.foundVersion))
+            } catch (_: SerializationException) {
+                ImportState.Failed(unsupportedMessage)
+            } catch (_: IllegalArgumentException) {
+                ImportState.Failed(unsupportedMessage)
+            } catch (_: IllegalStateException) {
                 ImportState.Failed(unsupportedMessage)
             }
         }
@@ -1009,6 +1016,7 @@ fun ImportScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -1081,7 +1089,14 @@ fun ImportScreen(
                                     ImportState.Ready(kind, bytes, null)
                                 } else {
                                     val text = readUtf8Bounded(input, MAX_IMPORT_BYTES, tooLargeMsg)
-                                    classifyTextImport(name, text, unsupportedMsg)
+                                    classifyTextImport(
+                                        name = name,
+                                        text = text,
+                                        unsupportedMessage = unsupportedMsg,
+                                        unsupportedVersionMessage = { version ->
+                                            resources.getString(R.string.restore_failed_unsupported_version, version)
+                                        },
+                                    )
                                 }
                             }
                     }

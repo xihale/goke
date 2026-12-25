@@ -21,6 +21,15 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.time.Instant
 
+/** 备份文件 schema 版本不受当前应用支持。 */
+class UnsupportedBackupVersionException(
+    val foundVersion: Int,
+    val minSupportedVersion: Int = ExportBundle.MIN_SUPPORTED_VERSION,
+    val maxSupportedVersion: Int = ExportBundle.MAX_SUPPORTED_VERSION,
+) : Exception(
+        "Unsupported backup version: $foundVersion (supported: $minSupportedVersion..$maxSupportedVersion)",
+    )
+
 /** JSON 导出 / 备份格式。 */
 @Serializable
 data class ExportBundle(
@@ -32,10 +41,14 @@ data class ExportBundle(
     fun toJson(pretty: Boolean = true): String = (if (pretty) PRETTY else MintJson).encodeToString(serializer(), normalize(this))
 
     companion object {
+        const val MIN_SUPPORTED_VERSION = 1
+        const val MAX_SUPPORTED_VERSION = 1
+
         private val PRETTY = Json(MintJson) { prettyPrint = true }
 
         fun fromJson(text: String): ExportBundle {
             val root = MintJson.parseToJsonElement(text).jsonObject
+            validateRawVersion(root)
             val bundle =
                 if ("snapshot" in root) {
                     MintJson.decodeFromJsonElement(serializer(), root)
@@ -44,7 +57,25 @@ data class ExportBundle(
                 } else {
                     MintJson.decodeFromJsonElement(serializer(), root)
                 }
+            validateVersion(bundle.version)
             return normalize(bundle)
+        }
+
+        private fun validateRawVersion(root: JsonObject) {
+            val rawVersion = root["version"] ?: return
+            val primitive = rawVersion.jsonPrimitive
+            if (primitive.isString) return
+            val parsed = primitive.longOrNull ?: return
+            if (parsed < MIN_SUPPORTED_VERSION || parsed > MAX_SUPPORTED_VERSION) {
+                val found = parsed.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+                throw UnsupportedBackupVersionException(found)
+            }
+        }
+
+        private fun validateVersion(version: Int) {
+            if (version < MIN_SUPPORTED_VERSION || version > MAX_SUPPORTED_VERSION) {
+                throw UnsupportedBackupVersionException(version)
+            }
         }
 
         private fun normalize(bundle: ExportBundle): ExportBundle {
