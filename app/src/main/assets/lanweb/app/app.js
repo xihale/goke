@@ -154,7 +154,9 @@
     tasks: new Map(),
     taskLists: new Map(),
     parcelHighlights: {},
+    parcelHighlightsRev: '',
     serverWorkStudy: null,
+    workStudyRev: '',
     wsWageTouched: savedHourlyWage !== null,
     wsOnePeriodOneHourTouched: savedOnePeriodOneHour !== null,
 
@@ -2030,8 +2032,11 @@
 
   function hasParcelHighlightsDiff(current, incoming) {
     if (!incoming || typeof incoming !== 'object') return false;
-    for (const [k, v] of Object.entries(incoming)) {
-      if (current[k] !== v) return true;
+    const cur = current && typeof current === 'object' ? current : {};
+    const incKeys = Object.keys(incoming);
+    if (Object.keys(cur).length !== incKeys.length) return true;
+    for (const k of incKeys) {
+      if (cur[k] !== incoming[k]) return true;
     }
     return false;
   }
@@ -2108,7 +2113,9 @@
         state.tasks.clear();
         state.taskLists.clear();
         state.parcelHighlights = {};
+        state.parcelHighlightsRev = '';
         state.serverWorkStudy = null;
+        state.workStudyRev = '';
       }
       let hasDataChanged = false;
       const changedKinds = new Set();
@@ -2120,8 +2127,16 @@
       let guard = 0;
       while (more && guard < 40) {
         guard += 1;
-        const passiveQuery = passive ? '&passive=1' : '';
-        const res = await apiFetch(`/api/v1/sync/pull?since=${state.cursor}&limit=500${passiveQuery}`);
+        const params = new URLSearchParams({
+          since: String(state.cursor),
+          limit: '500',
+        });
+        if (passive) params.set('passive', '1');
+        if (state.cursor > 0) {
+          if (state.parcelHighlightsRev) params.set('parcelHighlightsRev', state.parcelHighlightsRev);
+          if (state.workStudyRev) params.set('workStudyRev', state.workStudyRev);
+        }
+        const res = await apiFetch(`/api/v1/sync/pull?${params.toString()}`);
         if (!res.ok) throw new Error(`同步失败 (${res.status})`);
         const payload = await res.json();
         const records = payload.records || [];
@@ -2138,9 +2153,15 @@
         if (typeof payload.cursor === 'number') {
           state.cursor = payload.cursor;
         }
+        if (typeof payload.parcelHighlightsRev === 'string') {
+          state.parcelHighlightsRev = payload.parcelHighlightsRev;
+        }
+        if (typeof payload.workStudyRev === 'string') {
+          state.workStudyRev = payload.workStudyRev;
+        }
         if (payload.parcelHighlights && typeof payload.parcelHighlights === 'object') {
           if (hasParcelHighlightsDiff(state.parcelHighlights, payload.parcelHighlights)) {
-            state.parcelHighlights = Object.assign({}, state.parcelHighlights, payload.parcelHighlights);
+            state.parcelHighlights = Object.assign({}, payload.parcelHighlights);
             parcelHighlightsChanged = true;
             hasDataChanged = true;
           }
@@ -2249,6 +2270,7 @@
       }
       if (touchedWorkStudy) {
         state.serverWorkStudy = null;
+        state.workStudyRev = '';
       }
       state.lastSyncAt = new Date();
       setConnectionState('online');

@@ -13,6 +13,7 @@ import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
 import app.goke.core.util.Ids
 import app.goke.core.util.MintJson
+import app.goke.core.workstudy.WorkStudyLogic
 import app.goke.data.Settings
 import app.goke.lanweb.LanWebServer
 import app.goke.lanweb.McpStatusPayload
@@ -43,8 +44,11 @@ import java.net.URL
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SmokeTestApp::class, sdk = [35])
@@ -53,6 +57,8 @@ class LanWebServerTest {
     private lateinit var server: LanWebServer
     private val fakeClock = AtomicLong(1_700_000_000_000L)
     private val activityCount = AtomicInteger(0)
+    private val parcelExtractCount = AtomicInteger(0)
+    private val workStudySummarizeCount = AtomicInteger(0)
     private var currentPin = "482913"
     private var fakeNow: LocalDateTime = LocalDateTime.of(2026, 9, 2, 12, 0)
     private var fakeSettings: Settings = Settings(workStudyHourlyWage = 25.0f, workStudyOnePeriodOneHour = false)
@@ -85,6 +91,21 @@ class LanWebServerTest {
                     settingsProvider = { fakeSettings },
                     nowProvider = { fakeNow },
                     mcpStatusProvider = { fakeMcpStatus },
+                    parcelKeyLocationExtractor = { raw ->
+                        parcelExtractCount.incrementAndGet()
+                        ParcelPlaceHighlight.extractKeyLocation(raw)
+                    },
+                    workStudySummarizer = { snapshot, month, hourlyWage, courseTitle, onePeriodOneHour, now ->
+                        workStudySummarizeCount.incrementAndGet()
+                        WorkStudyLogic.summarizeMonth(
+                            snapshot = snapshot,
+                            month = month,
+                            hourlyWage = hourlyWage,
+                            courseTitle = courseTitle,
+                            onePeriodOneHour = onePeriodOneHour,
+                            now = now,
+                        )
+                    },
                 )
             server.start()
         }
@@ -579,6 +600,413 @@ class LanWebServerTest {
             }
         val validStatus = sendRaw(validChunked)
         assertTrue("Expected 200 for valid chunked login but got: $validStatus", validStatus.contains(" 200 "))
+    }
+
+    @Test
+    fun idlePullsMemoizeDiffsAndOmitUnchangedDerivedPayloadsAcross100Polls() =
+        runBlocking {
+            val existingSem =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester
+            val sem =
+                (existingSem ?: Semester(id = "sem-idle-1", name = "2026 秋", week1Monday = LocalDate.of(2026, 8, 31)))
+                    .copy(
+                        name = "2026 秋",
+                        week1Monday = LocalDate.of(2026, 8, 31),
+                        totalWeeks = 20,
+                        isCurrent = true,
+                        updatedAt = maxOf(fakeClock.get(), existingSem?.updatedAt ?: 0L) + 10L,
+                    )
+            val shift =
+                Course(
+                    id = "course-idle-shift",
+                    semesterId = sem.id,
+                    name = "图书馆排班",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(2),
+                    kind = EventKind.SHIFT,
+                    startTime = LocalTime.of(8, 30),
+                    endTime = LocalTime.of(10, 30),
+                    updatedAt = fakeClock.get() + 20L,
+                )
+            val parcel =
+                Task(
+                    id = "task-idle-parcel",
+                    title = "顺丰快递取件",
+                    source = Source.PARCEL,
+                    extra = mapOf("code" to "12-34", "place" to "大学城西四东侧3号丰巢智能快递柜"),
+                    updatedAt = fakeClock.get() + 30L,
+                )
+            val changes =
+                buildList {
+                    if (existingSem == null) add(Change.Add(sem)) else add(Change.Modify(existingSem, sem))
+                    add(Change.Add(shift))
+                    add(Change.Add(parcel))
+                }
+            app.repo.commit(ChangeSet(Ids.next(), "初始化测试数据", Source.MANUAL, fakeClock.get(), changes))
+
+            val token = login()
+            val initialRes = request("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token)
+            assertEquals(200, initialRes.code)
+            val initialObj = MintJson.parseToJsonElement(initialRes.body).jsonObject
+            val cursor = initialObj["cursor"]!!.jsonPrimitive.long
+            val parcelRev = initialObj["parcelHighlightsRev"]!!.jsonPrimitive.content
+            val workStudyRev = initialObj["workStudyRev"]!!.jsonPrimitive.content
+            assertTrue(parcelRev.isNotEmpty())
+            assertTrue(workStudyRev.isNotEmpty())
+            assertTrue("parcelHighlights" in initialObj)
+            assertTrue("workStudy" in initialObj)
+            assertEquals(1, server.reconcileDiffCount)
+            assertEquals(1, parcelExtractCount.get())
+            assertEquals(1, workStudySummarizeCount.get())
+
+            // 100 consecutive idle pulls with matching cursor & derived revisions
+            repeat(100) {
+                val idleRes =
+                    request(
+                        "GET",
+                        "/api/v1/sync/pull?since=$cursor&limit=100&passive=1" +
+                            "&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev",
+                        bearer = token,
+                    )
+                assertEquals(200, idleRes.code)
+                val idleObj = MintJson.parseToJsonElement(idleRes.body).jsonObject
+                assertEquals(0, idleObj["records"]!!.jsonArray.size)
+                assertEquals(cursor, idleObj["cursor"]!!.jsonPrimitive.long)
+                assertFalse(idleObj["more"]!!.jsonPrimitive.boolean)
+                assertFalse("parcelHighlights" in idleObj)
+                assertFalse("workStudy" in idleObj)
+                assertEquals(parcelRev, idleObj["parcelHighlightsRev"]!!.jsonPrimitive.content)
+                assertEquals(workStudyRev, idleObj["workStudyRev"]!!.jsonPrimitive.content)
+                assertTrue("Idle response should be minimal: ${idleRes.body}", idleRes.body.length < 160)
+            }
+
+            assertEquals(1, server.reconcileDiffCount)
+            assertEquals(1, parcelExtractCount.get())
+            assertEquals(1, workStudySummarizeCount.get())
+
+            // Full reset (since=0) with matching revisions still returns full cached derived payloads
+            val resetRes =
+                request(
+                    "GET",
+                    "/api/v1/sync/pull?since=0&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev",
+                    bearer = token,
+                )
+            assertEquals(200, resetRes.code)
+            val resetObj = MintJson.parseToJsonElement(resetRes.body).jsonObject
+            assertTrue("parcelHighlights" in resetObj)
+            assertTrue("workStudy" in resetObj)
+            assertEquals(1, server.reconcileDiffCount)
+            assertEquals(1, parcelExtractCount.get())
+            assertEquals(1, workStudySummarizeCount.get())
+        }
+
+    @Test
+    fun workStudyCacheInvalidatesOnSettingsShiftEndAndMonthRollover() =
+        runBlocking {
+            val existingSem =
+                app.repo.snapshot.value
+                    .live()
+                    .currentSemester
+            val sem =
+                (existingSem ?: Semester(id = "sem-ws-inv", name = "2026 秋", week1Monday = LocalDate.of(2026, 8, 31)))
+                    .copy(
+                        name = "2026 秋",
+                        week1Monday = LocalDate.of(2026, 8, 31),
+                        totalWeeks = 20,
+                        isCurrent = true,
+                        updatedAt = maxOf(fakeClock.get(), existingSem?.updatedAt ?: 0L) + 10L,
+                    )
+            // Week 2 Monday is 2026-09-07 08:30-10:00 (1.5h literal, 2.0h when onePeriodOneHour=true)
+            val shift =
+                Course(
+                    id = "course-ws-inv",
+                    semesterId = sem.id,
+                    name = "图书馆排班",
+                    dayOfWeek = 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(2),
+                    kind = EventKind.SHIFT,
+                    startTime = LocalTime.of(8, 30),
+                    endTime = LocalTime.of(10, 0),
+                    updatedAt = fakeClock.get() + 20L,
+                )
+            val changes =
+                buildList {
+                    if (existingSem == null) add(Change.Add(sem)) else add(Change.Modify(existingSem, sem))
+                    add(Change.Add(shift))
+                }
+            app.repo.commit(ChangeSet(Ids.next(), "新增排班", Source.MANUAL, fakeClock.get(), changes))
+
+            val token = login()
+            val p1 = MintJson.parseToJsonElement(request("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token).body).jsonObject
+            val cursor = p1["cursor"]!!.jsonPrimitive.long
+            val parcelRev = p1["parcelHighlightsRev"]!!.jsonPrimitive.content
+            var wsRev = p1["workStudyRev"]!!.jsonPrimitive.content
+            assertEquals(1.5, p1["workStudy"]!!.jsonObject["totalHours"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(0.0, p1["workStudy"]!!.jsonObject["workedHours"]!!.jsonPrimitive.double, 1e-4)
+            assertEquals(25.0, p1["workStudy"]!!.jsonObject["hourlyWage"]!!.jsonPrimitive.double, 1e-4)
+
+            // 1. Change hourlyWage -> invalidates workStudy cache & advances workStudyRev
+            fakeSettings = fakeSettings.copy(workStudyHourlyWage = 30.0f)
+            val p2 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertFalse("parcelHighlights" in p2)
+            assertTrue("workStudy" in p2)
+            assertEquals(30.0, p2["workStudy"]!!.jsonObject["hourlyWage"]!!.jsonPrimitive.double, 1e-4)
+            val wsRev2 = p2["workStudyRev"]!!.jsonPrimitive.content
+            assertTrue(wsRev2 != wsRev)
+            wsRev = wsRev2
+
+            // 2. Change onePeriodOneHour -> invalidates workStudy cache & delivers 2.0h
+            fakeSettings = fakeSettings.copy(workStudyOnePeriodOneHour = true)
+            val p3 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("workStudy" in p3)
+            assertEquals(2.0, p3["workStudy"]!!.jsonObject["totalHours"]!!.jsonPrimitive.double, 1e-4)
+            val wsRev3 = p3["workStudyRev"]!!.jsonPrimitive.content
+            assertTrue(wsRev3 != wsRev)
+            wsRev = wsRev3
+
+            // 3. Advance nowProvider just before shift end (2026-09-07 09:59) -> still cache hit
+            val beforeBoundaryCount = workStudySummarizeCount.get()
+            fakeNow = LocalDateTime.of(2026, 9, 7, 9, 59)
+            val pBefore =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertFalse("workStudy" in pBefore)
+            assertEquals(beforeBoundaryCount, workStudySummarizeCount.get())
+
+            // 4. Advance nowProvider past shift end (2026-09-07 10:00) -> invalidates cache & marks shift worked
+            fakeNow = LocalDateTime.of(2026, 9, 7, 10, 0)
+            val pAfterShift =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("workStudy" in pAfterShift)
+            assertEquals(2.0, pAfterShift["workStudy"]!!.jsonObject["workedHours"]!!.jsonPrimitive.double, 1e-4)
+            assertTrue(
+                pAfterShift["workStudy"]!!
+                    .jsonObject["shifts"]!!
+                    .jsonArray[0]
+                    .jsonObject["worked"]!!
+                    .jsonPrimitive.boolean,
+            )
+            val wsRev4 = pAfterShift["workStudyRev"]!!.jsonPrimitive.content
+            assertTrue(wsRev4 != wsRev)
+            wsRev = wsRev4
+
+            // 5. Advance nowProvider across month rollover (2026-10-01 00:00) -> invalidates cache for new month
+            fakeNow = LocalDateTime.of(2026, 10, 1, 0, 0)
+            val pNextMonth =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("workStudy" in pNextMonth)
+            assertEquals("2026-10", pNextMonth["workStudy"]!!.jsonObject["month"]!!.jsonPrimitive.content)
+            assertEquals(0, pNextMonth["workStudy"]!!.jsonObject["shifts"]!!.jsonArray.size)
+            assertTrue(pNextMonth["workStudyRev"]!!.jsonPrimitive.content != wsRev)
+        }
+
+    @Test
+    fun parcelHighlightsCacheInvalidatesOnAddEditAndUndo() =
+        runBlocking {
+            val token = login()
+            val p0 = MintJson.parseToJsonElement(request("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token).body).jsonObject
+            var cursor = p0["cursor"]!!.jsonPrimitive.long
+            var parcelRev = p0["parcelHighlightsRev"]!!.jsonPrimitive.content
+            val wsRev = p0["workStudyRev"]!!.jsonPrimitive.content
+
+            // 1. Add parcel task
+            val place1 = "大学城西四东侧3号丰巢智能快递柜"
+            val parcel1 =
+                Task(
+                    id = "parcel-inv-1",
+                    title = "快递取件",
+                    source = Source.PARCEL,
+                    extra = mapOf("code" to "11-22", "place" to place1),
+                    updatedAt = fakeClock.get() + 10L,
+                )
+            val addCs = ChangeSet(Ids.next(), "新增快递", Source.MANUAL, fakeClock.get(), listOf(Change.Add(parcel1)))
+            app.repo.commit(addCs)
+
+            val p1 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("parcelHighlights" in p1)
+            assertFalse("workStudy" in p1)
+            assertEquals(
+                ParcelPlaceHighlight.extractKeyLocation(place1),
+                p1["parcelHighlights"]!!.jsonObject[parcel1.id]!!.jsonPrimitive.content,
+            )
+            val parcelRev1 = p1["parcelHighlightsRev"]!!.jsonPrimitive.content
+            assertTrue(parcelRev1 != parcelRev)
+            parcelRev = parcelRev1
+            cursor = p1["cursor"]!!.jsonPrimitive.long
+
+            // 2. Edit parcel task place
+            val place2 = "生活区菜鸟驿站2号货架"
+            val parcel2 = parcel1.copy(extra = mapOf("code" to "11-22", "place" to place2), updatedAt = fakeClock.get() + 20L)
+            val editCs = ChangeSet(Ids.next(), "编辑快递", Source.MANUAL, fakeClock.get(), listOf(Change.Modify(parcel1, parcel2)))
+            app.repo.commit(editCs)
+
+            val p2 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("parcelHighlights" in p2)
+            assertEquals(
+                ParcelPlaceHighlight.extractKeyLocation(place2),
+                p2["parcelHighlights"]!!.jsonObject[parcel1.id]!!.jsonPrimitive.content,
+            )
+            val parcelRev2 = p2["parcelHighlightsRev"]!!.jsonPrimitive.content
+            assertTrue(parcelRev2 != parcelRev)
+            parcelRev = parcelRev2
+            cursor = p2["cursor"]!!.jsonPrimitive.long
+
+            // 3. Undo edit & add -> parcel highlights becomes empty and advances rev
+            assertTrue(app.repo.undo(editCs.id))
+            assertTrue(app.repo.undo(addCs.id))
+
+            val p3 =
+                MintJson
+                    .parseToJsonElement(
+                        request(
+                            "GET",
+                            "/api/v1/sync/pull?since=$cursor&limit=100&parcelHighlightsRev=$parcelRev&workStudyRev=$wsRev",
+                            bearer = token,
+                        ).body,
+                    ).jsonObject
+            assertTrue("parcelHighlights" in p3)
+            assertEquals(0, p3["parcelHighlights"]!!.jsonObject.size)
+            assertTrue(p3["parcelHighlightsRev"]!!.jsonPrimitive.content != parcelRev)
+        }
+
+    @Test
+    fun concurrentPushDoesNotWaitOnDerivedPayloadComputation() {
+        val enteredWorkStudy = CountDownLatch(1)
+        val releaseWorkStudy = CountDownLatch(1)
+        val blockingServer =
+            LanWebServer(
+                repo = app.repo,
+                assetOpener = { path -> testAssets[path]?.let(::ByteArrayInputStream) },
+                host = "127.0.0.1",
+                port = 0,
+                pinProvider = { currentPin },
+                clock = { fakeClock.get() },
+                settingsProvider = { fakeSettings },
+                nowProvider = { fakeNow },
+                workStudySummarizer = { snapshot, month, hourlyWage, courseTitle, onePeriodOneHour, now ->
+                    enteredWorkStudy.countDown()
+                    releaseWorkStudy.await(5, TimeUnit.SECONDS)
+                    WorkStudyLogic.summarizeMonth(
+                        snapshot = snapshot,
+                        month = month,
+                        hourlyWage = hourlyWage,
+                        courseTitle = courseTitle,
+                        onePeriodOneHour = onePeriodOneHour,
+                        now = now,
+                    )
+                },
+            )
+        blockingServer.start()
+        try {
+            fun req(
+                method: String,
+                path: String,
+                body: String? = null,
+                bearer: String? = null,
+            ): HttpResult {
+                val conn = (URL("http://127.0.0.1:${blockingServer.boundPort}$path").openConnection() as HttpURLConnection)
+                conn.requestMethod = method
+                conn.connectTimeout = 3_000
+                conn.readTimeout = 5_000
+                if (bearer != null) conn.setRequestProperty("Authorization", "Bearer $bearer")
+                if (body != null) {
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                conn.disconnect()
+                return HttpResult(code, emptyMap(), text)
+            }
+
+            val loginBody = req("POST", "/api/v1/login", """{"username":"lan","password":"$currentPin"}""").body
+            val token =
+                MintJson
+                    .parseToJsonElement(loginBody)
+                    .jsonObject["token"]!!
+                    .jsonPrimitive.content
+
+            var pullCode = 0
+            val pullThread =
+                thread {
+                    pullCode = req("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token).code
+                }
+
+            assertTrue("Pull should enter workStudySummarizer", enteredWorkStudy.await(5, TimeUnit.SECONDS))
+
+            // While pull is blocked inside workStudySummarizer, push must complete without waiting for releaseWorkStudy
+            val newTask = Task(id = "concurrent-push-task", title = "并发写入", updatedAt = fakeClock.get() + 500L)
+            val pushBody = """{"records":[${MintJson.encodeToString(WireRecord.serializer(), SyncCodec.encode(newTask))}]}"""
+            val pushRes = req("POST", "/api/v1/sync/push", pushBody, bearer = token)
+            assertEquals(200, pushRes.code)
+
+            releaseWorkStudy.countDown()
+            pullThread.join(5_000)
+            assertEquals(200, pullCode)
+        } finally {
+            releaseWorkStudy.countDown()
+            blockingServer.stop()
+        }
     }
 
     private data class HttpResult(
