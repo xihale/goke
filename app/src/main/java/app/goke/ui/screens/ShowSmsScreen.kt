@@ -1,14 +1,7 @@
 package app.goke.ui.screens
 
-import android.Manifest
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -19,45 +12,32 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.net.toUri
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.show.ShowInfo
 import app.goke.core.show.ShowParser
-import app.goke.notify.ParcelCapture
 import app.goke.notify.ShowTasks
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
-import app.goke.ui.components.SwitchRow
+import app.goke.ui.components.SmsCapturePermissionGroup
 import app.goke.ui.components.TonalField
-import app.goke.ui.components.ValueRow
-import app.goke.ui.theme.MintTheme
-import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import android.provider.Settings as AndroidSettings
 
 private val SHOW_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-
-private fun showListenerEnabled(ctx: Context): Boolean = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
 
 @Composable
 fun ShowSmsScreen(onBack: () -> Unit) {
@@ -69,36 +49,6 @@ fun ShowSmsScreen(onBack: () -> Unit) {
     var sample by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<ShowInfo?>(null) }
     var tried by remember { mutableStateOf(false) }
-    var granted by remember { mutableStateOf(showListenerEnabled(ctx)) }
-    val hasTelephony = remember { ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) }
-    var smsGranted by remember { mutableStateOf(ParcelCapture.hasSmsPermissions(ctx)) }
-    val redactedDetected by ParcelCapture.redactedDetected.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val askSms =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            smsGranted = ParcelCapture.hasSmsPermissions(ctx)
-            if (smsGranted) {
-                scope.launch { ParcelCapture.scanRecentSmsInbox(ctx) }
-            }
-        }
-
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        granted = showListenerEnabled(ctx)
-        smsGranted = ParcelCapture.hasSmsPermissions(ctx)
-    }
-
-    fun openListenerSettings() {
-        runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
-
-    fun openAppDetails() {
-        runCatching {
-            ctx.startActivity(
-                Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${ctx.packageName}".toUri())
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
-    }
 
     MintScreen(
         title = stringResource(R.string.show_title),
@@ -113,68 +63,12 @@ fun ShowSmsScreen(onBack: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ExpressiveGroup {
-                item {
-                    SwitchRow(
-                        stringResource(R.string.show_enable),
-                        stringResource(R.string.show_remind_default_value),
-                        st.showSmsEnabled,
-                    ) { v ->
-                        app.settings.update { it.copy(showSmsEnabled = v) }
-                        if (v && !granted) openListenerSettings()
-                    }
-                }
-                if (st.showSmsEnabled) {
-                    item {
-                        ValueRow(
-                            stringResource(R.string.parcel_enable_desc),
-                            stringResource(if (granted) R.string.settings_perm_allowed else R.string.parcel_grant),
-                            valueColor = if (granted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
-                            onClick = { if (!granted) openListenerSettings() },
-                        )
-                    }
-                    val showSmsRow = hasTelephony
-                    if (showSmsRow) {
-                        item {
-                            ValueRow(
-                                stringResource(R.string.parcel_sms_perm),
-                                stringResource(if (smsGranted) R.string.settings_perm_allowed else R.string.parcel_grant),
-                                valueColor = if (smsGranted) MintTheme.colors.success else MaterialTheme.colorScheme.primary,
-                                onClick = {
-                                    if (!smsGranted) {
-                                        askSms.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
-                                    } else {
-                                        openAppDetails()
-                                    }
-                                },
-                            )
-                        }
-                    }
-                    val showRestrictedCard = !granted || (showSmsRow && !smsGranted)
-                    if (showRestrictedCard) {
-                        item {
-                            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
-                                Text(
-                                    stringResource(
-                                        if (redactedDetected && hasTelephony && !smsGranted) {
-                                            R.string.parcel_redacted_sms_hint
-                                        } else {
-                                            R.string.parcel_restricted_settings_hint
-                                        },
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(onClick = { openAppDetails() }) {
-                                        Text(stringResource(R.string.parcel_open_app_details))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            SmsCapturePermissionGroup(
+                title = stringResource(R.string.show_enable),
+                subtitle = stringResource(R.string.show_remind_default_value),
+                enabled = st.showSmsEnabled,
+                onEnabledChange = { v -> app.settings.update { it.copy(showSmsEnabled = v) } },
+            )
 
             ExpressiveGroup(title = stringResource(R.string.parcel_try)) {
                 item {
