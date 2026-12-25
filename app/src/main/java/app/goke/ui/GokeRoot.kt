@@ -114,6 +114,7 @@ import app.goke.ui.screens.DeveloperToolsScreen
 import app.goke.ui.screens.EditTimetableScreen
 import app.goke.ui.screens.EvaluationScreen
 import app.goke.ui.screens.ExamsScreen
+import app.goke.ui.screens.FaqScreen
 import app.goke.ui.screens.GradesScreen
 import app.goke.ui.screens.HistoryScreen
 import app.goke.ui.screens.HotWaterBillsScreen
@@ -980,6 +981,14 @@ private fun RouteContent(
 
         Route.About -> {
             AboutScreen(onBack)
+        }
+
+        is Route.Faq -> {
+            FaqScreen(
+                onBack = onBack,
+                initialArticleId = route.initialArticleId,
+                initialCategory = route.initialCategory,
+            )
         }
 
         Route.Data -> {

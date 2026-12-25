@@ -701,6 +701,7 @@ fun RepairScreen(onBack: () -> Unit) {
                         item(key = "error") {
                             val mappedMessage = ErrorMessageMapper.mapMessage(msg)
                             val needsRelogin = ErrorMessageMapper.suggestsRelogin(msg)
+                            val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(msg)
                             val showDiagnostics = ErrorMessageMapper.looksTechnical(msg)
                             val reports by app.errors.reports.collectAsStateWithLifecycle()
                             val extraContext =
@@ -718,6 +719,15 @@ fun RepairScreen(onBack: () -> Unit) {
                                 primaryActionEnabled = !isBusy,
                                 secondaryActionLabel = if (needsRelogin) stringResource(R.string.error_banner_relogin) else null,
                                 onSecondaryAction = if (needsRelogin) ({ nav.push(Route.Jxfw(returnToCaller = true)) }) else null,
+                                onPortalSelfCheck =
+                                    if (suggestsSelfCheck) {
+                                        {
+                                            app.portalChecker.requestAutoCheckOnNextOpen()
+                                            nav.push(Route.Reliability)
+                                        }
+                                    } else {
+                                        null
+                                    },
                                 trailingAction =
                                     if (showDiagnostics) {
                                         {

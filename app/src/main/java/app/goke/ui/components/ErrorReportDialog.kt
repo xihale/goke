@@ -344,6 +344,7 @@ internal fun CopyErrorButton(
                     extraContext = extraContext,
                     recentBreadcrumbs = crumbs,
                     networkSummary = network,
+                    portalSummary = reporter?.latestPortalSummary(),
                 )
             copyErrorText(ctx, payload, copiedToast)
             copied = true

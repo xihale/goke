@@ -719,10 +719,12 @@ internal fun GradesErrorBanner(
     onStartCaptcha: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
+    val nav = LocalNav.current
     val kind = gradesState.lastErrorKind
     val raw = gradesState.lastError
     val message = ErrorMessageMapper.mapJxfwMessage(kind, raw)
     val needsRelogin = ErrorMessageMapper.suggestsRelogin(raw, kind)
+    val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(raw, kind)
     val isUnexpected =
         kind == null ||
             kind == JxfwException.Kind.NETWORK ||
@@ -747,6 +749,15 @@ internal fun GradesErrorBanner(
         primaryActionEnabled = !busy,
         secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
         onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        onPortalSelfCheck =
+            if (suggestsSelfCheck) {
+                {
+                    app.portalChecker.requestAutoCheckOnNextOpen()
+                    nav.push(Route.Reliability)
+                }
+            } else {
+                null
+            },
         trailingAction = {
             if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
                 TextButton(

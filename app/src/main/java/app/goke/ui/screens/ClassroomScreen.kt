@@ -2843,8 +2843,10 @@ private fun ClassroomErrorBanner(
     onStartCaptcha: (() -> Unit)? = null,
 ) {
     val app = LocalApp.current
+    val nav = LocalNav.current
     val message = ErrorMessageMapper.mapJxfwMessage(errorKind, error)
     val needsRelogin = ErrorMessageMapper.suggestsRelogin(error, errorKind)
+    val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(error, errorKind)
     val isUnexpected =
         errorKind == null ||
             errorKind == JxfwException.Kind.NETWORK ||
@@ -2867,6 +2869,15 @@ private fun ClassroomErrorBanner(
         onPrimaryAction = onRetry,
         secondaryActionLabel = if (needsRelogin) stringResource(R.string.grades_relogin_jxfw) else null,
         onSecondaryAction = if (needsRelogin) onOpenJxfw else null,
+        onPortalSelfCheck =
+            if (suggestsSelfCheck) {
+                {
+                    app.portalChecker.requestAutoCheckOnNextOpen()
+                    nav.push(Route.Reliability)
+                }
+            } else {
+                null
+            },
         trailingAction = {
             if (errorKind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {
                 TextButton(

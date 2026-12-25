@@ -229,6 +229,18 @@ object ErrorMessageMapper {
         return category == ErrorCategory.CREDENTIALS || category == ErrorCategory.SESSION_EXPIRED
     }
 
+    /** Returns true if the error is a mapped network/timeout failure that benefits from the campus-portal self-check. */
+    fun suggestsPortalSelfCheck(
+        raw: String?,
+        jxfwKind: JxfwException.Kind? = null,
+    ): Boolean {
+        if (jxfwKind == JxfwException.Kind.NETWORK) {
+            return true
+        }
+        val category = classify(raw)
+        return category == ErrorCategory.NETWORK || category == ErrorCategory.TIMEOUT
+    }
+
     /** Returns the localized string resource for [category]. */
     @StringRes
     fun messageRes(

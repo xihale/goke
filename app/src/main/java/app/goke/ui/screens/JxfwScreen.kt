@@ -65,6 +65,7 @@ import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
+import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.FlatOptionGroup
@@ -172,7 +173,9 @@ internal fun JxfwErrorGuidance(
     val msg = jxfwErrorText(kind, raw) ?: return
     val ctx = LocalContext.current
     val app = LocalApp.current
+    val nav = LocalNav.current
     val isUnexpected = isUnexpectedJxfwError(kind)
+    val suggestsSelfCheck = ErrorMessageMapper.suggestsPortalSelfCheck(raw, kind)
     val host = app.jxfw.portalHost
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (isUnexpected) {
@@ -208,15 +211,30 @@ internal fun JxfwErrorGuidance(
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        if (kind == JxfwException.Kind.NETWORK && onRetry != null) {
-            TextButton(
-                onClick = onRetry,
-                enabled = retryEnabled,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(retryLabel)
+        if ((kind == JxfwException.Kind.NETWORK && onRetry != null) || suggestsSelfCheck) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (kind == JxfwException.Kind.NETWORK && onRetry != null) {
+                    TextButton(
+                        onClick = onRetry,
+                        enabled = retryEnabled,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(retryLabel)
+                    }
+                }
+                if (suggestsSelfCheck) {
+                    TextButton(
+                        onClick = {
+                            app.portalChecker.requestAutoCheckOnNextOpen()
+                            nav.push(Route.Reliability)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.error_banner_portal_check))
+                    }
+                }
             }
         }
         if (kind == JxfwException.Kind.CAPTCHA && onStartCaptcha != null) {

@@ -1753,12 +1753,13 @@ private fun formatTimetableCardStyleSummary(
     }
 }
 
-private const val QQ_GROUP_NUMBER = "1137453860"
-private const val QQ_GROUP_URL = "https://qm.qq.com/q/VWUh0uEhKY"
+internal const val QQ_GROUP_NUMBER = "1137453860"
+internal const val QQ_GROUP_URL = "https://qm.qq.com/q/VWUh0uEhKY"
 
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
     val app = LocalApp.current
+    val nav = LocalNav.current
     val ctx = LocalContext.current
     val st = settingsState()
     val scope = rememberCoroutineScope()
@@ -1943,6 +1944,13 @@ fun AboutScreen(onBack: () -> Unit) {
                 }
             }
             ExpressiveGroup(title = stringResource(R.string.about_community_section)) {
+                item {
+                    NavRow(
+                        title = stringResource(R.string.faq_title),
+                        subtitle = stringResource(R.string.faq_entry_desc),
+                        onClick = { nav.push(Route.Faq()) },
+                    )
+                }
                 item {
                     NavRow(
                         title = stringResource(R.string.about_qq_group_name),

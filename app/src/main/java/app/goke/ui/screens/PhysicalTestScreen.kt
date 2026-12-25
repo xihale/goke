@@ -78,6 +78,8 @@ import app.goke.jxfw.TzcsState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Route
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.EmptyState
@@ -775,6 +777,8 @@ private fun TzcsErrorBanner(
 ) {
     val campusHint = stringResource(R.string.tzcs_campus_net_hint)
     val app = LocalApp.current
+    val nav = LocalNav.current
+    val suggestsSelfCheck = isNetworkError || ErrorMessageMapper.suggestsPortalSelfCheck(message)
     MintCard(color = MintTheme.colors.conflictBg) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (allowCopy) {
@@ -813,6 +817,17 @@ private fun TzcsErrorBanner(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (suggestsSelfCheck) {
+                TextButton(
+                    onClick = {
+                        app.portalChecker.requestAutoCheckOnNextOpen()
+                        nav.push(Route.Reliability)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.error_banner_portal_check))
+                }
             }
         }
     }
