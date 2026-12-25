@@ -23,6 +23,7 @@ class JxfwReceiver : BroadcastReceiver() {
                 ) {
                     app.repo.load()
                 }
+                app.jxfw.hydrate()
                 app.jxfw.weeklySync(auto = true)
             } catch (_: JxfwException) {
                 // 失败已记录在状态里，用户下次打开会看到

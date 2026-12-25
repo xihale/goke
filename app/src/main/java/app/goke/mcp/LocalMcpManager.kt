@@ -23,6 +23,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class McpState(
     val prefs: McpPrefs = McpPrefs(),
@@ -55,6 +56,7 @@ class LocalMcpManager(
     private val hotWater: HotWaterAdapter? = null,
     private val workStudy: WorkStudyAdapter? = null,
     private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
+    private val lanIpProvider: () -> String? = Companion::detectLanIpv4,
 ) {
     private val tools =
         LocalMcpTools(
@@ -67,6 +69,7 @@ class LocalMcpManager(
             shiftCourseTitle = shiftCourseTitle,
         )
     private val mutex = Mutex()
+    private val initialized = AtomicBoolean(false)
     private var server: LocalMcpServer? = null
     private var idleJob: Job? = null
 
@@ -84,10 +87,16 @@ class LocalMcpManager(
     val state: StateFlow<McpState> = _state.asStateFlow()
 
     init {
+        // 未开启 MCP 时不在冷启动路径触碰 Keystore 或枚举网卡；仅在已开启时自动拉起监听与服务
+        if (store.prefs.value.enabled) {
+            ensureInitialized()
+        }
+    }
+
+    /** 按需初始化令牌、局域网地址与配置监听（打开 MCP 设置页或启用 MCP 时调用，幂等）。 */
+    fun ensureInitialized() {
+        if (!initialized.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
-            val token = store.ensureToken()
-            val lanIp = detectLanIpv4()
-            _state.update { it.copy(token = token, lanIp = lanIp) }
             store.prefs.collect { prefs ->
                 reconcile(prefs)
             }
@@ -95,23 +104,30 @@ class LocalMcpManager(
     }
 
     fun setEnabled(enabled: Boolean) {
+        if (enabled) ensureInitialized()
         store.update { it.copy(enabled = enabled) }
+        if (!enabled && !initialized.get()) {
+            _state.update { it.copy(prefs = store.prefs.value, running = false, lastError = null) }
+        }
     }
 
     fun setAllowLan(allowLan: Boolean) {
+        ensureInitialized()
         store.update { it.copy(allowLan = allowLan) }
     }
 
     fun setPort(port: Int) {
+        ensureInitialized()
         store.update { it.copy(port = port.coerceIn(1024, 65535)) }
     }
 
     fun setAutoCloseMinutes(minutes: Int) {
+        ensureInitialized()
         store.update { it.copy(autoCloseMinutes = minutes.coerceAtLeast(0)) }
     }
 
     fun refreshNetwork() {
-        val ip = detectLanIpv4()
+        val ip = lanIpProvider()
         _state.update { it.copy(lanIp = ip) }
     }
 
@@ -123,7 +139,12 @@ class LocalMcpManager(
 
     fun clientConfigJson(): String {
         val s = _state.value
-        val token = s.token.ifBlank { store.ensureToken() }
+        val token =
+            s.token.ifBlank {
+                store.ensureToken().also { ensured ->
+                    _state.update { it.copy(token = ensured) }
+                }
+            }
         val root =
             buildJsonObject {
                 putJsonObject("mcpServers") {
@@ -149,7 +170,7 @@ class LocalMcpManager(
             idleJob = null
             server?.stop()
             server = null
-            val lanIp = detectLanIpv4()
+            val lanIp = lanIpProvider()
             val token = store.ensureToken()
             if (!prefs.enabled) {
                 _state.update {

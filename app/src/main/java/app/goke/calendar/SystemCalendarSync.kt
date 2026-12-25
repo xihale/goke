@@ -69,6 +69,7 @@ class SystemCalendarSync(
     private val store: CalendarSyncStore,
     private val scope: CoroutineScope,
     private val errors: ErrorReporter? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
     private val _state = MutableStateFlow(CalendarSyncState(prefs = store.readPrefs()))
@@ -86,10 +87,12 @@ class SystemCalendarSync(
     private val contentObserver =
         object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                if (System.currentTimeMillis() < suppressObserverUntil) return
+                if (clock() < suppressObserverUntil) return
                 requestSync(1_500L)
             }
         }
+
+    internal fun isWithinSelfWriteSuppressionWindow(): Boolean = clock() < store.readSuppressWorkerUntil()
 
     fun hasPermissions(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
@@ -260,7 +263,7 @@ class SystemCalendarSync(
                         prefs.primaryCalendarId?.takeIf { it in selectedIds && it in writableIds }
                             ?: selectedIds.firstOrNull { it in writableIds }
 
-                    val now = System.currentTimeMillis()
+                    val now = clock()
                     val zone = ZoneId.systemDefault()
                     val snap = repo.snapshot.value
                     val st = settings.value
@@ -271,129 +274,153 @@ class SystemCalendarSync(
                     val wantCourses = prefs.enabled && prefs.exportCourses && primaryId != null
 
                     var changedCount = 0
-                    suppressObserverUntil = System.currentTimeMillis() + 5_000L
+                    var executedRemoteWrite = false
 
-                    // 1. 双向同步日程与待办（显式排除已导出的课程事件与同槽位课表指纹，彻底阻断课表回流成待办）
-                    var finalTaskLinks = store.loadTaskLinks()
-                    if (prefs.enabled && selectedIds.isNotEmpty()) {
-                        val existingLinks = finalTaskLinks
-                        val courseRemoteKeys = prevCourseLinks.mapTo(HashSet()) { it.calendarId to it.eventId }
-                        val ignoredCourseDedup =
-                            if (wantCourses) CalendarBridge.courseExportDedupKeys(snap, primaryId, zone) else emptySet()
-                        val plan =
-                            CalendarBridge.planBidirectional(
-                                snapshot = snap,
-                                remoteEvents = remotes,
-                                existingLinks = existingLinks,
-                                primaryCalendarId = primaryId,
-                                selectedCalendarIds = selectedIds,
-                                defaultBlockMinutes = st.defaultBlockMinutes,
-                                zone = zone,
-                                nowMillis = now,
-                                ignoredRemoteKeys = courseRemoteKeys,
-                                ignoredCourseDedupKeys = ignoredCourseDedup,
-                            )
+                    try {
+                        // 1. 双向同步日程与待办（显式排除已导出的课程事件与同槽位课表指纹，彻底阻断课表回流成待办）
+                        var finalTaskLinks = store.loadTaskLinks()
+                        if (prefs.enabled && selectedIds.isNotEmpty()) {
+                            val existingLinks = finalTaskLinks
+                            val courseRemoteKeys = prevCourseLinks.mapTo(HashSet()) { it.calendarId to it.eventId }
+                            val ignoredCourseDedup =
+                                if (wantCourses) CalendarBridge.courseExportDedupKeys(snap, primaryId, zone) else emptySet()
+                            val plan =
+                                CalendarBridge.planBidirectional(
+                                    snapshot = snap,
+                                    remoteEvents = remotes,
+                                    existingLinks = existingLinks,
+                                    primaryCalendarId = primaryId,
+                                    selectedCalendarIds = selectedIds,
+                                    defaultBlockMinutes = st.defaultBlockMinutes,
+                                    zone = zone,
+                                    nowMillis = now,
+                                    ignoredRemoteKeys = courseRemoteKeys,
+                                    ignoredCourseDedupKeys = ignoredCourseDedup,
+                                )
 
-                        val nextLinks = ArrayList<CalendarTaskLink>(plan.retainedAndPulledLinks)
-                        val pendingUpserts = mutableListOf<Triple<String, Long, Pair<String, SystemEventDraft>>>()
-                        val taskDeletes = plan.remoteDeletes.filter { it.calendarId in writableIds }
-                        val taskUpdates = plan.remoteUpdates.filter { it.calendarId in writableIds }
-                        val taskInserts = plan.remoteInserts.filter { it.draft.calendarId in writableIds }
-                        val taskWriteOps =
-                            buildList<RemoteWriteOp>(taskDeletes.size + taskUpdates.size + taskInserts.size) {
-                                for (del in taskDeletes) add(RemoteWriteOp.Delete(del.eventId))
-                                for (upd in taskUpdates) {
-                                    val curReminders = remotesById[upd.eventId]?.effectiveRemindMinutes
-                                    val updateReminders = curReminders == null || curReminders != upd.draft.effectiveRemindMinutes
-                                    add(RemoteWriteOp.Update(upd.eventId, upd.draft, updateReminders))
+                            val nextLinks = ArrayList<CalendarTaskLink>(plan.retainedAndPulledLinks)
+                            val pendingUpserts = mutableListOf<Triple<String, Long, Pair<String, SystemEventDraft>>>()
+                            val taskDeletes = plan.remoteDeletes.filter { it.calendarId in writableIds }
+                            val taskUpdates = plan.remoteUpdates.filter { it.calendarId in writableIds }
+                            val taskInserts = plan.remoteInserts.filter { it.draft.calendarId in writableIds }
+                            val taskWriteOps =
+                                buildList<RemoteWriteOp>(taskDeletes.size + taskUpdates.size + taskInserts.size) {
+                                    for (del in taskDeletes) add(RemoteWriteOp.Delete(del.eventId))
+                                    for (upd in taskUpdates) {
+                                        val curReminders = remotesById[upd.eventId]?.effectiveRemindMinutes
+                                        val updateReminders = curReminders == null || curReminders != upd.draft.effectiveRemindMinutes
+                                        add(RemoteWriteOp.Update(upd.eventId, upd.draft, updateReminders))
+                                    }
+                                    for (ins in taskInserts) add(RemoteWriteOp.Insert(ins.draft))
                                 }
-                                for (ins in taskInserts) add(RemoteWriteOp.Insert(ins.draft))
+                            if (taskWriteOps.isNotEmpty()) {
+                                suppressObserverUntil = clock() + 5_000L
+                                executedRemoteWrite = true
                             }
-                        val taskResults = executeRemoteWrites(taskWriteOps)
-                        var resultIdx = 0
-                        for (del in taskDeletes) {
-                            if ((taskResults[resultIdx++] as RemoteWriteResult.Deleted).success) changedCount++
-                        }
-                        for (upd in taskUpdates) {
-                            if ((taskResults[resultIdx++] as RemoteWriteResult.Updated).success) {
-                                changedCount++
-                                pendingUpserts += Triple(upd.taskId, upd.eventId, upd.taskHash to upd.draft)
+                            val taskResults = executeRemoteWrites(taskWriteOps)
+                            var resultIdx = 0
+                            for (del in taskDeletes) {
+                                if ((taskResults[resultIdx++] as RemoteWriteResult.Deleted).success) changedCount++
                             }
-                        }
-                        for (ins in taskInserts) {
-                            val newId = (taskResults[resultIdx++] as RemoteWriteResult.Inserted).eventId
-                            if (newId != null) {
-                                changedCount++
-                                pendingUpserts += Triple(ins.taskId, newId, ins.taskHash to ins.draft)
-                            }
-                        }
-                        if (pendingUpserts.isNotEmpty()) {
-                            // 回读 CalendarProvider 实际规范化后的事件再计算 eventHash，避免厂商日历归一化触发回声循环
-                            val storedEvents = queryEventsByIds(pendingUpserts.map { it.second })
-                            for ((taskId, eventId, hashAndDraft) in pendingUpserts) {
-                                val (tHash, draft) = hashAndDraft
-                                val actual = storedEvents[eventId] ?: CalendarBridge.draftToSimulatedEvent(eventId, draft)
-                                nextLinks += CalendarTaskLink(taskId, draft.calendarId, eventId, tHash, CalendarBridge.eventHash(actual, zone, st.defaultBlockMinutes), now)
-                            }
-                        }
-                        val localCs = plan.localChanges
-                        if (localCs != null && !localCs.isEmpty) {
-                            repo.commit(localCs, record = false)
-                            changedCount += localCs.changes.size
-                        }
-                        finalTaskLinks = nextLinks
-                        store.saveTaskLinks(finalTaskLinks)
-                    }
-
-                    // 2. 导出或清理学期课表
-                    if (wantCourses || prevCourseLinks.isNotEmpty()) {
-                        val excludedTaskKeys = finalTaskLinks.mapTo(HashSet()) { it.calendarId to it.eventId }
-                        val cPlan =
-                            CalendarBridge.planCourseExport(
-                                snapshot = repo.snapshot.value,
-                                enabled = wantCourses,
-                                targetCalendarId = primaryId,
-                                existingLinks = prevCourseLinks,
-                                remoteEvents = remotes,
-                                zone = zone,
-                                excludedRemoteKeys = excludedTaskKeys,
-                            )
-                        val nextCourseLinks = ArrayList<CourseExportLink>(cPlan.unchangedLinks)
-                        val courseWriteOps =
-                            buildList<RemoteWriteOp>(cPlan.deletes.size + cPlan.updates.size + cPlan.inserts.size) {
-                                for (del in cPlan.deletes) add(RemoteWriteOp.Delete(del.eventId))
-                                for (upd in cPlan.updates) {
-                                    val curReminders = remotesById[upd.eventId]?.effectiveRemindMinutes
-                                    val updateReminders = curReminders == null || curReminders != upd.draft.effectiveRemindMinutes
-                                    add(RemoteWriteOp.Update(upd.eventId, upd.draft, updateReminders))
+                            for (upd in taskUpdates) {
+                                if ((taskResults[resultIdx++] as RemoteWriteResult.Updated).success) {
+                                    changedCount++
+                                    pendingUpserts += Triple(upd.taskId, upd.eventId, upd.taskHash to upd.draft)
                                 }
-                                for (ins in cPlan.inserts) add(RemoteWriteOp.Insert(ins.draft))
                             }
-                        val courseResults = executeRemoteWrites(courseWriteOps)
-                        var cResultIdx = 0
-                        for (del in cPlan.deletes) {
-                            if ((courseResults[cResultIdx++] as RemoteWriteResult.Deleted).success) changedCount++
-                        }
-                        for (upd in cPlan.updates) {
-                            if ((courseResults[cResultIdx++] as RemoteWriteResult.Updated).success) {
-                                changedCount++
-                                nextCourseLinks += CourseExportLink(upd.slotKey, upd.calendarId, upd.eventId, upd.slotHash)
+                            for (ins in taskInserts) {
+                                val newId = (taskResults[resultIdx++] as RemoteWriteResult.Inserted).eventId
+                                if (newId != null) {
+                                    changedCount++
+                                    pendingUpserts += Triple(ins.taskId, newId, ins.taskHash to ins.draft)
+                                }
                             }
-                        }
-                        for (ins in cPlan.inserts) {
-                            val newId = (courseResults[cResultIdx++] as RemoteWriteResult.Inserted).eventId
-                            if (newId != null) {
-                                changedCount++
-                                nextCourseLinks += CourseExportLink(ins.slotKey, ins.draft.calendarId, newId, ins.slotHash)
+                            if (pendingUpserts.isNotEmpty()) {
+                                // 回读 CalendarProvider 实际规范化后的事件再计算 eventHash，避免厂商日历归一化触发回声循环
+                                val storedEvents = queryEventsByIds(pendingUpserts.map { it.second })
+                                for ((taskId, eventId, hashAndDraft) in pendingUpserts) {
+                                    val (tHash, draft) = hashAndDraft
+                                    val actual = storedEvents[eventId] ?: CalendarBridge.draftToSimulatedEvent(eventId, draft)
+                                    nextLinks += CalendarTaskLink(taskId, draft.calendarId, eventId, tHash, CalendarBridge.eventHash(actual, zone, st.defaultBlockMinutes), now)
+                                }
                             }
+                            val localCs = plan.localChanges
+                            if (localCs != null && !localCs.isEmpty) {
+                                repo.commit(localCs, record = false)
+                                changedCount += localCs.changes.size
+                            }
+                            finalTaskLinks = nextLinks
+                            store.saveTaskLinks(finalTaskLinks)
                         }
-                        store.saveCourseLinks(nextCourseLinks)
+
+                        // 2. 导出或清理学期课表
+                        if (wantCourses || prevCourseLinks.isNotEmpty()) {
+                            val excludedTaskKeys = finalTaskLinks.mapTo(HashSet()) { it.calendarId to it.eventId }
+                            val cPlan =
+                                CalendarBridge.planCourseExport(
+                                    snapshot = repo.snapshot.value,
+                                    enabled = wantCourses,
+                                    targetCalendarId = primaryId,
+                                    existingLinks = prevCourseLinks,
+                                    remoteEvents = remotes,
+                                    zone = zone,
+                                    excludedRemoteKeys = excludedTaskKeys,
+                                )
+                            val nextCourseLinks = ArrayList<CourseExportLink>(cPlan.unchangedLinks)
+                            val courseWriteOps =
+                                buildList<RemoteWriteOp>(cPlan.deletes.size + cPlan.updates.size + cPlan.inserts.size) {
+                                    for (del in cPlan.deletes) add(RemoteWriteOp.Delete(del.eventId))
+                                    for (upd in cPlan.updates) {
+                                        val curReminders = remotesById[upd.eventId]?.effectiveRemindMinutes
+                                        val updateReminders = curReminders == null || curReminders != upd.draft.effectiveRemindMinutes
+                                        add(RemoteWriteOp.Update(upd.eventId, upd.draft, updateReminders))
+                                    }
+                                    for (ins in cPlan.inserts) add(RemoteWriteOp.Insert(ins.draft))
+                                }
+                            if (courseWriteOps.isNotEmpty()) {
+                                suppressObserverUntil = clock() + 5_000L
+                                executedRemoteWrite = true
+                            }
+                            val courseResults = executeRemoteWrites(courseWriteOps)
+                            var cResultIdx = 0
+                            for (del in cPlan.deletes) {
+                                if ((courseResults[cResultIdx++] as RemoteWriteResult.Deleted).success) changedCount++
+                            }
+                            for (upd in cPlan.updates) {
+                                if ((courseResults[cResultIdx++] as RemoteWriteResult.Updated).success) {
+                                    changedCount++
+                                    nextCourseLinks += CourseExportLink(upd.slotKey, upd.calendarId, upd.eventId, upd.slotHash)
+                                }
+                            }
+                            for (ins in cPlan.inserts) {
+                                val newId = (courseResults[cResultIdx++] as RemoteWriteResult.Inserted).eventId
+                                if (newId != null) {
+                                    changedCount++
+                                    nextCourseLinks += CourseExportLink(ins.slotKey, ins.draft.calendarId, newId, ins.slotHash)
+                                }
+                            }
+                            store.saveCourseLinks(nextCourseLinks)
+                        }
+                    } finally {
+                        if (executedRemoteWrite) {
+                            val suppressUntil = clock() + SELF_WRITE_SUPPRESSION_WINDOW_MS
+                            suppressObserverUntil = suppressUntil
+                            store.writeSuppressWorkerUntil(suppressUntil)
+                        }
                     }
 
                     lastSyncedSnap = repo.snapshot.value
-                    suppressObserverUntil = System.currentTimeMillis() + if (changedCount > 0) 8_000L else 2_000L
-                    val nextPrefs = prefs.copy(lastSyncAt = System.currentTimeMillis())
-                    store.writePrefs(nextPrefs)
+                    val finishedAt = clock()
+                    val nextPrefs = prefs.copy(lastSyncAt = finishedAt)
+                    val persistedLastSyncAt = prefs.lastSyncAt
+                    val shouldPersistLastSyncAt =
+                        changedCount > 0 ||
+                            persistedLastSyncAt == null ||
+                            finishedAt - persistedLastSyncAt >= LAST_SYNC_PERSIST_INTERVAL_MS ||
+                            finishedAt < persistedLastSyncAt
+                    if (shouldPersistLastSyncAt) {
+                        store.writePrefs(nextPrefs)
+                    }
                     _state.value = _state.value.copy(calendars = cals, prefs = nextPrefs, syncing = false, lastError = null)
                     changedCount
                 }
@@ -833,6 +860,8 @@ class SystemCalendarSync(
     companion object {
         const val LOCAL_ACCOUNT_NAME = "Goke"
         internal const val MAX_BATCH_OPS = 100
+        internal const val SELF_WRITE_SUPPRESSION_WINDOW_MS = 12_000L
+        internal const val LAST_SYNC_PERSIST_INTERVAL_MS = 15L * 60L * 1_000L
         private const val DEFAULT_CALENDAR_COLOR = 0xFF2B6CB0.toInt()
     }
 }
