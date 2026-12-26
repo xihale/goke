@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -808,6 +809,7 @@ fun EventDetailSheet(
 ) {
     val e = event ?: return
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -948,7 +950,7 @@ fun EventDetailSheet(
                         onClick = {
                             if (converting) return@TextButton
                             converting = true
-                            val desc = ctx.getString(R.string.delete_desc, e.title)
+                            val desc = resources.getString(R.string.delete_desc, e.title)
                             actions.feedback(FeedbackEvent.DELETE)
                             actions.commit(Edits.delete(snap, e, desc, System.currentTimeMillis()), desc)
                             onDismiss()
@@ -965,7 +967,7 @@ fun EventDetailSheet(
                             val newId = Ids.next()
                             val sortOrder = (snap.tasks.maxOfOrNull { it.sortOrder } ?: 0) + 1
                             val task = Unify.eventToTask(e, newId, sortOrder)
-                            val desc = ctx.getString(R.string.event_detail_convert)
+                            val desc = resources.getString(R.string.event_detail_convert)
                             val cs =
                                 ChangeSet(
                                     Ids.next(),
@@ -974,7 +976,7 @@ fun EventDetailSheet(
                                     System.currentTimeMillis(),
                                     listOf(Change.Add(task), Change.Remove(e)),
                                 )
-                            actions.commit(cs, ctx.getString(R.string.event_detail_converted_toast), undoable = false)
+                            actions.commit(cs, resources.getString(R.string.event_detail_converted_toast), undoable = false)
                             scope.launch {
                                 app.repo.snapshot.first { s -> s.tasks.any { it.id == newId } }
                                 onDismiss()

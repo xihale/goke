@@ -152,10 +152,12 @@ private fun MonthGrid(
                     val sel = d == selected
                     val inMonth = YearMonth.from(d) == month
                     val isToday = d == today
+                    val dateLabel = stringResource(R.string.fmt_full_date, d.year, d.monthValue, d.dayOfMonth, ctx.weekdayShort(d.dayOfWeek.value))
+                    val todayLabel = if (isToday) stringResource(R.string.today) else null
                     val desc =
                         buildString {
-                            append(ctx.getString(R.string.fmt_full_date, d.year, d.monthValue, d.dayOfMonth, ctx.weekdayShort(d.dayOfWeek.value)))
-                            if (isToday) append("，").append(ctx.getString(R.string.today))
+                            append(dateLabel)
+                            if (todayLabel != null) append("，").append(todayLabel)
                         }
                     Box(
                         Modifier

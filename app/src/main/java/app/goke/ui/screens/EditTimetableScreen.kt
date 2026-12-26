@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -119,6 +120,7 @@ fun EditTimetableScreen(
     semesterId: String? = null,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -182,7 +184,7 @@ fun EditTimetableScreen(
                     accentColorIndex = accentColorIndex,
                     showWeekendOverride = weekendOverride,
                 )
-            val desc = ctx.getString(R.string.edit_semester_desc)
+            val desc = resources.getString(R.string.edit_semester_desc)
             val nowMs = System.currentTimeMillis()
             val cs = Edits.save(snap, upd, desc, nowMs)
             actions.commit(cs, desc)
@@ -217,7 +219,7 @@ fun EditTimetableScreen(
                         accentColorIndex = draft.accentColorIndex,
                         showWeekendOverride = draft.showWeekendOverride,
                     )
-                val desc = ctx.getString(R.string.edit_semester_desc)
+                val desc = resources.getString(R.string.edit_semester_desc)
                 actions.commit(Edits.save(liveSnap, upd, desc, System.currentTimeMillis()), desc)
             }
         }
@@ -286,7 +288,7 @@ fun EditTimetableScreen(
                     ValueRow(stringResource(R.string.label_week1_monday), ctx.fullDate(week1), { pickDate = true })
                 }
                 item {
-                    Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { ctx.getString(R.string.week_n_total, it) }) { total = it }
+                    Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { resources.getString(R.string.week_n_total, it) }) { total = it }
                 }
                 item {
                     ValueRow(
@@ -315,7 +317,7 @@ fun EditTimetableScreen(
             Column(Modifier.padding(top = 4.dp)) {
                 SectionLabel(
                     stringResource(R.string.section_courses),
-                    trailing = ctx.getString(R.string.courses_count, groupedCourses.size),
+                    trailing = stringResource(R.string.courses_count, groupedCourses.size),
                 )
                 val courseRowCount = groupedCourses.size + 1
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -393,8 +395,8 @@ fun EditTimetableScreen(
                     val (updatedSnap, baseSem) = flushPendingSemesterEdit()
                     skipDisposeFlush = true
                     actions.commit(
-                        Edits.copyToNextSemester(updatedSnap, baseSem, newName.trim(), newStart.with(java.time.DayOfWeek.MONDAY), System.currentTimeMillis(), ctx.getString(R.string.copy_semester_desc, newName.trim())),
-                        ctx.getString(R.string.copied_toast),
+                        Edits.copyToNextSemester(updatedSnap, baseSem, newName.trim(), newStart.with(java.time.DayOfWeek.MONDAY), System.currentTimeMillis(), resources.getString(R.string.copy_semester_desc, newName.trim())),
+                        resources.getString(R.string.copied_toast),
                     )
                     copyDlg = false
                 }) { Text(stringResource(R.string.ok)) }
@@ -420,7 +422,7 @@ fun EditTimetableScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .mintClickable(pressedScale = 0.98f) {
                                     if (target.isReference) {
-                                        actions.toast(ctx.getString(R.string.timetable_reference_primary_blocked))
+                                        actions.toast(resources.getString(R.string.timetable_reference_primary_blocked))
                                     } else if (!isCur) {
                                         switchDlg = false
                                         switchConfirmTarget = target
@@ -488,7 +490,7 @@ fun EditTimetableScreen(
                             if (s.isCurrent != want) Change.Modify(s, s.copy(isCurrent = want)) else null
                         }
                     if (changes.isNotEmpty()) {
-                        val desc = ctx.getString(R.string.semester_switched_toast, target.name)
+                        val desc = resources.getString(R.string.semester_switched_toast, target.name)
                         actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, nowMs, changes), desc)
                     }
                     if (activeSemesterId != null) {
@@ -519,7 +521,7 @@ fun EditTimetableScreen(
                         changes += Change.Modify(nextCurrent, nextCurrent.copy(isCurrent = true))
                     }
                 }
-                val desc = ctx.getString(R.string.semester_deleted_toast, target.name)
+                val desc = resources.getString(R.string.semester_deleted_toast, target.name)
                 actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, nowMs, changes), desc)
                 deleteTarget = null
             },
@@ -535,6 +537,7 @@ private fun CreateSemesterScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val defaultName = stringResource(R.string.semester_create_default_name)
     val initialWeek1 = remember { LocalDate.now().with(java.time.DayOfWeek.MONDAY) }
@@ -563,7 +566,7 @@ private fun CreateSemesterScreen(
                     periods = GdutPeriods.default,
                     isCurrent = true,
                 )
-            val desc = ctx.getString(R.string.semester_create_title)
+            val desc = resources.getString(R.string.semester_create_title)
             actions.commit(Edits.save(snap, created, desc, System.currentTimeMillis()), desc)
         },
         onBack = onBack,
@@ -593,7 +596,7 @@ private fun CreateSemesterScreen(
                     ValueRow(stringResource(R.string.label_week1_monday), ctx.fullDate(week1), { pickDate = true })
                 }
                 item {
-                    Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { ctx.getString(R.string.week_n_total, it) }) { total = it }
+                    Stepper(stringResource(R.string.label_total_weeks), total, 1, 30, { resources.getString(R.string.week_n_total, it) }) { total = it }
                 }
             }
         }
@@ -608,6 +611,7 @@ private fun CreateSemesterScreen(
 @Composable
 private fun JxfwSyncCard(sem: Semester) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -621,7 +625,7 @@ private fun JxfwSyncCard(sem: Semester) {
             try {
                 app.jxfw.fullSync(termCode = sem.academicTerm)
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(ctx.getString(R.string.jxfw_done_toast))
+                actions.toast(resources.getString(R.string.jxfw_done_toast))
             } catch (e: JxfwException) {
                 if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha && captchaUsername.isNotEmpty()) {
                     triggerCaptcha?.invoke()
@@ -663,7 +667,7 @@ private fun JxfwSyncCard(sem: Semester) {
         } else {
             val termText = (sem.academicTerm ?: state.term)?.let { jxfwTermLabel(ctx, it) } ?: sem.name
             Text(
-                ctx.getString(R.string.jxfw_card_bound_meta, state.username.orEmpty(), termText),
+                stringResource(R.string.jxfw_card_bound_meta, state.username.orEmpty(), termText),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -719,11 +723,12 @@ private fun CourseGroupRow(
     onClick: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val first = group.first()
     val rooms = group.map { it.room }.filter { it.isNotBlank() }.distinct()
 
     fun line(c: Course): String {
-        val base = ctx.getString(R.string.course_line, ctx.weekdayShort(c.dayOfWeek), c.startPeriod, c.endPeriod, WeekSets.format(c.weeks))
+        val base = resources.getString(R.string.course_line, ctx.weekdayShort(c.dayOfWeek), c.startPeriod, c.endPeriod, WeekSets.format(c.weeks))
         val st = c.startTime
         val et = c.endTime
         return if (st != null && et != null) "$base ${st.hm()}–${et.hm()}" else base
@@ -732,7 +737,7 @@ private fun CourseGroupRow(
     val summary =
         buildString {
             append(group.take(2).joinToString(" · ") { line(it) })
-            if (group.size > 2) append(" · ").append(ctx.getString(R.string.courses_slots_count, group.size))
+            if (group.size > 2) append(" · ").append(resources.getString(R.string.courses_slots_count, group.size))
             if (rooms.isNotEmpty()) {
                 val folded = ctx.formatRooms(rooms.joinToString(" / "))
                 if (folded.isNotEmpty()) append(" · ").append(folded)
@@ -780,7 +785,7 @@ fun PeriodsScreen(
     onBack: () -> Unit,
     semesterId: String? = null,
 ) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val snap = liveSnapshot()
@@ -809,7 +814,7 @@ fun PeriodsScreen(
             val s = liveSnap.semesters.firstOrNull { it.id == semNow.id && it.deletedAt == null } ?: return@onDispose
             val next = latest
             if (next != s.periods) {
-                val desc = ctx.getString(R.string.edit_periods_op)
+                val desc = resources.getString(R.string.edit_periods_op)
                 actions.commit(Edits.save(liveSnap, s.copy(periods = next), desc, System.currentTimeMillis()), desc)
             }
         }
@@ -870,7 +875,7 @@ fun PeriodsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    ctx.getString(R.string.period_n, p.index),
+                                    stringResource(R.string.period_n, p.index),
                                     Modifier.weight(1f),
                                     style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
                                 )
@@ -944,7 +949,7 @@ fun PeriodsScreen(
         TimePickerDlg(if (isStart) p.start else p.end, { editing = null }) { t ->
             val updated = if (isStart) p.copy(start = t) else p.copy(end = t)
             if (!updated.start.isBefore(updated.end)) {
-                actions.toast(ctx.getString(R.string.period_time_invalid))
+                actions.toast(resources.getString(R.string.period_time_invalid))
             } else {
                 periods = periods.toMutableList().also { it[i] = updated }
             }

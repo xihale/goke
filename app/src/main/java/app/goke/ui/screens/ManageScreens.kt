@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
@@ -199,6 +200,7 @@ private fun listenerEnabled(ctx: Context): Boolean = NotificationManagerCompat.g
 @Composable
 fun ParcelScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val st = settingsState()
@@ -347,10 +349,10 @@ fun ParcelScreen(onBack: () -> Unit) {
                 // 段 2：手动添加取件
                 ManualParcelCard(
                     onAdd = { info ->
-                        val desc = ctx.getString(R.string.parcel_op_desc)
+                        val desc = resources.getString(R.string.parcel_op_desc)
                         actions.commit(
                             Edits.save(snap, ParcelTasks.build(ctx, info), desc, System.currentTimeMillis()),
-                            ctx.getString(R.string.parcel_task_added),
+                            resources.getString(R.string.parcel_task_added),
                         )
                         actions.feedback(FeedbackEvent.SUCCESS)
                     },
@@ -419,7 +421,7 @@ fun ParcelScreen(onBack: () -> Unit) {
                                         enabled = !addedForResult,
                                         onClick = {
                                             addedForResult = true
-                                            val desc = ctx.getString(R.string.parcel_op_desc)
+                                            val desc = resources.getString(R.string.parcel_op_desc)
                                             actions.commit(Edits.save(snap, ParcelTasks.build(ctx, r), desc, System.currentTimeMillis()), desc)
                                         },
                                         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),

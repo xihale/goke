@@ -668,7 +668,7 @@ fun TodoEditScreen(
                         userModified = true,
                     )
                 }
-            val shiftDesc = ctx.getString(R.string.quick_slot_add_desc, committedTitle)
+            val shiftDesc = resources.getString(R.string.quick_slot_add_desc, committedTitle)
             val saveSet = Edits.saveAll(snap, shiftCourses, shiftDesc, ms)
             val allChanges =
                 if (existing != null) {
@@ -678,9 +678,9 @@ fun TodoEditScreen(
                 }
             val toast =
                 if (shiftCourses.size == 1) {
-                    ctx.getString(R.string.quick_slot_added_toast, committedTitle)
+                    resources.getString(R.string.quick_slot_added_toast, committedTitle)
                 } else {
-                    ctx.getString(R.string.quick_slot_added_multi_toast, shiftCourses.size, committedTitle)
+                    resources.getString(R.string.quick_slot_added_multi_toast, shiftCourses.size, committedTitle)
                 }
             committed = true
             actions.feedback(FeedbackEvent.SUCCESS)
@@ -778,7 +778,7 @@ fun TodoEditScreen(
                                 due = s.plusMinutes(dur.toLong()),
                                 sortOrder = next.sortOrder + 1,
                             )
-                        Edits.save(snap, t2, ctx.getString(R.string.add_task_desc, t2.title), ms)
+                        Edits.save(snap, t2, resources.getString(R.string.add_task_desc, t2.title), ms)
                     }
             } else {
                 emptyList()
@@ -791,7 +791,7 @@ fun TodoEditScreen(
                     existingSubs.mapNotNull { sub ->
                         val edited = pendingSubEdits[sub.id]?.trim()
                         if (edited != null && edited.isNotEmpty() && edited != sub.title) {
-                            Edits.save(snap, sub.copy(title = edited), ctx.getString(R.string.edit_task_desc, edited), ms)
+                            Edits.save(snap, sub.copy(title = edited), resources.getString(R.string.edit_task_desc, edited), ms)
                         } else {
                             null
                         }
@@ -806,7 +806,7 @@ fun TodoEditScreen(
                                 parentId = existing.id,
                                 sortOrder = (existingSubs.maxOfOrNull { it.sortOrder } ?: 0) + 1,
                             )
-                        listOf(Edits.save(snap, sub, ctx.getString(R.string.add_task_desc, sub.title), ms))
+                        listOf(Edits.save(snap, sub, resources.getString(R.string.add_task_desc, sub.title), ms))
                     } else {
                         emptyList()
                     }
@@ -833,7 +833,7 @@ fun TodoEditScreen(
                             parentId = next.id,
                             sortOrder = idx + 1,
                         )
-                    Edits.save(snap, sub, ctx.getString(R.string.add_task_desc, sub.title), ms)
+                    Edits.save(snap, sub, resources.getString(R.string.add_task_desc, sub.title), ms)
                 }
             }
         val changes = mainChanges + subChanges
@@ -880,10 +880,10 @@ fun TodoEditScreen(
                 }
                 MintCheck(
                     checked = existing.done,
-                    onChange = { d -> toggle(actions, snap, existing, d, LocalDateTime.now(), ctx.getString(R.string.done_toast, existing.title)) },
+                    onChange = { d -> toggle(actions, snap, existing, d, LocalDateTime.now(), resources.getString(R.string.done_toast, existing.title)) },
                     modifier =
                         Modifier.semantics {
-                            contentDescription = ctx.getString(if (existing.done) R.string.a11y_mark_undone else R.string.a11y_mark_done)
+                            contentDescription = resources.getString(if (existing.done) R.string.a11y_mark_undone else R.string.a11y_mark_done)
                         },
                     size = 18.dp,
                 )
@@ -897,8 +897,8 @@ fun TodoEditScreen(
                         committed = true
                         actions.feedback(FeedbackEvent.DELETE)
                         actions.commit(
-                            Edits.delete(snap, existing, ctx.getString(R.string.delete_desc, existing.title), System.currentTimeMillis()),
-                            ctx.getString(R.string.delete_desc, existing.title),
+                            Edits.delete(snap, existing, resources.getString(R.string.delete_desc, existing.title), System.currentTimeMillis()),
+                            resources.getString(R.string.delete_desc, existing.title),
                         )
                         onBack()
                     }
@@ -1063,7 +1063,7 @@ fun TodoEditScreen(
                                 sortOrder = (existingSubs.maxOfOrNull { it.sortOrder } ?: 0) + 1,
                                 listId = listId,
                             )
-                        val subDesc = ctx.getString(R.string.add_task_desc, sub.title)
+                        val subDesc = resources.getString(R.string.add_task_desc, sub.title)
                         actions.commit(Edits.save(snap, sub, subDesc, System.currentTimeMillis()), subDesc, undoable = true)
                     } else {
                         draftSubs = draftSubs + SubtaskDraft(id = Ids.next(), title = trimmed)
@@ -1095,7 +1095,7 @@ fun TodoEditScreen(
                                         pendingSubEdits = pendingSubEdits - s.id
                                         val trimmed = pending.trim()
                                         if (trimmed.isNotEmpty() && trimmed != s.title) {
-                                            val editDesc = ctx.getString(R.string.edit_task_desc, trimmed)
+                                            val editDesc = resources.getString(R.string.edit_task_desc, trimmed)
                                             actions.commit(
                                                 Edits.save(snap, s.copy(title = trimmed), editDesc, System.currentTimeMillis()),
                                                 editDesc,
@@ -1108,7 +1108,7 @@ fun TodoEditScreen(
                                         MintCheck(
                                             s.done,
                                             { d ->
-                                                toggle(actions, snap, s, d, LocalDateTime.now(), ctx.getString(R.string.done_toast, s.title))
+                                                toggle(actions, snap, s, d, LocalDateTime.now(), resources.getString(R.string.done_toast, s.title))
                                             },
                                         )
                                         SubtaskTitleField(
@@ -1129,8 +1129,8 @@ fun TodoEditScreen(
                                             pendingSubEdits = pendingSubEdits - s.id
                                             actions.feedback(FeedbackEvent.DELETE)
                                             actions.commit(
-                                                Edits.delete(snap, s, ctx.getString(R.string.delete_desc, s.title), System.currentTimeMillis()),
-                                                ctx.getString(R.string.delete_desc, s.title),
+                                                Edits.delete(snap, s, resources.getString(R.string.delete_desc, s.title), System.currentTimeMillis()),
+                                                resources.getString(R.string.delete_desc, s.title),
                                             )
                                         }) {
                                             Icon(

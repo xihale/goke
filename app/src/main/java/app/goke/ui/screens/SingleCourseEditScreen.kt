@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,7 @@ fun SingleCourseEditScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val nav = LocalNav.current
     val snap = liveSnapshot()
@@ -264,7 +266,7 @@ fun SingleCourseEditScreen(
             )
         committed = true
         if (changes.isNotEmpty()) {
-            val desc = ctx.getString(R.string.edit_course_desc, name.trim())
+            val desc = resources.getString(R.string.edit_course_desc, name.trim())
             actions.feedback(FeedbackEvent.SUCCESS)
             actions.commit(
                 ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes),
@@ -655,7 +657,7 @@ fun SingleCourseEditScreen(
                 if (!committed) {
                     committed = true
                     confirmDelete = false
-                    val desc = ctx.getString(R.string.delete_desc, target.name)
+                    val desc = resources.getString(R.string.delete_desc, target.name)
                     val changes = CourseEditPlanner.planDelete(snap, target.id, focusWeek, scope, totalWeeks)
                     if (changes.isNotEmpty()) {
                         actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes), desc)

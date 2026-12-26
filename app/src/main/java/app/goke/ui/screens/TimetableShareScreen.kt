@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -107,6 +108,7 @@ fun TimetableShareScreen(
     semesterId: String? = null,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -150,17 +152,17 @@ fun TimetableShareScreen(
 
     fun submitPublish(isUpdate: Boolean) {
         if (sem == null) {
-            actions.toast(ctx.getString(R.string.share_no_semester))
+            actions.toast(resources.getString(R.string.share_no_semester))
             return
         }
         val effectiveId = jxfwState.username?.takeIf { it.isNotBlank() } ?: manualId.trim()
         if (effectiveId.isBlank()) {
-            actions.toast(ctx.getString(R.string.share_empty_id_err))
+            actions.toast(resources.getString(R.string.share_empty_id_err))
             return
         }
         val effectiveServerUrl = state.effectiveServerUrl
         if (effectiveServerUrl.isBlank()) {
-            actions.toast(ctx.getString(R.string.share_empty_server_err))
+            actions.toast(resources.getString(R.string.share_empty_server_err))
             return
         }
         val expiresAt = selectedExpiresAt.takeIf { it > 0L } ?: ShareExpiry.maxMillis(sem)
@@ -174,7 +176,7 @@ fun TimetableShareScreen(
                     semesterId = sem.id,
                 )
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(ctx.getString(if (isUpdate) R.string.share_updated_toast else R.string.share_published_toast))
+                actions.toast(resources.getString(if (isUpdate) R.string.share_updated_toast else R.string.share_published_toast))
             } catch (e: ShareException) {
                 actions.toast(ErrorMessageMapper.mapMessage(ctx, e, R.string.export_failed))
             }
@@ -262,7 +264,7 @@ fun TimetableShareScreen(
                                     val cm = ctx.getSystemService(ClipboardManager::class.java)
                                     cm?.setPrimaryClip(ClipData.newPlainText("goke-share", activeUrl))
                                     actions.feedback(FeedbackEvent.SOFT_TICK)
-                                    actions.toast(ctx.getString(R.string.share_copied_toast))
+                                    actions.toast(resources.getString(R.string.share_copied_toast))
                                 },
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, null, Modifier.size(16.dp))
@@ -277,7 +279,7 @@ fun TimetableShareScreen(
                                             .putExtra(Intent.EXTRA_TEXT, activeUrl)
                                     val chooser =
                                         Intent
-                                            .createChooser(send, ctx.getString(R.string.share_send_chooser))
+                                            .createChooser(send, resources.getString(R.string.share_send_chooser))
                                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     ctx.startActivity(chooser)
                                 },
@@ -503,7 +505,7 @@ fun TimetableShareScreen(
                         } else {
                             val normalized = TimetableShareClient.normalizeUrl(trimmed)
                             if (normalized == null) {
-                                actions.toast(ctx.getString(R.string.share_empty_server_err))
+                                actions.toast(resources.getString(R.string.share_empty_server_err))
                             } else {
                                 app.timetableShare.updateDraft(serverUrl = normalized)
                                 showServerDialog = false
@@ -529,7 +531,7 @@ fun TimetableShareScreen(
                         app.timetableShare.deleteCloud(serverUrlOverride = state.effectiveServerUrl)
                         showQr = false
                         actions.feedback(FeedbackEvent.DELETE)
-                        actions.toast(ctx.getString(R.string.share_deleted_toast))
+                        actions.toast(resources.getString(R.string.share_deleted_toast))
                     } catch (e: ShareException) {
                         actions.toast(ErrorMessageMapper.mapMessage(ctx, e, R.string.export_failed))
                     }

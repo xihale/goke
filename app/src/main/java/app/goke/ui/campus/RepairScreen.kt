@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -475,6 +476,7 @@ private fun openRepairWebPortal(context: Context) {
 @Composable
 fun RepairScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -537,7 +539,7 @@ fun RepairScreen(onBack: () -> Unit) {
         }
         actions.feedback(FeedbackEvent.SUCCESS)
         actions.toast(
-            ctx.getString(
+            resources.getString(
                 if (completed) R.string.repair_marked_complete_toast else R.string.repair_restored_active_toast,
             ),
         )
@@ -553,7 +555,7 @@ fun RepairScreen(onBack: () -> Unit) {
                     sessionAuthenticated = app.repair.isSessionAuthenticated
                     if (showToast) {
                         actions.feedback(FeedbackEvent.SUCCESS)
-                        actions.toast(ctx.getString(R.string.repair_refreshed_toast))
+                        actions.toast(resources.getString(R.string.repair_refreshed_toast))
                     }
                 }.onFailure {
                     sessionAuthenticated = app.repair.isSessionAuthenticated
@@ -862,7 +864,7 @@ fun RepairScreen(onBack: () -> Unit) {
                         repairDraftPrefs = cur.repairDraftPrefs.copy(presets = remaining, activePresetId = nextActive),
                     )
                 }
-                actions.toast(ctx.getString(R.string.repair_profile_deleted_toast))
+                actions.toast(resources.getString(R.string.repair_profile_deleted_toast))
             },
         )
     }
@@ -886,7 +888,7 @@ fun RepairScreen(onBack: () -> Unit) {
                 showProfileEditor = false
                 editingProfile = null
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(ctx.getString(R.string.repair_profile_saved_toast))
+                actions.toast(resources.getString(R.string.repair_profile_saved_toast))
                 if (returnToSubmitAfterProfile) {
                     returnToSubmitAfterProfile = false
                     submitSeed = null
@@ -922,7 +924,7 @@ fun RepairScreen(onBack: () -> Unit) {
                 showSubmitSheet = false
                 submitSeed = null
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(message.ifBlank { ctx.getString(R.string.repair_submit_success) })
+                actions.toast(message.ifBlank { resources.getString(R.string.repair_submit_success) })
             },
         )
     }
@@ -1006,7 +1008,7 @@ fun RepairScreen(onBack: () -> Unit) {
                         .cancelOrder(order.id)
                         .onSuccess {
                             actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(ctx.getString(R.string.repair_cancel_success))
+                            actions.toast(resources.getString(R.string.repair_cancel_success))
                         }.onFailure { err ->
                             actions.toast(ErrorMessageMapper.mapMessage(ctx, err, R.string.repair_action_failed))
                         }
@@ -1023,7 +1025,7 @@ fun RepairScreen(onBack: () -> Unit) {
             onSubmitted = { msg ->
                 rateTarget = null
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(msg.ifBlank { ctx.getString(R.string.repair_rate_success) })
+                actions.toast(msg.ifBlank { resources.getString(R.string.repair_rate_success) })
             },
         )
     }
@@ -1772,6 +1774,7 @@ private fun RepairProfileEditorSheet(
     onSaved: (RepairQuickDraftPrefs, String) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
 
     var presetLabel by remember(editingPreset?.id) { mutableStateOf(editingPreset?.label.orEmpty()) }
@@ -1967,11 +1970,11 @@ private fun RepairProfileEditorSheet(
                     val cleanPhone = phone.trim()
                     when {
                         schoolId.isBlank() || buildingId.isBlank() || cleanAddress.isBlank() -> {
-                            errorMsg = ctx.getString(R.string.repair_err_location_required)
+                            errorMsg = resources.getString(R.string.repair_err_location_required)
                         }
 
                         cleanPhone.isBlank() -> {
-                            errorMsg = ctx.getString(R.string.repair_err_phone_required)
+                            errorMsg = resources.getString(R.string.repair_err_phone_required)
                         }
 
                         else -> {
@@ -2014,6 +2017,7 @@ private fun RepairQuickSubmitSheet(
     onSubmitted: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
 
@@ -2124,7 +2128,7 @@ private fun RepairQuickSubmitSheet(
                 errorMsg = null
                 val compressed = compressUriToJpeg(ctx, uri)
                 if (compressed == null) {
-                    errorMsg = ctx.getString(R.string.repair_photo_read_failed)
+                    errorMsg = resources.getString(R.string.repair_photo_read_failed)
                 } else {
                     val (bytes, preview) = compressed
                     app.repair
@@ -2411,23 +2415,23 @@ private fun RepairQuickSubmitSheet(
                     val cleanContent = content.trim()
                     when {
                         schoolId.isBlank() || buildingId.isBlank() || cleanAddress.isBlank() -> {
-                            errorMsg = ctx.getString(R.string.repair_err_location_required)
+                            errorMsg = resources.getString(R.string.repair_err_location_required)
                         }
 
                         cleanPhone.isBlank() -> {
-                            errorMsg = ctx.getString(R.string.repair_err_phone_required)
+                            errorMsg = resources.getString(R.string.repair_err_phone_required)
                         }
 
                         selectedFaultId.isBlank() -> {
-                            errorMsg = ctx.getString(R.string.repair_err_fault_required)
+                            errorMsg = resources.getString(R.string.repair_err_fault_required)
                         }
 
                         needAcBrand && acBrand.isBlank() -> {
-                            errorMsg = ctx.getString(R.string.repair_err_ac_brand_required)
+                            errorMsg = resources.getString(R.string.repair_err_ac_brand_required)
                         }
 
                         cleanContent.isBlank() -> {
-                            errorMsg = ctx.getString(R.string.repair_err_content_required)
+                            errorMsg = resources.getString(R.string.repair_err_content_required)
                         }
 
                         else -> {

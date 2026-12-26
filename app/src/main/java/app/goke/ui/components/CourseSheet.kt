@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -197,6 +198,7 @@ fun CourseSheet(
                 localPrefill = null
             }
             val ctx = LocalContext.current
+            val resources = LocalResources.current
             val nav = LocalNav.current
             val actions = LocalActions.current
             val o = activeOcc
@@ -268,9 +270,9 @@ fun CourseSheet(
                             }
                         val msg =
                             if (bind) {
-                                ctx.getString(R.string.course_todos_bound_toast, liveCourse.name)
+                                resources.getString(R.string.course_todos_bound_toast, liveCourse.name)
                             } else {
-                                ctx.getString(R.string.course_todos_unbound_toast, task.title)
+                                resources.getString(R.string.course_todos_unbound_toast, task.title)
                             }
                         actions.commit(Edits.save(snap, updated, msg, ms), msg, undoable = true)
                     }
@@ -505,7 +507,7 @@ fun CourseSheet(
                                     modifier = Modifier.padding(start = 14.dp, bottom = if (o.rescheduled) 2.dp else 8.dp),
                                 )
                                 if (o.rescheduled) {
-                                    val origDow = ctx.getString(R.string.weekday_prefix, ctx.weekdayShort(liveCourse.dayOfWeek))
+                                    val origDow = stringResource(R.string.weekday_prefix, ctx.weekdayShort(liveCourse.dayOfWeek))
                                     val origHint =
                                         if (liveCourse.startPeriod == liveCourse.endPeriod) {
                                             stringResource(R.string.reschedule_from_hint_single, o.originalWeek, origDow, liveCourse.startPeriod)
@@ -676,8 +678,8 @@ fun CourseSheet(
                                                 val origW = o.originalWeek
                                                 val ex = CourseException(Ids.next(), liveCourse.id, origW, ExceptionType.CANCEL)
                                                 val old = snap.exceptions.firstOrNull { it.deletedAt == null && it.courseId == liveCourse.id && it.week == origW }
-                                                val cs = Edits.save(snap, if (old != null) ex.copy(id = old.id) else ex, ctx.getString(R.string.cancel_class_desc, liveCourse.name), System.currentTimeMillis())
-                                                actions.commit(cs, ctx.getString(R.string.cancel_class_toast, liveCourse.name))
+                                                val cs = Edits.save(snap, if (old != null) ex.copy(id = old.id) else ex, resources.getString(R.string.cancel_class_desc, liveCourse.name), System.currentTimeMillis())
+                                                actions.commit(cs, resources.getString(R.string.cancel_class_toast, liveCourse.name))
                                                 onDismiss()
                                             },
                                             modifier = Modifier.heightIn(min = 48.dp),
@@ -721,12 +723,12 @@ fun CourseSheet(
                                                     actions.commit(
                                                         ChangeSet(
                                                             Ids.next(),
-                                                            ctx.getString(R.string.restore_class_desc, liveCourse.name),
+                                                            resources.getString(R.string.restore_class_desc, liveCourse.name),
                                                             Source.MANUAL,
                                                             System.currentTimeMillis(),
                                                             changes,
                                                         ),
-                                                        ctx.getString(R.string.restore_class_toast),
+                                                        resources.getString(R.string.restore_class_toast),
                                                     )
                                                     onJumpToWeek?.invoke(origW)
                                                 }
@@ -792,6 +794,7 @@ private fun ReschedulePanel(
     onCommitted: (Int) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val scheme = MaterialTheme.colorScheme
     val occ = prefill.occ
@@ -889,7 +892,7 @@ private fun ReschedulePanel(
                 color = scheme.onSurface,
             )
             if (!sameSlotAsOriginal) {
-                val origDow = ctx.getString(R.string.weekday_prefix, ctx.weekdayShort(c.dayOfWeek))
+                val origDow = stringResource(R.string.weekday_prefix, ctx.weekdayShort(c.dayOfWeek))
                 val origHint =
                     if (c.startPeriod == c.endPeriod) {
                         stringResource(R.string.reschedule_from_hint_single, origW, origDow, c.startPeriod)
@@ -912,7 +915,7 @@ private fun ReschedulePanel(
                 value = newWeek,
                 min = 1,
                 max = cal.totalWeeks,
-                display = { ctx.getString(R.string.week_n, it) },
+                display = { resources.getString(R.string.week_n, it) },
                 onChange = { newWeek = it },
             )
             Stepper(
@@ -928,7 +931,7 @@ private fun ReschedulePanel(
                 value = start,
                 min = 1,
                 max = periodCount,
-                display = { ctx.getString(R.string.period_n, it) },
+                display = { resources.getString(R.string.period_n, it) },
                 onChange = { next ->
                     start = next
                     if (end < next) end = next
@@ -939,7 +942,7 @@ private fun ReschedulePanel(
                 value = end,
                 min = start,
                 max = periodCount,
-                display = { ctx.getString(R.string.period_n, it) },
+                display = { resources.getString(R.string.period_n, it) },
                 onChange = { end = it },
             )
         }
@@ -985,16 +988,16 @@ private fun ReschedulePanel(
                         actions.commit(
                             ChangeSet(
                                 Ids.next(),
-                                ctx.getString(R.string.restore_class_desc, c.name),
+                                resources.getString(R.string.restore_class_desc, c.name),
                                 Source.MANUAL,
                                 System.currentTimeMillis(),
                                 listOf(Change.Remove(old)),
                             ),
-                            ctx.getString(R.string.restore_class_toast),
+                            resources.getString(R.string.restore_class_toast),
                         )
                         onCommitted(origW)
                     } else {
-                        actions.toast(ctx.getString(R.string.reschedule_unchanged_toast))
+                        actions.toast(resources.getString(R.string.reschedule_unchanged_toast))
                         onCommitted(origW)
                     }
                 } else {
@@ -1011,8 +1014,8 @@ private fun ReschedulePanel(
                             trimmedRoom.takeIf { it != c.room },
                         )
                     actions.commit(
-                        Edits.save(snap, ex, ctx.getString(R.string.reschedule_desc, c.name), System.currentTimeMillis()),
-                        ctx.getString(R.string.reschedule_toast, c.name),
+                        Edits.save(snap, ex, resources.getString(R.string.reschedule_desc, c.name), System.currentTimeMillis()),
+                        resources.getString(R.string.reschedule_toast, c.name),
                     )
                     actions.feedback(FeedbackEvent.SUCCESS)
                     onCommitted(newWeek)

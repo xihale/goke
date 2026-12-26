@@ -293,7 +293,7 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                                             networkSummary = "n/a",
                                             recentErrorSummary = null,
                                         )
-                                    copyPlainText(ctx, "goke_portal_summary", summary, ctx.getString(R.string.portal_copy_summary_done))
+                                    copyPlainText(ctx, "goke_portal_summary", summary, resources.getString(R.string.portal_copy_summary_done))
                                     copiedSummary = true
                                 },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

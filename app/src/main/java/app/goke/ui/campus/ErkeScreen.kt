@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -354,6 +355,7 @@ internal fun buildErkeScheduleChangeSet(
 @Composable
 fun ErkeScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -418,7 +420,7 @@ fun ErkeScreen(onBack: () -> Unit) {
                 myLastPage = refreshed.myActivitiesLastPage
                 if (force) {
                     actions.feedback(FeedbackEvent.SUCCESS)
-                    actions.toast(ctx.getString(R.string.erke_refreshed_toast))
+                    actions.toast(resources.getString(R.string.erke_refreshed_toast))
                 }
             }
         }
@@ -883,15 +885,15 @@ fun ErkeScreen(onBack: () -> Unit) {
                     buildErkeScheduleChangeSet(
                         snap = snap,
                         activity = target,
-                        description = ctx.getString(R.string.erke_schedule_change_desc, target.name),
+                        description = resources.getString(R.string.erke_schedule_change_desc, target.name),
                     )
                 if (cs == null) {
-                    actions.toast(ctx.getString(R.string.erke_already_in_schedule_toast))
+                    actions.toast(resources.getString(R.string.erke_already_in_schedule_toast))
                 } else {
                     actions.feedback(FeedbackEvent.SUCCESS)
                     actions.commit(
                         cs = cs,
-                        message = ctx.getString(R.string.erke_added_to_schedule_toast),
+                        message = resources.getString(R.string.erke_added_to_schedule_toast),
                         undoable = true,
                     )
                 }
@@ -1215,6 +1217,7 @@ private fun ErkeActivityDetailSheet(
     onApplied: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     var detail by remember(activity.id) { mutableStateOf<ErkeActivityDetail?>(null) }
@@ -1431,9 +1434,9 @@ private fun ErkeActivityDetailSheet(
                             justApplied = true
                             val toastMsg =
                                 if (shown.isApplyNeedAudit) {
-                                    ctx.getString(R.string.erke_apply_success_audit)
+                                    resources.getString(R.string.erke_apply_success_audit)
                                 } else {
-                                    serverMsg.ifBlank { ctx.getString(R.string.erke_apply_success) }
+                                    serverMsg.ifBlank { resources.getString(R.string.erke_apply_success) }
                                 }
                             onApplied(toastMsg)
                             app.erke.loadActivityDetail(shown.id).onSuccess { refreshed ->

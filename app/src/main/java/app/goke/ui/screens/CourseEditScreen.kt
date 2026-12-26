@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -143,6 +144,7 @@ fun CourseEditScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val nav = LocalNav.current
     val snap = liveSnapshot()
@@ -373,7 +375,7 @@ fun CourseEditScreen(
             if (leave) onBack()
             return
         }
-        val desc = ctx.getString(if (origin == null) R.string.add_course_desc else R.string.edit_course_desc, name.trim())
+        val desc = resources.getString(if (origin == null) R.string.add_course_desc else R.string.edit_course_desc, name.trim())
         actions.feedback(FeedbackEvent.SUCCESS)
         actions.commit(
             ChangeSet(Ids.next(), desc, Source.MANUAL, ms, changes),
@@ -404,7 +406,7 @@ fun CourseEditScreen(
                 {
                     if (!committed) {
                         committed = true
-                        val desc = ctx.getString(R.string.delete_desc, origin.name)
+                        val desc = resources.getString(R.string.delete_desc, origin.name)
                         val changes =
                             buildList {
                                 initialSlots.mapNotNull { it.base }.forEach { b ->
@@ -454,7 +456,7 @@ fun CourseEditScreen(
             val remindValue = formatRemindValue(remindList, remindPersistent, defaultRemindSummary)
             ExpressiveGroup(
                 title = stringResource(R.string.course_slots_section),
-                trailing = if (slots.size > 1) ctx.getString(R.string.courses_slots_count, slots.size) else null,
+                trailing = if (slots.size > 1) stringResource(R.string.courses_slots_count, slots.size) else null,
             ) {
                 if (slots.size == 1) {
                     val singleSlot = slots.first()
@@ -734,7 +736,7 @@ private fun SlotRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                ctx.getString(
+                stringResource(
                     R.string.course_line,
                     ctx.weekdayShort(slot.dayOfWeek),
                     slot.startPeriod,

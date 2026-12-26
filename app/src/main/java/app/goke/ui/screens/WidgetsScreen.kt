@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -260,6 +261,7 @@ internal fun openWidgetPermissionSettings(ctx: Context) {
 @Composable
 fun WidgetsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val windowInfo = LocalWindowInfo.current
     val snap = liveSnapshot()
@@ -318,7 +320,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
                     pendingPin = null
                     refreshStatus()
                     if (name.isNotEmpty()) {
-                        Toast.makeText(ctx, ctx.getString(R.string.widgets_pin_confirmed_toast, name), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, resources.getString(R.string.widgets_pin_confirmed_toast, name), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -335,7 +337,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
         val afterCount = withContext(Dispatchers.IO) { addedWidgetCount(ctx, pending.spec) }
         if (afterCount > pending.beforeCount && !pinConfirmed) {
             refreshStatus()
-            val msg = ctx.getString(R.string.widgets_pin_confirmed_toast, ctx.getString(pending.spec.labelRes))
+            val msg = resources.getString(R.string.widgets_pin_confirmed_toast, resources.getString(pending.spec.labelRes))
             Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
         } else if (!pinConfirmed && unfocusedDurationMs < 250L) {
             fallbackReason = PinFallbackReason.SILENTLY_BLOCKED
@@ -345,11 +347,11 @@ fun WidgetsScreen(onBack: () -> Unit) {
 
     fun pin(spec: WidgetSpec) {
         if (shortcutPermGranted == false) {
-            Toast.makeText(ctx, ctx.getString(R.string.widgets_perm_toast), Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, resources.getString(R.string.widgets_perm_toast), Toast.LENGTH_SHORT).show()
             openWidgetPermissionSettings(ctx)
             return
         }
-        val label = ctx.getString(spec.labelRes)
+        val label = resources.getString(spec.labelRes)
         val beforeCount = counts[spec] ?: addedWidgetCount(ctx, spec)
         val callback =
             PendingIntent.getBroadcast(
@@ -737,6 +739,7 @@ private fun TodoWidgetPreview(
     now: LocalDateTime,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val today = now.toLocalDate()
@@ -766,7 +769,7 @@ private fun TodoWidgetPreview(
                                 .firstOrNull { it.isNotEmpty() }
                                 ?.take(80)
                         },
-                    listName = t.listId?.let { listNames[it] } ?: ctx.getString(R.string.bucket_inbox),
+                    listName = t.listId?.let { listNames[it] } ?: resources.getString(R.string.bucket_inbox),
                     hasRemind = t.effectiveRemindMinutes.isNotEmpty(),
                     repeating = t.repeat != null,
                 )
@@ -817,6 +820,7 @@ private fun ParcelWidgetPreview(
     now: LocalDateTime,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val today = now.toLocalDate()
@@ -832,7 +836,7 @@ private fun ParcelWidgetPreview(
                     val due = TaskLogic.effectiveDue(t, courseIndex, now)
                     ParcelWidgetProvider.Row(
                         id = t.id,
-                        code = WidgetKit.parcelCode(t) ?: ctx.getString(R.string.widget_parcel_title),
+                        code = WidgetKit.parcelCode(t) ?: resources.getString(R.string.widget_parcel_title),
                         place = WidgetKit.cleanTitleWithCode(ctx, t),
                         due = due?.let { ctx.dueLabel(it, t.dueHasTime, today) },
                         overdue = due != null && due.isBefore(now),

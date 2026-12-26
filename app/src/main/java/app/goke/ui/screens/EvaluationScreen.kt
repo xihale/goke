@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +100,7 @@ fun EvaluationScreen(
     targetCourseName: String? = null,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -171,8 +173,8 @@ fun EvaluationScreen(
         val matches = evalState.items.filter { it.courseName == target }
         when {
             matches.size == 1 -> onOpenItem(matches.first())
-            matches.isEmpty() -> actions.toast(ctx.getString(R.string.eval_course_not_found_toast, target))
-            else -> actions.toast(ctx.getString(R.string.eval_course_ambiguous_toast, matches.size, target))
+            matches.isEmpty() -> actions.toast(resources.getString(R.string.eval_course_not_found_toast, target))
+            else -> actions.toast(resources.getString(R.string.eval_course_ambiguous_toast, matches.size, target))
         }
     }
 
@@ -215,9 +217,9 @@ fun EvaluationScreen(
                             actions.feedback(FeedbackEvent.SUCCESS)
                             val msg =
                                 if (res.failed == 0) {
-                                    ctx.getString(R.string.eval_batch_done_toast, res.submitted)
+                                    resources.getString(R.string.eval_batch_done_toast, res.submitted)
                                 } else {
-                                    ctx.getString(R.string.eval_batch_partial_toast, res.submitted, res.failed)
+                                    resources.getString(R.string.eval_batch_partial_toast, res.submitted, res.failed)
                                 }
                             actions.toast(msg)
                         }
@@ -235,7 +237,7 @@ fun EvaluationScreen(
                 .onSuccess {
                     actions.feedback(FeedbackEvent.SUCCESS)
                     actions.toast(
-                        ctx.getString(
+                        resources.getString(
                             if (form.item.evaluated) R.string.eval_resubmit_done_toast else R.string.eval_single_done_toast,
                         ),
                     )

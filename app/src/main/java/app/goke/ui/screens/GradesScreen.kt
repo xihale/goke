@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +101,7 @@ import kotlin.math.abs
 @Composable
 fun GradesScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -122,7 +124,7 @@ fun GradesScreen(onBack: () -> Unit) {
                 .refreshGrades()
                 .onSuccess { list ->
                     actions.feedback(FeedbackEvent.SUCCESS)
-                    actions.toast(ctx.getString(R.string.grades_refreshed_toast, list.size))
+                    actions.toast(resources.getString(R.string.grades_refreshed_toast, list.size))
                 }
         }
     }
@@ -142,7 +144,7 @@ fun GradesScreen(onBack: () -> Unit) {
                         .onSuccess { list ->
                             lastFailedTranscript = false
                             actions.feedback(FeedbackEvent.SUCCESS)
-                            actions.toast(ctx.getString(R.string.grades_transcript_success_toast, list.size))
+                            actions.toast(resources.getString(R.string.grades_transcript_success_toast, list.size))
                         }.onFailure { err ->
                             val kind = (err as? JxfwException)?.kind
                             // ui-lint-ok: mapped via ErrorMessageMapper.mapJxfwMessage in GradesErrorBanner; raw preserved for diagnostics
@@ -1085,7 +1087,7 @@ private fun GradeRow(
     onOpenEval: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val dash = stringResource(R.string.grades_dash)
     val effectiveGrade =
         remember(grade, overriddenScore) {
@@ -1101,10 +1103,10 @@ private fun GradeRow(
     val unevaluated = effectiveGrade.unevaluated
     val scaledGpa = remember(effectiveGrade, scale) { JxfwParse.gradeGpa(effectiveGrade, scale) }
     val metaParts =
-        remember(grade, ctx) {
+        remember(grade, resources) {
             buildList {
                 grade.credit?.takeIf { it > 0.0 }?.let {
-                    add(ctx.getString(R.string.grades_credit_value, formatCompactDecimal(it)))
+                    add(resources.getString(R.string.grades_credit_value, formatCompactDecimal(it)))
                 }
                 if (grade.category.isNotBlank()) add(grade.category)
                 if (grade.studyMode.isNotBlank()) add(grade.studyMode)

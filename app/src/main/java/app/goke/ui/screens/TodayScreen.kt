@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -151,6 +152,7 @@ private val localDateSaver =
 fun TodayScreen() {
     LocalRecompositionCounter.current?.invoke("TodayScreen")
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val snap = liveSnapshot()
@@ -300,14 +302,14 @@ fun TodayScreen() {
                     val d = dateOf(page)
                     val title = if (d.year != today.year) ctx.fullDate(d) else ctx.monthDayWeekday(d)
                     val pageWeekLabel =
-                        remember(sem, d) {
+                        remember(sem, d, resources) {
                             sem
                                 ?.let {
                                     val w = SemesterCalendar(it).weekOf(d)
                                     when {
-                                        w < 1 -> ctx.getString(R.string.semester_not_started)
-                                        w > it.totalWeeks -> ctx.getString(R.string.semester_ended)
-                                        else -> ctx.getString(R.string.week_n, w)
+                                        w < 1 -> resources.getString(R.string.semester_not_started)
+                                        w > it.totalWeeks -> resources.getString(R.string.semester_ended)
+                                        else -> resources.getString(R.string.week_n, w)
                                     }
                                 }.orEmpty()
                         }
@@ -494,6 +496,7 @@ private fun TodayDayPage(
     onOpenTidy: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val isToday = date == today
@@ -776,7 +779,7 @@ private fun TodayDayPage(
                             TaskRow(
                                 task = t,
                                 onToggle = { task, done ->
-                                    toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title))
+                                    toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title))
                                 },
                                 onOpen = { nav.openTask(it) },
                                 subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, today) },
@@ -803,9 +806,9 @@ private fun TodayDayPage(
                 ) {
                     TaskRow(
                         t,
-                        { task, done -> toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title)) },
+                        { task, done -> toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title)) },
                         { nav.openTask(it) },
-                        subtitle = t.due?.let { ctx.getString(R.string.overdue_since, it.toLocalDate().toString().substring(5)) },
+                        subtitle = t.due?.let { stringResource(R.string.overdue_since, it.toLocalDate().toString().substring(5)) },
                         subtitleColor = MintTheme.colors.removed,
                         onReschedule = onRescheduleTask,
                         onStartFocus = { nav.push(Route.FocusTimer(it.id)) },
@@ -863,7 +866,7 @@ private fun TodayDayPage(
                 onOpenCourse = onSelectCourse,
                 onOpenEvent = onSelectEvent,
                 onOpenTask = { nav.openTask(it) },
-                onToggleTask = { task, done -> toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title)) },
+                onToggleTask = { task, done -> toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title)) },
                 listColors = listColors,
                 shape = expressiveItemShape(idx, pendingItems.size),
                 onRescheduleTask = onRescheduleTask,

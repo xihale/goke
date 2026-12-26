@@ -230,13 +230,13 @@ internal fun QuickAddSheet(
 
     batch?.let { items ->
         val actions = LocalActions.current
-        val ctx = LocalContext.current
+        val resources = LocalResources.current
         val batchNow = nowState.value
         BatchPreviewDialog(items, snap, batchNow, onDismiss = { batch = null }) {
             val placed = placeOnAnchor(items, anchorDate, defaultBucket)
             val first = placed.first().result
-            val desc = if (placed.size == 1) ctx.getString(R.string.add_task_desc, first.title) else ctx.getString(R.string.todo_batch_desc, placed.size)
-            val msg = if (placed.size == 1) ctx.getString(R.string.task_added_toast, first.title) else ctx.getString(R.string.todo_batch_toast, placed.size)
+            val desc = if (placed.size == 1) resources.getString(R.string.add_task_desc, first.title) else resources.getString(R.string.todo_batch_desc, placed.size)
+            val msg = if (placed.size == 1) resources.getString(R.string.task_added_toast, first.title) else resources.getString(R.string.todo_batch_toast, placed.size)
             actions.feedback(FeedbackEvent.SUCCESS)
             actions.commit(buildQuickTasks(snap, placed, listFilter, defaultBucket, nowState.value, desc), msg, undoable = placed.size > 1)
             batch = null
@@ -253,6 +253,7 @@ internal fun QuickAddSheet(
     val now = nowState.value
 
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var dismissedTokens by rememberSaveable(stateSaver = DismissedTokensSaver) { mutableStateOf(emptySet()) }
@@ -312,7 +313,7 @@ internal fun QuickAddSheet(
         if (items.isEmpty()) return
         val placed = placeOnAnchor(items, anchorDate, defaultBucket)
         val first = placed.first().result
-        val desc = if (placed.size == 1) ctx.getString(R.string.add_task_desc, first.title) else ctx.getString(R.string.todo_batch_desc, placed.size)
+        val desc = if (placed.size == 1) resources.getString(R.string.add_task_desc, first.title) else resources.getString(R.string.todo_batch_desc, placed.size)
         val wp = draft.panelWhen
         val firstDue = first.due
         val where =
@@ -342,7 +343,7 @@ internal fun QuickAddSheet(
                     ""
                 }
             }
-        val msg = if (placed.size == 1) ctx.getString(R.string.task_added_toast, first.title) + where else ctx.getString(R.string.todo_batch_toast, placed.size)
+        val msg = if (placed.size == 1) resources.getString(R.string.task_added_toast, first.title) + where else resources.getString(R.string.todo_batch_toast, placed.size)
         val ov = draft.toQuickOverride()
         val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
         actions.feedback(FeedbackEvent.SUCCESS)
@@ -579,8 +580,8 @@ internal fun QuickAddSheet(
                         actions.feedback(FeedbackEvent.SUCCESS)
                         actions.commit(
                             app.goke.core.change.Edits
-                                .save(snap, created, ctx.getString(R.string.list_created_desc, created.name), nowMs),
-                            ctx.getString(R.string.list_created_toast, created.name),
+                                .save(snap, created, resources.getString(R.string.list_created_desc, created.name), nowMs),
+                            resources.getString(R.string.list_created_toast, created.name),
                             undoable = true,
                         )
                         created
@@ -640,6 +641,7 @@ internal fun QuickAddComposer(
     onCreateList: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
     val today = now.toLocalDate()
@@ -1249,7 +1251,7 @@ internal fun QuickAddComposer(
                 options = quickPriorityOptions,
                 selected = currentPriority,
                 onSelect = { v ->
-                    onRewriteToken(setOf(QuickTokenKind.PRIORITY), if (v == 0) null else "!" + ctx.getString(priorityToken(v)))
+                    onRewriteToken(setOf(QuickTokenKind.PRIORITY), if (v == 0) null else "!" + resources.getString(priorityToken(v)))
                 },
                 onOpenChange = { if (it) onToolPanelChange(null) },
             ) { expanded ->
