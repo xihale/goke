@@ -39,7 +39,9 @@
   const REMIND_PRESETS = [5, 10, 15, 30, 60];
   const DEFAULT_FETCH_TIMEOUT_MS = 8000;
   const HEALTHY_POLL_MS = 25000;
-  const MCP_POLL_MS = 10000;
+  const IDLE_SYNC_BACKOFF_MS = [HEALTHY_POLL_MS, 45000, 75000, 120000];
+  const MCP_POLL_MS = 15000;
+  const IDLE_MCP_BACKOFF_MS = [MCP_POLL_MS, 30000, 60000, 120000];
   const OFFLINE_BACKOFF_MS = [5000, 10000, 20000, 40000, 60000];
 
   const PRIORITY_META = {
@@ -155,6 +157,8 @@
     connectionState: 'online', // online | reconnecting | offline | expired
     connectionError: '',
     consecutivePollFailures: 0,
+    idleSyncPollStep: 0,
+    idleMcpPollStep: 0,
     pullInFlight: false,
     pollingActive: false,
     gateHostStatus: 'connecting', // connecting | connected | offline
@@ -2507,6 +2511,9 @@
 
   async function pullSync(fullReset = false, opts = {}) {
     const passive = Boolean(opts && opts.passive);
+    if (!passive) {
+      resetIdlePollBackoff();
+    }
     if (!state.token || state.pullInFlight) return false;
     state.pullInFlight = true;
     const wasDisconnected = state.connectionState !== 'online';
@@ -2864,6 +2871,9 @@
   async function fetchMcpStatus(silent = false, opts = {}) {
     if (!state.token) return;
     const passive = opts && typeof opts.passive === 'boolean' ? opts.passive : silent;
+    if (!passive) {
+      resetIdlePollBackoff();
+    }
     if (!silent) {
       state.mcpLoading = true;
       state.mcpError = '';
@@ -2896,10 +2906,30 @@
 
   function currentSyncDelayMs() {
     if (state.connectionState === 'online' && state.consecutivePollFailures === 0) {
-      return HEALTHY_POLL_MS;
+      const idx = Math.min(Math.max(0, state.idleSyncPollStep), IDLE_SYNC_BACKOFF_MS.length - 1);
+      return IDLE_SYNC_BACKOFF_MS[idx];
     }
     const idx = Math.min(Math.max(0, state.consecutivePollFailures - 1), OFFLINE_BACKOFF_MS.length - 1);
     return OFFLINE_BACKOFF_MS[idx];
+  }
+
+  function currentMcpDelayMs() {
+    const idx = Math.min(Math.max(0, state.idleMcpPollStep), IDLE_MCP_BACKOFF_MS.length - 1);
+    return IDLE_MCP_BACKOFF_MS[idx];
+  }
+
+  function resetIdlePollBackoff(opts = {}) {
+    const hadBackoff = state.idleSyncPollStep > 0 || state.idleMcpPollStep > 0;
+    state.idleSyncPollStep = 0;
+    state.idleMcpPollStep = 0;
+    if (opts.reschedule && hadBackoff && state.pollingActive && state.token && document.visibilityState === 'visible') {
+      if (state.pollTimer && !state.pullInFlight) {
+        scheduleNextSyncPoll();
+      }
+      if (state.mcpPollTimer && state.view === 'mcp') {
+        scheduleNextMcpPoll();
+      }
+    }
   }
 
   function clearPollTimers() {
@@ -2921,6 +2951,7 @@
       state.pollTimer = null;
       if (!state.pollingActive || !state.token || document.visibilityState !== 'visible') return;
       if (!state.pullInFlight) {
+        state.idleSyncPollStep = Math.min(state.idleSyncPollStep + 1, IDLE_SYNC_BACKOFF_MS.length - 1);
         pullSync(false, { passive: true });
       } else {
         scheduleNextSyncPoll();
@@ -2936,22 +2967,26 @@
     if (!state.pollingActive || !state.token) return;
     if (document.visibilityState !== 'visible' || state.view !== 'mcp') return;
     if (state.connectionState !== 'online') return;
+    const delay = currentMcpDelayMs();
     state.mcpPollTimer = setTimeout(() => {
       state.mcpPollTimer = null;
       if (!state.pollingActive || !state.token || document.visibilityState !== 'visible' || state.view !== 'mcp') return;
+      state.idleMcpPollStep = Math.min(state.idleMcpPollStep + 1, IDLE_MCP_BACKOFF_MS.length - 1);
       fetchMcpStatus(true, { passive: true });
-    }, MCP_POLL_MS);
+    }, delay);
   }
 
   function startPolling() {
     stopPolling();
     state.pollingActive = true;
+    resetIdlePollBackoff();
     scheduleNextSyncPoll();
     scheduleNextMcpPoll();
   }
 
   function stopPolling() {
     state.pollingActive = false;
+    resetIdlePollBackoff();
     clearPollTimers();
   }
 
@@ -12092,12 +12127,18 @@
     document.getElementById('inspector-close-btn').addEventListener('click', () => closeInspector());
     document.getElementById('drawer-scrim').addEventListener('click', () => closeInspector());
 
+    const onUserActivity = () => resetIdlePollBackoff({ reschedule: true });
+    document.addEventListener('pointerdown', onUserActivity, { passive: true });
+    document.addEventListener('keydown', onUserActivity, { passive: true });
+    document.addEventListener('input', onUserActivity, { passive: true });
+
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') {
         clearPollTimers();
         return;
       }
       refreshFocusTimerTick();
+      resetIdlePollBackoff();
       if (state.token && state.pollingActive) {
         if (!state.pullInFlight) {
           pullSync(false, { passive: true });
@@ -12110,6 +12151,7 @@
 
     window.addEventListener('focus', () => {
       if (!state.token || !state.pollingActive || document.visibilityState !== 'visible') return;
+      resetIdlePollBackoff({ reschedule: true });
       if (state.connectionState !== 'online' && !state.pullInFlight) {
         pullSync(false, { passive: true });
       } else if (!state.pollTimer) {
