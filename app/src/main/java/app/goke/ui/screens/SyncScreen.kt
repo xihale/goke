@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -57,6 +56,7 @@ import app.goke.core.sync.RemoteBackupInfo
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CopyErrorButton
 import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
@@ -510,56 +510,34 @@ private fun WebDavSyncSection() {
     }
 
     if (showDisconnectConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDisconnectConfirm = false },
-            title = { Text(stringResource(R.string.webdav_disconnect_title)) },
-            text = { Text(stringResource(R.string.webdav_disconnect_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDisconnectConfirm = false
-                        app.webDavSync.disconnect()
-                        actions.toast(resources.getString(R.string.webdav_disconnected_toast))
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text(stringResource(R.string.webdav_disconnect_confirm))
-                }
+        ConfirmDialog(
+            title = stringResource(R.string.webdav_disconnect_title),
+            text = stringResource(R.string.webdav_disconnect_body),
+            confirm = stringResource(R.string.webdav_disconnect_confirm),
+            danger = true,
+            onConfirm = {
+                app.webDavSync.disconnect()
+                actions.toast(resources.getString(R.string.webdav_disconnected_toast))
             },
-            dismissButton = {
-                TextButton(onClick = { showDisconnectConfirm = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { showDisconnectConfirm = false },
         )
     }
 
     pendingRestoreBackup?.let { backup ->
-        AlertDialog(
-            onDismissRequest = { pendingRestoreBackup = null },
-            title = { Text(stringResource(R.string.webdav_backup_restore_title)) },
-            text = { Text(stringResource(R.string.webdav_backup_restore_body, backup.fileName)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val target = backup.fileName
-                        pendingRestoreBackup = null
-                        scope.launch {
-                            app.webDavSync.restoreRemoteBackup(target).onSuccess {
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(resources.getString(R.string.webdav_backup_restored_toast, target))
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.webdav_backup_restore_confirm))
+        ConfirmDialog(
+            title = stringResource(R.string.webdav_backup_restore_title),
+            text = stringResource(R.string.webdav_backup_restore_body, backup.fileName),
+            confirm = stringResource(R.string.webdav_backup_restore_confirm),
+            onConfirm = {
+                val target = backup.fileName
+                scope.launch {
+                    app.webDavSync.restoreRemoteBackup(target).onSuccess {
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.toast(resources.getString(R.string.webdav_backup_restored_toast, target))
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingRestoreBackup = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { pendingRestoreBackup = null },
         )
     }
 }
