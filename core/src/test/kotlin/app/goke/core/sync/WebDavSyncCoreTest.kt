@@ -95,6 +95,85 @@ class WebDavSyncCoreTest {
     }
 
     @Test
+    fun `decodeBundle rejects unencrypted payloads when passphrase is set and allows plaintext when unset`() {
+        val bundle = sampleBundle()
+        val plaintextPayload = SyncCrypto.encodeBundle(bundle, passphrase = null)
+        assertFalse(SyncCrypto.isEncryptedPayload(plaintextPayload))
+
+        // Plaintext remains readable when passphrase is null or empty
+        assertEquals(bundle, SyncCrypto.decodeBundle(plaintextPayload, passphrase = null))
+        assertEquals(bundle, SyncCrypto.decodeBundle(plaintextPayload, passphrase = ""))
+
+        // Plain ExportBundle JSON must be rejected when passphrase is non-empty
+        val plainErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeBundle(plaintextPayload, passphrase = "test-e2e-passphrase")
+            }
+        assertEquals(SyncCryptoErrorCode.ENCRYPTION_REQUIRED, plainErr.code)
+
+        // SyncEnvelope with encrypted=false must also be rejected when passphrase is non-empty
+        val downgradedEnvelope =
+            """{"format":"goke-webdav-sync","version":1,"encrypted":false,"kdf":"PBKDF2-HMAC-SHA256","iterations":10000,"salt":"AAECAwQFBgcICQoLDA0ODw==","cipher":"AES-256-GCM","nonce":"oKGio6Slpqeoqaqr","ciphertext":"AAAA"}"""
+                .toByteArray(Charsets.UTF_8)
+        val downgradedErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeBundle(downgradedEnvelope, passphrase = "test-e2e-passphrase")
+            }
+        assertEquals(SyncCryptoErrorCode.ENCRYPTION_REQUIRED, downgradedErr.code)
+    }
+
+    @Test
+    fun `WebDavClient sync and fetchRemoteBackup reject unencrypted payloads when passphrase is set`() {
+        val plaintextBody =
+            """{"app":"goke","version":1,"exportedAt":1700000000000,"snapshot":{"tasks":[{"id":"marker-task-1","title":"UNAUTHENTICATED_MARKER_TASK","done":false,"updatedAt":2000000000000}]}}"""
+                .toByteArray(Charsets.UTF_8)
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                    when (request.method) {
+                        "PROPFIND" -> WebDavHttpResponse(207)
+                        "GET" -> WebDavHttpResponse(200, mapOf("ETag" to "\"v1\""), plaintextBody)
+                        else -> WebDavHttpResponse(200)
+                    }
+            }
+        val config =
+            WebDavConfig(
+                serverUrl = "https://dav.example.com",
+                username = "user",
+                password = "pass",
+                remotePath = "/goke-sync",
+                passphrase = "test-e2e-passphrase",
+            )
+        val client = WebDavClient(transport = transport, clock = { 5000L })
+
+        var applied = false
+        val syncErr =
+            assertThrows(WebDavException::class.java) {
+                client.sync(
+                    config = config,
+                    localProvider = { Snapshot() to emptyList() },
+                    onApplyRemote = { applied = true },
+                    shouldWriteRemoteBackup = false,
+                    maxConflictRetries = 1,
+                )
+            }
+        assertFalse(applied)
+        assertEquals(WebDavErrorCode.CRYPTO_ERROR, syncErr.code)
+        val syncCryptoCause = syncErr.cause as? SyncCryptoException
+        assertNotNull(syncCryptoCause)
+        assertEquals(SyncCryptoErrorCode.ENCRYPTION_REQUIRED, syncCryptoCause?.code)
+
+        val backupErr =
+            assertThrows(WebDavException::class.java) {
+                client.fetchRemoteBackup(config, "backup-20261225-100000.json")
+            }
+        assertEquals(WebDavErrorCode.CRYPTO_ERROR, backupErr.code)
+        val backupCryptoCause = backupErr.cause as? SyncCryptoException
+        assertNotNull(backupCryptoCause)
+        assertEquals(SyncCryptoErrorCode.ENCRYPTION_REQUIRED, backupCryptoCause?.code)
+    }
+
+    @Test
     fun `deterministic cross-platform test vector matches iOS GokeCore`() {
         val salt = ByteArray(16) { it.toByte() }
         val nonce = ByteArray(12) { (0xA0 + it).toByte() }

@@ -2817,6 +2817,7 @@
     <string name="webdav_error_server">WebDAV 服务器返回错误（HTTP %1$d），请稍后重试</string>
     <string name="webdav_error_network">网络连接失败，请检查网络或服务器地址后重试</string>
     <string name="webdav_error_passphrase_required">远端快照已加密，请输入端到端加密口令后再同步</string>
+    <string name="webdav_error_encryption_required">已设置端到端加密口令，但远端快照未加密，已拒绝加载；若为旧明文快照，请先清理远端文件或确认后再同步</string>
     <string name="webdav_error_wrong_passphrase">加密口令错误或远端快照已损坏，本地数据未受影响</string>
     <string name="webdav_error_unsupported_format">远端快照加密格式不受当前版本支持，请更新应用</string>
     <string name="webdav_error_invalid_payload">远端快照格式无效，无法解析</string>

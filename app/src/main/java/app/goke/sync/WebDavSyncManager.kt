@@ -282,6 +282,7 @@ class WebDavSyncManager(
         if (crypto != null) {
             return when (crypto.code) {
                 SyncCryptoErrorCode.PASSPHRASE_REQUIRED -> context.getString(R.string.webdav_error_passphrase_required)
+                SyncCryptoErrorCode.ENCRYPTION_REQUIRED -> context.getString(R.string.webdav_error_encryption_required)
                 SyncCryptoErrorCode.WRONG_PASSPHRASE_OR_CORRUPTED -> context.getString(R.string.webdav_error_wrong_passphrase)
                 SyncCryptoErrorCode.UNSUPPORTED_FORMAT -> context.getString(R.string.webdav_error_unsupported_format)
                 SyncCryptoErrorCode.INVALID_PAYLOAD -> context.getString(R.string.webdav_error_invalid_payload)
