@@ -115,11 +115,11 @@
               <div class="hero-blade" aria-hidden="true"></div>
 
               <div class="phone-nav-hotspot" aria-hidden="true">
-                <button type="button" tabindex="-1" data-tab="today" aria-label="今日"></button>
-                <button type="button" tabindex="-1" data-tab="timetable" aria-label="课表"></button>
-                <button type="button" tabindex="-1" data-tab="calendar" aria-label="日历"></button>
-                <button type="button" tabindex="-1" data-tab="todo" aria-label="待办"></button>
-                <button type="button" tabindex="-1" data-tab="settings" aria-label="我的"></button>
+                <span data-tab="today"></span>
+                <span data-tab="timetable"></span>
+                <span data-tab="calendar"></span>
+                <span data-tab="todo"></span>
+                <span data-tab="settings"></span>
               </div>
             </div>
           </div>
@@ -367,10 +367,10 @@
               <button type="button" role="tab" id="screenFilterGeek" data-cat="geek" aria-controls="shotGrid" aria-selected="false" tabindex="-1">多端</button>
             </div>
 
-            <div class="mode-switch" id="galleryModeSwitch" role="tablist" aria-label="截图主题模式">
+            <div class="mode-switch" id="galleryModeSwitch" role="group" aria-label="截图主题模式">
               <span class="seg-thumb seg-thumb--small" aria-hidden="true"></span>
-              <button type="button" role="tab" id="galleryModeLight" data-mode="light" aria-selected="true" tabindex="0" class="is-active">浅色</button>
-              <button type="button" role="tab" id="galleryModeDark" data-mode="dark" aria-selected="false" tabindex="-1">深色</button>
+              <button type="button" id="galleryModeLight" data-mode="light" aria-pressed="true" class="is-active">浅色</button>
+              <button type="button" id="galleryModeDark" data-mode="dark" aria-pressed="false">深色</button>
             </div>
           </div>
         </div>
