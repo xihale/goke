@@ -42,7 +42,7 @@
    - 逆向校园协议实现仅放私仓 `adapters/`，公仓只保留 `CampusContracts` 契约与 `UnavailableCampusAdapters` 降级回退；发版工作流通过根目录 `.adapters-ref`（40 位小写十六进制 SHA）锁定 `xihale/goke-adapters` 提交。
    - `landing/` 与 Android `lanweb/` 坚持零构建、零 CDN、零外链字体/图片；LAN Web 严格遵守 CSP（`script-src 'self'; style-src 'self'`，禁止内联样式与字符串拼 HTML）。
 5. **发版与 CI 门禁**：
-   - **PR 与 `main` CI 门禁**：`.github/workflows/ci.yml` 在针对 `main` 的 `pull_request` 和 `main` 分支 `push` 时自动运行，由 `changes` 按改动范围分发 `static-checks`（含 `.adapters-ref` 校验）、`android-tests`、`android-build`、`landing-check`、`lanweb-tests`、`python-lint`，并由始终运行的 `ci-status` 汇总结果作为 `main` 分支合入必需状态检查（branch protection / ruleset 门禁）。
+   - **PR 与 `main` CI 门禁**：`.github/workflows/ci.yml` 在针对 `main` 的 `pull_request` 和 `main` 分支 `push` 时自动运行，由 `changes` 按改动范围分发 `static-checks`（含 `.adapters-ref`、文案与 UI 规则校验、`spotlessCheck`、`:core:test`）→ `android-tests`（`:app:testDebugUnitTest`、`:app:lintDebug`）→ `android-build`（`:app:assembleDebug`、`:benchmark:compileBenchmarkKotlin`）以及 `landing-check` / `lanweb-tests` / `python-lint`，并由始终运行的 `ci-status` 汇总结果作为 `main` 分支合入必需状态检查（branch protection / ruleset 门禁）。
    - **Android `v*` 发版**：打 tag 前须先在 [CHANGELOG.md](CHANGELOG.md) 顶部补充 `## v<semver> (YYYY-MM-DD)` 面向用户的简洁中文更新日志（纯文本友好，供 GitHub Release 与应用内更新弹窗共用），CI 会用 `scripts/extract_changelog.py` 强校验并提取；同时确认根目录 `.adapters-ref` 指向目标 `xihale/goke-adapters` 提交 SHA（重建无 `.adapters-ref` 的历史 tag 时可在 `workflow_dispatch` 传入 `adapters_ref`）。
    - **iOS `ios-v*` 发版**：须通过 `scripts/sync_ios_version.py` 同步 `Info.plist` 与 `project.yml` 版本，并由 `scripts/generate_altstore_source.py` 更新 `landing/altstore.json`。
 

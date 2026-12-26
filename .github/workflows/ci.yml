@@ -254,7 +254,7 @@ jobs:
 
   android-build:
     needs: [changes, android-tests]
-    if: needs.changes.outputs.android == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
