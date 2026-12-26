@@ -1426,6 +1426,22 @@ fun MintSheetOverlay(
                 }.pointerInput(Unit) { detectTapGestures {} }
 
         val sheetGlass = LocalLiquidGlassEnabled.current && LocalLiquidGlassBackdrop.current != null
+        val globalWallpaper = LocalGlobalWallpaperActive.current
+        val scheme = MaterialTheme.colorScheme
+        val resolvedSheetColor =
+            when {
+                sheetGlass -> {
+                    Color.Transparent
+                }
+
+                globalWallpaper && containerColor.alpha < 0.99f -> {
+                    lerp(scheme.background, scheme.surfaceContainerHigh.copy(alpha = 1f), 0.35f).copy(alpha = 0.96f)
+                }
+
+                else -> {
+                    containerColor
+                }
+            }
         Surface(
             modifier =
                 surfaceModifier.then(
@@ -1436,7 +1452,7 @@ fun MintSheetOverlay(
                     },
                 ),
             shape = shape,
-            color = if (sheetGlass) Color.Transparent else containerColor,
+            color = resolvedSheetColor,
             tonalElevation = if (sheetGlass) 0.dp else tonalElevation,
             shadowElevation = shadowElevation,
         ) {

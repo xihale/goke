@@ -366,7 +366,6 @@ fun GokeRoot(
         LocalApp provides app,
         LocalActions provides actions,
         LocalNav provides nav,
-        LocalLiquidGlassBackdrop provides tabsBackdrop,
     ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper) {
@@ -421,7 +420,9 @@ fun GokeRoot(
                 ) {
                     val prompt = undoShown
                     if (prompt != null) {
-                        UndoButton(prompt.text, prompt.seq, onUndo = { actions.undoNow() }, onTimeout = { actions.dismissUndo() })
+                        CompositionLocalProvider(LocalLiquidGlassBackdrop provides tabsBackdrop) {
+                            UndoButton(prompt.text, prompt.seq, onUndo = { actions.undoNow() }, onTimeout = { actions.dismissUndo() })
+                        }
                     }
                 }
 
@@ -1613,7 +1614,9 @@ private fun Tabs(
             exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
         ) {
-            FloatingNavBar(nav.tab, nav::select, Modifier.align(Alignment.BottomCenter))
+            CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {
+                FloatingNavBar(nav.tab, nav::select, Modifier.align(Alignment.BottomCenter))
+            }
         }
     }
 }

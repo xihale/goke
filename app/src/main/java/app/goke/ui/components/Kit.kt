@@ -1088,17 +1088,26 @@ fun FloatingNavBar(
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < 0.5f
     val globalWallpaper = LocalGlobalWallpaperActive.current
+    val cardOpacity = LocalGlobalWallpaperCardOpacity.current
     val bar = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainer
-    // 深色里选中滑块只做克制的一档亮度抬升（0.09），既能分辨当前项又保证 primary 图标文字高对比度
+    val barOpaque =
+        if (dark) {
+            lerp(scheme.background, scheme.surfaceContainerHigh.copy(alpha = 1f), 0.36f)
+        } else {
+            scheme.surfaceContainerLowest
+        }
+    val glassBarTint =
+        if (glassEnabled && globalWallpaper) {
+            barOpaque.copy(alpha = maxOf(cardOpacity, if (dark) 0.76f else 0.84f))
+        } else {
+            null
+        }
+    // 深色里选中滑块只做克制的一档亮度抬升，既能分辨当前项又保证 primary 图标文字高对比度
     val thumb = if (dark) lerp(bar, scheme.onSurface, 0.09f) else scheme.surfaceContainerHighest
     val lensColor =
         when {
             glassEnabled && globalWallpaper -> {
-                if (dark) {
-                    lerp(scheme.surfaceContainerHigh, scheme.onSurface, 0.24f).copy(alpha = 0.42f)
-                } else {
-                    scheme.surfaceContainerLowest.copy(alpha = 0.68f)
-                }
+                scheme.secondaryContainer.copy(alpha = if (dark) 0.92f else 0.96f)
             }
 
             glassEnabled -> {
@@ -1109,7 +1118,7 @@ fun FloatingNavBar(
                 thumb
             }
         }
-    val activeColor = scheme.primary
+    val activeColor = if (glassEnabled && globalWallpaper) scheme.onSecondaryContainer else scheme.primary
     val inactiveColor = scheme.onSurfaceVariant
 
     val restingVerticalInsetPx = with(density) { 4.dp.toPx() }
@@ -1245,6 +1254,7 @@ fun FloatingNavBar(
                             Modifier.liquidGlass(
                                 shape = CircleShape,
                                 style = LiquidGlassStyle.Regular,
+                                tintOverride = glassBarTint,
                             )
                         } else {
                             Modifier
