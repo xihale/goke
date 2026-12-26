@@ -74,6 +74,7 @@
     logout: 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5ZM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4V5Z',
     left: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12l4.58-4.59Z',
     right: 'M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6-6-6Z',
+    chevronDown: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41Z',
     search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5Zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14Z',
     bell: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2Zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2Z',
     parcel: 'M20 8h-3V4H3a2 2 0 0 0-2 2v11h2a3 3 0 0 0 6 0h6a3 3 0 0 0 6 0h2v-5l-3-4ZM6 18.5A1.5 1.5 0 1 1 7.5 17 1.5 1.5 0 0 1 6 18.5Zm13.5-9 1.96 2.5H17V9.5h2.5Zm-1.5 9a1.5 1.5 0 1 1 1.5-1.5 1.5 1.5 0 0 1-1.5 1.5Z',
@@ -103,6 +104,7 @@
   const SHORTCUT_ITEMS = [
     ['切换视图（今日 / 课表 / 任务 / 勤工 / MCP）', '1 – 5', 'nav'],
     ['新建课程 / 待办 / 排班', 'N', 'char'],
+    ['新建日程（课表 / 今日 / 任务）', 'E', 'char'],
     ['搜索任务与快递', '/', 'char'],
     ['切换上一周 / 下一周，或上一月 / 下一月', '[ / ]', 'char'],
     ['多选任务 / 连选范围', 'Ctrl/Shift + 点击 / ↑↓', 'nav'],
@@ -191,6 +193,7 @@
     // Inspector & Overlay state
     inspector: null, // null | { kind: 'course'|'task'|'event', id: string|null, draft: object, baseline: string, remoteBaseline: string|null, pendingAction: object|null, remoteNotice: string|null, subtaskDraftText: string, confirmDelete?: boolean }
     weekPopoverOpen: false,
+    createMenuOpen: false,
     shortcutHelpOpen: false,
     cancelledModal: null, // null | { mode: 'week' } | { mode: 'ghost', courseId: string, week: number }
     slotPickerModal: null, // null | { dayOfWeek: number, startPeriod: number, endPeriod: number, entries: Array }
@@ -2987,6 +2990,7 @@
     gate.hidden = false;
     state.weekPopoverOpen = false;
     weekPopoverFocus.clearTrigger();
+    closeCreateMenu({ restoreFocus: false });
     closeShortcutHelp({ restoreFocus: false });
     closeCancelledModal({ restoreFocus: false });
     if (preserveWorkbench) {
@@ -3218,8 +3222,78 @@
     else weekPopoverFocus.clearTrigger();
   }
 
+  function closeCreateMenu({ restoreFocus = false } = {}) {
+    const wasOpen = Boolean(state.createMenuOpen);
+    state.createMenuOpen = false;
+    const menu = document.getElementById('primary-create-menu');
+    const toggleBtn = document.getElementById('primary-create-menu-btn');
+    if (menu) {
+      menu.classList.add('hidden');
+      menu.replaceChildren();
+    }
+    if (toggleBtn) {
+      toggleBtn.classList.remove('is-open');
+      toggleBtn.setAttribute('aria-expanded', 'false');
+    }
+    createMenuFocus.syncState();
+    if (wasOpen && restoreFocus) createMenuFocus.restoreFocus();
+    else createMenuFocus.clearTrigger();
+  }
+
+  function renderCreateMenu() {
+    const menu = document.getElementById('primary-create-menu');
+    const toggleBtn = document.getElementById('primary-create-menu-btn');
+    if (!menu || !toggleBtn) return;
+    if (!state.createMenuOpen || !isInspectorCompatible('event', state.view)) {
+      closeCreateMenu({ restoreFocus: false });
+      return;
+    }
+    menu.replaceChildren(
+      el(
+        'button',
+        {
+          id: 'create-menu-event-btn',
+          type: 'button',
+          role: 'menuitem',
+          className: 'create-menu-item',
+          dataset: { createAction: 'event', overlayInitial: 'true' },
+          onClick: () => {
+            closeCreateMenu({ restoreFocus: true });
+            openEventInspector(null);
+          },
+        },
+        el('span', { className: 'create-menu-item-icon', 'aria-hidden': 'true' }, icon('calendar', 'ic-18')),
+        el(
+          'span',
+          { className: 'create-menu-item-body' },
+          el('span', { className: 'label-lg', text: '新建日程' }),
+          el('span', { className: 'label-md text-muted', text: '普通日程 / 考试 / 倒计时 / 排班' }),
+        ),
+        el('span', { className: 'kbd', 'aria-hidden': 'true', text: 'E' }),
+      ),
+    );
+    menu.classList.remove('hidden');
+    toggleBtn.classList.add('is-open');
+    toggleBtn.setAttribute('aria-expanded', 'true');
+    createMenuFocus.syncState();
+  }
+
+  function openCreateMenu() {
+    if (!isInspectorCompatible('event', state.view)) return;
+    closeWeekPopover(false, { restoreFocus: false });
+    createMenuFocus.captureTrigger();
+    state.createMenuOpen = true;
+    renderCreateMenu();
+  }
+
+  function toggleCreateMenu() {
+    if (state.createMenuOpen) closeCreateMenu({ restoreFocus: true });
+    else openCreateMenu();
+  }
+
   function openShortcutHelp() {
     closeWeekPopover(false, { restoreFocus: false });
+    closeCreateMenu({ restoreFocus: false });
     closeCancelledModal({ restoreFocus: false });
     shortcutHelpFocus.captureTrigger();
     state.shortcutHelpOpen = true;
@@ -3298,6 +3372,7 @@
 
   function openCancelledWeekModal() {
     closeWeekPopover(false, { restoreFocus: false });
+    closeCreateMenu({ restoreFocus: false });
     closeShortcutHelp({ restoreFocus: false });
     cancelledModalFocus.captureTrigger({ itemKind: 'cancelled-week' });
     state.cancelledModal = { mode: 'week' };
@@ -3307,6 +3382,7 @@
   function openCancelledGhostModal(item) {
     if (!item || !item.course) return;
     closeWeekPopover(false, { restoreFocus: false });
+    closeCreateMenu({ restoreFocus: false });
     closeShortcutHelp({ restoreFocus: false });
     const startP = Math.min(Math.max(item.startPeriod || 1, 1), 12);
     cancelledModalFocus.captureTrigger({
@@ -3788,6 +3864,7 @@
     state.view = view;
     state.weekPopoverOpen = false;
     state.bulkPopover = null;
+    closeCreateMenu({ restoreFocus: false });
     if (view !== 'tasks' && view !== 'today') {
       state.selectedTaskIds.clear();
       state.lastSelectedTaskId = null;
@@ -3843,6 +3920,7 @@
           if (state.weekPopoverOpen) {
             closeWeekPopover(true, { restoreFocus: true });
           } else {
+            closeCreateMenu({ restoreFocus: false });
             weekPopoverFocus.captureTrigger();
             state.weekPopoverOpen = true;
             renderTopbar();
@@ -4115,6 +4193,17 @@
       left.appendChild(el('h1', { className: 'title-md', text: '连接与本地 MCP 中心' }));
       createBtn.classList.remove('hidden');
       createLabel.textContent = '刷新 MCP';
+    }
+
+    const createSplit = document.getElementById('primary-create-split');
+    const createMenuBtn = document.getElementById('primary-create-menu-btn');
+    const showCreateMenu = isInspectorCompatible('event', state.view);
+    if (createSplit) createSplit.classList.toggle('has-split', showCreateMenu);
+    if (createMenuBtn) createMenuBtn.classList.toggle('hidden', !showCreateMenu);
+    if (!showCreateMenu && state.createMenuOpen) {
+      closeCreateMenu({ restoreFocus: false });
+    } else if (state.createMenuOpen) {
+      renderCreateMenu();
     }
   }
 
@@ -4634,8 +4723,8 @@
             className: 'tt-empty-slot',
             tabindex: isFirst ? '0' : '-1',
             dataset: { day: d, start: p, span: 1 },
-            'aria-label': `在${DAY_NAMES[d]}第 ${p} 节新建日程`,
-            title: `${DAY_NAMES[d]} 第 ${p} 节 · 点击新建`,
+            'aria-label': `在${DAY_NAMES[d]}第 ${p} 节新建课程`,
+            title: `${DAY_NAMES[d]} 第 ${p} 节 · 点击新建课程`,
             onFocus: () => setActiveEmptySlot(slotItem),
             onKeydown: (e) => {
               let next = null;
@@ -4846,8 +4935,23 @@
       el(
         'div',
         { className: 'section-head' },
-        el('h2', { className: 'title-md', text: '今日时间轴' }),
-        el('span', { className: 'label-md text-muted tabular', text: `${totalTodayItems} 项` }),
+        el(
+          'div',
+          { className: 'section-head-title' },
+          el('h2', { className: 'title-md', text: '今日时间轴' }),
+          el('span', { className: 'label-md text-muted tabular', text: `${totalTodayItems} 项` }),
+        ),
+        el(
+          'button',
+          {
+            id: 'today-new-event-btn',
+            type: 'button',
+            className: 'btn btn-tonal btn-pill btn-sm',
+            title: '新建日程 (E)',
+            onClick: () => openEventInspector(null),
+          },
+          '+ 新建日程',
+        ),
       ),
     );
 
@@ -7905,6 +8009,14 @@
     getInitialFocus: (panel) =>
       panel.querySelector('.week-jump-btn.is-active') || panel.querySelector('.week-scrubber-track'),
     resolveTrigger: () => document.querySelector('#topbar-left .week-label-btn'),
+  });
+
+  const createMenuFocus = createOverlayFocusController({
+    mode: 'popover',
+    getPanel: () => document.getElementById('primary-create-menu'),
+    isOpen: () => Boolean(state.createMenuOpen),
+    getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
+    resolveTrigger: () => document.getElementById('primary-create-menu-btn'),
   });
 
   const inspectorFocus = createInspectorFocusController();
@@ -11738,9 +11850,13 @@
       if (state.weekPopoverOpen && !(e.target && e.target.closest && e.target.closest('.week-switcher'))) {
         closeWeekPopover(true, { restoreFocus: false });
       }
+      if (state.createMenuOpen && !(e.target && e.target.closest && e.target.closest('#primary-create-split'))) {
+        closeCreateMenu({ restoreFocus: false });
+      }
     });
 
     document.getElementById('primary-create-btn').addEventListener('click', () => {
+      closeCreateMenu({ restoreFocus: false });
       if (state.view === 'timetable') openCourseInspector(null);
       else if (state.view === 'workstudy') openWorkStudyShiftInspector();
       else if (state.view === 'mcp') fetchMcpStatus(false);
@@ -11749,6 +11865,13 @@
         openTaskInspector(null, defaults.source === 'PARCEL', { defaults });
       }
     });
+
+    const createMenuBtn = document.getElementById('primary-create-menu-btn');
+    if (createMenuBtn) {
+      createMenuBtn.addEventListener('click', () => {
+        toggleCreateMenu();
+      });
+    }
 
     // Track CJK IME composition & flush deferred background refreshes safely
     document.addEventListener('compositionstart', () => {
@@ -11813,6 +11936,10 @@
         }
         if (state.weekPopoverOpen) {
           closeWeekPopover(true, { restoreFocus: true });
+          return;
+        }
+        if (state.createMenuOpen) {
+          closeCreateMenu({ restoreFocus: true });
           return;
         }
         if (state.selectedTaskIds.size > 0 && !state.inspector) {
@@ -11889,12 +12016,18 @@
       } else if (e.key === 'n' || e.key === 'N') {
         if (state.view === 'mcp') return;
         e.preventDefault();
+        closeCreateMenu({ restoreFocus: false });
         if (state.view === 'timetable') openCourseInspector(null);
         else if (state.view === 'workstudy') openWorkStudyShiftInspector();
         else {
           const defaults = buildTaskContextDefaults();
           openTaskInspector(null, defaults.source === 'PARCEL', { defaults });
         }
+      } else if (e.key === 'e' || e.key === 'E') {
+        if (!isInspectorCompatible('event', state.view)) return;
+        e.preventDefault();
+        closeCreateMenu({ restoreFocus: false });
+        openEventInspector(null);
       } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         if (state.view !== 'tasks') {

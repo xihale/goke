@@ -300,7 +300,7 @@ class LanWebShortcutsTest(unittest.TestCase):
 
             toggle.click()
             self.assertEqual(toggle.get_attribute("aria-checked"), "false")
-            self.assertEqual(page.locator('[data-shortcut-kind="char"].is-disabled').count(), 3)
+            self.assertEqual(page.locator('[data-shortcut-kind="char"].is-disabled').count(), 4)
             self.assertEqual(page.locator('[data-shortcut-kind="escape"].is-disabled').count(), 0)
             self.assertEqual(
                 page.evaluate("() => localStorage.getItem('goke_lan_shortcuts')"), "false"
@@ -312,7 +312,7 @@ class LanWebShortcutsTest(unittest.TestCase):
             page.wait_for_selector("#topbar-left .week-label")
 
             initial_week = self._current_week_text(page)
-            for key in ("n", "Shift+N", "/", "[", "]"):
+            for key in ("n", "Shift+N", "e", "Shift+E", "/", "[", "]"):
                 page.keyboard.press(key)
             self.assertFalse(self._is_inspector_open(page))
             self.assertEqual(self._current_week_text(page), initial_week)
@@ -332,7 +332,7 @@ class LanWebShortcutsTest(unittest.TestCase):
             toggle = page.locator("#shortcuts-toggle-btn")
             toggle.wait_for()
             self.assertEqual(toggle.get_attribute("aria-checked"), "false")
-            self.assertEqual(page.locator('[data-shortcut-kind="char"].is-disabled').count(), 3)
+            self.assertEqual(page.locator('[data-shortcut-kind="char"].is-disabled').count(), 4)
             self.assertEqual(page.locator('[data-shortcut-kind="escape"].is-disabled').count(), 0)
 
             toggle.click()
@@ -378,11 +378,107 @@ class LanWebShortcutsTest(unittest.TestCase):
             self.assertEqual(toggle.get_attribute("aria-checked"), "true")
             toggle.click()
             self.assertEqual(toggle.get_attribute("aria-checked"), "false")
-            self.assertEqual(page.locator('[data-shortcut-kind="char"].is-disabled').count(), 3)
+            self.assertEqual(page.locator('[data-shortcut-kind="char"].is-disabled').count(), 4)
 
             page.click('#nav-list .nav-item[data-view="timetable"]')
             page.keyboard.press("n")
+            page.keyboard.press("e")
             self.assertFalse(self._is_inspector_open(page))
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_create_menu_e_shortcut_today_button_and_empty_slot_labels(self) -> None:
+        context, page, errors = self._open_authenticated_page()
+        try:
+            self.assertEqual(errors, [])
+
+            # Empty timetable slot aria-label and title describe course creation
+            first_empty = page.locator(".tt-empty-slot").first
+            slot_aria = first_empty.get_attribute("aria-label") or ""
+            slot_title = first_empty.get_attribute("title") or ""
+            self.assertIn("新建课程", slot_aria)
+            self.assertNotIn("新建日程", slot_aria)
+            self.assertIn("点击新建课程", slot_title)
+
+            # Split menu visible in timetable, today, tasks; hidden in workstudy, mcp
+            menu_btn = page.locator("#primary-create-menu-btn")
+            menu = page.locator("#primary-create-menu")
+            self.assertTrue(menu_btn.is_visible())
+
+            # Open menu, verify Escape closes and restores focus to trigger
+            menu_btn.click()
+            self.assertTrue(menu.is_visible())
+            self.assertEqual(menu_btn.get_attribute("aria-expanded"), "true")
+            page.keyboard.press("Escape")
+            self.assertFalse(menu.is_visible())
+            self.assertEqual(menu_btn.get_attribute("aria-expanded"), "false")
+            self.assertEqual(
+                page.evaluate("() => document.activeElement && document.activeElement.id"),
+                "primary-create-menu-btn",
+            )
+
+            # Outside click closes menu
+            menu_btn.click()
+            self.assertTrue(menu.is_visible())
+            page.locator("#topbar-left h1").click()
+            self.assertFalse(menu.is_visible())
+
+            # View switch closes menu
+            menu_btn.click()
+            self.assertTrue(menu.is_visible())
+            page.click('#nav-list .nav-item[data-view="today"]')
+            self.assertFalse(menu.is_visible())
+            self.assertTrue(menu_btn.is_visible())
+
+            # Today view events header has compact New event button
+            today_new_event_btn = page.locator("#today-new-event-btn")
+            self.assertTrue(today_new_event_btn.is_visible())
+            today_new_event_btn.click()
+            self.assertTrue(self._is_inspector_open(page))
+            self.assertEqual(page.locator("#inspector-title").inner_text().strip(), "新建日程")
+            page.wait_for_selector("#inspector-event-title")
+            page.keyboard.press("Escape")
+            self.assertFalse(self._is_inspector_open(page))
+
+            # E shortcut opens new event inspector in timetable, today, tasks
+            for view in ("timetable", "today", "tasks"):
+                page.click(f'#nav-list .nav-item[data-view="{view}"]')
+                self.assertTrue(menu_btn.is_visible())
+                page.keyboard.press("Control+e")
+                page.keyboard.press("Meta+e")
+                page.keyboard.press("Alt+e")
+                self.assertFalse(self._is_inspector_open(page))
+                page.keyboard.press("e")
+                self.assertTrue(self._is_inspector_open(page))
+                self.assertEqual(page.locator("#inspector-title").inner_text().strip(), "新建日程")
+                page.keyboard.press("Escape")
+                self.assertFalse(self._is_inspector_open(page))
+
+            # Typing 'e' inside search input must NOT open event inspector
+            page.click('#nav-list .nav-item[data-view="tasks"]')
+            search_input = page.locator("#task-search-input")
+            search_input.click()
+            page.keyboard.type("exam")
+            self.assertFalse(self._is_inspector_open(page))
+            self.assertEqual(search_input.input_value(), "exam")
+
+            # Split menu hidden and E shortcut ignored in workstudy and mcp
+            for view in ("workstudy", "mcp"):
+                page.click(f'#nav-list .nav-item[data-view="{view}"]')
+                self.assertFalse(menu_btn.is_visible())
+                page.keyboard.press("e")
+                self.assertFalse(self._is_inspector_open(page))
+
+            # Shortcut help modal lists E alongside N
+            page.click('#nav-list .nav-item[data-view="timetable"]')
+            page.keyboard.press("?")
+            page.wait_for_selector("#shortcut-help-modal:not(.hidden)")
+            modal_text = page.locator("#shortcut-help-modal").inner_text()
+            self.assertIn("N", modal_text)
+            self.assertIn("E", modal_text)
+            self.assertIn("新建日程", modal_text)
+            page.keyboard.press("Escape")
             self.assertEqual(errors, [])
         finally:
             context.close()
@@ -1361,6 +1457,35 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
             page.keyboard.press("Control+z")
             page.wait_for_timeout(200)
             self.assertEqual(len(self.mock_state.pushed_batches), 2)
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
+    def test_new_event_create_via_topbar_menu_and_undo(self) -> None:
+        context, page, errors = self._open_page()
+        try:
+            page.locator("#primary-create-menu-btn").click()
+            page.wait_for_selector("#create-menu-event-btn")
+            page.locator("#create-menu-event-btn").click()
+
+            page.wait_for_selector("#inspector-event-title")
+            self.assertEqual(page.locator("#inspector-title").inner_text().strip(), "新建日程")
+            page.locator("#inspector-event-title").fill("计算机组成原理讲座")
+            page.locator("#inspector button[type='submit']").click()
+            self._wait_for_push_count(page, 1)
+
+            created_wire = self.mock_state.pushed_batches[0][0]
+            self.assertEqual(created_wire["kind"], "Event")
+            self.assertEqual(created_wire["data"]["title"], "计算机组成原理讲座")
+            self.assertIsNone(created_wire.get("deletedAt"))
+
+            # Undo soft-deletes the newly created event cleanly
+            page.locator("#toast-root .toast .toast-action").click()
+            self._wait_for_push_count(page, 2)
+            undo_wire = self.mock_state.pushed_batches[1][0]
+            self.assertEqual(undo_wire["id"], created_wire["id"])
+            self.assertEqual(undo_wire["kind"], "Event")
+            self.assertIsNotNone(undo_wire.get("deletedAt"))
             self.assertEqual(errors, [])
         finally:
             context.close()
