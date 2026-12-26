@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.Tab
 import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
@@ -137,6 +139,15 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                 Spacer(Modifier.size(6.dp))
                                 Text(stringResource(R.string.focus_pick_task))
                             }
+                            OutlinedButton(
+                                onClick = {
+                                    nav.select(Tab.TODO)
+                                    nav.clearToRoot()
+                                },
+                                modifier = Modifier.testTag("focus_stats_go_todo_btn"),
+                            ) {
+                                Text(stringResource(R.string.go_todo))
+                            }
                         }
                     }
                 }
@@ -164,28 +175,34 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.Bottom,
                             ) {
-                                for (point in summary.dailyTrend) {
+                                summary.dailyTrend.forEachIndexed { index, point ->
                                     val fraction = (point.focusedMinutes.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.06f, 1f)
                                     Column(
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Bottom,
                                     ) {
-                                        if (point.focusedMinutes > 0) {
-                                            Text(
-                                                text = point.focusedMinutes.toString(),
-                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                color = scheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                        Box(
+                                            modifier = Modifier.height(16.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (point.focusedMinutes > 0) {
+                                                Text(
+                                                    text = point.focusedMinutes.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                    color = scheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         Box(
                                             modifier =
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .weight(1f),
+                                                    .weight(1f)
+                                                    .testTag("focus_stats_trend_plot_$index"),
                                             contentAlignment = Alignment.BottomCenter,
                                         ) {
                                             Box(
