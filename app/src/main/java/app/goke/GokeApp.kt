@@ -205,7 +205,7 @@ open class GokeApp : Application() {
                 shiftCourseTitle = { getString(R.string.shift_course_name) },
                 subscribedEventsProvider = { calendarSubscriptions.enabledOverlayEvents() },
             )
-        focusTimer = FocusTimerManager(context = this, repo = repo, scope = scope)
+        focusTimer = FocusTimerManager(context = this, repo = repo, scope = scope, uiActive = uiActive)
         workStudySync =
             WorkStudySyncManager(
                 workStudy = workStudy,

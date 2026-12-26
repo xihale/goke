@@ -165,6 +165,7 @@
         <receiver android:name=".notify.ReminderReceiver" android:exported="false" />
         <receiver android:name=".notify.MuteReceiver" android:exported="false" />
         <receiver android:name=".notify.LiveClassRefreshReceiver" android:exported="false" />
+        <receiver android:name=".focus.FocusTimerFinishReceiver" android:exported="false" />
         <receiver
             android:name=".notify.ParcelSmsReceiver"
             android:exported="true"
