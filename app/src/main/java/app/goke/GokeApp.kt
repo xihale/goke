@@ -26,6 +26,7 @@ import app.goke.core.campus.UnavailableCampusAdapterFactory
 import app.goke.core.campus.WorkStudyAdapter
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.Unify
+import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
@@ -346,22 +347,41 @@ open class GokeApp : Application() {
                             dismissedAutoDeferredExamKeys = st.dismissedAutoDeferredExamKeys,
                         ) to st
                     }.distinctUntilChanged { old, new -> old.first == new.first }
+            val relevantGrades =
+                jxfw.gradesState
+                    .map { it.grades }
+                    .distinctUntilChanged()
             var prevSnap: Snapshot? = null
             var prevSettings: Settings? = null
-            combine(repo.snapshot, relevantSettings) { s, (_, st) -> s to st }
-                .debounce(800)
-                .collect { (snap, st) ->
-                    reminders.reschedule(snap, st)
-                    LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
-                    launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
+            var prevGrades: List<JxfwGrade>? = null
+            combine(repo.snapshot, relevantSettings, relevantGrades) { s, (_, st), grades ->
+                Triple(s, st, grades)
+            }.debounce(800)
+                .collect { (snap, st, grades) ->
+                    if (prevSnap == null || prevSnap != snap || prevSettings != st) {
+                        reminders.reschedule(snap, st)
+                        LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
+                        launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
+                    }
                     val previousSnap = prevSnap
                     val previousSettings = prevSettings
+                    val previousGrades = prevGrades
                     prevSnap = snap
                     prevSettings = st
+                    prevGrades = grades
                     withContext(Dispatchers.Default) {
-                        val refreshPlan = WidgetKit.planRefresh(this@GokeApp, previousSnap, snap, previousSettings, st)
+                        val refreshPlan =
+                            WidgetKit.planRefresh(
+                                ctx = this@GokeApp,
+                                prevSnap = previousSnap,
+                                currSnap = snap,
+                                prevSettings = previousSettings,
+                                currSettings = st,
+                                prevGrades = previousGrades,
+                                currGrades = grades,
+                            )
                         if (!refreshPlan.isEmpty) {
-                            WidgetKit.applyRefreshPlan(this@GokeApp, refreshPlan, snap, st)
+                            WidgetKit.applyRefreshPlan(this@GokeApp, refreshPlan, snap, st, grades = grades)
                         }
                     }
                 }
