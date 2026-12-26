@@ -106,6 +106,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.components.ChangeList
@@ -1554,52 +1555,30 @@ fun ImportScreen(
                             Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
-                        if (cs.isEmpty) {
-                            Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
-                        } else {
-                            Text(
-                                stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        val targetSemesterId =
+                            resolveImportTargetSemesterId(
+                                mode = effectiveMode,
+                                selectedExistingSemesterId = selectedExistingSem?.id,
+                                newSemesterId = newSemId,
                             )
-                            if (effectiveMode != ImportTargetMode.NEW_REFERENCE) {
-                                Button(
-                                    onClick = {
-                                        app.advanced.stagePreview(cs, showOnTimetable = true)
-                                        nav.tab = Tab.TIMETABLE
-                                        nav.clearToRoot()
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
-                            }
-                            if (effectiveMode == ImportTargetMode.NEW_REFERENCE) {
-                                Button(
-                                    enabled = !committed,
-                                    onClick = {
-                                        if (committed) return@Button
-                                        committed = true
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.commit(cs, resources.getString(R.string.imported_toast))
-                                        nav.tab = Tab.TIMETABLE
-                                        nav.clearToRoot()
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.import_reference_apply)) }
-                            } else {
-                                FilledTonalButton(
-                                    enabled = !committed,
-                                    onClick = {
-                                        if (committed) return@FilledTonalButton
-                                        committed = true
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.commit(cs, resources.getString(R.string.imported_toast))
-                                        nav.tab = Tab.TIMETABLE
-                                        nav.clearToRoot()
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.apply_changes)) }
-                            }
-                        }
+                        val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
+                        ImportActionFooter(
+                            cs = cs,
+                            committed = committed,
+                            canPreview = !isRefDestination,
+                            applyLabelRes = if (isRefDestination) R.string.import_reference_apply else R.string.apply_changes,
+                            onPreview = {
+                                app.advanced.stagePreview(cs, showOnTimetable = true)
+                                finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
+                            },
+                            onApply = {
+                                if (committed) return@ImportActionFooter
+                                committed = true
+                                actions.feedback(FeedbackEvent.SUCCESS)
+                                actions.commit(cs, resources.getString(R.string.imported_toast))
+                                finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
+                            },
+                        )
 
                         FilledTonalButton(
                             enabled = !committed,
@@ -1984,39 +1963,43 @@ fun ImportScreen(
                         val cs = finalCs
                         val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
                         if (cs != null) {
-                            if (cs.isEmpty) {
-                                Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
-                            } else if (isTimetableImport && !isRefDestination) {
-                                Text(
-                                    stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Button(
-                                    onClick = {
-                                        app.advanced.stagePreview(cs, showOnTimetable = true)
-                                        nav.tab = Tab.TIMETABLE
-                                        nav.clearToRoot()
+                            val targetTab = if (isTimetableImport) Tab.TIMETABLE else Tab.CALENDAR
+                            val targetSemesterId =
+                                if (isTimetableImport) {
+                                    resolveImportTargetSemesterId(
+                                        mode = effectiveMode,
+                                        selectedExistingSemesterId = selectedExistingSem?.id,
+                                        newSemesterId = newSemId,
+                                    )
+                                } else {
+                                    null
+                                }
+                            ImportActionFooter(
+                                cs = cs,
+                                committed = committed,
+                                canPreview = isTimetableImport && !isRefDestination,
+                                applyLabelRes = if (isRefDestination && isTimetableImport) R.string.import_reference_apply else R.string.apply_changes,
+                                onPreview = {
+                                    app.advanced.stagePreview(cs, showOnTimetable = true)
+                                    finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
+                                },
+                                onApply = {
+                                    if (committed) return@ImportActionFooter
+                                    committed = true
+                                    actions.feedback(FeedbackEvent.SUCCESS)
+                                    actions.commit(cs, resources.getString(R.string.imported_toast))
+                                    finishImportNavigation(nav, targetTab, targetSemesterId)
+                                },
+                                previewContent =
+                                    if (!isTimetableImport || isRefDestination) {
+                                        {
+                                            ChangeList(cs, snap)
+                                            Spacer(Modifier.height(4.dp))
+                                        }
+                                    } else {
+                                        null
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
-                            } else {
-                                Text(stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                ChangeList(cs, snap)
-                                Spacer(Modifier.height(4.dp))
-                                Button(
-                                    enabled = !committed,
-                                    onClick = {
-                                        if (committed) return@Button
-                                        committed = true
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.commit(cs, resources.getString(R.string.imported_toast))
-                                        nav.tab = Tab.TIMETABLE
-                                        nav.clearToRoot()
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(if (isRefDestination && isTimetableImport) R.string.import_reference_apply else R.string.apply_changes)) }
-                            }
+                            )
                         }
                     }
                     FilledTonalButton(
@@ -2471,48 +2454,103 @@ fun ImportShareScreen(
                     Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
-                if (cs.isEmpty) {
-                    Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    Text(
-                        stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                var committed by remember(imported) { mutableStateOf(false) }
+                val targetSemesterId =
+                    resolveImportTargetSemesterId(
+                        mode = effectiveMode,
+                        selectedExistingSemesterId = selectedExistingSem?.id,
+                        newSemesterId = newSemId,
                     )
-                    if (effectiveMode != ImportTargetMode.NEW_REFERENCE) {
-                        Button(
-                            onClick = {
-                                app.advanced.stagePreview(cs, showOnTimetable = true)
-                                nav.tab = Tab.TIMETABLE
-                                nav.clearToRoot()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
-                    }
-                    if (effectiveMode == ImportTargetMode.NEW_REFERENCE) {
-                        Button(
-                            onClick = {
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.commit(cs, resources.getString(R.string.imported_toast))
-                                nav.tab = Tab.TIMETABLE
-                                nav.clearToRoot()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(stringResource(R.string.import_reference_apply)) }
-                    } else {
-                        FilledTonalButton(
-                            onClick = {
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.commit(cs, resources.getString(R.string.imported_toast))
-                                nav.tab = Tab.TIMETABLE
-                                nav.clearToRoot()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(stringResource(R.string.apply_changes)) }
-                    }
-                }
+                val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
+                ImportActionFooter(
+                    cs = cs,
+                    committed = committed,
+                    canPreview = !isRefDestination,
+                    applyLabelRes = if (isRefDestination) R.string.import_reference_apply else R.string.apply_changes,
+                    onPreview = {
+                        app.advanced.stagePreview(cs, showOnTimetable = true)
+                        finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
+                    },
+                    onApply = {
+                        if (committed) return@ImportActionFooter
+                        committed = true
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.commit(cs, resources.getString(R.string.imported_toast))
+                        finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
+                    },
+                )
             }
         }
+    }
+}
+
+/** 根据导入目标模式解析导入完成后应切到的学期 ID。 */
+internal fun resolveImportTargetSemesterId(
+    mode: ImportTargetMode,
+    selectedExistingSemesterId: String?,
+    newSemesterId: String,
+): String? =
+    when (mode) {
+        ImportTargetMode.EXISTING_SEMESTER -> selectedExistingSemesterId
+        ImportTargetMode.NEW_REFERENCE, ImportTargetMode.AUTO_PRIMARY -> newSemesterId
+    }
+
+/** 统一导入完成后的根页跳转：切课表 Tab 时一并写入待切换学期 ID，切日历等其他 Tab 不动 pendingSemesterId。 */
+internal fun finishImportNavigation(
+    nav: Nav,
+    targetTab: Tab,
+    targetSemesterId: String? = null,
+) {
+    if (targetTab == Tab.TIMETABLE && targetSemesterId != null) {
+        nav.pendingSemesterId = targetSemesterId
+    }
+    nav.tab = targetTab
+    nav.clearToRoot()
+}
+
+@Composable
+internal fun ImportActionFooter(
+    cs: ChangeSet,
+    committed: Boolean,
+    canPreview: Boolean,
+    applyLabelRes: Int,
+    onPreview: (() -> Unit)? = null,
+    onApply: () -> Unit,
+    previewContent: (@Composable () -> Unit)? = null,
+) {
+    if (cs.isEmpty) {
+        Text(stringResource(R.string.import_nothing_new), style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+    Text(
+        stringResource(R.string.changes_breakdown, cs.addCount, cs.modifyCount, cs.removeCount),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    previewContent?.invoke()
+    if (canPreview && onPreview != null) {
+        Button(
+            enabled = !committed,
+            onClick = onPreview,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.shift_preview_on_timetable)) }
+        FilledTonalButton(
+            enabled = !committed,
+            onClick = {
+                if (committed) return@FilledTonalButton
+                onApply()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(applyLabelRes)) }
+    } else {
+        Button(
+            enabled = !committed,
+            onClick = {
+                if (committed) return@Button
+                onApply()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(applyLabelRes)) }
     }
 }
 
