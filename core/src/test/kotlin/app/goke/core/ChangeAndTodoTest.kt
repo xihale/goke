@@ -404,6 +404,31 @@ class ChangeAndTodoTest {
         assertTrue(done.done)
         assertEquals(LocalDateTime.of(2026, 10, 30, 18, 0), next!!.due)
         assertEquals(false, next.done)
+        val recBlock =
+            Task(
+                "rb",
+                "每周例会",
+                blockStart = LocalDateTime.of(2026, 10, 23, 19, 0),
+                blockMinutes = 60,
+                due = LocalDateTime.of(2026, 10, 23, 20, 0),
+                dueHasTime = true,
+                repeat = Recurrence(Freq.WEEKLY),
+            )
+        val (doneBlock, nextBlock) = TaskLogic.complete(recBlock, 1L, now, SequentialIds())
+        assertTrue(doneBlock.done)
+        assertEquals(LocalDateTime.of(2026, 10, 30, 19, 0), nextBlock!!.blockStart)
+        assertEquals(LocalDateTime.of(2026, 10, 30, 20, 0), nextBlock.due)
+        val recBlockOnly =
+            Task(
+                "rbo",
+                "仅时间块例会",
+                blockStart = LocalDateTime.of(2026, 10, 23, 19, 0),
+                blockMinutes = 60,
+                repeat = Recurrence(Freq.WEEKLY),
+            )
+        val (_, nextBlockOnly) = TaskLogic.complete(recBlockOnly, 1L, now, SequentialIds())
+        assertEquals(LocalDateTime.of(2026, 10, 30, 19, 0), nextBlockOnly!!.blockStart)
+        assertNull(nextBlockOnly.due)
         assertNull(TaskLogic.complete(Task("n", "x"), 1L, now).second)
     }
 

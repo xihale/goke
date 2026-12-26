@@ -118,7 +118,6 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.Agenda
-import app.goke.core.change.repeatInstances
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.ClassroomOccupancy
 import app.goke.core.jxfw.ClassroomRoom
@@ -127,6 +126,7 @@ import app.goke.core.model.GdutPeriods
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Snapshot
 import app.goke.core.recurrence.CourseExpander
+import app.goke.core.recurrence.RecurrenceEngine
 import app.goke.core.time.SemesterCalendar
 import app.goke.jxfw.JxfwException
 import app.goke.ui.LocalActions
@@ -435,11 +435,12 @@ internal object ClassroomGridHelper {
             .filter { t -> t.parentId == null && t.parcelCode() == null && (t.blockStart ?: t.due) != null }
             .forEach { t ->
                 val at = t.blockStart ?: t.due ?: return@forEach
+                val rule = t.repeat
                 val days =
-                    if (t.blockStart == null) {
+                    if (t.blockStart == null || t.done || rule == null) {
                         listOf(at.toLocalDate())
                     } else {
-                        repeatInstances(at.toLocalDate(), t.repeat?.freq, t.repeat?.until)
+                        RecurrenceEngine.dates(rule, at.toLocalDate(), weekStart, weekEnd)
                     }
                 val mins = t.blockMinutes ?: 60
                 if (t.blockStart != null && mins > 180) return@forEach

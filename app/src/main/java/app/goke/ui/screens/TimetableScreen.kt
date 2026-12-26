@@ -150,7 +150,6 @@ import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.Edits
 import app.goke.core.change.apply
-import app.goke.core.change.repeatInstances
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
@@ -165,6 +164,7 @@ import app.goke.core.recurrence.CancelledCourseOccurrence
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.recurrence.CourseOccurrenceIndex
+import app.goke.core.recurrence.RecurrenceEngine
 import app.goke.core.time.CourseProgress
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.TimePhase
@@ -1080,11 +1080,12 @@ fun TimetableScreen() {
                                         .filter { t -> t.parentId == null && (t.blockStart ?: t.due) != null }
                                         .flatMap { t ->
                                             val at = t.blockStart ?: t.due!!
+                                            val rule = t.repeat
                                             val days =
-                                                if (t.blockStart == null) {
+                                                if (t.blockStart == null || t.done || rule == null) {
                                                     listOf(at.toLocalDate())
                                                 } else {
-                                                    repeatInstances(at.toLocalDate(), t.repeat?.freq, t.repeat?.until)
+                                                    RecurrenceEngine.dates(rule, at.toLocalDate(), weekStart, weekEnd)
                                                 }
                                             days
                                                 .filter { d -> !d.isBefore(weekStart) && !d.isAfter(weekEnd) }
