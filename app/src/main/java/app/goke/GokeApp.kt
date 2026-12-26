@@ -250,7 +250,7 @@ open class GokeApp : Application() {
                     if (active) {
                         calendarSync.requestSync(1200)
                         launch { calendarSubscriptions.refreshAll(dueOnly = true) }
-                        webDavSync.requestDebouncedSync(1500)
+                        webDavSync.requestDebouncedSync(delayMs = 1500, respectResumeCooldown = true)
                         launch { jxfw.catchUp() }
                         if (settings.value.smsCaptureEnabled) {
                             launch(Dispatchers.IO) {

@@ -14,6 +14,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import app.goke.core.sync.SyncCryptoException
+import app.goke.core.sync.WebDavErrorCode
+import app.goke.core.sync.WebDavException
 import app.goke.gokeApp
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
@@ -21,7 +24,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 后台系统日历对账与 WebDAV 加密云同步调度：
  * - 系统日历：内容触发器 + 6 小时低电量约束周期任务兜底；
- * - WebDAV 云同步：联网且非低电量约束的周期任务，指数退避重试。
+ * - WebDAV 云同步：联网且非低电量约束的 6 小时周期任务（1 小时 flex），仅对瞬时网络/服务端错误有限重试。
  */
 object PeriodicSync {
     private const val LEGACY_CLOUD_WORK_NAME = "goke-periodic-sync"
@@ -35,6 +38,8 @@ object PeriodicSync {
     internal const val KEY_SUB_SYNC_INTERVAL_HOURS = "sub_sync_interval_hours"
     private const val SUB_SYNC_INTERVAL_UNSET = -1
     private const val SUB_SYNC_INTERVAL_DISABLED = 0
+    internal const val KEY_WEBDAV_SCHEDULE_VERSION = "webdav_periodic_schedule_version"
+    internal const val WEBDAV_SCHEDULE_VERSION = 2
 
     private val fallbackConstraints =
         Constraints
@@ -137,19 +142,30 @@ object PeriodicSync {
         return true
     }
 
-    /** 跟随 WebDAV 自动同步开关排 / 撤后台周期同步任务（联网 + 非低电量约束，每 1 小时一次）。 */
+    /** 跟随 WebDAV 自动同步开关排 / 撤后台周期同步任务（联网 + 非低电量约束，6 小时周期 + 1 小时 flex 窗口）。 */
     fun followWebDav(
         context: Context,
         enabled: Boolean,
     ) {
         val wm = WorkManager.getInstance(context)
         if (enabled) {
+            val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+            val needsMigration = sp.getInt(KEY_WEBDAV_SCHEDULE_VERSION, 0) < WEBDAV_SCHEDULE_VERSION
+            val policy =
+                if (needsMigration) {
+                    ExistingPeriodicWorkPolicy.UPDATE
+                } else {
+                    ExistingPeriodicWorkPolicy.KEEP
+                }
             val req =
-                PeriodicWorkRequestBuilder<WebDavSyncWorker>(1, TimeUnit.HOURS)
+                PeriodicWorkRequestBuilder<WebDavSyncWorker>(6, TimeUnit.HOURS, 1, TimeUnit.HOURS)
                     .setConstraints(webDavConstraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                     .build()
-            wm.enqueueUniquePeriodicWork(WEBDAV_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
+            wm.enqueueUniquePeriodicWork(WEBDAV_WORK_NAME, policy, req)
+            if (needsMigration) {
+                sp.edit { putInt(KEY_WEBDAV_SCHEDULE_VERSION, WEBDAV_SCHEDULE_VERSION) }
+            }
         } else {
             wm.cancelUniqueWork(WEBDAV_WORK_NAME)
         }
@@ -166,7 +182,38 @@ class WebDavSyncWorker(
         val prefs = app.webDavSync.state.value.prefs
         if (!prefs.enabled || !prefs.isConfigured) return Result.success()
         val outcome = app.webDavSync.syncNow()
-        return if (outcome.isSuccess) Result.success() else Result.retry()
+        if (outcome.isSuccess) return Result.success()
+        return if (isRetryableError(outcome.exceptionOrNull()) && runAttemptCount < MAX_NETWORK_RETRIES) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
+    }
+
+    companion object {
+        internal const val MAX_NETWORK_RETRIES = 2
+
+        internal fun isRetryableError(throwable: Throwable?): Boolean {
+            if (throwable == null) return false
+            val chain = generateSequence(throwable) { it.cause }.toList()
+            if (chain.any { it is SyncCryptoException }) return false
+            val dav = chain.firstNotNullOfOrNull { it as? WebDavException } ?: return false
+            return when (dav.code) {
+                WebDavErrorCode.NETWORK_ERROR,
+                WebDavErrorCode.SERVER_ERROR,
+                WebDavErrorCode.RATE_LIMITED,
+                WebDavErrorCode.CONFLICT_PRECONDITION_FAILED,
+                -> true
+
+                WebDavErrorCode.AUTH_FAILED,
+                WebDavErrorCode.FORBIDDEN,
+                WebDavErrorCode.NOT_FOUND,
+                WebDavErrorCode.INVALID_URL,
+                WebDavErrorCode.INSECURE_HTTP_NOT_ALLOWED,
+                WebDavErrorCode.CRYPTO_ERROR,
+                -> false
+            }
+        }
     }
 }
 

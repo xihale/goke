@@ -6,10 +6,13 @@ import app.goke.core.model.Snapshot
 import app.goke.core.subscription.CalendarSubscription
 import app.goke.core.subscription.SubscriptionRefreshInterval
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -24,8 +27,11 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.system.measureTimeMillis
 
 class CalendarSubscriptionManagerTest {
     private lateinit var tempDir: File
@@ -94,13 +100,50 @@ class CalendarSubscriptionManagerTest {
         }
     }
 
-    private fun createManager(client: IcsFeedClient): CalendarSubscriptionManager =
+    private class CountingSubscriptionStore(
+        file: File,
+    ) : CalendarSubscriptionStore(file) {
+        val saveCount = AtomicInteger(0)
+
+        override fun save(payload: CalendarSubscriptionStorePayload) {
+            saveCount.incrementAndGet()
+            super.save(payload)
+        }
+    }
+
+    private fun buildLargeIcs(
+        feedIndex: Int,
+        eventCount: Int,
+    ): String =
+        buildString {
+            appendLine("BEGIN:VCALENDAR")
+            appendLine("VERSION:2.0")
+            appendLine("PRODID:-//Goke Bench//EN")
+            appendLine("X-WR-CALNAME:Feed $feedIndex")
+            for (i in 1..eventCount) {
+                val day = ((i - 1) % 28) + 1
+                val dayStr = day.toString().padStart(2, '0')
+                appendLine("BEGIN:VEVENT")
+                appendLine("UID:feed-$feedIndex-event-$i@test")
+                appendLine("SUMMARY:Feed $feedIndex Event $i")
+                appendLine("DTSTART:202610${dayStr}T090000")
+                appendLine("DTEND:202610${dayStr}T100000")
+                appendLine("END:VEVENT")
+            }
+            appendLine("END:VCALENDAR")
+        }
+
+    private fun createManager(
+        client: IcsFeedClient,
+        store: CalendarSubscriptionStore = CalendarSubscriptionStore(File(tempDir, "calendar_subscriptions.json")),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+    ): CalendarSubscriptionManager =
         CalendarSubscriptionManager(
             context = null,
-            store = CalendarSubscriptionStore(File(tempDir, "calendar_subscriptions.json")),
+            store = store,
             scope = scope,
             client = client,
-            ioDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = ioDispatcher,
             clock = { fakeNow.get() },
             zoneProvider = { ZoneId.of("Asia/Shanghai") },
             onScheduleChanged = { scheduleStates += it },
@@ -553,5 +596,343 @@ class CalendarSubscriptionManagerTest {
             val afterRecovery = manager.refreshAll(dueOnly = true, retryFailed = true)
             assertEquals(SubscriptionRefreshSummary(0, 0, 0), afterRecovery)
             assertTrue(client.requests.isEmpty())
+        }
+
+    @Test
+    fun refreshAllRunsBoundedParallelFetchesWithSingleBatchedSave() =
+        runBlocking {
+            val feedCount = 8
+            val eventsPerFeed = 50
+            val latencyMs = 200L
+            val icsByUrl =
+                (1..feedCount).associate { i ->
+                    "https://calendar.example.edu/feed-$i.ics" to buildLargeIcs(i, eventsPerFeed)
+                }
+            val inFlight = AtomicInteger(0)
+            val maxConcurrent = AtomicInteger(0)
+            val simulateLatency = AtomicInteger(0)
+            val client =
+                IcsFeedClient { url, _, _, _ ->
+                    if (simulateLatency.get() > 0) {
+                        val active = inFlight.incrementAndGet()
+                        maxConcurrent.accumulateAndGet(active, ::maxOf)
+                        try {
+                            Thread.sleep(latencyMs)
+                        } finally {
+                            inFlight.decrementAndGet()
+                        }
+                    }
+                    IcsFetchResult.Success(
+                        body = icsByUrl.getValue(url),
+                        etag = "\"etag-${fakeNow.get()}\"",
+                        lastModified = null,
+                    )
+                }
+
+            val store = CountingSubscriptionStore(File(tempDir, "calendar_subscriptions.json"))
+            val manager = createManager(client = client, store = store, ioDispatcher = Dispatchers.IO)
+            manager.ensureLoaded()
+            for (i in 1..feedCount) {
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/feed-$i.ics",
+                        title = "Feed $i",
+                        colorIndex = i % 8,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            }
+
+            // Reset counters before measuring refreshAll
+            store.saveCount.set(0)
+            scheduleStates.clear()
+            simulateLatency.set(1)
+            fakeNow.addAndGet(60_000L)
+
+            val elapsedMs =
+                measureTimeMillis {
+                    val summary = manager.refreshAll(dueOnly = false)
+                    assertEquals(feedCount, summary.refreshedCount)
+                    assertEquals(0, summary.notModifiedCount)
+                    assertEquals(0, summary.failedCount)
+                }
+
+            assertTrue(
+                "Expected parallel fetches (maxConcurrent=${maxConcurrent.get()})",
+                maxConcurrent.get() in 2..CalendarSubscriptionManager.DEFAULT_MAX_CONCURRENT_REFRESHES,
+            )
+            assertTrue(
+                "Expected parallel refreshAll to beat sequential time (elapsedMs=$elapsedMs)",
+                elapsedMs < feedCount * latencyMs * 3 / 4,
+            )
+            assertEquals(1, store.saveCount.get())
+            assertTrue("Expected zero redundant schedule callbacks during refreshAll", scheduleStates.isEmpty())
+            assertEquals(feedCount * eventsPerFeed, manager.enabledOverlayEvents().size)
+            assertFalse(manager.state.value.isRefreshingAll)
+            assertTrue(
+                manager.state.value.refreshingIds
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun refreshAllMixedOutcomesProducesAccurateSummaryAndSingleSave() =
+        runBlocking {
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val store = CountingSubscriptionStore(File(tempDir, "calendar_subscriptions.json"))
+            val manager = createManager(client = client, store = store, ioDispatcher = Dispatchers.IO)
+            manager.ensureLoaded()
+
+            val subUpdate =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/update.ics",
+                        title = "Update",
+                        colorIndex = 0,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            val subNotMod =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/notmod.ics",
+                        title = "NotMod",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            val subFail =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/fail.ics",
+                        title = "Fail",
+                        colorIndex = 2,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+
+            store.saveCount.set(0)
+            scheduleStates.clear()
+            fakeNow.addAndGet(60_000L)
+            client.handler = { req ->
+                when (req.url) {
+                    subUpdate.url -> IcsFetchResult.Success(sampleIcs, etag = "\"v2\"", lastModified = null)
+                    subNotMod.url -> IcsFetchResult.NotModified(etag = "\"v1\"", lastModified = null)
+                    else -> IcsFetchResult.Error(IcsFetchErrorCode.HTTP_STATUS, "500")
+                }
+            }
+
+            val summary = manager.refreshAll(dueOnly = false)
+            assertEquals(SubscriptionRefreshSummary(refreshedCount = 1, notModifiedCount = 1, failedCount = 1), summary)
+            assertEquals(1, store.saveCount.get())
+            assertTrue(scheduleStates.isEmpty())
+
+            val subsById =
+                manager.state.value.subscriptions
+                    .associateBy { it.id }
+            assertEquals("\"v2\"", subsById.getValue(subUpdate.id).etag)
+            assertNull(subsById.getValue(subUpdate.id).lastError)
+            assertEquals(fakeNow.get(), subsById.getValue(subNotMod.id).lastCheckedAt)
+            assertNull(subsById.getValue(subNotMod.id).lastError)
+            assertNotNull(subsById.getValue(subFail.id).lastError)
+            assertEquals(2, subsById.getValue(subFail.id).eventCount)
+        }
+
+    @Test
+    fun refreshAllSkipsDeletedAndUrlChangedSubscriptions() =
+        runBlocking {
+            val startedLatch = CountDownLatch(3)
+            val releaseLatch = CountDownLatch(1)
+            val blockInitialRefresh = AtomicInteger(0)
+
+            val updatedUrl = "https://calendar.example.edu/feed-2-new.ics"
+            val updatedIcs = sampleIcs.replace("Lab Seminar", "New URL Seminar")
+            val staleIcs = sampleIcs.replace("Lab Seminar", "Stale Seminar")
+
+            val client =
+                IcsFeedClient { url, _, _, _ ->
+                    if (url == updatedUrl) {
+                        IcsFetchResult.Success(updatedIcs, etag = "\"new-url\"", lastModified = null)
+                    } else if (blockInitialRefresh.get() > 0) {
+                        startedLatch.countDown()
+                        assertTrue(releaseLatch.await(5, TimeUnit.SECONDS))
+                        IcsFetchResult.Success(staleIcs, etag = "\"stale\"", lastModified = null)
+                    } else {
+                        IcsFetchResult.Success(sampleIcs, etag = "\"init\"", lastModified = null)
+                    }
+                }
+
+            val store = CountingSubscriptionStore(File(tempDir, "calendar_subscriptions.json"))
+            val manager = createManager(client = client, store = store, ioDispatcher = Dispatchers.IO)
+            manager.ensureLoaded()
+
+            val sub1 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/feed-1.ics",
+                        title = "Feed 1",
+                        colorIndex = 0,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            val sub2 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/feed-2.ics",
+                        title = "Feed 2",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            val sub3 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/feed-3.ics",
+                        title = "Feed 3",
+                        colorIndex = 2,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+
+            blockInitialRefresh.set(1)
+            var summary: SubscriptionRefreshSummary? = null
+            val refreshJob =
+                launch(Dispatchers.Default) {
+                    summary = manager.refreshAll(dueOnly = false)
+                }
+
+            assertTrue("All 3 fetches should start in parallel", startedLatch.await(5, TimeUnit.SECONDS))
+            manager.deleteSubscription(sub1.id)
+            manager
+                .updateSubscription(
+                    id = sub2.id,
+                    rawUrl = updatedUrl,
+                    title = "Feed 2 Updated",
+                    colorIndex = 1,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                    allowInsecureHttp = false,
+                ).getOrThrow()
+
+            releaseLatch.countDown()
+            refreshJob.join()
+
+            assertEquals(SubscriptionRefreshSummary(refreshedCount = 1, notModifiedCount = 0, failedCount = 0), summary)
+            val state = manager.state.value
+            assertNull(state.subscriptions.firstOrNull { it.id == sub1.id })
+            assertNull(state.eventsBySubscription[sub1.id])
+
+            val afterSub2 = state.subscriptions.first { it.id == sub2.id }
+            assertEquals(updatedUrl, afterSub2.url)
+            assertEquals("\"new-url\"", afterSub2.etag)
+            assertTrue(state.eventsBySubscription[sub2.id].orEmpty().any { it.title == "New URL Seminar" })
+
+            val afterSub3 = state.subscriptions.first { it.id == sub3.id }
+            assertEquals("\"stale\"", afterSub3.etag)
+            assertTrue(state.eventsBySubscription[sub3.id].orEmpty().any { it.title == "Stale Seminar" })
+        }
+
+    @Test
+    fun refreshAllCancellationClearsRefreshingFlags() =
+        runBlocking {
+            val startedLatch = CountDownLatch(2)
+            val releaseLatch = CountDownLatch(1)
+            val blockRefresh = AtomicInteger(0)
+
+            val client =
+                IcsFeedClient { _, _, _, _ ->
+                    if (blockRefresh.get() > 0) {
+                        startedLatch.countDown()
+                        releaseLatch.await(5, TimeUnit.SECONDS)
+                    }
+                    IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null)
+                }
+
+            val manager = createManager(client = client, ioDispatcher = Dispatchers.IO)
+            manager.ensureLoaded()
+            manager
+                .addSubscription(
+                    rawUrl = "https://calendar.example.edu/cancel-1.ics",
+                    title = "Cancel 1",
+                    colorIndex = 0,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                    allowInsecureHttp = false,
+                ).getOrThrow()
+            manager
+                .addSubscription(
+                    rawUrl = "https://calendar.example.edu/cancel-2.ics",
+                    title = "Cancel 2",
+                    colorIndex = 1,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                    allowInsecureHttp = false,
+                ).getOrThrow()
+
+            blockRefresh.set(1)
+            val job: Job =
+                launch(Dispatchers.Default) {
+                    manager.refreshAll(dueOnly = false)
+                }
+            assertTrue(startedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(manager.state.value.isRefreshingAll)
+            assertTrue(
+                manager.state.value.refreshingIds
+                    .isNotEmpty(),
+            )
+
+            job.cancel()
+            releaseLatch.countDown()
+            job.join()
+
+            assertFalse(manager.state.value.isRefreshingAll)
+            assertTrue(
+                manager.state.value.refreshingIds
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun onScheduleChangedFiresOnlyOnInitialLoadAndStateTransitions() =
+        runBlocking {
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val manager = createManager(client = client)
+            manager.ensureLoaded()
+            assertEquals(listOf<Int?>(null), scheduleStates)
+
+            // Manual subscription does not change minimumAutomaticIntervalHours (still null)
+            manager
+                .addSubscription(
+                    rawUrl = "https://calendar.example.edu/manual.ics",
+                    title = "Manual",
+                    colorIndex = 0,
+                    refreshInterval = SubscriptionRefreshInterval.MANUAL,
+                    allowInsecureHttp = false,
+                ).getOrThrow()
+            assertEquals(listOf<Int?>(null), scheduleStates)
+
+            // Adding an automatic subscription transitions null -> 12 once (not again on its initial fetch)
+            val autoSub =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/auto.ics",
+                        title = "Auto",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            assertEquals(listOf<Int?>(null, 12), scheduleStates)
+
+            // Subsequent refreshes do not re-trigger onScheduleChanged
+            manager.refreshOne(autoSub.id)
+            manager.refreshAll(dueOnly = false)
+            assertEquals(listOf<Int?>(null, 12), scheduleStates)
+
+            // Disabling the only automatic subscription transitions 12 -> null
+            manager.toggleEnabled(autoSub.id, false)
+            assertEquals(listOf<Int?>(null, 12, null), scheduleStates)
+
+            // Deleting while already null does not emit a duplicate null
+            manager.deleteSubscription(autoSub.id)
+            assertEquals(listOf<Int?>(null, 12, null), scheduleStates)
         }
 }

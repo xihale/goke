@@ -18,13 +18,13 @@ data class CalendarSubscriptionStorePayload(
  * 持久化到应用私有文件 `calendar_subscriptions.json`（临时文件写入 + 原子重命名），
  * 与可编辑的 `Snapshot.events` 完全隔离，避免污染撤销历史与系统日历双向同步。
  */
-class CalendarSubscriptionStore(
+open class CalendarSubscriptionStore(
     private val file: File,
 ) {
     constructor(context: Context) : this(File(context.filesDir, FILE_NAME))
 
     @Synchronized
-    fun load(): CalendarSubscriptionStorePayload {
+    open fun load(): CalendarSubscriptionStorePayload {
         if (!file.exists()) return CalendarSubscriptionStorePayload()
         return runCatching {
             val raw = file.readText(Charsets.UTF_8)
@@ -37,7 +37,7 @@ class CalendarSubscriptionStore(
     }
 
     @Synchronized
-    fun save(payload: CalendarSubscriptionStorePayload) {
+    open fun save(payload: CalendarSubscriptionStorePayload) {
         val parent = file.parentFile
         if (parent != null && !parent.exists()) {
             parent.mkdirs()
