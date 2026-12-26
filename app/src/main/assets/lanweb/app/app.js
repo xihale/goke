@@ -5516,19 +5516,55 @@
     }
   }
 
-  function formatParsedDueChip(parsed) {
-    if (!parsed || !parsed.due) return '';
-    const d = parseLocalDateTime(parsed.due);
-    if (!d) return '';
+  function formatBlockDuration(minutes) {
+    if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) return '';
+    const total = Math.trunc(minutes);
+    if (total < 60) return `${total}分钟`;
+    const hours = Math.floor(total / 60);
+    const rem = total % 60;
+    return rem === 0 ? `${hours}小时` : `${hours}小时${rem}分钟`;
+  }
+
+  function formatParsedBlockTimeRange(parsed) {
+    if (!parsed || parsed.courseId || !parsed.blockStart) return '';
+    if (typeof parsed.blockMinutes !== 'number' || !Number.isFinite(parsed.blockMinutes) || parsed.blockMinutes <= 0) {
+      return '';
+    }
+    const startDt = parseLocalDateTime(parsed.blockStart);
+    if (!startDt) return '';
+    const minutes = Math.trunc(parsed.blockMinutes);
+    const endDt = new Date(startDt.getTime() + minutes * 60000);
+    const startText = `${pad2(startDt.getHours())}:${pad2(startDt.getMinutes())}`;
+    const endText = `${pad2(endDt.getHours())}:${pad2(endDt.getMinutes())}`;
+    const durationText = formatBlockDuration(minutes);
+    return durationText ? `${startText}–${endText} · ${durationText}` : `${startText}–${endText}`;
+  }
+
+  function formatParsedDatePrefix(d) {
     const today = new Date();
     const diff = diffDays(d, today);
-    const timePart = parsed.dueHasTime ? ` ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '';
-    if (diff === 0) return `今天${timePart}`;
-    if (diff === 1) return `明天${timePart}`;
-    if (diff === 2) return `后天${timePart}`;
+    if (diff === 0) return '今天';
+    if (diff === 1) return '明天';
+    if (diff === 2) return '后天';
     const dow = DAY_NAMES[isoDayOfWeek(d)] || '';
-    if (diff > 0 && diff <= 6) return `${dow}${timePart}`;
-    return `${d.getMonth() + 1}/${d.getDate()}${timePart}`;
+    if (diff > 0 && diff <= 6) return dow;
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  function formatParsedDueChip(parsed) {
+    if (!parsed) return '';
+    const blockRange = formatParsedBlockTimeRange(parsed);
+    if (blockRange) {
+      const startDt = parseLocalDateTime(parsed.blockStart);
+      if (startDt) {
+        return `${formatParsedDatePrefix(startDt)} ${blockRange}`;
+      }
+    }
+    if (!parsed.due) return '';
+    const d = parseLocalDateTime(parsed.due);
+    if (!d) return '';
+    const timePart = parsed.dueHasTime ? ` ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '';
+    return `${formatParsedDatePrefix(d)}${timePart}`;
   }
 
   function formatRemindChipLabel(parsed) {
@@ -5571,7 +5607,10 @@
     if (kind === 'REPEAT') {
       return formatRepeatChipLabel(parsed && parsed.repeat) || token.text;
     }
-    if (kind === 'DATE' || kind === 'TIME') {
+    if (kind === 'TIME') {
+      return formatParsedBlockTimeRange(parsed) || token.text;
+    }
+    if (kind === 'DATE') {
       return token.text;
     }
     return token.text;
@@ -5631,6 +5670,14 @@
         due = resolvedOverrides.due;
         dueHasTime = Boolean(resolvedOverrides.dueHasTime);
       }
+      const hasBlock =
+        !hasCourse &&
+        Boolean(item.blockStart) &&
+        typeof item.blockMinutes === 'number' &&
+        Number.isFinite(item.blockMinutes) &&
+        item.blockMinutes > 0;
+      const blockStart = hasBlock ? item.blockStart : null;
+      const blockMinutes = hasBlock ? Math.trunc(item.blockMinutes) : null;
 
       const remindList = Array.isArray(item.remindMinutesList) ? item.remindMinutesList.slice() : [];
       const taskObj = createBlankTask(
@@ -5641,6 +5688,8 @@
           priority: typeof item.priority === 'number' ? item.priority : 0,
           due,
           dueHasTime,
+          blockStart,
+          blockMinutes,
           courseId: hasCourse ? item.courseId : (resolvedOverrides.courseId || null),
           dueBeforeNextClass: hasCourse ? Boolean(item.dueBeforeNextClass !== false) : false,
           parentId,
@@ -5673,6 +5722,8 @@
         title: body,
         due: null,
         dueHasTime: false,
+        blockStart: null,
+        blockMinutes: null,
         priority: 0,
         listName: null,
         listId: null,
@@ -5719,8 +5770,11 @@
     for (const item of items) {
       const isSub = typeof item.parentIndex === 'number';
       const badges = el('div', { className: 'batch-preview-badges' });
-      const dueLabel = formatParsedDueChip(item);
-      if (dueLabel) badges.appendChild(el('span', { className: 'quick-token-chip is-date', text: dueLabel }));
+      const dueLabel = item.courseId ? '' : formatParsedDueChip(item);
+      if (dueLabel) {
+        const hasBlock = Boolean(formatParsedBlockTimeRange(item));
+        badges.appendChild(el('span', { className: `quick-token-chip ${hasBlock ? 'is-time' : 'is-date'}`, text: dueLabel }));
+      }
       if (item.priority > 0 && PRIORITY_META[item.priority]) {
         badges.appendChild(el('span', { className: 'quick-token-chip is-priority', text: PRIORITY_META[item.priority].label }));
       }

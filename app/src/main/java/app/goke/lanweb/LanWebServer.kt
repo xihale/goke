@@ -845,10 +845,15 @@ internal class LanWebServer(
             } else {
                 null
             }
+        val blockStart = if (matchedCourse == null) parsed.blockStart else null
+        val blockMinutes = if (matchedCourse == null && blockStart != null) parsed.blockMinutes?.takeIf { it > 0 } else null
+        val effectiveBlockStart = if (blockMinutes != null) blockStart else null
         return TaskParseItem(
             title = parsed.title,
             due = parsed.due?.format(ISO_LOCAL_DT_FORMAT),
             dueHasTime = parsed.dueHasTime,
+            blockStart = effectiveBlockStart?.format(ISO_LOCAL_DT_FORMAT),
+            blockMinutes = blockMinutes,
             priority = parsed.priority,
             listName = parsed.listName,
             listId = matchedList?.id,
@@ -1164,6 +1169,8 @@ internal class LanWebServer(
         val title: String,
         val due: String? = null,
         val dueHasTime: Boolean = false,
+        val blockStart: String? = null,
+        val blockMinutes: Int? = null,
         val priority: Int = 0,
         val listName: String? = null,
         val listId: String? = null,

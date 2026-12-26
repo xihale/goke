@@ -778,6 +778,116 @@ class LanWebServerTest {
     }
 
     @Test
+    fun tasksParseTimeRangePreservesBlockFieldsRespectsCoursePrecedenceAndDismissal() =
+        runBlocking {
+            // fakeNow = 2026-09-02 12:00
+            val sem =
+                Semester(
+                    id = "sem-range",
+                    name = "2026 秋",
+                    week1Monday = LocalDate.of(2026, 8, 31),
+                    totalWeeks = 16,
+                    isCurrent = true,
+                    updatedAt = fakeClock.get(),
+                )
+            val course =
+                Course(
+                    id = "course-math-range",
+                    semesterId = sem.id,
+                    name = "高等数学",
+                    dayOfWeek = 5,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = setOf(1, 2, 3),
+                    kind = EventKind.NORMAL,
+                    updatedAt = fakeClock.get(),
+                )
+            app.repo.commit(
+                ChangeSet(
+                    id = Ids.next(),
+                    description = "seed range parse context",
+                    source = Source.MANUAL,
+                    createdAt = fakeClock.get(),
+                    changes = listOf(Change.Add(sem), Change.Add(course)),
+                ),
+            )
+
+            val token = login()
+
+            // 1. Single-line inline time range returns ISO blockStart, positive blockMinutes, and end-time due
+            val singleRes =
+                request(
+                    "POST",
+                    "/api/v1/tasks/parse",
+                    """{"text":"复习笔记 14:00-15:30"}""",
+                    bearer = token,
+                )
+            assertEquals(200, singleRes.code)
+            val singleItem = MintJson.parseToJsonElement(singleRes.body).jsonObject["item"]!!.jsonObject
+            assertEquals("复习笔记", singleItem["title"]!!.jsonPrimitive.content)
+            assertEquals("2026-09-02T14:00", singleItem["blockStart"]!!.jsonPrimitive.content)
+            assertEquals(90, singleItem["blockMinutes"]!!.jsonPrimitive.int)
+            assertEquals("2026-09-02T15:30", singleItem["due"]!!.jsonPrimitive.content)
+            assertTrue(singleItem["dueHasTime"]!!.jsonPrimitive.boolean)
+            val timeToken =
+                singleItem["tokens"]!!
+                    .jsonArray
+                    .map { it.jsonObject }
+                    .firstOrNull { it["kind"]!!.jsonPrimitive.content == "TIME" }
+            assertNotNull(timeToken)
+            val timeTokenText = timeToken!!["text"]!!.jsonPrimitive.content
+
+            // 2. Dismissing the TIME token clears blockStart/blockMinutes and restores range text to title
+            val ignoredRes =
+                request(
+                    "POST",
+                    "/api/v1/tasks/parse",
+                    """{"text":"复习笔记 14:00-15:30","ignoredTokens":[{"text":"$timeTokenText","kind":"TIME"}]}""",
+                    bearer = token,
+                )
+            assertEquals(200, ignoredRes.code)
+            val ignoredItem = MintJson.parseToJsonElement(ignoredRes.body).jsonObject["item"]!!.jsonObject
+            assertEquals("复习笔记 14:00-15:30", ignoredItem["title"]!!.jsonPrimitive.content)
+            assertEquals(JsonNull, ignoredItem["blockStart"])
+            assertEquals(JsonNull, ignoredItem["blockMinutes"])
+            assertEquals(JsonNull, ignoredItem["due"])
+            assertFalse(ignoredItem["dueHasTime"]!!.jsonPrimitive.boolean)
+
+            // 3. Course precedence clears blockStart and blockMinutes when a course matches
+            val courseRes =
+                request(
+                    "POST",
+                    "/api/v1/tasks/parse",
+                    """{"text":"整理高数笔记 14:00-15:30 /高等数学"}""",
+                    bearer = token,
+                )
+            assertEquals(200, courseRes.code)
+            val courseItem = MintJson.parseToJsonElement(courseRes.body).jsonObject["item"]!!.jsonObject
+            assertEquals("course-math-range", courseItem["courseId"]!!.jsonPrimitive.content)
+            assertEquals(JsonNull, courseItem["blockStart"])
+            assertEquals(JsonNull, courseItem["blockMinutes"])
+
+            // 4. Multiline batch parse preserves time block on regular line and clears it on course-linked line
+            val multiRes =
+                request(
+                    "POST",
+                    "/api/v1/tasks/parse",
+                    """{"text":"复习笔记 14:00-15:30\n完成习题 16:00-17:00 /高等数学","multiline":true}""",
+                    bearer = token,
+                )
+            assertEquals(200, multiRes.code)
+            val multiItems = MintJson.parseToJsonElement(multiRes.body).jsonObject["items"]!!.jsonArray
+            assertEquals(2, multiItems.size)
+            val timedLine = multiItems[0].jsonObject
+            assertEquals("2026-09-02T14:00", timedLine["blockStart"]!!.jsonPrimitive.content)
+            assertEquals(90, timedLine["blockMinutes"]!!.jsonPrimitive.int)
+            val courseLine = multiItems[1].jsonObject
+            assertEquals("course-math-range", courseLine["courseId"]!!.jsonPrimitive.content)
+            assertEquals(JsonNull, courseLine["blockStart"])
+            assertEquals(JsonNull, courseLine["blockMinutes"])
+        }
+
+    @Test
     fun idlePullsMemoizeDiffsAndOmitUnchangedDerivedPayloadsAcross100Polls() =
         runBlocking {
             val existingSem =

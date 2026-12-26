@@ -176,6 +176,8 @@ def _mock_parse_single(text: str, ignored_tokens: list[dict]) -> dict:
 
     due = None
     due_has_time = False
+    block_start = None
+    block_minutes = None
     priority = 0
     list_name = None
     list_id = None
@@ -186,12 +188,29 @@ def _mock_parse_single(text: str, ignored_tokens: list[dict]) -> dict:
     next_class_due = None
     remind_list: list[int] = []
     repeat = None
+    today_iso = datetime.date.today().isoformat()
 
     if "明天" in title and ("明天", "DATE") not in ignored:
         due = f"{tomorrow}T23:59"
         tokens.append({"text": "明天", "kind": "DATE"})
         title = title.replace("明天", " ")
-    if "20:00" in title and ("20:00", "TIME") not in ignored:
+    if "14:00-15:30" in title and ("14:00-15:30", "TIME") not in ignored:
+        date_prefix = (due or today_iso)[:10]
+        block_start = f"{date_prefix}T14:00"
+        block_minutes = 90
+        due = f"{date_prefix}T15:30"
+        due_has_time = True
+        tokens.append({"text": "14:00-15:30", "kind": "TIME"})
+        title = title.replace("14:00-15:30", " ")
+    elif "16:00-17:00" in title and ("16:00-17:00", "TIME") not in ignored:
+        date_prefix = (due or today_iso)[:10]
+        block_start = f"{date_prefix}T16:00"
+        block_minutes = 60
+        due = f"{date_prefix}T17:00"
+        due_has_time = True
+        tokens.append({"text": "16:00-17:00", "kind": "TIME"})
+        title = title.replace("16:00-17:00", " ")
+    elif "20:00" in title and ("20:00", "TIME") not in ignored:
         due = f"{(due or tomorrow)[:10]}T20:00"
         due_has_time = True
         tokens.append({"text": "20:00", "kind": "TIME"})
@@ -234,10 +253,15 @@ def _mock_parse_single(text: str, ignored_tokens: list[dict]) -> dict:
         title = title.replace("每周五", " ")
 
     clean_title = " ".join(title.split()) or text.strip()
+    if course_id is not None:
+        block_start = None
+        block_minutes = None
     return {
         "title": clean_title,
         "due": due,
         "dueHasTime": due_has_time,
+        "blockStart": block_start,
+        "blockMinutes": block_minutes,
         "priority": priority,
         "listName": list_name,
         "listId": list_id,
@@ -630,6 +654,89 @@ class LanWebNlpTriageBatchTest(unittest.TestCase):
             self.assertTrue(
                 all(r.get("deletedAt") is not None for r in self.server_state.pushed_batches[1])
             )
+
+            self._assert_no_errors()
+        finally:
+            page.context.close()
+
+    def test_time_range_preview_chips_dismissal_and_batch_course_precedence(self) -> None:
+        page = self._open_tasks_page()
+        try:
+            q_input = page.locator("#quick-add-input")
+
+            # 1. Single-line inline time range shows start-to-end range with duration on TIME chip
+            q_input.fill("复习笔记 14:00-15:30")
+            time_chip = page.locator('#quick-add-chips .quick-token-chip[data-token-kind="TIME"]')
+            time_chip.wait_for(state="visible")
+            self.assertIn("14:00–15:30", time_chip.inner_text())
+            self.assertIn("1小时30分钟", time_chip.inner_text())
+
+            # Submit and verify blockStart, blockMinutes, due, dueHasTime on pushed Task
+            q_input.press("Enter")
+            page.wait_for_function("() => document.getElementById('quick-add-input').value === ''")
+            self.assertEqual(len(self.server_state.pushed_batches), 1)
+            today_iso = datetime.date.today().isoformat()
+            saved_block = self.server_state.pushed_batches[0][0]["data"]
+            self.assertEqual(saved_block["title"], "复习笔记")
+            self.assertEqual(saved_block["blockStart"], f"{today_iso}T14:00")
+            self.assertEqual(saved_block["blockMinutes"], 90)
+            self.assertEqual(saved_block["due"], f"{today_iso}T15:30")
+            self.assertTrue(saved_block["dueHasTime"])
+
+            # 2. Dismiss TIME chip -> re-parses with ignoredTokens, clears block fields, keeps text in title
+            q_input.fill("复习笔记 14:00-15:30")
+            time_chip.wait_for(state="visible")
+            time_chip.locator(".quick-token-chip-close").click()
+            page.wait_for_timeout(200)
+            self.assertEqual(
+                page.locator('#quick-add-chips .quick-token-chip[data-token-kind="TIME"]').count(),
+                0,
+            )
+            q_input.press("Enter")
+            page.wait_for_function("() => document.getElementById('quick-add-input').value === ''")
+            self.assertEqual(len(self.server_state.pushed_batches), 2)
+            dismissed_task = self.server_state.pushed_batches[1][0]["data"]
+            self.assertEqual(dismissed_task["title"], "复习笔记 14:00-15:30")
+            self.assertIsNone(dismissed_task["blockStart"])
+            self.assertIsNone(dismissed_task["blockMinutes"])
+
+            # 3. Multi-line batch paste with mixed timed block and course-linked task
+            paste_text = "整理笔记 14:00-15:30\n完成高数习题 16:00-17:00 /高等数学"
+            page.evaluate(
+                """(text) => {
+                  const input = document.getElementById('quick-add-input');
+                  const dt = new DataTransfer();
+                  dt.setData('text/plain', text);
+                  const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+                  input.dispatchEvent(ev);
+                }""",
+                paste_text,
+            )
+            page.locator("#batch-preview-modal:not(.hidden)").wait_for(state="visible")
+            preview_items = page.locator("#batch-preview-modal .batch-preview-item")
+            self.assertEqual(preview_items.count(), 2)
+            self.assertIn("14:00–15:30", preview_items.nth(0).inner_text())
+            self.assertIn("1小时30分钟", preview_items.nth(0).inner_text())
+            self.assertIn("/高等数学", preview_items.nth(1).inner_text())
+            self.assertNotIn("16:00–17:00", preview_items.nth(1).inner_text())
+            self.assertNotIn("17:00", preview_items.nth(1).inner_text())
+
+            page.locator("#batch-preview-confirm-btn").click()
+            page.locator("#batch-preview-modal.hidden").wait_for(state="attached")
+            self.assertEqual(len(self.server_state.pushed_batches), 3)
+            batch = self.server_state.pushed_batches[2]
+            self.assertEqual(len(batch), 2)
+            timed_task = batch[0]["data"]
+            course_task = batch[1]["data"]
+            self.assertEqual(timed_task["blockStart"], f"{today_iso}T14:00")
+            self.assertEqual(timed_task["blockMinutes"], 90)
+            self.assertEqual(timed_task["due"], f"{today_iso}T15:30")
+            self.assertTrue(timed_task["dueHasTime"])
+            self.assertEqual(course_task["courseId"], "course-math")
+            self.assertIsNone(course_task["blockStart"])
+            self.assertIsNone(course_task["blockMinutes"])
+            self.assertIsNone(course_task["due"])
+            self.assertFalse(course_task["dueHasTime"])
 
             self._assert_no_errors()
         finally:
