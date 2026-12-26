@@ -10,10 +10,14 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import app.goke.core.model.Attachment
+import app.goke.core.model.AttachmentRefs
+import app.goke.core.model.MAX_ATTACHMENT_BYTES
+import app.goke.core.model.Snapshot
 import app.goke.core.model.isSafeAttachmentFileName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /** 待办附件的本机存储：文件放私有目录，记录里只存文件名。 */
@@ -64,21 +68,63 @@ object Attachments {
         return if (cleaned.contains('.')) cleaned else "$cleaned.$safeExt"
     }
 
-    /** 相册 / 文件选择 / 剪贴板给的外部 uri → 复制进私有目录。读不到时返回 null。挂起：复制跑在 IO。 */
+    sealed interface ImportResult {
+        data class Success(
+            val attachment: Attachment,
+        ) : ImportResult
+
+        data object TooLarge : ImportResult
+
+        data object Failed : ImportResult
+    }
+
+    private class AttachmentTooLargeException : IOException()
+
+    /** 相册 / 文件选择 / 剪贴板给的外部 uri → 复制进私有目录（单文件上限 20 MB）。读不到或超限时返回 null。挂起：复制跑在 IO。 */
     suspend fun import(
         ctx: Context,
         uri: Uri,
-    ): Attachment? =
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): Attachment? = (importWithResult(ctx, uri, maxBytes) as? ImportResult.Success)?.attachment
+
+    /** 与 [import] 相同，但区分「超限」与「读取失败」，便于 UI 给出明确提示。 */
+    suspend fun importWithResult(
+        ctx: Context,
+        uri: Uri,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): ImportResult =
         withContext(Dispatchers.IO) {
-            runCatching {
+            var target: File? = null
+            try {
                 val resolver = ctx.contentResolver
                 val mime = resolver.getType(uri) ?: "application/octet-stream"
                 val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
-                val target = File(dir(ctx), "${UUID.randomUUID()}.$ext")
-                resolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } }
-                    ?: return@runCatching null
-                Attachment(displayName(ctx, uri) ?: "附件.$ext", mime, target.name)
-            }.getOrNull()
+                val dest = File(dir(ctx), "${UUID.randomUUID()}.$ext")
+                target = dest
+                val input = resolver.openInputStream(uri) ?: return@withContext ImportResult.Failed
+                input.use { stream ->
+                    dest.outputStream().use { out ->
+                        val buf = ByteArray(8192)
+                        var total = 0L
+                        while (true) {
+                            val n = stream.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxBytes) {
+                                throw AttachmentTooLargeException()
+                            }
+                            out.write(buf, 0, n)
+                        }
+                    }
+                }
+                ImportResult.Success(Attachment(displayName(ctx, uri) ?: "附件.$ext", mime, dest.name))
+            } catch (_: AttachmentTooLargeException) {
+                target?.delete()
+                ImportResult.TooLarge
+            } catch (_: Throwable) {
+                target?.delete()
+                ImportResult.Failed
+            }
         }
 
     fun delete(
@@ -86,6 +132,96 @@ object Attachments {
         a: Attachment,
     ) {
         path(ctx, a)?.delete()
+    }
+
+    fun exists(
+        ctx: Context,
+        fileName: String,
+    ): Boolean = resolveInDir(dir(ctx), fileName)?.isFile == true
+
+    fun readBytes(
+        ctx: Context,
+        fileName: String,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): ByteArray? = readBytesInDir(dir(ctx), fileName, maxBytes)
+
+    internal fun readBytesInDir(
+        baseDir: File,
+        fileName: String,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): ByteArray? {
+        val file = resolveInDir(baseDir, fileName) ?: return null
+        if (!file.isFile) return null
+        if (file.length() > maxBytes) return null
+        return runCatching { file.readBytes() }.getOrNull()?.takeIf { it.size.toLong() <= maxBytes }
+    }
+
+    fun writeBytes(
+        ctx: Context,
+        fileName: String,
+        bytes: ByteArray,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): Boolean = writeBytesInDir(dir(ctx), fileName, bytes, maxBytes)
+
+    internal fun writeBytesInDir(
+        baseDir: File,
+        fileName: String,
+        bytes: ByteArray,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): Boolean {
+        if (bytes.isEmpty() || bytes.size.toLong() > maxBytes) return false
+        baseDir.mkdirs()
+        val dest = resolveInDir(baseDir, fileName) ?: return false
+        val tmp = File(baseDir, ".tmp-${UUID.randomUUID()}")
+        return runCatching {
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            true
+        }.onFailure {
+            tmp.delete()
+        }.getOrDefault(false)
+    }
+
+    fun listFileNames(ctx: Context): Set<String> = listFileNamesInDir(dir(ctx))
+
+    internal fun listFileNamesInDir(baseDir: File): Set<String> {
+        if (!baseDir.isDirectory) return emptySet()
+        return baseDir
+            .listFiles { f -> f.isFile && !f.name.startsWith(".tmp-") && isSafeAttachmentFileName(f.name) }
+            ?.mapTo(LinkedHashSet()) { it.name }
+            ?: emptySet()
+    }
+
+    /**
+     * 按引用计数清理本机孤儿附件：仅删除在 [snapshot] 的所有 [app.goke.core.model.Course] 与 [app.goke.core.model.Task]
+     * 中均已无引用（且不在 [extraKeep] 中）的本机文件。
+     */
+    fun pruneOrphans(
+        ctx: Context,
+        snapshot: Snapshot,
+        extraKeep: Set<String> = emptySet(),
+        includeDeleted: Boolean = false,
+    ): Int = pruneOrphansInDir(dir(ctx), snapshot, extraKeep, includeDeleted)
+
+    internal fun pruneOrphansInDir(
+        baseDir: File,
+        snapshot: Snapshot,
+        extraKeep: Set<String> = emptySet(),
+        includeDeleted: Boolean = false,
+    ): Int {
+        val stored = listFileNamesInDir(baseDir)
+        if (stored.isEmpty()) return 0
+        val orphans = AttachmentRefs.orphanFileNames(stored, snapshot, extraKeep = extraKeep, includeDeleted = includeDeleted)
+        var removed = 0
+        for (fileName in orphans) {
+            if (resolveInDir(baseDir, fileName)?.delete() == true) {
+                removed++
+            }
+        }
+        return removed
     }
 
     /** 将图片附件原样导出到系统相册（`Pictures/Goke`），不重新压缩。 */

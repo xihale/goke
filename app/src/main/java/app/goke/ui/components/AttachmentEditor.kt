@@ -110,6 +110,8 @@ fun AttachmentEditor(
     onChange: (List<Attachment>) -> Unit,
     imageColumns: Int? = null,
     onImageColumnsChange: ((Int) -> Unit)? = null,
+    editable: Boolean = true,
+    deleteFileOnRemove: Boolean = true,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
@@ -153,10 +155,15 @@ fun AttachmentEditor(
                         actions.toast(resources.getString(R.string.attachment_missing))
                     }
                 },
-                onRemove = { target ->
-                    Attachments.delete(ctx, target)
-                    onChange(items - target)
-                },
+                onRemove =
+                    if (editable) {
+                        { target ->
+                            if (deleteFileOnRemove) Attachments.delete(ctx, target)
+                            onChange(items - target)
+                        }
+                    } else {
+                        null
+                    },
             )
         }
 
@@ -173,10 +180,15 @@ fun AttachmentEditor(
                     AttachmentChip(
                         a = a,
                         onOpen = { open(ctx, a, actions) },
-                        onRemove = {
-                            Attachments.delete(ctx, a)
-                            onChange(items - a)
-                        },
+                        onRemove =
+                            if (editable) {
+                                {
+                                    if (deleteFileOnRemove) Attachments.delete(ctx, a)
+                                    onChange(items - a)
+                                }
+                            } else {
+                                null
+                            },
                     )
                 }
             }
@@ -188,10 +200,15 @@ fun AttachmentEditor(
             images = images,
             initialIndex = startIndex,
             onDismiss = { viewerIndex = null },
-            onDelete = { target ->
-                Attachments.delete(ctx, target)
-                onChange(items - target)
-            },
+            onDelete =
+                if (editable) {
+                    { target ->
+                        if (deleteFileOnRemove) Attachments.delete(ctx, target)
+                        onChange(items - target)
+                    }
+                } else {
+                    null
+                },
         )
     }
 }
@@ -272,7 +289,7 @@ private fun ImageAttachmentGrid(
     cols: Int,
     onColsChange: (Int) -> Unit,
     onOpen: (Int) -> Unit,
-    onRemove: (Attachment) -> Unit,
+    onRemove: ((Attachment) -> Unit)?,
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
@@ -560,7 +577,7 @@ private fun ImageAttachmentGrid(
                         onAspectRatio = { ratio -> aspectRatios[attachment.file] = ratio },
                     )
 
-                    if (!isResizing) {
+                    if (!isResizing && onRemove != null) {
                         Box(
                             modifier =
                                 Modifier
@@ -643,8 +660,11 @@ fun importAttachment(
     onAdded: (Attachment) -> Unit,
 ) {
     actions.scope.launch {
-        val a = Attachments.import(ctx, uri)
-        if (a == null) actions.toast(ctx.getString(R.string.attachment_failed)) else onAdded(a)
+        when (val result = Attachments.importWithResult(ctx, uri)) {
+            is Attachments.ImportResult.Success -> onAdded(result.attachment)
+            Attachments.ImportResult.TooLarge -> actions.toast(ctx.getString(R.string.attachment_too_large))
+            Attachments.ImportResult.Failed -> actions.toast(ctx.getString(R.string.attachment_failed))
+        }
     }
 }
 
@@ -676,14 +696,22 @@ fun rememberFileAttachmentPicker(onAdded: (Attachment) -> Unit): () -> Unit {
 private fun AttachmentChip(
     a: Attachment,
     onOpen: () -> Unit,
-    onRemove: () -> Unit,
+    onRemove: (() -> Unit)?,
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.widthIn(max = 240.dp),
     ) {
-        Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.padding(
+                start = 10.dp,
+                end = if (onRemove == null) 10.dp else 0.dp,
+                top = 4.dp,
+                bottom = 4.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Icon(Icons.Rounded.UploadFile, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 a.name,
@@ -695,8 +723,10 @@ private fun AttachmentChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            IconButton(onClick = onRemove) {
-                Icon(Icons.Rounded.Close, stringResource(R.string.remove_attachment), Modifier.size(16.dp))
+            if (onRemove != null) {
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.remove_attachment), Modifier.size(16.dp))
+                }
             }
         }
     }

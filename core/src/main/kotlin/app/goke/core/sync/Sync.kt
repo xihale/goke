@@ -1,5 +1,6 @@
 package app.goke.core.sync
 
+import app.goke.core.model.Course
 import app.goke.core.model.Record
 import app.goke.core.model.Task
 import app.goke.core.model.isSafeAttachmentFileName
@@ -34,10 +35,18 @@ object SyncCodec {
         runCatching { MintJson.decodeFromJsonElement(Record.serializer(), w.data) }
             .getOrNull()
             ?.let { rec ->
-                if (rec is Task && rec.attachments.any { !isSafeAttachmentFileName(it.file) }) {
-                    rec.copy(attachments = rec.attachments.filter { isSafeAttachmentFileName(it.file) })
-                } else {
-                    rec
+                when {
+                    rec is Task && rec.attachments.any { !isSafeAttachmentFileName(it.file) } -> {
+                        rec.copy(attachments = rec.attachments.filter { isSafeAttachmentFileName(it.file) })
+                    }
+
+                    rec is Course && rec.attachments.any { !isSafeAttachmentFileName(it.file) } -> {
+                        rec.copy(attachments = rec.attachments.filter { isSafeAttachmentFileName(it.file) })
+                    }
+
+                    else -> {
+                        rec
+                    }
                 }
             }
 }

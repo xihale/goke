@@ -1,6 +1,7 @@
 package app.goke.core.sync
 
 import app.goke.core.export.ExportBundle
+import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.util.MintJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.booleanOrNull
@@ -132,6 +133,75 @@ object SyncCrypto {
         val root = runCatching { MintJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return false
         return root["format"]?.jsonPrimitive?.contentOrNull == SyncEnvelope.FORMAT &&
             root["encrypted"]?.jsonPrimitive?.booleanOrNull == true
+    }
+
+    /**
+     * Encrypts a raw attachment binary using [SyncEnvelope] (PBKDF2-HMAC-SHA256 + AES-256-GCM).
+     * Never allows empty passphrases or payloads exceeding [MAX_ATTACHMENT_BYTES] (20 MB).
+     */
+    fun encodeAttachmentBlob(
+        plaintext: ByteArray,
+        passphrase: String?,
+        iterations: Int = SyncEnvelope.DEFAULT_ITERATIONS,
+    ): ByteArray {
+        val keyPass =
+            passphrase?.takeIf { it.isNotEmpty() }
+                ?: throw SyncCryptoException(
+                    SyncCryptoErrorCode.PASSPHRASE_REQUIRED,
+                    "Passphrase is required to encrypt attachment blobs",
+                )
+        if (plaintext.size.toLong() > MAX_ATTACHMENT_BYTES) {
+            throw SyncCryptoException(
+                SyncCryptoErrorCode.INVALID_PAYLOAD,
+                "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
+            )
+        }
+        val salt = ByteArray(SyncEnvelope.SALT_BYTES).also(random::nextBytes)
+        val nonce = ByteArray(SyncEnvelope.NONCE_BYTES).also(random::nextBytes)
+        val envelope = encryptBytes(plaintext, keyPass, salt, nonce, iterations)
+        return MintJson.encodeToString(SyncEnvelope.serializer(), envelope).toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Decrypts a [SyncEnvelope]-wrapped attachment binary and enforces [MAX_ATTACHMENT_BYTES] (20 MB).
+     */
+    fun decodeAttachmentBlob(
+        payload: ByteArray,
+        passphrase: String?,
+    ): ByteArray {
+        val keyPass =
+            passphrase?.takeIf { it.isNotEmpty() }
+                ?: throw SyncCryptoException(
+                    SyncCryptoErrorCode.PASSPHRASE_REQUIRED,
+                    "Passphrase is required to decrypt attachment blobs",
+                )
+        val text = payload.toString(Charsets.UTF_8)
+        val root =
+            runCatching { MintJson.parseToJsonElement(text).jsonObject }
+                .getOrElse { e ->
+                    throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid encrypted attachment JSON", e)
+                }
+        val format = root["format"]?.jsonPrimitive?.contentOrNull
+        val encrypted = root["encrypted"]?.jsonPrimitive?.booleanOrNull == true
+        if (format != SyncEnvelope.FORMAT || !encrypted) {
+            throw SyncCryptoException(
+                SyncCryptoErrorCode.ENCRYPTION_REQUIRED,
+                "Remote attachment blob must be encrypted",
+            )
+        }
+        val envelope =
+            runCatching { MintJson.decodeFromJsonElement(SyncEnvelope.serializer(), root) }
+                .getOrElse { e ->
+                    throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Malformed encrypted attachment envelope", e)
+                }
+        val plain = decryptBytes(envelope, keyPass)
+        if (plain.size.toLong() > MAX_ATTACHMENT_BYTES) {
+            throw SyncCryptoException(
+                SyncCryptoErrorCode.INVALID_PAYLOAD,
+                "Decrypted attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
+            )
+        }
+        return plain
     }
 
     internal fun encryptBytes(

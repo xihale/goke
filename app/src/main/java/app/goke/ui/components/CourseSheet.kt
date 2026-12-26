@@ -653,6 +653,14 @@ fun CourseSheet(
                                         onCopied = actions::toast,
                                     )
                                 }
+                                if (liveCourse.attachments.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    AttachmentEditor(
+                                        items = liveCourse.attachments,
+                                        onChange = {},
+                                        editable = false,
+                                    )
+                                }
                                 if (activeCell.kind == CellKind.NORMAL) {
                                     Spacer(Modifier.height(10.dp))
                                     // 小屏放不下多个按钮就换行，主次不变：编辑 > 停课 > 调课
