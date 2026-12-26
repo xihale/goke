@@ -51,19 +51,18 @@ class ExamWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        WidgetKit.updateRepoWidgetOptions(
-            ctx = context,
-            manager = appWidgetManager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            prepare = { snap, st, now ->
-                val grades = readCachedGrades(context)
-                grades to pickState(context, snap, st, now, grades)
-            },
-            build = { snap, st, now, size, (grades, state) ->
-                build(context, snap, st, now = now, size = size, grades = grades, precomputedState = state)
-            },
-        )
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            val grades = readCachedGrades(appCtx)
+            val now = LocalDateTime.now()
+            val state = pickState(appCtx, snap, st, now, grades)
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
+                },
+            )
+        }
     }
 
     override fun onDisabled(context: Context) {

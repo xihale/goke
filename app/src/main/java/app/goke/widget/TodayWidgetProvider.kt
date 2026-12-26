@@ -60,21 +60,21 @@ class TodayWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        WidgetKit.updateRepoWidgetOptions(
-            ctx = context,
-            manager = appWidgetManager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            listViewId = R.id.today_list,
-            prepare = { snap, st, now ->
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            val now = LocalDateTime.now()
+            val miniActiveRows =
                 lazy(LazyThreadSafetyMode.NONE) {
-                    if (snap != null) buildRows(context, snap, st, now).filter { !it.finished } else emptyList()
+                    buildRows(appCtx, snap, st, now).filter { !it.finished }
                 }
-            },
-            build = { snap, st, now, size, miniActiveRows ->
-                build(context, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
-            },
-        )
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
+                },
+            )
+            appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.today_list)
+        }
     }
 
     override fun onDisabled(context: Context) {

@@ -10,11 +10,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -112,6 +110,8 @@ fun AttachmentEditor(
     onChange: (List<Attachment>) -> Unit,
     imageColumns: Int? = null,
     onImageColumnsChange: ((Int) -> Unit)? = null,
+    editable: Boolean = true,
+    deleteFileOnRemove: Boolean = true,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
@@ -155,10 +155,15 @@ fun AttachmentEditor(
                         actions.toast(resources.getString(R.string.attachment_missing))
                     }
                 },
-                onRemove = { target ->
-                    Attachments.delete(ctx, target)
-                    onChange(items - target)
-                },
+                onRemove =
+                    if (editable) {
+                        { target ->
+                            if (deleteFileOnRemove) Attachments.delete(ctx, target)
+                            onChange(items - target)
+                        }
+                    } else {
+                        null
+                    },
             )
         }
 
@@ -175,10 +180,15 @@ fun AttachmentEditor(
                     AttachmentChip(
                         a = a,
                         onOpen = { open(ctx, a, actions) },
-                        onRemove = {
-                            Attachments.delete(ctx, a)
-                            onChange(items - a)
-                        },
+                        onRemove =
+                            if (editable) {
+                                {
+                                    if (deleteFileOnRemove) Attachments.delete(ctx, a)
+                                    onChange(items - a)
+                                }
+                            } else {
+                                null
+                            },
                     )
                 }
             }
@@ -190,10 +200,15 @@ fun AttachmentEditor(
             images = images,
             initialIndex = startIndex,
             onDismiss = { viewerIndex = null },
-            onDelete = { target ->
-                Attachments.delete(ctx, target)
-                onChange(items - target)
-            },
+            onDelete =
+                if (editable) {
+                    { target ->
+                        if (deleteFileOnRemove) Attachments.delete(ctx, target)
+                        onChange(items - target)
+                    }
+                } else {
+                    null
+                },
         )
     }
 }
@@ -274,7 +289,7 @@ private fun ImageAttachmentGrid(
     cols: Int,
     onColsChange: (Int) -> Unit,
     onOpen: (Int) -> Unit,
-    onRemove: (Attachment) -> Unit,
+    onRemove: ((Attachment) -> Unit)?,
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
@@ -355,18 +370,13 @@ private fun ImageAttachmentGrid(
 
         val totalHeightDp by animateDpAsState(
             targetValue = with(density) { rowYs.second.toDp() },
-            animationSpec =
-                if (reduce) {
-                    snap()
-                } else {
-                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                },
+            animationSpec = MintTheme.layoutSettle(),
             label = "attachment-grid-height",
         )
 
         val guideAlpha by animateFloatAsState(
             targetValue = if (isResizing) 1f else 0f,
-            animationSpec = MintTheme.spec(),
+            animationSpec = MintTheme.effects(),
             label = "attachment-guide-alpha",
         )
         val primaryColor = MaterialTheme.colorScheme.primary
@@ -491,17 +501,12 @@ private fun ImageAttachmentGrid(
                         slotX
                     }
 
-                val posSpec =
-                    if (reduce) {
-                        snap<Float>()
-                    } else {
-                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                    }
+                val posSpec = MintTheme.layoutSettleSpec<Float>(reduce)
                 val sizeSpec =
-                    if (isActive || reduce) {
+                    if (isActive) {
                         snap<Float>()
                     } else {
-                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                        MintTheme.layoutSettleSpec<Float>(reduce)
                     }
 
                 val animX by animateFloatAsState(targetX, posSpec, label = "tile-x-$index")
@@ -510,7 +515,7 @@ private fun ImageAttachmentGrid(
                 val animH by animateFloatAsState(targetH, sizeSpec, label = "tile-h-$index")
                 val tileAlpha by animateFloatAsState(
                     targetValue = if (isResizing && !isActive) 0.78f else 1f,
-                    animationSpec = MintTheme.spec(),
+                    animationSpec = MintTheme.effects(),
                     label = "tile-alpha-$index",
                 )
                 val activeLift by animateFloatAsState(
@@ -572,7 +577,7 @@ private fun ImageAttachmentGrid(
                         onAspectRatio = { ratio -> aspectRatios[attachment.file] = ratio },
                     )
 
-                    if (!isResizing) {
+                    if (!isResizing && onRemove != null) {
                         Box(
                             modifier =
                                 Modifier
@@ -655,8 +660,11 @@ fun importAttachment(
     onAdded: (Attachment) -> Unit,
 ) {
     actions.scope.launch {
-        val a = Attachments.import(ctx, uri)
-        if (a == null) actions.toast(ctx.getString(R.string.attachment_failed)) else onAdded(a)
+        when (val result = Attachments.importWithResult(ctx, uri)) {
+            is Attachments.ImportResult.Success -> onAdded(result.attachment)
+            Attachments.ImportResult.TooLarge -> actions.toast(ctx.getString(R.string.attachment_too_large))
+            Attachments.ImportResult.Failed -> actions.toast(ctx.getString(R.string.attachment_failed))
+        }
     }
 }
 
@@ -688,14 +696,22 @@ fun rememberFileAttachmentPicker(onAdded: (Attachment) -> Unit): () -> Unit {
 private fun AttachmentChip(
     a: Attachment,
     onOpen: () -> Unit,
-    onRemove: () -> Unit,
+    onRemove: (() -> Unit)?,
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.widthIn(max = 240.dp),
     ) {
-        Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.padding(
+                start = 10.dp,
+                end = if (onRemove == null) 10.dp else 0.dp,
+                top = 4.dp,
+                bottom = 4.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Icon(Icons.Rounded.UploadFile, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 a.name,
@@ -707,8 +723,10 @@ private fun AttachmentChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            IconButton(onClick = onRemove) {
-                Icon(Icons.Rounded.Close, stringResource(R.string.remove_attachment), Modifier.size(16.dp))
+            if (onRemove != null) {
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.remove_attachment), Modifier.size(16.dp))
+                }
             }
         }
     }

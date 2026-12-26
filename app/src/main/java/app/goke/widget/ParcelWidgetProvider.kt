@@ -46,17 +46,18 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        WidgetKit.updateWidgetOptions(
-            ctx = context,
-            manager = appWidgetManager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            listViewId = R.id.parcel_list,
-            prepare = { now -> rows(context, now) },
-            build = { now, size, parcelRows ->
-                build(context, appWidgetId, now = now, size = size, precomputedRows = parcelRows)
-            },
-        )
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, _, _ ->
+            val now = LocalDateTime.now()
+            val parcelRows = rows(appCtx, now)
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { s ->
+                    build(appCtx, appWidgetId, now = now, size = s, precomputedRows = parcelRows)
+                },
+            )
+            appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.parcel_list)
+        }
     }
 
     override fun onDisabled(context: Context) {

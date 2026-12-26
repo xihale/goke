@@ -297,8 +297,8 @@ fun TimetableShareScreen(
 
                         AnimatedVisibility(
                             visible = showQr,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                         ) {
                             Column(
                                 Modifier.fillMaxWidth().padding(top = 4.dp),

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,6 +60,7 @@ import app.goke.core.change.Conflict
 import app.goke.core.change.Conflicts
 import app.goke.core.change.apply
 import app.goke.core.jxfw.JxfwSync
+import app.goke.core.model.Attachment
 import app.goke.core.model.Course
 import app.goke.core.model.EventKind
 import app.goke.core.model.PeriodTime
@@ -68,18 +70,24 @@ import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.WeekSets
 import app.goke.core.todo.TaskLogic
 import app.goke.core.util.Ids
+import app.goke.data.Attachments
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.AttachmentEditor
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintEditorScreen
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberFileAttachmentPicker
+import app.goke.ui.components.rememberImageAttachmentPicker
 import app.goke.ui.formatRooms
 import app.goke.ui.hm
+import app.goke.ui.icons.Image
+import app.goke.ui.icons.UploadFile
 import app.goke.ui.liveSnapshot
 import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
@@ -87,6 +95,7 @@ import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -244,6 +253,24 @@ fun CourseEditScreen(
                 ""
             }
         }
+    val initialAttachments =
+        remember(id) {
+            if (existing != null) {
+                buildList {
+                    val seen = HashSet<String>()
+                    for (slot in initialSlots) {
+                        for (att in slot.base?.attachments.orEmpty()) {
+                            if (seen.add(att.file)) add(att)
+                        }
+                    }
+                }
+            } else {
+                emptyList()
+            }
+        }
+    var attachments by remember(id) { mutableStateOf(initialAttachments) }
+    val pickImage = rememberImageAttachmentPicker { a -> attachments = attachments + a }
+    val pickFile = rememberFileAttachmentPicker { a -> attachments = attachments + a }
     var teacher by remember(id) { mutableStateOf(initialTeacher) }
     var slots by remember(id) { mutableStateOf(initialSlots) }
     var openSlot by remember { mutableStateOf<String?>(null) }
@@ -287,10 +314,11 @@ fun CourseEditScreen(
             slots.all { it.weeks.isNotEmpty() && it.endPeriod >= it.startPeriod }
     val fieldDirty =
         if (origin == null) {
-            name.isNotBlank() || teacher.isNotBlank() || note.isNotBlank() || kind != EventKind.NORMAL || remindPersistent
+            name.isNotBlank() || teacher.isNotBlank() || note.isNotBlank() || attachments.isNotEmpty() || kind != EventKind.NORMAL || remindPersistent
         } else {
             name.trim() != origin.name || teacher.trim() != initialTeacher ||
                 color != origin.colorIndex || note.trim() != origin.note ||
+                attachments != initialAttachments ||
                 kind != origin.kind || remindPersistent != origin.remindPersistent
         }
     val dirty = fieldDirty || slots != initialSlots
@@ -370,17 +398,20 @@ fun CourseEditScreen(
                 liveExceptions = snap.exceptions,
                 kind = kind,
                 remindPersistent = remindPersistent,
+                attachments = attachments,
             )
         if (changes.isEmpty()) {
             if (leave) onBack()
             return
         }
         val desc = resources.getString(if (origin == null) R.string.add_course_desc else R.string.edit_course_desc, name.trim())
+        val changeSet = ChangeSet(Ids.next(), desc, Source.MANUAL, ms, changes)
+        val nextSnap = snap.apply(changeSet, ms)
         actions.feedback(FeedbackEvent.SUCCESS)
-        actions.commit(
-            ChangeSet(Ids.next(), desc, Source.MANUAL, ms, changes),
-            desc,
-        )
+        actions.commit(changeSet, desc)
+        actions.scope.launch(Dispatchers.IO) {
+            Attachments.pruneOrphans(ctx, nextSnap)
+        }
         if (leave) onBack()
     }
 
@@ -416,7 +447,13 @@ fun CourseEditScreen(
                                         .forEach { add(Change.Remove(it)) }
                                 }
                             }
-                        actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, System.currentTimeMillis(), changes), desc)
+                        val ms = System.currentTimeMillis()
+                        val changeSet = ChangeSet(Ids.next(), desc, Source.MANUAL, ms, changes)
+                        val nextSnap = snap.apply(changeSet, ms)
+                        actions.commit(changeSet, desc)
+                        actions.scope.launch(Dispatchers.IO) {
+                            Attachments.pruneOrphans(ctx, nextSnap)
+                        }
                         onBack()
                     }
                 }
@@ -560,6 +597,39 @@ fun CourseEditScreen(
                             minLines = 2,
                             placeholder = stringResource(R.string.course_note_placeholder),
                         )
+                        Text(
+                            text = stringResource(R.string.course_attachments),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = pickImage,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Icon(Icons.Rounded.Image, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.course_attachment_add_image))
+                            }
+                            FilledTonalButton(
+                                onClick = pickFile,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Icon(Icons.Rounded.UploadFile, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.course_attachment_add_file))
+                            }
+                        }
+                        if (attachments.isNotEmpty()) {
+                            AttachmentEditor(
+                                items = attachments,
+                                onChange = { attachments = it },
+                                deleteFileOnRemove = false,
+                            )
+                        }
                     }
                 }
             }
@@ -915,7 +985,7 @@ fun ColorPicker(
             val sel = i == selected
             val ring by animateColorAsState(
                 if (sel) colors.fg(i) else Color.Transparent,
-                MintTheme.spec(),
+                MintTheme.effects(),
                 label = "color-ring",
             )
             val name = stringResource(R.string.color_n, i + 1)
@@ -957,6 +1027,7 @@ internal fun buildSlotChanges(
     liveExceptions: List<app.goke.core.model.CourseException>,
     kind: EventKind = EventKind.NORMAL,
     remindPersistent: Boolean = false,
+    attachments: List<Attachment> = emptyList(),
 ): List<Change> {
     val n = name.trim()
     val t = teacher.trim()
@@ -983,6 +1054,7 @@ internal fun buildSlotChanges(
                     remindMinutes = s.effectiveRemindMinutes.firstOrNull(),
                     remindMinutesList = s.effectiveRemindMinutes,
                     note = nt,
+                    attachments = attachments,
                     kind = kind,
                     remindPersistent = remindPersistent,
                     startTime = s.startTime,
@@ -1006,6 +1078,7 @@ internal fun buildSlotChanges(
                 remindMinutes = s.effectiveRemindMinutes.firstOrNull(),
                 remindMinutesList = s.effectiveRemindMinutes,
                 note = nt,
+                attachments = attachments,
                 source = Source.MANUAL,
                 kind = kind,
                 remindPersistent = remindPersistent,

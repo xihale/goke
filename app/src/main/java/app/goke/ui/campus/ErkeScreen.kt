@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +89,7 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
@@ -110,6 +112,12 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import app.goke.ui.icons.Event as EventIcon
+
+private enum class ErkeSquareBodyState {
+    LOADING,
+    EMPTY,
+    LIST,
+}
 
 private const val ERKE_FRESH_MS: Long = 120_000L
 private const val ERKE_EVENT_PREFIX = "erke-activity/"
@@ -678,192 +686,242 @@ fun ErkeScreen(onBack: () -> Unit) {
                         )
                     }
                 }
-                when (activeTab) {
-                    ErkeTab.MY_ACTIVITIES -> {
-                        if (allMyActivities.isEmpty() && !isBusy) {
-                            item(key = "my_empty") {
-                                EmptyState(
-                                    title = stringResource(R.string.erke_my_empty_title),
-                                    hint = stringResource(R.string.erke_my_empty_hint),
-                                    icon = Icons.Rounded.EventIcon,
-                                )
-                            }
-                        } else {
-                            itemsIndexed(allMyActivities, key = { _, it -> "my-${it.id}" }) { idx, activity ->
-                                ErkeActivityCard(
-                                    activity = activity,
-                                    inSchedule = erkeEventId(activity.id) in scheduledEventIds,
-                                    shape = expressiveItemShape(idx, allMyActivities.size),
-                                    onClick = { detailActivity = activity },
-                                )
-                            }
-                            if (myPageLoaded < myLastPage) {
-                                item(key = "my_more") {
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        TextButton(
-                                            enabled = !loadingMyMore,
-                                            onClick = {
-                                                scope.launch {
-                                                    loadingMyMore = true
-                                                    app.erke.loadMyActivities(page = myPageLoaded + 1).onSuccess { page ->
-                                                        myActivitiesExtra = (myActivitiesExtra + page.items).distinctBy { it.id }
-                                                        myPageLoaded = page.currentPage
-                                                        myLastPage = page.lastPage
-                                                    }
-                                                    loadingMyMore = false
-                                                }
-                                            },
+                item(key = "tab_content") {
+                    MintContentSwap(
+                        targetState = activeTab,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = "erke-tab-content",
+                    ) { currentTab ->
+                        when (currentTab) {
+                            ErkeTab.MY_ACTIVITIES -> {
+                                MintContentSwap(
+                                    targetState = allMyActivities.isEmpty() && !isBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = "erke-my-empty",
+                                ) { showEmpty ->
+                                    if (showEmpty) {
+                                        EmptyState(
+                                            title = stringResource(R.string.erke_my_empty_title),
+                                            hint = stringResource(R.string.erke_my_empty_hint),
+                                            icon = Icons.Rounded.EventIcon,
+                                        )
+                                    } else {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
-                                            Text(
-                                                stringResource(
-                                                    if (loadingMyMore) R.string.erke_loading_more else R.string.erke_load_more,
-                                                ),
+                                            allMyActivities.forEachIndexed { idx, activity ->
+                                                key("my-${activity.id}") {
+                                                    ErkeActivityCard(
+                                                        activity = activity,
+                                                        inSchedule = erkeEventId(activity.id) in scheduledEventIds,
+                                                        shape = expressiveItemShape(idx, allMyActivities.size),
+                                                        onClick = { detailActivity = activity },
+                                                    )
+                                                }
+                                            }
+                                            if (myPageLoaded < myLastPage) {
+                                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                                    TextButton(
+                                                        enabled = !loadingMyMore,
+                                                        onClick = {
+                                                            scope.launch {
+                                                                loadingMyMore = true
+                                                                app.erke.loadMyActivities(page = myPageLoaded + 1).onSuccess { page ->
+                                                                    myActivitiesExtra = (myActivitiesExtra + page.items).distinctBy { it.id }
+                                                                    myPageLoaded = page.currentPage
+                                                                    myLastPage = page.lastPage
+                                                                }
+                                                                loadingMyMore = false
+                                                            }
+                                                        },
+                                                    ) {
+                                                        Text(
+                                                            stringResource(
+                                                                if (loadingMyMore) R.string.erke_loading_more else R.string.erke_load_more,
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            ErkeTab.PERIODS -> {
+                                val filteredRecords =
+                                    if (selectedModuleId == null) {
+                                        erkeState.periodRecords
+                                    } else {
+                                        erkeState.periodRecords.filter {
+                                            it.topGroupId == selectedModuleId || it.groupId == selectedModuleId
+                                        }
+                                    }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    if (erkeState.modules.isNotEmpty()) {
+                                        val options =
+                                            buildList {
+                                                add(null to stringResource(R.string.erke_filter_all))
+                                                erkeState.modules.forEach { add(it.id to it.name) }
+                                            }
+                                        Box(Modifier.padding(bottom = 6.dp)) {
+                                            InlineTabStrip(
+                                                options = options,
+                                                selected = selectedModuleId,
+                                                onSelect = { selectedModuleId = it },
+                                                contentPadding = PaddingValues(0.dp),
                                             )
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    ErkeTab.PERIODS -> {
-                        if (erkeState.modules.isNotEmpty()) {
-                            item(key = "period_filter") {
-                                val options =
-                                    buildList {
-                                        add(null to stringResource(R.string.erke_filter_all))
-                                        erkeState.modules.forEach { add(it.id to it.name) }
+                                    MintContentSwap(
+                                        targetState = filteredRecords.isEmpty() && !isBusy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = "erke-periods-empty",
+                                    ) { showEmpty ->
+                                        if (showEmpty) {
+                                            EmptyState(
+                                                title = stringResource(R.string.erke_periods_empty_title),
+                                                icon = Icons.Rounded.Star,
+                                            )
+                                        } else {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                filteredRecords.forEachIndexed { idx, record ->
+                                                    key("rec-${record.id}") {
+                                                        ErkePeriodRecordCard(
+                                                            record = record,
+                                                            shape = expressiveItemShape(idx, filteredRecords.size),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                Box(Modifier.padding(bottom = 6.dp)) {
-                                    InlineTabStrip(
-                                        options = options,
-                                        selected = selectedModuleId,
-                                        onSelect = { selectedModuleId = it },
-                                        contentPadding = PaddingValues(0.dp),
-                                    )
                                 }
                             }
-                        }
-                        val filteredRecords =
-                            if (selectedModuleId == null) {
-                                erkeState.periodRecords
-                            } else {
-                                erkeState.periodRecords.filter {
-                                    it.topGroupId == selectedModuleId || it.groupId == selectedModuleId
-                                }
-                            }
-                        if (filteredRecords.isEmpty() && !isBusy) {
-                            item(key = "periods_empty") {
-                                EmptyState(
-                                    title = stringResource(R.string.erke_periods_empty_title),
-                                    icon = Icons.Rounded.Star,
-                                )
-                            }
-                        } else {
-                            itemsIndexed(filteredRecords, key = { _, it -> "rec-${it.id}" }) { idx, record ->
-                                ErkePeriodRecordCard(
-                                    record = record,
-                                    shape = expressiveItemShape(idx, filteredRecords.size),
-                                )
-                            }
-                        }
-                    }
 
-                    ErkeTab.SQUARE -> {
-                        item(key = "square_controls") {
-                            Column(
-                                modifier = Modifier.padding(bottom = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                MintSearchBar(
-                                    value = squareQuery,
-                                    onValueChange = { squareQuery = it },
-                                    placeholder = stringResource(R.string.erke_square_search_placeholder),
-                                    clearContentDescription = stringResource(R.string.settings_search_clear_cd),
-                                    onSearch = { loadSquare(reset = true) },
-                                    submitContentDescription = stringResource(R.string.erke_search_action),
-                                    submitEnabled = !squareLoading,
-                                )
-                                InlineTabStrip(
-                                    options = campusFilterOptions,
-                                    selected = selectedCampusId,
-                                    onSelect = { next ->
-                                        if (next != selectedCampusId) {
-                                            campusFilterTouched = true
-                                            selectedCampusId = next
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(0.dp),
-                                )
-                                InlineTabStrip(
-                                    options =
-                                        listOf(
-                                            ErkeSquareSort.DEFAULT to stringResource(R.string.erke_sort_default),
-                                            ErkeSquareSort.LATEST to stringResource(R.string.erke_sort_latest),
-                                            ErkeSquareSort.SOONEST to stringResource(R.string.erke_sort_soonest),
-                                            ErkeSquareSort.HIGHEST_PERIODS to stringResource(R.string.erke_sort_periods),
-                                        ),
-                                    selected = squareSort,
-                                    onSelect = { next ->
-                                        if (next != squareSort) {
-                                            squareSort = next
-                                            loadSquare(reset = true)
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(0.dp),
-                                )
-                            }
-                        }
-                        if (squareLoading && filteredSquareItems.isEmpty()) {
-                            item(key = "square_loading") {
-                                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                                }
-                            }
-                        }
-                        squareError?.let { err ->
-                            item(key = "square_error") {
-                                MintCard(
-                                    modifier = Modifier.padding(bottom = 10.dp),
-                                    color = MaterialTheme.colorScheme.errorContainer,
+                            ErkeTab.SQUARE -> {
+                                val squareBodyState =
+                                    when {
+                                        squareLoading && filteredSquareItems.isEmpty() -> ErkeSquareBodyState.LOADING
+                                        filteredSquareItems.isEmpty() && !squareLoading && squareError == null -> ErkeSquareBodyState.EMPTY
+                                        else -> ErkeSquareBodyState.LIST
+                                    }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Text(
-                                        ErrorMessageMapper.mapMessage(err, R.string.erke_load_failed),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                    )
-                                }
-                            }
-                        }
-                        if (filteredSquareItems.isEmpty() && !squareLoading && squareError == null) {
-                            item(key = "square_empty") {
-                                EmptyState(
-                                    title = stringResource(R.string.erke_square_empty_title),
-                                    icon = Icons.Rounded.Search,
-                                )
-                            }
-                        } else {
-                            itemsIndexed(filteredSquareItems, key = { _, it -> "sq-${it.id}" }) { idx, activity ->
-                                ErkeActivityCard(
-                                    activity = activity,
-                                    inSchedule = erkeEventId(activity.id) in scheduledEventIds,
-                                    shape = expressiveItemShape(idx, filteredSquareItems.size),
-                                    onClick = { detailActivity = activity },
-                                )
-                            }
-                        }
-                        if (squarePage in 1 until squareLastPage && !(squareLoading && filteredSquareItems.isEmpty())) {
-                            item(key = "square_more") {
-                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    TextButton(
-                                        enabled = !squareLoading,
-                                        onClick = { loadSquare(reset = false) },
+                                    Column(
+                                        modifier = Modifier.padding(bottom = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Text(
-                                            stringResource(
-                                                if (squareLoading) R.string.erke_loading_more else R.string.erke_load_more,
-                                            ),
+                                        MintSearchBar(
+                                            value = squareQuery,
+                                            onValueChange = { squareQuery = it },
+                                            placeholder = stringResource(R.string.erke_square_search_placeholder),
+                                            clearContentDescription = stringResource(R.string.settings_search_clear_cd),
+                                            onSearch = { loadSquare(reset = true) },
+                                            submitContentDescription = stringResource(R.string.erke_search_action),
+                                            submitEnabled = !squareLoading,
                                         )
+                                        InlineTabStrip(
+                                            options = campusFilterOptions,
+                                            selected = selectedCampusId,
+                                            onSelect = { next ->
+                                                if (next != selectedCampusId) {
+                                                    campusFilterTouched = true
+                                                    selectedCampusId = next
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(0.dp),
+                                        )
+                                        InlineTabStrip(
+                                            options =
+                                                listOf(
+                                                    ErkeSquareSort.DEFAULT to stringResource(R.string.erke_sort_default),
+                                                    ErkeSquareSort.LATEST to stringResource(R.string.erke_sort_latest),
+                                                    ErkeSquareSort.SOONEST to stringResource(R.string.erke_sort_soonest),
+                                                    ErkeSquareSort.HIGHEST_PERIODS to stringResource(R.string.erke_sort_periods),
+                                                ),
+                                            selected = squareSort,
+                                            onSelect = { next ->
+                                                if (next != squareSort) {
+                                                    squareSort = next
+                                                    loadSquare(reset = true)
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(0.dp),
+                                        )
+                                    }
+                                    squareError?.let { err ->
+                                        MintCard(
+                                            modifier = Modifier.padding(bottom = 10.dp),
+                                            color = MaterialTheme.colorScheme.errorContainer,
+                                        ) {
+                                            Text(
+                                                ErrorMessageMapper.mapMessage(err, R.string.erke_load_failed),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                            )
+                                        }
+                                    }
+                                    MintContentSwap(
+                                        targetState = squareBodyState,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = "erke-square-body",
+                                    ) { bodyState ->
+                                        when (bodyState) {
+                                            ErkeSquareBodyState.LOADING -> {
+                                                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                                                }
+                                            }
+
+                                            ErkeSquareBodyState.EMPTY -> {
+                                                EmptyState(
+                                                    title = stringResource(R.string.erke_square_empty_title),
+                                                    icon = Icons.Rounded.Search,
+                                                )
+                                            }
+
+                                            ErkeSquareBodyState.LIST -> {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    filteredSquareItems.forEachIndexed { idx, activity ->
+                                                        key("sq-${activity.id}") {
+                                                            ErkeActivityCard(
+                                                                activity = activity,
+                                                                inSchedule = erkeEventId(activity.id) in scheduledEventIds,
+                                                                shape = expressiveItemShape(idx, filteredSquareItems.size),
+                                                                onClick = { detailActivity = activity },
+                                                            )
+                                                        }
+                                                    }
+                                                    if (squarePage in 1 until squareLastPage && !(squareLoading && filteredSquareItems.isEmpty())) {
+                                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                                            TextButton(
+                                                                enabled = !squareLoading,
+                                                                onClick = { loadSquare(reset = false) },
+                                                            ) {
+                                                                Text(
+                                                                    stringResource(
+                                                                        if (squareLoading) R.string.erke_loading_more else R.string.erke_load_more,
+                                                                    ),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

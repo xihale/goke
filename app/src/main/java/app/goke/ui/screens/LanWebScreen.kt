@@ -184,8 +184,8 @@ fun LanWebScreen(onBack: () -> Unit) {
 
             AnimatedVisibility(
                 visible = state.lastError != null,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
                 state.lastError?.let { error ->
                     MintErrorBanner(message = error)
@@ -194,8 +194,8 @@ fun LanWebScreen(onBack: () -> Unit) {
 
             AnimatedVisibility(
                 visible = state.running,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
                 MintCard {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -359,8 +359,8 @@ fun LanWebScreen(onBack: () -> Unit) {
                     }
                     AnimatedVisibility(
                         visible = usbExpanded,
-                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(

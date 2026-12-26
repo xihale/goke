@@ -53,18 +53,17 @@ class NextWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        WidgetKit.updateRepoWidgetOptions(
-            ctx = context,
-            manager = appWidgetManager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            prepare = { snap, st, now ->
-                pickSummaries(context, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
-            },
-            build = { snap, st, now, size, summaries ->
-                build(context, snap, st, now = now, size = size, precomputedSummaries = summaries)
-            },
-        )
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            val now = LocalDateTime.now()
+            val summaries = pickSummaries(appCtx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, snap, st, now = now, size = size, precomputedSummaries = summaries)
+                },
+            )
+        }
     }
 
     override fun onDisabled(context: Context) {

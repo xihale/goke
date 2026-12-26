@@ -92,7 +92,6 @@ data class FocusTimerUiState(
     val active: FocusTimerState? = null,
     val taskTitle: String = "",
     val courseName: String? = null,
-    val nowMs: Long = System.currentTimeMillis(),
     val completedBanner: CompletedFocusBanner? = null,
 )
 
@@ -112,8 +111,11 @@ class FocusTimerManager(
     private val ids: IdGenerator = Ids,
     private val tickIntervalMs: Long = DEFAULT_TICK_INTERVAL_MS,
 ) {
-    private val _state = MutableStateFlow(FocusTimerUiState(nowMs = clock()))
+    private val _state = MutableStateFlow(FocusTimerUiState())
     val state: StateFlow<FocusTimerUiState> = _state.asStateFlow()
+
+    private val _nowMs = MutableStateFlow(clock())
+    val nowMs: StateFlow<Long> = _nowMs.asStateFlow()
 
     private val completionLock = Any()
     private var tickJob: Job? = null
@@ -166,12 +168,12 @@ class FocusTimerManager(
                 breakMinutes = breakMinutes.coerceIn(FocusTimerState.MIN_BREAK_MINUTES, FocusTimerState.MAX_BREAK_MINUTES),
                 startedAtMs = now,
             )
+        _nowMs.value = now
         _state.value =
             FocusTimerUiState(
                 active = timer,
                 taskTitle = taskTitle,
                 courseName = courseName,
-                nowMs = now,
                 completedBanner = null,
             )
         syncCompletionAlarm(timer)
@@ -188,7 +190,8 @@ class FocusTimerManager(
         val active = cur.active ?: return
         val now = clock()
         val next = if (active.isRunning) active.pause(now) else active.resume(now)
-        _state.value = cur.copy(active = next, nowMs = now)
+        _nowMs.value = now
+        _state.value = cur.copy(active = next)
         syncCompletionAlarm(next)
         if (next.isRunning && uiActive.value) {
             ensureTicker()
@@ -257,7 +260,7 @@ class FocusTimerManager(
         if (active.isRunning && active.isFinished(now)) {
             scope.launch { handlePomodoroFinished(cur, active, now) }
         } else {
-            _state.value = cur.copy(nowMs = now)
+            _nowMs.value = now
         }
     }
 
@@ -273,7 +276,7 @@ class FocusTimerManager(
         if (active.isFinished(now)) {
             handlePomodoroFinished(cur, active, now)
         } else {
-            _state.value = cur.copy(nowMs = now)
+            _nowMs.value = now
             syncCompletionAlarm(active)
         }
     }
@@ -305,7 +308,7 @@ class FocusTimerManager(
                         handlePomodoroFinished(cur, currentActive, now)
                         break
                     } else {
-                        _state.value = cur.copy(nowMs = now)
+                        _nowMs.value = now
                     }
                 }
             }
@@ -395,12 +398,12 @@ class FocusTimerManager(
     ) {
         stopTicker()
         alarmScheduler.cancel()
+        _nowMs.value = nowMs
         _state.value =
             FocusTimerUiState(
                 active = null,
                 taskTitle = "",
                 courseName = null,
-                nowMs = nowMs,
                 completedBanner = banner,
             )
         FocusTimerService.stop(context)

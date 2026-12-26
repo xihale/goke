@@ -175,8 +175,8 @@ internal fun CourseIdentitySection(
                 )
                 AnimatedVisibility(
                     visible = kind == EventKind.EXAM,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     Text(
                         stringResource(R.string.course_exam_remind_hint),
@@ -419,8 +419,8 @@ internal fun CourseConflictPreview(
 ) {
     AnimatedVisibility(
         visible = !conflicts.isNullOrEmpty(),
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
         modifier = modifier,
     ) {
         ConflictCard(title = stringResource(R.string.conflict_title)) {

@@ -5,9 +5,7 @@ import android.content.Intent
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -99,7 +97,7 @@ internal fun ImageViewerDialog(
     images: List<Attachment>,
     initialIndex: Int,
     onDismiss: () -> Unit,
-    onDelete: (Attachment) -> Unit,
+    onDelete: ((Attachment) -> Unit)? = null,
 ) {
     LaunchedEffect(images.isEmpty()) {
         if (images.isEmpty()) onDismiss()
@@ -140,7 +138,7 @@ internal fun ImageViewerDialog(
             } catch (e: CancellationException) {
                 scope.launch {
                     if (predictiveProgress.value > 0f && !reduce) {
-                        predictiveProgress.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1400f))
+                        predictiveProgress.animateTo(0f, MintTheme.pressSpec(reduce))
                     } else {
                         predictiveProgress.snapTo(0f)
                     }
@@ -169,7 +167,11 @@ internal fun ImageViewerDialog(
                             detectVerticalDragGestures(
                                 onDragCancel = {
                                     scope.launch {
-                                        if (reduce) dragDismissY.snapTo(0f) else dragDismissY.animateTo(0f, spring(0.88f, 750f))
+                                        if (reduce) {
+                                            dragDismissY.snapTo(0f)
+                                        } else {
+                                            dragDismissY.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
+                                        }
                                     }
                                 },
                                 onDragEnd = {
@@ -177,7 +179,11 @@ internal fun ImageViewerDialog(
                                         onDismiss()
                                     } else {
                                         scope.launch {
-                                            if (reduce) dragDismissY.snapTo(0f) else dragDismissY.animateTo(0f, spring(0.88f, 750f))
+                                            if (reduce) {
+                                                dragDismissY.snapTo(0f)
+                                            } else {
+                                                dragDismissY.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
+                                            }
                                         }
                                     }
                                 },
@@ -208,8 +214,8 @@ internal fun ImageViewerDialog(
 
             AnimatedVisibility(
                 visible = showChrome,
-                enter = fadeIn(MintTheme.spec()),
-                exit = fadeOut(MintTheme.spec()),
+                enter = fadeIn(MintTheme.fastEffects()),
+                exit = fadeOut(MintTheme.fastEffects()),
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
                 Box(
@@ -276,8 +282,8 @@ internal fun ImageViewerDialog(
 
             AnimatedVisibility(
                 visible = showChrome,
-                enter = fadeIn(MintTheme.spec()),
-                exit = fadeOut(MintTheme.spec()),
+                enter = fadeIn(MintTheme.fastEffects()),
+                exit = fadeOut(MintTheme.fastEffects()),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 Row(
@@ -317,13 +323,15 @@ internal fun ImageViewerDialog(
                         shareImage(ctx, currentImage, actions)
                     }
 
-                    ViewerActionItem(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = stringResource(R.string.delete),
-                    ) {
-                        val removingLast = images.size <= 1
-                        onDelete(currentImage)
-                        if (removingLast) onDismiss()
+                    if (onDelete != null) {
+                        ViewerActionItem(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = stringResource(R.string.delete),
+                        ) {
+                            val removingLast = images.size <= 1
+                            onDelete(currentImage)
+                            if (removingLast) onDismiss()
+                        }
                     }
                 }
             }
