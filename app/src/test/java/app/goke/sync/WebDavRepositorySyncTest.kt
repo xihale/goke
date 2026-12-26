@@ -202,4 +202,295 @@ class WebDavRepositorySyncTest {
         val after = wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_WORK_NAME).get()
         assertTrue(after.all { it.state == WorkInfo.State.CANCELLED })
     }
+
+    @Test
+    fun idleSyncSendsIfNoneMatchAndSkipsDecryptionWhileLocalEditsPushChanges() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-etag-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 5000L })
+            repo.load()
+            val initialTask = Task(id = "t-1", title = "Initial Task", updatedAt = 5000L)
+            repo.commit(ChangeSet(id = "op-1", description = "add", changes = listOf(Change.Add(initialTask)), createdAt = 5000L))
+
+            var remoteBytes =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 5000L, snapshot = repo.snapshot.value),
+                    passphrase = "shared-secret",
+                    iterations = 10_000,
+                )
+            var currentEtag = "\"etag-1\""
+            val recordedRequests = mutableListOf<WebDavHttpRequest>()
+            var downloadedBytes = 0L
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        recordedRequests += request
+                        return when (request.method) {
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            "GET" -> {
+                                if (request.headers["If-None-Match"] == currentEtag) {
+                                    WebDavHttpResponse(304, mapOf("ETag" to currentEtag))
+                                } else {
+                                    downloadedBytes += remoteBytes.size
+                                    WebDavHttpResponse(200, mapOf("ETag" to currentEtag), remoteBytes)
+                                }
+                            }
+
+                            "PUT" -> {
+                                remoteBytes = request.body ?: ByteArray(0)
+                                currentEtag = "\"etag-2\""
+                                WebDavHttpResponse(204, mapOf("ETag" to currentEtag))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                    }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 7000L }),
+                        clock = { 7000L },
+                    )
+                mgr.saveConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "student",
+                    password = "app-password",
+                    remotePath = "/goke-sync",
+                    passphrase = "shared-secret",
+                    allowInsecureHttp = false,
+                    enabled = true,
+                )
+
+                // 1. Initial sync has no saved ETag/hash -> full PROPFIND + GET
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals("\"etag-1\"", mgr.state.value.prefs.lastEtag)
+                assertNotNull(mgr.state.value.prefs.lastSyncedSnapshotHash)
+                assertEquals(mgr.state.value.prefs.lastSyncedSnapshotHash, store.load().lastSyncedSnapshotHash)
+
+                // 2. Idle sync -> sends If-None-Match, gets 304, skips PROPFIND and decryption
+                recordedRequests.clear()
+                downloadedBytes = 0L
+                val idleRes = mgr.syncNow()
+                assertTrue(idleRes.isSuccess)
+                assertEquals(1, recordedRequests.size)
+                assertEquals("GET", recordedRequests.single().method)
+                assertEquals("\"etag-1\"", recordedRequests.single().headers["If-None-Match"])
+                assertEquals(0L, downloadedBytes)
+                assertEquals("\"etag-1\"", mgr.state.value.prefs.lastEtag)
+
+                // 3. Offline/background local edit -> hash changes -> omits If-None-Match and pushes edit
+                val offlineTask = Task(id = "t-offline", title = "Offline Edit", updatedAt = 8000L)
+                repo.commit(ChangeSet(id = "op-2", description = "offline", changes = listOf(Change.Add(offlineTask)), createdAt = 8000L))
+                recordedRequests.clear()
+                val pushRes = mgr.syncNow()
+                assertTrue(pushRes.isSuccess)
+                val getReq = recordedRequests.first { it.method == "GET" }
+                assertNull(getReq.headers["If-None-Match"])
+                assertTrue(recordedRequests.any { it.method == "PUT" })
+                assertEquals("\"etag-2\"", mgr.state.value.prefs.lastEtag)
+                val decodedRemote = SyncCrypto.decodeBundle(remoteBytes, "shared-secret")
+                assertNotNull(decodedRemote.snapshot.find("t-offline"))
+            } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun saveConfigInvalidatesEtagWhenTargetOrPassphraseChanges() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-cfg-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 5000L })
+            repo.load()
+
+            var remoteBytes =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 5000L, snapshot = repo.snapshot.value),
+                    passphrase = "pass-a",
+                    iterations = 10_000,
+                )
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when (request.method) {
+                            "PROPFIND" -> WebDavHttpResponse(207)
+                            "GET" -> WebDavHttpResponse(200, mapOf("ETag" to "\"etag-cfg\""), remoteBytes)
+                            "PUT" -> WebDavHttpResponse(204, mapOf("ETag" to "\"etag-cfg\""))
+                            else -> WebDavHttpResponse(200)
+                        }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 7000L }),
+                        clock = { 7000L },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "pass-a", false, true)
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals("\"etag-cfg\"", mgr.state.value.prefs.lastEtag)
+                assertNotNull(mgr.state.value.prefs.lastSyncedSnapshotHash)
+
+                // Saving without changing serverUrl, remotePath, or passphrase preserves ETag & hash
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "pass-a", false, false)
+                assertEquals("\"etag-cfg\"", mgr.state.value.prefs.lastEtag)
+                assertNotNull(mgr.state.value.prefs.lastSyncedSnapshotHash)
+
+                // Changing passphrase invalidates ETag & hash
+                remoteBytes =
+                    SyncCrypto.encodeBundle(
+                        ExportBundle(exportedAt = 5000L, snapshot = repo.snapshot.value),
+                        passphrase = "pass-b",
+                        iterations = 10_000,
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "pass-b", false, true)
+                assertNull(mgr.state.value.prefs.lastEtag)
+                assertNull(mgr.state.value.prefs.lastSyncedSnapshotHash)
+                assertNull(store.load().lastEtag)
+                assertNull(store.load().lastSyncedSnapshotHash)
+
+                // Re-sync then change remotePath -> invalidates ETag & hash
+                assertTrue(mgr.syncNow().isSuccess)
+                assertNotNull(mgr.state.value.prefs.lastEtag)
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync-2", "pass-b", false, true)
+                assertNull(mgr.state.value.prefs.lastEtag)
+                assertNull(mgr.state.value.prefs.lastSyncedSnapshotHash)
+
+                // Re-sync then change serverUrl -> invalidates ETag & hash
+                assertTrue(mgr.syncNow().isSuccess)
+                assertNotNull(mgr.state.value.prefs.lastEtag)
+                mgr.saveConfig("https://dav2.example.com", "u", "p", "/goke-sync-2", "pass-b", false, true)
+                assertNull(mgr.state.value.prefs.lastEtag)
+                assertNull(mgr.state.value.prefs.lastSyncedSnapshotHash)
+            } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun idleSyncBenchmarkAgainst100kPbkdf2Payload() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-bench-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 5000L })
+            repo.load()
+            val tasks = (1..20).map { i -> Task(id = "bench-task-$i", title = "Benchmark Task #$i", updatedAt = 5000L + i) }
+            repo.commit(
+                ChangeSet(
+                    id = "op-bench",
+                    description = "seed",
+                    changes = tasks.map { Change.Add(it) },
+                    createdAt = 5000L,
+                ),
+            )
+
+            // Default 100,000 PBKDF2 iterations payload matching production SyncCrypto.encodeBundle
+            val encryptedPayload =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 6000L, snapshot = repo.snapshot.value),
+                    passphrase = "benchmark-passphrase",
+                )
+            val etag = "\"bench-etag-1\""
+            var requestCount = 0
+            var downloadedBytes = 0L
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        requestCount++
+                        return when (request.method) {
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            "GET" -> {
+                                if (request.headers["If-None-Match"] == etag) {
+                                    WebDavHttpResponse(304, mapOf("ETag" to etag))
+                                } else {
+                                    downloadedBytes += encryptedPayload.size
+                                    WebDavHttpResponse(200, mapOf("ETag" to etag), encryptedPayload)
+                                }
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                    }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 7000L }),
+                        clock = { 7000L },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "benchmark-passphrase", false, true)
+
+                // Baseline (unconditional sync: PROPFIND + GET + 100,000-iter PBKDF2 decode)
+                val beforeStartNs = System.nanoTime()
+                assertTrue(mgr.syncNow().isSuccess)
+                val beforeElapsedMs = (System.nanoTime() - beforeStartNs) / 1_000_000.0
+                val beforeRequests = requestCount
+                val beforeBytes = downloadedBytes
+
+                // After (idle conditional sync: If-None-Match -> 304, 0 PROPFIND, 0 bytes, 0 PBKDF2)
+                requestCount = 0
+                downloadedBytes = 0L
+                val afterStartNs = System.nanoTime()
+                assertTrue(mgr.syncNow().isSuccess)
+                val afterElapsedMs = (System.nanoTime() - afterStartNs) / 1_000_000.0
+                val afterRequests = requestCount
+                val afterBytes = downloadedBytes
+
+                println(
+                    "IDLE_SYNC_BENCHMARK: " +
+                        "before(requests=$beforeRequests, bytes=$beforeBytes, elapsedMs=${"%.2f".format(beforeElapsedMs)}) -> " +
+                        "after(requests=$afterRequests, bytes=$afterBytes, elapsedMs=${"%.2f".format(afterElapsedMs)})",
+                )
+
+                assertEquals(2, beforeRequests)
+                assertEquals(encryptedPayload.size.toLong(), beforeBytes)
+                assertEquals(1, afterRequests)
+                assertEquals(0L, afterBytes)
+            } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
 }

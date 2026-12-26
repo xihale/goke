@@ -2,6 +2,7 @@ package app.goke.sync
 
 import android.content.Context
 import app.goke.R
+import app.goke.core.model.Snapshot
 import app.goke.core.sync.RemoteBackupInfo
 import app.goke.core.sync.SyncCryptoErrorCode
 import app.goke.core.sync.SyncCryptoException
@@ -10,6 +11,7 @@ import app.goke.core.sync.WebDavConfig
 import app.goke.core.sync.WebDavErrorCode
 import app.goke.core.sync.WebDavException
 import app.goke.core.sync.WebDavSyncOutcome
+import app.goke.core.util.MintJson
 import app.goke.data.Repository
 import app.goke.data.Telemetry
 import app.goke.data.WebDavCredentialVault
@@ -27,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 data class WebDavSyncState(
     val prefs: WebDavPrefs = WebDavPrefs(),
@@ -104,17 +107,26 @@ class WebDavSyncManager(
         allowInsecureHttp: Boolean,
         enabled: Boolean,
     ) {
+        val prevPassphrase = vault.webDavPassphrase().orEmpty()
         vault.setWebDavPassword(password)
         vault.setWebDavPassphrase(passphrase)
         val current = _state.value.prefs
+        val normalizedUrl = serverUrl.trim()
+        val normalizedPath = remotePath.trim().ifEmpty { WebDavConfig.DEFAULT_REMOTE_PATH }
+        val syncTargetChanged =
+            current.serverUrl != normalizedUrl ||
+                current.remotePath != normalizedPath ||
+                prevPassphrase != passphrase
         val updated =
             current.copy(
-                serverUrl = serverUrl.trim(),
+                serverUrl = normalizedUrl,
                 username = username.trim(),
-                remotePath = remotePath.trim().ifEmpty { WebDavConfig.DEFAULT_REMOTE_PATH },
+                remotePath = normalizedPath,
                 allowInsecureHttp = allowInsecureHttp,
                 hasPassphrase = passphrase.isNotEmpty(),
                 enabled = enabled,
+                lastEtag = if (syncTargetChanged) null else current.lastEtag,
+                lastSyncedSnapshotHash = if (syncTargetChanged) null else current.lastSyncedSnapshotHash,
             )
         store.save(updated)
         _state.update { it.copy(prefs = updated, lastError = null) }
@@ -158,6 +170,11 @@ class WebDavSyncManager(
                     val now = clock()
                     val shouldBackup =
                         prefs.lastRemoteBackupAt == null || (now - prefs.lastRemoteBackupAt) >= REMOTE_BACKUP_INTERVAL_MS
+                    val localHashBeforeSync = snapshotHash(repo.snapshot.value)
+                    val conditionalEtag =
+                        prefs.lastEtag?.takeIf {
+                            it.isNotBlank() && prefs.lastSyncedSnapshotHash == localHashBeforeSync
+                        }
 
                     val outcome =
                         client.sync(
@@ -179,8 +196,20 @@ class WebDavSyncManager(
                                 }
                             },
                             shouldWriteRemoteBackup = shouldBackup,
+                            lastEtag = conditionalEtag,
                         )
 
+                    val postSyncHash =
+                        if (conditionalEtag != null &&
+                            outcome.mergeResult.pulledCount == 0 &&
+                            outcome.mergeResult.pushedCount == 0 &&
+                            outcome.mergeResult.conflictCount == 0 &&
+                            !outcome.mergeResult.discardPristineLocal
+                        ) {
+                            localHashBeforeSync
+                        } else {
+                            snapshotHash(outcome.mergeResult.mergedSnapshot)
+                        }
                     val nextPrefs =
                         prefs.copy(
                             lastSyncAt = outcome.syncedAt,
@@ -188,6 +217,7 @@ class WebDavSyncManager(
                             lastPushedCount = outcome.mergeResult.pushedCount,
                             lastConflictCount = outcome.mergeResult.conflictCount,
                             lastEtag = outcome.etag,
+                            lastSyncedSnapshotHash = postSyncHash,
                             lastRemoteBackupAt = if (outcome.remoteBackupCreated) outcome.syncedAt else prefs.lastRemoteBackupAt,
                         )
                     store.save(nextPrefs)
@@ -244,6 +274,7 @@ class WebDavSyncManager(
                             lastPushedCount = 0,
                             lastConflictCount = 0,
                             lastEtag = etag,
+                            lastSyncedSnapshotHash = snapshotHash(bundle.snapshot),
                         )
                     store.save(nextPrefs)
                     _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null) }
@@ -309,5 +340,21 @@ class WebDavSyncManager(
     companion object {
         const val DEBOUNCE_MS = 3_000L
         const val REMOTE_BACKUP_INTERVAL_MS = 60L * 60L * 1000L
+
+        internal fun snapshotHash(snapshot: Snapshot): String {
+            val canonical =
+                Snapshot(
+                    semesters = snapshot.semesters.sortedBy { it.id },
+                    courses = snapshot.courses.sortedBy { it.id },
+                    exceptions = snapshot.exceptions.sortedBy { it.id },
+                    events = snapshot.events.sortedBy { it.id },
+                    tasks = snapshot.tasks.sortedBy { it.id },
+                    lists = snapshot.lists.sortedBy { it.id },
+                    focusSessions = snapshot.focusSessions.sortedBy { it.id },
+                )
+            val digest = MessageDigest.getInstance("SHA-256")
+            val bytes = MintJson.encodeToString(Snapshot.serializer(), canonical).toByteArray(Charsets.UTF_8)
+            return digest.digest(bytes).joinToString("") { "%02x".format(it) }
+        }
     }
 }
