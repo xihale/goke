@@ -2,8 +2,23 @@
 (function () {
   'use strict';
 
-  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var reduceMotionMedia = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+  var reduceMotion = !!(reduceMotionMedia && reduceMotionMedia.matches);
   var darkMedia = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+
+  if (reduceMotionMedia) {
+    var onReduceMotionChange = function (e) {
+      reduceMotion = !!e.matches;
+      if (reduceMotion && revealEls) {
+        revealEls.forEach(function (el) { el.classList.add('is-in'); });
+      }
+    };
+    if (typeof reduceMotionMedia.addEventListener === 'function') {
+      reduceMotionMedia.addEventListener('change', onReduceMotionChange);
+    } else if (typeof reduceMotionMedia.addListener === 'function') {
+      reduceMotionMedia.addListener(onReduceMotionChange);
+    }
+  }
 
   /* 0. Site-wide theme toggle (3-state system / light / dark, persisted in localStorage) */
   var THEME_KEY = 'goke-theme';
@@ -114,8 +129,9 @@
     if (!container || !btn) return;
     var thumb = container.querySelector('.seg-thumb--small');
     if (!thumb) return;
-    thumb.style.width = btn.offsetWidth + 'px';
-    thumb.style.transform = 'translateX(' + (btn.offsetLeft - 4) + 'px)';
+    var baseWidth = thumb.offsetWidth;
+    var scaleX = baseWidth > 0 ? (btn.offsetWidth / baseWidth) : 1;
+    thumb.style.transform = 'translateX(' + (btn.offsetLeft - 4) + 'px) scaleX(' + scaleX.toFixed(4) + ')';
   }
 
   /* Shared Helper: polite sr-only live region announcer */
@@ -442,8 +458,15 @@
   var pgStatus = document.getElementById('pgStatus');
 
   if (pgLoupe && pgBoxSel && pgPill) {
+    var BOXSEL_BASE_H = 11.7;
     var pgTimer = null;
     var pgPlayed = false;
+    var pgBoxRatio = 0;
+
+    function setBoxSelRatio(ratio) {
+      pgBoxRatio = ratio;
+      pgBoxSel.style.transform = 'scaleY(' + ratio.toFixed(4) + ')';
+    }
 
     function syncSlotButtons(slots) {
       if (pgSelect1) pgSelect1.setAttribute('aria-pressed', slots === 1 ? 'true' : 'false');
@@ -456,7 +479,7 @@
         pgTimer = null;
       }
       pgBoxSel.classList.remove('is-active', 'is-manual');
-      pgBoxSel.style.height = '0%';
+      setBoxSelRatio(0);
       pgPill.classList.remove('is-shown');
       pgPill.setAttribute('aria-hidden', 'true');
       pgPill.setAttribute('inert', '');
@@ -473,7 +496,7 @@
       }
       pgBoxSel.classList.remove('is-manual');
       pgBoxSel.classList.add('is-active');
-      pgBoxSel.style.height = twoSlots ? '11.7%' : '5.9%';
+      setBoxSelRatio(twoSlots ? 1 : (5.9 / BOXSEL_BASE_H));
       pgPill.textContent = twoSlots
         ? '+ 教3-101 · 周四 6–7 节 · 14:40–16:15'
         : '+ 教3-101 · 周四 第 6 节 · 14:40–15:25';
@@ -490,6 +513,11 @@
 
     function playBoxSelDemo() {
       pgPlayed = true;
+      if (reduceMotion) {
+        if (pgRipple) pgRipple.classList.remove('is-pop');
+        selectSlots(2, '已生成：教3-101 · 14:40–16:15');
+        return;
+      }
       resetBoxSel();
       if (pgStatus) pgStatus.textContent = '长按周四第 6 节空白…';
       if (pgRipple) {
@@ -498,7 +526,7 @@
       }
       pgTimer = setTimeout(function () {
         pgBoxSel.classList.add('is-active');
-        pgBoxSel.style.height = '11.7%';
+        setBoxSelRatio(1);
         if (pgStatus) pgStatus.textContent = '向下拖拽选定 6–7 节…';
         pgTimer = setTimeout(function () {
           selectSlots(2, '已生成：教3-101 · 14:40–16:15');
@@ -529,8 +557,8 @@
       pgLoupe.setPointerCapture(e.pointerId);
       resetBoxSel();
       pgBoxSel.classList.add('is-active', 'is-manual');
-      pgBoxSel.style.height = '5.8%';
-      if (pgRipple) {
+      setBoxSelRatio(5.8 / BOXSEL_BASE_H);
+      if (pgRipple && !reduceMotion) {
         void pgRipple.offsetWidth;
         pgRipple.classList.add('is-pop');
       }
@@ -540,12 +568,12 @@
       if (!dragging) return;
       var dy = Math.max(0, e.clientY - startY);
       var h = Math.min(18.0, 5.8 + (dy / 160) * 12.0);
-      pgBoxSel.style.height = h.toFixed(2) + '%';
+      setBoxSelRatio(h / BOXSEL_BASE_H);
     });
     function finishDrag() {
       if (!dragging) return;
       dragging = false;
-      var h = parseFloat(pgBoxSel.style.height || '5.8');
+      var h = pgBoxRatio * BOXSEL_BASE_H;
       var twoSlots = h >= 8.5;
       selectSlots(twoSlots ? 2 : 1, '松手确认：已填入时间与教室');
     }
@@ -646,6 +674,40 @@
     var lbPrev = document.getElementById('lightboxPrev');
     var lbNext = document.getElementById('lightboxNext');
     var activeCard = null;
+    var lbCloseTimer = null;
+    var lbCloseEndHandler = null;
+
+    function cancelLightboxClose() {
+      if (lbCloseTimer) {
+        clearTimeout(lbCloseTimer);
+        lbCloseTimer = null;
+      }
+      if (lightbox && lbCloseEndHandler) {
+        lightbox.removeEventListener('transitionend', lbCloseEndHandler);
+        lbCloseEndHandler = null;
+      }
+      if (lightbox) lightbox.classList.remove('is-closing');
+    }
+
+    function closeLightbox() {
+      if (!lightbox || !lightbox.open) return;
+      if (reduceMotion) {
+        cancelLightboxClose();
+        lightbox.close();
+        return;
+      }
+      if (lightbox.classList.contains('is-closing')) return;
+      lightbox.classList.add('is-closing');
+      var finish = function () {
+        cancelLightboxClose();
+        if (lightbox.open) lightbox.close();
+      };
+      lbCloseEndHandler = function (e) {
+        if (e.target === lightbox) finish();
+      };
+      lightbox.addEventListener('transitionend', lbCloseEndHandler);
+      lbCloseTimer = setTimeout(finish, 240);
+    }
 
     function getVisibleCards() {
       return cards.filter(function (c) { return !c.classList.contains('is-hidden'); });
@@ -653,6 +715,7 @@
 
     function showCardInLightbox(card) {
       if (!lightbox || !card) return;
+      cancelLightboxClose();
       activeCard = card;
       var img = card.querySelector('img');
       var titleEl = card.querySelector('.shot-meta .shot-title');
@@ -690,11 +753,16 @@
     });
 
     if (lbClose && lightbox) {
-      lbClose.addEventListener('click', function () { lightbox.close(); });
+      lbClose.addEventListener('click', closeLightbox);
       lightbox.addEventListener('click', function (e) {
-        if (e.target === lightbox) lightbox.close();
+        if (e.target === lightbox) closeLightbox();
+      });
+      lightbox.addEventListener('cancel', function (e) {
+        e.preventDefault();
+        closeLightbox();
       });
       lightbox.addEventListener('close', function () {
+        cancelLightboxClose();
         mountStatusRegion(document.body);
         if (activeCard) {
           var trigger = activeCard.querySelector('.shot-btn');
@@ -708,7 +776,7 @@
       if (!lightbox || !lightbox.open) return;
       if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); }
-      else if (e.key === 'Escape') { e.preventDefault(); lightbox.close(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
     });
   }
 
