@@ -125,7 +125,6 @@ internal fun activeExamInitialWeek(
 /** 「考试安排」：集中查看待考倒计时、缓考状态与已考完场次（默认收起）。 */
 @Composable
 fun ExamsScreen(onBack: () -> Unit) {
-    val ctx = LocalContext.current
     val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
@@ -153,7 +152,7 @@ fun ExamsScreen(onBack: () -> Unit) {
                     app.jxfw.fullSync(jxfwState.term?.takeIf { it.isNotBlank() } ?: app.jxfw.currentTerm())
                 }
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(ctx.getString(R.string.jxfw_done_toast))
+                actions.toast(resources.getString(R.string.jxfw_done_toast))
             } catch (e: JxfwException) {
                 if (e.kind == JxfwException.Kind.CAPTCHA && allowAutoCaptcha && captchaUsername.isNotEmpty()) {
                     triggerCaptcha?.invoke()
@@ -184,7 +183,7 @@ fun ExamsScreen(onBack: () -> Unit) {
                 ExamSourceKind.TASK -> snap.tasks.firstOrNull { it.deletedAt == null && it.id == entry.sourceId }
             }
         if (target != null) {
-            val desc = ctx.getString(R.string.delete_desc, entry.title)
+            val desc = resources.getString(R.string.delete_desc, entry.title)
             actions.feedback(FeedbackEvent.DELETE)
             actions.commit(Edits.delete(snap, target, desc, System.currentTimeMillis()), desc)
         }
@@ -273,7 +272,7 @@ fun ExamsScreen(onBack: () -> Unit) {
                 val (desc, change, toast) =
                     if (original == null) {
                         Triple(
-                            ctx.getString(R.string.exams_add_event_title),
+                            resources.getString(R.string.exams_add_event_title),
                             Change.Add(next),
                             resources.getString(R.string.exams_add_saved_toast),
                         )

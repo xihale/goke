@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +72,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun LanWebScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val state by app.lanWeb.state.collectAsStateWithLifecycle()
@@ -100,7 +102,7 @@ fun LanWebScreen(onBack: () -> Unit) {
         toastRes: Int,
     ) {
         ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
-        actions.toast(ctx.getString(toastRes))
+        actions.toast(resources.getString(toastRes))
     }
 
     val remainingMs = ((state.expiresAtMs ?: 0L) - nowMs).coerceAtLeast(0L)
@@ -279,7 +281,7 @@ fun LanWebScreen(onBack: () -> Unit) {
                                 FilledTonalButton(
                                     onClick = {
                                         app.lanWeb.regeneratePin()
-                                        actions.toast(ctx.getString(R.string.lan_web_pin_regenerated))
+                                        actions.toast(resources.getString(R.string.lan_web_pin_regenerated))
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 ) {

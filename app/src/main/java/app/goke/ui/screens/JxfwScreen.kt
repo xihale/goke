@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -485,6 +486,7 @@ private fun AccountPanel(
     noticesState: JxfwNoticesState,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
@@ -520,18 +522,18 @@ private fun AccountPanel(
                 app.advanced.stageSyncDiffPreview(beforeSnap, afterSnap, report, semesterId = plan.targetSemesterId)
                 actions.toast(
                     if (forceReset) {
-                        ctx.getString(R.string.jxfw_reset_done_toast)
+                        resources.getString(R.string.jxfw_reset_done_toast)
                     } else {
-                        ctx.getString(R.string.sync_diff_done_toast, report.notificationSummary())
+                        resources.getString(R.string.sync_diff_done_toast, report.notificationSummary())
                     },
                 )
                 plan.targetSemesterId?.let { nav.pendingSemesterId = it }
                 nav.tab = Tab.TIMETABLE
                 nav.clearToRoot()
             } else if (forceReset) {
-                actions.toast(ctx.getString(R.string.jxfw_reset_done_toast))
+                actions.toast(resources.getString(R.string.jxfw_reset_done_toast))
             } else if (full) {
-                actions.toast(ctx.getString(R.string.jxfw_done_toast))
+                actions.toast(resources.getString(R.string.jxfw_done_toast))
             }
         } catch (_: JxfwException) {
             // 错误已写入状态并显示

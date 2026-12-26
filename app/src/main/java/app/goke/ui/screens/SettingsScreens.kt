@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -1460,50 +1461,51 @@ private fun permStatusDesc(granted: Int): String =
 @Composable
 fun AppearanceScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val st = settingsState()
     val dynamicOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val sources =
-        remember {
+        remember(resources) {
             listOf(
-                ThemeSource.DYNAMIC to ctx.getString(R.string.theme_dynamic),
-                ThemeSource.CUSTOM to ctx.getString(R.string.theme_custom),
+                ThemeSource.DYNAMIC to resources.getString(R.string.theme_dynamic),
+                ThemeSource.CUSTOM to resources.getString(R.string.theme_custom),
             )
         }
     val darkModes =
-        remember {
+        remember(resources) {
             listOf(
-                DarkMode.SYSTEM to ctx.getString(R.string.dark_system),
-                DarkMode.LIGHT to ctx.getString(R.string.dark_light),
-                DarkMode.DARK to ctx.getString(R.string.dark_dark),
+                DarkMode.SYSTEM to resources.getString(R.string.dark_system),
+                DarkMode.LIGHT to resources.getString(R.string.dark_light),
+                DarkMode.DARK to resources.getString(R.string.dark_dark),
             )
         }
     val paletteStyles =
-        remember {
+        remember(resources) {
             listOf(
-                ThemePaletteStyle.TONAL_SPOT to ctx.getString(R.string.theme_style_tonal_spot),
-                ThemePaletteStyle.EXPRESSIVE to ctx.getString(R.string.theme_style_expressive),
-                ThemePaletteStyle.VIBRANT to ctx.getString(R.string.theme_style_vibrant),
-                ThemePaletteStyle.NEUTRAL to ctx.getString(R.string.theme_style_neutral),
-                ThemePaletteStyle.MONOCHROME to ctx.getString(R.string.theme_style_monochrome),
-                ThemePaletteStyle.FIDELITY to ctx.getString(R.string.theme_style_fidelity),
+                ThemePaletteStyle.TONAL_SPOT to resources.getString(R.string.theme_style_tonal_spot),
+                ThemePaletteStyle.EXPRESSIVE to resources.getString(R.string.theme_style_expressive),
+                ThemePaletteStyle.VIBRANT to resources.getString(R.string.theme_style_vibrant),
+                ThemePaletteStyle.NEUTRAL to resources.getString(R.string.theme_style_neutral),
+                ThemePaletteStyle.MONOCHROME to resources.getString(R.string.theme_style_monochrome),
+                ThemePaletteStyle.FIDELITY to resources.getString(R.string.theme_style_fidelity),
             )
         }
     val contrastOptions =
-        remember {
+        remember(resources) {
             listOf(
-                ThemeContrast.DEFAULT to ctx.getString(R.string.theme_contrast_default),
-                ThemeContrast.MEDIUM to ctx.getString(R.string.theme_contrast_medium),
-                ThemeContrast.HIGH to ctx.getString(R.string.theme_contrast_high),
+                ThemeContrast.DEFAULT to resources.getString(R.string.theme_contrast_default),
+                ThemeContrast.MEDIUM to resources.getString(R.string.theme_contrast_medium),
+                ThemeContrast.HIGH to resources.getString(R.string.theme_contrast_high),
             )
         }
     val courseColorModes =
-        remember {
+        remember(resources) {
             listOf(
-                CourseColorMode.PLANT_CLASSIC to ctx.getString(R.string.theme_course_plant),
-                CourseColorMode.THEME_HARMONIZED to ctx.getString(R.string.theme_course_harmonized),
-                CourseColorMode.MONET_TONAL to ctx.getString(R.string.theme_course_monet),
+                CourseColorMode.PLANT_CLASSIC to resources.getString(R.string.theme_course_plant),
+                CourseColorMode.THEME_HARMONIZED to resources.getString(R.string.theme_course_harmonized),
+                CourseColorMode.MONET_TONAL to resources.getString(R.string.theme_course_monet),
             )
         }
     val source = st.themeSource
@@ -2305,10 +2307,10 @@ private fun LicenseTextDialog(
     entry: OssLicenseEntry,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val text =
-        remember(entry.textRes) {
-            context.resources
+        remember(entry.textRes, resources) {
+            resources
                 .openRawResource(entry.textRes)
                 .bufferedReader()
                 .use { it.readText() }

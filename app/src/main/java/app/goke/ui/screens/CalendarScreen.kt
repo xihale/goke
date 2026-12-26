@@ -562,6 +562,7 @@ private fun DayAgendaSection(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val selected = selectedDateState.value
     val dayItems =
         remember(selected, snap, subscribedEvents, defaultBlockMinutes) {
@@ -572,9 +573,9 @@ private fun DayAgendaSection(
     val dateTitle = remember(selected) { ctx.monthDayWeekday(selected) }
     val onOpenTask = remember(nav) { { id: String -> nav.openTask(id) } }
     val onToggleTask =
-        remember(actions, snap, nowState, ctx) {
+        remember(actions, snap, nowState, resources) {
             { task: Task, done: Boolean ->
-                toggle(actions, snap, task, done, nowState.value, ctx.getString(R.string.done_toast, task.title))
+                toggle(actions, snap, task, done, nowState.value, resources.getString(R.string.done_toast, task.title))
             }
         }
 
@@ -1243,9 +1244,10 @@ private fun CalendarTitle(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val currentPage = pager.currentPage
     val title =
-        remember(mode, anchor, first, currentPage, periodStart) {
+        remember(mode, anchor, first, currentPage, periodStart, resources) {
             when (mode) {
                 CalMode.MONTH -> {
                     ctx.yearMonth(anchor.plusMonths((currentPage - PAGE_CENTER).toLong()))
@@ -1255,9 +1257,9 @@ private fun CalendarTitle(
                     val s = periodStart(currentPage)
                     val e = s.plusDays(6)
                     if (s.month == e.month) {
-                        ctx.getString(R.string.week_range_same_month, s.monthValue, s.dayOfMonth, e.dayOfMonth)
+                        resources.getString(R.string.week_range_same_month, s.monthValue, s.dayOfMonth, e.dayOfMonth)
                     } else {
-                        ctx.getString(R.string.week_range, s.monthValue, s.dayOfMonth, e.monthValue, e.dayOfMonth)
+                        resources.getString(R.string.week_range, s.monthValue, s.dayOfMonth, e.monthValue, e.dayOfMonth)
                     }
                 }
 
@@ -1265,9 +1267,9 @@ private fun CalendarTitle(
                     val s = periodStart(currentPage)
                     val e = s.plusDays(2)
                     if (s.month == e.month) {
-                        ctx.getString(R.string.week_range_same_month, s.monthValue, s.dayOfMonth, e.dayOfMonth)
+                        resources.getString(R.string.week_range_same_month, s.monthValue, s.dayOfMonth, e.dayOfMonth)
                     } else {
-                        ctx.getString(R.string.week_range, s.monthValue, s.dayOfMonth, e.monthValue, e.dayOfMonth)
+                        resources.getString(R.string.week_range, s.monthValue, s.dayOfMonth, e.monthValue, e.dayOfMonth)
                     }
                 }
 

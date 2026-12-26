@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -559,6 +560,7 @@ fun TodoLine(
     onLongClick: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val actualIndex = index ?: remember(snap, now) { todoIndexOf(snap, now) }
@@ -581,7 +583,7 @@ fun TodoLine(
         selectMode = selectMode,
         selected = selected,
         expanded = isExpanded,
-        onToggle = { t, d -> toggle(actions, snap, t, d, now, ctx.getString(R.string.done_toast, t.title)) },
+        onToggle = { t, d -> toggle(actions, snap, t, d, now, resources.getString(R.string.done_toast, t.title)) },
         onClick = { if (onClick != null) onClick() else nav.openTask(task.id) },
         onLongClick = onLongClick?.let { l -> { l() } },
         onToggleExpand = onToggleExpand?.let { e -> { e() } },
@@ -721,6 +723,7 @@ internal fun TodoRow(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val actualIndex = index ?: remember(snap, now) { todoIndexOf(snap, now) }
     val isExpanded = expanded == true
@@ -743,7 +746,7 @@ internal fun TodoRow(
         selected = selected,
         expanded = isExpanded,
         swapSwipe = swapSwipe,
-        onToggle = { t, d -> toggle(actions, snap, t, d, now, ctx.getString(R.string.done_toast, t.title)) },
+        onToggle = { t, d -> toggle(actions, snap, t, d, now, resources.getString(R.string.done_toast, t.title)) },
         onClick = { onClick() },
         onLongClick = onLongClick?.let { l -> { l() } },
         onSwipeLeft = { onSwipeLeft() },
@@ -761,6 +764,7 @@ internal fun SubRow(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val scheme = MaterialTheme.colorScheme
@@ -782,7 +786,7 @@ internal fun SubRow(
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MintCheck(sub.done, { d -> toggle(actions, snap, sub, d, nowState.value, ctx.getString(R.string.done_toast, sub.title)) })
+        MintCheck(sub.done, { d -> toggle(actions, snap, sub, d, nowState.value, resources.getString(R.string.done_toast, sub.title)) })
         Text(
             sub.title,
             Modifier.weight(1f).padding(start = 6.dp),
@@ -804,7 +808,7 @@ internal fun InlineSubAdd(
     autoFocus: Boolean = false,
     onAutoFocusHandled: () -> Unit = {},
 ) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     var text by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
@@ -821,7 +825,7 @@ internal fun InlineSubAdd(
         val order = (TaskLogic.subtasks(snap.tasks, parent.id).maxOfOrNull { it.sortOrder } ?: 0) + 1
         val sub = Task(Ids.next(), title, listId = parent.listId, parentId = parent.id, sortOrder = order)
         actions.feedback(FeedbackEvent.SUCCESS)
-        actions.commit(Edits.save(snap, sub, ctx.getString(R.string.add_task_desc, title), System.currentTimeMillis()))
+        actions.commit(Edits.save(snap, sub, resources.getString(R.string.add_task_desc, title), System.currentTimeMillis()))
         text = ""
     }
     val inGroup = LocalInExpressiveGroup.current

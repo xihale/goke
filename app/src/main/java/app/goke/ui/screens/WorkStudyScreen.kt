@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +130,7 @@ internal fun formatWorkStudyYuan(yuan: Double): String = String.format(Locale.US
 @Composable
 fun WorkStudyScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
@@ -276,13 +278,13 @@ fun WorkStudyScreen(onBack: () -> Unit) {
         actions.feedback(FeedbackEvent.SUCCESS)
         val msg =
             if (minutes > 0) {
-                ctx.getString(
+                resources.getString(
                     R.string.work_study_carryover_saved_toast,
                     formatWorkStudyHours(minutes / 60.0),
                     targetMonth.monthValue,
                 )
             } else {
-                ctx.getString(R.string.work_study_carryover_declined_toast, targetMonth.monthValue)
+                resources.getString(R.string.work_study_carryover_declined_toast, targetMonth.monthValue)
             }
         actions.toast(msg)
     }
@@ -290,12 +292,12 @@ fun WorkStudyScreen(onBack: () -> Unit) {
     fun previewPlanOnTimetable(plan: WorkStudyBalancePlan) {
         val labels =
             WorkStudyPreviewLabels(
-                shavedOutName = ctx.getString(R.string.work_study_preview_shaved),
-                keptAfterShaveTemplate = ctx.getString(R.string.work_study_preview_kept_fmt),
-                valleyFillTemplate = ctx.getString(R.string.work_study_preview_fill_fmt),
-                carryInTemplate = ctx.getString(R.string.work_study_preview_carry_fmt),
-                fromMonthTemplate = ctx.getString(R.string.work_study_preview_from_month_fmt),
-                fromDateTemplate = ctx.getString(R.string.work_study_preview_from_date_fmt),
+                shavedOutName = resources.getString(R.string.work_study_preview_shaved),
+                keptAfterShaveTemplate = resources.getString(R.string.work_study_preview_kept_fmt),
+                valleyFillTemplate = resources.getString(R.string.work_study_preview_fill_fmt),
+                carryInTemplate = resources.getString(R.string.work_study_preview_carry_fmt),
+                fromMonthTemplate = resources.getString(R.string.work_study_preview_from_month_fmt),
+                fromDateTemplate = resources.getString(R.string.work_study_preview_from_date_fmt),
             )
         val preview =
             WorkStudyBalancePlanner.buildTimetablePreview(
@@ -305,7 +307,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 labels = labels,
             )
         if (preview.isEmpty) {
-            actions.toast(ctx.getString(R.string.work_study_balance_preview_empty_toast))
+            actions.toast(resources.getString(R.string.work_study_balance_preview_empty_toast))
             return
         }
         app.advanced.stageSyncDiffPreview(preview.before, preview.after, preview.report)
@@ -520,7 +522,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                     val next = WorkStudyBalancePlanner.removeCarryover(cur.workStudyCarryovers, selectedMonthStr)
                     cur.copy(workStudyCarryoverJson = WorkStudyBalancePlanner.encodeCarryovers(next))
                 }
-                actions.toast(ctx.getString(R.string.work_study_carryover_reset_toast, selectedMonth.monthValue))
+                actions.toast(resources.getString(R.string.work_study_carryover_reset_toast, selectedMonth.monthValue))
             },
         )
     }
@@ -558,9 +560,9 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                             actions.feedback(FeedbackEvent.SUCCESS)
                             val msg =
                                 if (count == 0) {
-                                    ctx.getString(R.string.work_study_push_nothing)
+                                    resources.getString(R.string.work_study_push_nothing)
                                 } else {
-                                    ctx.getString(R.string.work_study_submit_done_toast, count)
+                                    resources.getString(R.string.work_study_submit_done_toast, count)
                                 }
                             actions.toast(msg)
                             if (count > 0 && policy.enabled && suggestedCarryover != null && recordedCarryOutForMonth?.source != WorkStudyCarryoverSource.MANUAL) {
@@ -568,7 +570,7 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                             }
                         }.onFailure { err ->
                             actions.toast(
-                                ctx.getString(
+                                resources.getString(
                                     R.string.work_study_submit_failed_toast,
                                     ErrorMessageMapper.mapMessage(ctx, err),
                                 ),
@@ -649,13 +651,13 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                 val cs =
                     ChangeSet(
                         id = Ids.next(),
-                        description = ctx.getString(R.string.work_study_shift_cancel_desc, dateText),
+                        description = resources.getString(R.string.work_study_shift_cancel_desc, dateText),
                         source = Source.MANUAL,
                         createdAt = now,
                         changes = listOf(Change.Add(ex)),
                     )
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.commit(cs, ctx.getString(R.string.work_study_shift_cancel_toast, dateText))
+                actions.commit(cs, resources.getString(R.string.work_study_shift_cancel_toast, dateText))
             },
             onDismiss = { pendingCancelShift = null },
             danger = true,

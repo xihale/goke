@@ -104,6 +104,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -544,6 +545,7 @@ internal fun WidgetOverlayRoot(
     onExited: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val settings by app.settings.flow.collectAsStateWithLifecycle()
@@ -601,7 +603,7 @@ internal fun WidgetOverlayRoot(
         if (closing) return
         closing = true
         val title = reminder.title?.takeIf { it.isNotBlank() } ?: task.title
-        val text = reminder.text?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.remind_task_text)
+        val text = reminder.text?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.remind_task_text)
         SnoozePlanner.scheduleSnooze(
             ctx = ctx,
             taskId = task.id,
@@ -616,7 +618,7 @@ internal fun WidgetOverlayRoot(
         val today = LocalDate.now()
         val whenText = ctx.dueLabel(triggerAt, true, today)
         Handler(Looper.getMainLooper()).post {
-            Toast.makeText(ctx, ctx.getString(R.string.notif_snooze_scheduled_toast, whenText), Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, resources.getString(R.string.notif_snooze_scheduled_toast, whenText), Toast.LENGTH_SHORT).show()
         }
         onDismiss()
     }
@@ -784,11 +786,11 @@ internal fun WidgetOverlayRoot(
                                                     else -> FeedbackEvent.SOFT_TICK
                                                 },
                                             )
-                                            val desc = ctx.getString(R.string.edit_task_desc, task.title)
+                                            val desc = resources.getString(R.string.edit_task_desc, task.title)
                                             val toast =
                                                 when {
-                                                    clearedToday -> ctx.getString(R.string.today_all_done_toast)
-                                                    done -> ctx.getString(R.string.widget_overlay_task_done_toast, task.title)
+                                                    clearedToday -> resources.getString(R.string.today_all_done_toast)
+                                                    done -> resources.getString(R.string.widget_overlay_task_done_toast, task.title)
                                                     else -> null
                                                 }
                                             commitAndRefresh(
@@ -830,9 +832,9 @@ internal fun WidgetOverlayRoot(
                                             app.feedback.play(if (clearedToday) FeedbackEvent.CELEBRATE else FeedbackEvent.TASK_COMPLETE)
                                             val msg =
                                                 if (clearedToday) {
-                                                    ctx.getString(R.string.today_all_done_toast)
+                                                    resources.getString(R.string.today_all_done_toast)
                                                 } else {
-                                                    ctx.getString(R.string.widget_overlay_parcel_done_toast, task.title)
+                                                    resources.getString(R.string.widget_overlay_parcel_done_toast, task.title)
                                                 }
                                             commitAndRefresh(
                                                 Edits.toggleTask(live, task, true, System.currentTimeMillis(), nowDt, task.title),
@@ -865,11 +867,11 @@ internal fun WidgetOverlayRoot(
                                                     else -> FeedbackEvent.SOFT_TICK
                                                 },
                                             )
-                                            val desc = ctx.getString(R.string.edit_task_desc, t.title)
+                                            val desc = resources.getString(R.string.edit_task_desc, t.title)
                                             val msg =
                                                 when {
-                                                    clearedToday -> ctx.getString(R.string.today_all_done_toast)
-                                                    done -> ctx.getString(R.string.widget_overlay_task_done_toast, t.title)
+                                                    clearedToday -> resources.getString(R.string.today_all_done_toast)
+                                                    done -> resources.getString(R.string.widget_overlay_task_done_toast, t.title)
                                                     else -> null
                                                 }
                                             commitAndRefresh(
@@ -879,7 +881,7 @@ internal fun WidgetOverlayRoot(
                                             )
                                         },
                                         onCommitEdit = { updated, msg, closeAfter, thenOpenUri ->
-                                            val desc = ctx.getString(R.string.edit_task_desc, updated.title)
+                                            val desc = resources.getString(R.string.edit_task_desc, updated.title)
                                             commitAndRefresh(
                                                 Edits.save(live, updated, desc, System.currentTimeMillis()),
                                                 toast = msg,
@@ -892,10 +894,10 @@ internal fun WidgetOverlayRoot(
                                                 Edits.delete(
                                                     live,
                                                     task,
-                                                    ctx.getString(R.string.delete_desc, task.title),
+                                                    resources.getString(R.string.delete_desc, task.title),
                                                     System.currentTimeMillis(),
                                                 ),
-                                                toast = ctx.getString(R.string.widget_overlay_deleted_toast, task.title),
+                                                toast = resources.getString(R.string.widget_overlay_deleted_toast, task.title),
                                                 closeAfter = true,
                                             )
                                         },
@@ -937,12 +939,12 @@ internal fun WidgetOverlayRoot(
                                         val isParcel = WidgetKit.isParcel(task)
                                         val msg =
                                             when {
-                                                clearedToday -> ctx.getString(R.string.today_all_done_toast)
-                                                done && isParcel -> ctx.getString(R.string.widget_overlay_parcel_done_toast, task.title)
-                                                done -> ctx.getString(R.string.widget_overlay_task_done_toast, task.title)
+                                                clearedToday -> resources.getString(R.string.today_all_done_toast)
+                                                done && isParcel -> resources.getString(R.string.widget_overlay_parcel_done_toast, task.title)
+                                                done -> resources.getString(R.string.widget_overlay_task_done_toast, task.title)
                                                 else -> null
                                             }
-                                        val desc = ctx.getString(R.string.edit_task_desc, task.title)
+                                        val desc = resources.getString(R.string.edit_task_desc, task.title)
                                         commitAndRefresh(
                                             Edits.toggleTask(live, task, done, System.currentTimeMillis(), nowDt, desc),
                                             toast = msg,
@@ -975,6 +977,7 @@ private fun OverlayQuickAddCard(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val now = remember { LocalDateTime.now() }
     val linkedCourse = remember(snap, initialCourseId) { initialCourseId?.let { id -> snap.courses.firstOrNull { it.id == id } } }
 
@@ -1010,7 +1013,7 @@ private fun OverlayQuickAddCard(
         val items = QuickAdd.parseLines(text, now, quickAddConfig, dismissedTokens)
         if (items.isEmpty()) return
         val first = items.first().result
-        val desc = ctx.getString(R.string.add_task_desc, first.title)
+        val desc = resources.getString(R.string.add_task_desc, first.title)
         val where =
             first.due
                 ?.takeIf { items.size == 1 }
@@ -1018,9 +1021,9 @@ private fun OverlayQuickAddCard(
                 .orEmpty()
         val msg =
             if (items.size == 1) {
-                ctx.getString(R.string.task_added_toast, first.title) + where
+                resources.getString(R.string.task_added_toast, first.title) + where
             } else {
-                ctx.getString(R.string.todo_batch_toast, items.size)
+                resources.getString(R.string.todo_batch_toast, items.size)
             }
         var cs = buildQuickTasks(snap, items, defaultListId = null, defaultBucket = null, now = now, desc = desc, override = draft.toQuickOverride())
         if (linkedCourse != null) {
@@ -1304,6 +1307,7 @@ private fun OverlayParcelCard(
     onExpand: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val today = remember { LocalDate.now() }
     val now = remember { LocalDateTime.now() }
@@ -1325,7 +1329,7 @@ private fun OverlayParcelCard(
     fun copyCode() {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("parcel_code", code))
-        Toast.makeText(ctx, ctx.getString(R.string.parcel_code_copied, code), Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, resources.getString(R.string.parcel_code_copied, code), Toast.LENGTH_SHORT).show()
     }
 
     if (snoozeOpen && reminder != null && !task.done) {
@@ -1464,8 +1468,8 @@ private fun OverlayParcelCard(
             onPick = { r ->
                 val ms = System.currentTimeMillis()
                 val updated = applyWhenResult(task, r, ms)
-                val desc = ctx.getString(R.string.edit_task_desc, updated.title)
-                onCommit(Edits.save(snap, updated, desc, ms), ctx.getString(R.string.widget_overlay_saved_toast, updated.title))
+                val desc = resources.getString(R.string.edit_task_desc, updated.title)
+                onCommit(Edits.save(snap, updated, desc, ms), resources.getString(R.string.widget_overlay_saved_toast, updated.title))
                 whenPanel = false
             },
         )
@@ -1536,6 +1540,7 @@ private fun OverlayTaskCard(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
     val today = remember { LocalDate.now() }
@@ -1645,7 +1650,7 @@ private fun OverlayTaskCard(
         }
         val ms = System.currentTimeMillis()
         val updated = buildUpdated(ms)
-        val msg = if (closeAfter && thenOpenUri == null) ctx.getString(R.string.widget_overlay_saved_toast, updated.title) else null
+        val msg = if (closeAfter && thenOpenUri == null) resources.getString(R.string.widget_overlay_saved_toast, updated.title) else null
         onCommitEdit(updated, msg, closeAfter, thenOpenUri)
     }
 
@@ -2761,6 +2766,7 @@ private fun OverlayWidgetListCard(
     onOpenInApp: (Uri) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
     val now = remember { LocalDateTime.now() }
@@ -2852,7 +2858,7 @@ private fun OverlayWidgetListCard(
     fun copyPickupCode(code: String) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("parcel_code", code))
-        Toast.makeText(ctx, ctx.getString(R.string.parcel_code_copied, code), Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, resources.getString(R.string.parcel_code_copied, code), Toast.LENGTH_SHORT).show()
     }
 
     Row(

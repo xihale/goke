@@ -96,6 +96,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -479,6 +480,7 @@ fun ClassroomScreen(
     initialRoomCode: String? = null,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -775,7 +777,7 @@ fun ClassroomScreen(
                                     personalBusyByDay = personalByDay,
                                 ) ?: return@ClassroomRoomScheduleView
                             if (sel.overlapsOccupancy || sel.overlapsPersonal) {
-                                actions.toast(ctx.getString(R.string.classroom_overlap_note))
+                                actions.toast(resources.getString(R.string.classroom_overlap_note))
                             }
                             nav.push(
                                 Route.TodoEdit(
@@ -2223,11 +2225,12 @@ private fun ClassroomRoomScheduleView(
     val currentWeekStart = weekStartFor(week)
     val currentWeekEnd = currentWeekStart.plusDays(6)
 
+    val resources = LocalResources.current
     val density = LocalDensity.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
     val fallbackWidth =
         with(density) {
-            val dmWidth = ctx.resources.displayMetrics.widthPixels
+            val dmWidth = resources.displayMetrics.widthPixels
             if (dmWidth > 0) dmWidth.toDp() else screenWidthDp
         }
     var measuredWidthPx by remember { mutableIntStateOf(0) }
@@ -2751,7 +2754,7 @@ private fun ClassroomWeekGrid(
                         val periodStr = if (b.first == b.last) "${b.first}" else "${b.first}–${b.last}"
                         val badgeText =
                             if (d1 == d2) {
-                                ctx.getString(
+                                stringResource(
                                     R.string.classroom_box_preview_single,
                                     weekdayShorts[d1 - 1],
                                     periodStr,
@@ -2759,7 +2762,7 @@ private fun ClassroomWeekGrid(
                                     endP.end.hm(),
                                 )
                             } else {
-                                ctx.getString(
+                                stringResource(
                                     R.string.classroom_box_preview_multi,
                                     weekdayShorts[d1 - 1],
                                     weekdayShorts[d2 - 1],

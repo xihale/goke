@@ -273,7 +273,7 @@ fun TodoScreen() {
     val onToggleTask: (Task, Boolean) -> Unit =
         remember(actions, nowState) {
             { t, d ->
-                toggle(actions, currentSnap, t, d, nowState.value, ctx.getString(R.string.done_toast, t.title))
+                toggle(actions, currentSnap, t, d, nowState.value, resources.getString(R.string.done_toast, t.title))
             }
         }
     val currentSelecting by rememberUpdatedState(selecting)
@@ -745,8 +745,8 @@ fun TodoScreen() {
                     if (selectedTasks.isNotEmpty()) {
                         actions.feedback(FeedbackEvent.SOFT_TICK)
                         actions.commit(
-                            Edits.updateTasks(selectedTasks, ctx.getString(R.string.todo_bulk_desc, selectedTasks.size), System.currentTimeMillis()) { it.copy(listId = id) },
-                            ctx.getString(R.string.todo_bulk_toast, selectedTasks.size),
+                            Edits.updateTasks(selectedTasks, resources.getString(R.string.todo_bulk_desc, selectedTasks.size), System.currentTimeMillis()) { it.copy(listId = id) },
+                            resources.getString(R.string.todo_bulk_toast, selectedTasks.size),
                         )
                         exitSelect()
                     }
@@ -755,8 +755,8 @@ fun TodoScreen() {
                     if (selectedTasks.isNotEmpty()) {
                         actions.feedback(FeedbackEvent.SOFT_TICK)
                         actions.commit(
-                            Edits.updateTasks(selectedTasks, ctx.getString(R.string.todo_bulk_desc, selectedTasks.size), System.currentTimeMillis()) { it.copy(priority = p) },
-                            ctx.getString(R.string.todo_bulk_toast, selectedTasks.size),
+                            Edits.updateTasks(selectedTasks, resources.getString(R.string.todo_bulk_desc, selectedTasks.size), System.currentTimeMillis()) { it.copy(priority = p) },
+                            resources.getString(R.string.todo_bulk_toast, selectedTasks.size),
                         )
                         exitSelect()
                     }
@@ -767,12 +767,12 @@ fun TodoScreen() {
                         val ms = System.currentTimeMillis()
                         val currentNow = nowState.value
                         val clearedToday = isClearingTodayTasks(snap, todo.mapTo(mutableSetOf()) { it.id }, currentNow)
-                        val desc = ctx.getString(R.string.todo_bulk_done_desc, todo.size)
+                        val desc = resources.getString(R.string.todo_bulk_done_desc, todo.size)
                         val toastMsg =
                             if (clearedToday) {
-                                ctx.getString(R.string.today_all_done_toast)
+                                resources.getString(R.string.today_all_done_toast)
                             } else {
-                                ctx.getString(R.string.todo_bulk_toast, todo.size)
+                                resources.getString(R.string.todo_bulk_toast, todo.size)
                             }
                         actions.feedback(if (clearedToday || todo.size >= 2) FeedbackEvent.CELEBRATE else FeedbackEvent.TASK_COMPLETE)
                         actions.commit(
@@ -785,7 +785,7 @@ fun TodoScreen() {
                 onDelete = {
                     if (selectedTasks.isNotEmpty()) {
                         val ms = System.currentTimeMillis()
-                        val desc = ctx.getString(R.string.todo_bulk_delete_desc, selectedTasks.size)
+                        val desc = resources.getString(R.string.todo_bulk_delete_desc, selectedTasks.size)
                         actions.feedback(FeedbackEvent.DELETE)
                         actions.commit(
                             mergeChangeSets(desc, selectedTasks.map { Edits.delete(snap, it, desc, ms) }),

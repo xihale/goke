@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -173,6 +174,7 @@ internal fun TimetableSwitcherSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val scheme = MaterialTheme.colorScheme
     val noFocusPopup = rememberNoFocusPopup()
@@ -321,7 +323,7 @@ internal fun TimetableSwitcherSheet(
                                 }
                                 Text(
                                     text =
-                                        ctx.getString(
+                                        stringResource(
                                             R.string.timetable_switcher_meta,
                                             ctx.fullDate(target.week1Monday),
                                             target.totalWeeks,
@@ -378,7 +380,7 @@ internal fun TimetableSwitcherSheet(
                                             onClick = {
                                                 rowMenuOpen = false
                                                 val updated = target.copy(isReference = true, isCurrent = false)
-                                                val desc = ctx.getString(R.string.timetable_mark_reference_toast, target.name)
+                                                val desc = resources.getString(R.string.timetable_mark_reference_toast, target.name)
                                                 actions.commit(
                                                     Edits.save(snap, updated, desc, System.currentTimeMillis()),
                                                     desc,
@@ -392,7 +394,7 @@ internal fun TimetableSwitcherSheet(
                                             onClick = {
                                                 rowMenuOpen = false
                                                 val updated = target.copy(isReference = false)
-                                                val desc = ctx.getString(R.string.timetable_convert_personal_toast, target.name)
+                                                val desc = resources.getString(R.string.timetable_convert_personal_toast, target.name)
                                                 actions.commit(
                                                     Edits.save(snap, updated, desc, System.currentTimeMillis()),
                                                     desc,
@@ -435,7 +437,7 @@ internal fun TimetableSwitcherSheet(
                                 if (s.isCurrent != want) Change.Modify(s, s.copy(isCurrent = want)) else null
                             }
                     if (changes.isNotEmpty()) {
-                        val desc = ctx.getString(R.string.semester_switched_toast, target.name)
+                        val desc = resources.getString(R.string.semester_switched_toast, target.name)
                         actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, nowMs, changes), desc)
                     }
                 }
@@ -469,7 +471,7 @@ internal fun TimetableSwitcherSheet(
                         changes += Change.Modify(nextCurrent, nextCurrent.copy(isCurrent = true))
                     }
                 }
-                val desc = ctx.getString(R.string.semester_deleted_toast, target.name)
+                val desc = resources.getString(R.string.semester_deleted_toast, target.name)
                 actions.commit(ChangeSet(Ids.next(), desc, Source.MANUAL, nowMs, changes), desc)
                 deleteTarget = null
             },
@@ -500,6 +502,7 @@ private fun CreateTimetableDialog(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val scheme = MaterialTheme.colorScheme
 
@@ -535,7 +538,7 @@ private fun CreateTimetableDialog(
                     totalWeeks,
                     1,
                     30,
-                    { ctx.getString(R.string.week_n_total, it) },
+                    { resources.getString(R.string.week_n_total, it) },
                 ) { totalWeeks = it }
                 if (hasExistingPrimary) {
                     SwitchRow(
@@ -573,7 +576,7 @@ private fun CreateTimetableDialog(
                             accentColorIndex = accentColorIndex,
                             showWeekendOverride = weekendOverride,
                         )
-                    val desc = ctx.getString(R.string.semester_create_title)
+                    val desc = resources.getString(R.string.semester_create_title)
                     actions.commit(Edits.save(snap, created, desc, nowMs), desc)
                     onCreated(created)
                 },

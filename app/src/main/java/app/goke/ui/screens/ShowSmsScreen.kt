@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,6 +43,7 @@ private val SHOW_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM
 @Composable
 fun ShowSmsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val st by app.settings.flow.collectAsStateWithLifecycle()
@@ -128,7 +130,7 @@ fun ShowSmsScreen(onBack: () -> Unit) {
                                     enabled = !addedForResult,
                                     onClick = {
                                         addedForResult = true
-                                        val desc = ctx.getString(R.string.show_op_desc)
+                                        val desc = resources.getString(R.string.show_op_desc)
                                         actions.commit(Edits.save(snap, ShowTasks.build(ctx, r), desc, System.currentTimeMillis()), desc)
                                     },
                                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),

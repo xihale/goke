@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -184,6 +185,7 @@ fun ShiftImportSheet(
     targetSemesterId: String? = null,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
@@ -234,7 +236,7 @@ fun ShiftImportSheet(
                                 val data =
                                     runCatching {
                                         ctx.contentResolver.openInputStream(u)!!.use {
-                                            readBytesBounded(it, MAX_IMPORT_BYTES, ctx.getString(R.string.import_failed))
+                                            readBytesBounded(it, MAX_IMPORT_BYTES, resources.getString(R.string.import_failed))
                                         }
                                     }.getOrNull()
                                 name to data
