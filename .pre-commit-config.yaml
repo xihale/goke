@@ -10,6 +10,13 @@ repos:
 
   - repo: local
     hooks:
+      - id: check-adapters-ref
+        name: validate .adapters-ref SHA
+        entry: python3 scripts/check_adapters_ref.py
+        language: system
+        files: ^(\.adapters-ref|scripts/check_adapters_ref\.py)$
+        pass_filenames: false
+
       - id: check-strings
         name: check Android string resources
         entry: python3 scripts/check_strings.py
@@ -21,7 +28,7 @@ repos:
         name: check Android UI rules
         entry: python3 scripts/check_ui_rules.py
         language: system
-        files: ^app/src/main/(java/app/goke/ui/.*\.kt|res/(layout|values)/.*\.xml)$
+        files: ^app/src/main/(java/.*\.kt|res/(layout|values)/.*\.xml)$
         pass_filenames: false
 
       - id: validate-altstore

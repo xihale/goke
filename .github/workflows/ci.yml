@@ -158,6 +158,9 @@ jobs:
                 ;;
             esac
             case "$file" in
+              scripts/test_check_adapters_ref.py)
+                ANDROID=true
+                ;;
               *.md|docs/*|landing/*|LICENSE*)
                 ;;
               *)
@@ -182,9 +185,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Validate .adapters-ref, strings, UI rules and MCP script tests
+      - name: Validate .adapters-ref, strings, UI rules and Python script tests
         run: |
           python3 scripts/check_adapters_ref.py
+          python3 -m unittest discover -s scripts -p "test_check_adapters_ref.py" -v
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
           python3 -m unittest discover -s scripts/mcp/goke-errors -v

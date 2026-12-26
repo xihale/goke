@@ -53,6 +53,7 @@
 git -C adapters fetch origin && git -C adapters checkout "$(tr -d '[:space:]' < .adapters-ref)"  # 按 .adapters-ref 检出锁定提交
 git -C adapters rev-parse HEAD > .adapters-ref                                                   # 将 .adapters-ref 更新为当前 adapters/ HEAD
 python3 scripts/check_adapters_ref.py                                                            # 校验 .adapters-ref（与 CI static-checks 门禁一致）
+python3 -m unittest discover -s scripts -p "test_check_adapters_ref.py" -v                       # .adapters-ref 校验脚本单测
 
 # Android 构建、测试与规范检查
 ./gradlew :core:test                                       # :core JUnit 5 JVM 单测（默认排除 @Tag("benchmark")）
