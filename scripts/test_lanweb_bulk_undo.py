@@ -491,7 +491,7 @@ class LanWebBulkUndoTest(unittest.TestCase):
             parent_row.locator(".task-select-check").click()
             page.locator("#bulk-action-bar:not(.hidden)").wait_for(state="visible")
             page.locator('#bulk-action-bar [data-bulk-action="priority"]').click()
-            page.locator('#bulk-action-bar [data-bulk-priority="3"]').click()
+            page.locator('#bulk-popover-root [data-bulk-priority="3"]').click()
             page.locator("#bulk-action-bar.hidden").wait_for(state="attached")
 
             undo_btn = page.locator("#toast-root .toast .toast-action").last
@@ -507,7 +507,7 @@ class LanWebBulkUndoTest(unittest.TestCase):
             # 2. Select parent task (which has child + grandchild) and bulk delete
             parent_row.locator(".task-select-check").click()
             page.locator('#bulk-action-bar [data-bulk-action="delete"]').click()
-            page.locator('#bulk-action-bar [data-bulk-delete-confirm="true"]').click()
+            page.locator('#bulk-popover-root [data-bulk-delete-confirm="true"]').click()
             page.locator("#bulk-action-bar.hidden").wait_for(state="attached")
 
             self.assertEqual(len(self.server_state.pushed_batches), 3)
