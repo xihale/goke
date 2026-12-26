@@ -24,6 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -35,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -63,6 +66,8 @@ import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.icons.ExpandLess
+import app.goke.ui.icons.ExpandMore
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDateTime
@@ -147,6 +152,30 @@ private fun WebDavSyncSection() {
     var allowInsecureHttp by remember { mutableStateOf(state.prefs.allowInsecureHttp) }
     var showDisconnectConfirm by remember { mutableStateOf(false) }
     var pendingRestoreBackup by remember { mutableStateOf<RemoteBackupInfo?>(null) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+
+    val statusText =
+        when {
+            state.syncing -> stringResource(R.string.webdav_syncing)
+            state.lastError != null -> stringResource(R.string.webdav_status_error)
+            state.prefs.enabled && state.prefs.isConfigured -> stringResource(R.string.webdav_status_on)
+            state.prefs.isConfigured -> stringResource(R.string.webdav_status_configured)
+            else -> stringResource(R.string.webdav_status_off)
+        }
+    val statusColor =
+        when {
+            state.syncing -> MaterialTheme.colorScheme.primary
+            state.lastError != null -> MaterialTheme.colorScheme.error
+            state.prefs.enabled && state.prefs.isConfigured -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    val summarySubtitle =
+        when {
+            state.lastError != null -> state.lastError.orEmpty()
+            state.prefs.lastSyncAt != null -> stringResource(R.string.webdav_summary_last_sync, syncStamp(state.prefs.lastSyncAt!!))
+            state.prefs.isConfigured -> state.prefs.serverUrl.ifBlank { stringResource(R.string.webdav_summary_configured_desc) }
+            else -> stringResource(R.string.webdav_summary_unconfigured_desc)
+        }
 
     LaunchedEffect(state.prefs.isConfigured) {
         if (!state.prefs.isConfigured) {
@@ -162,116 +191,99 @@ private fun WebDavSyncSection() {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ExpressiveGroup(title = stringResource(R.string.webdav_section)) {
             item {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .mintClickable(role = Role.Button) { expanded = !expanded }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    TonalField(
-                        label = stringResource(R.string.webdav_server_url),
-                        value = serverUrl,
-                        onChange = { serverUrl = it },
-                        placeholder = stringResource(R.string.webdav_server_url_placeholder),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TonalField(
-                        label = stringResource(R.string.webdav_username),
-                        value = username,
-                        onChange = { username = it },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TonalField(
-                        label = stringResource(R.string.webdav_password),
-                        value = password,
-                        onChange = { password = it },
-                        secret = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TonalField(
-                        label = stringResource(R.string.webdav_remote_path),
-                        value = remotePath,
-                        onChange = { remotePath = it },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TonalField(
-                        label = stringResource(R.string.webdav_passphrase),
-                        value = passphrase,
-                        onChange = { passphrase = it },
-                        secret = true,
-                        supporting = stringResource(R.string.webdav_passphrase_hint),
-                        modifier = Modifier.fillMaxWidth(),
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = statusColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = summarySubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (state.syncing) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = stringResource(if (expanded) R.string.webdav_collapse_desc else R.string.webdav_expand_desc),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            item {
-                SwitchRow(
-                    title = stringResource(R.string.webdav_allow_http),
-                    subtitle = stringResource(R.string.webdav_allow_http_desc),
-                    checked = allowInsecureHttp,
-                    onChange = { allowInsecureHttp = it },
-                )
-            }
-            if (state.prefs.isConfigured || state.connectionVerified) {
+            if (expanded) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TonalField(
+                            label = stringResource(R.string.webdav_server_url),
+                            value = serverUrl,
+                            onChange = { serverUrl = it },
+                            placeholder = stringResource(R.string.webdav_server_url_placeholder),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TonalField(
+                            label = stringResource(R.string.webdav_username),
+                            value = username,
+                            onChange = { username = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TonalField(
+                            label = stringResource(R.string.webdav_password),
+                            value = password,
+                            onChange = { password = it },
+                            secret = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TonalField(
+                            label = stringResource(R.string.webdav_remote_path),
+                            value = remotePath,
+                            onChange = { remotePath = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TonalField(
+                            label = stringResource(R.string.webdav_passphrase),
+                            value = passphrase,
+                            onChange = { passphrase = it },
+                            secret = true,
+                            supporting = stringResource(R.string.webdav_passphrase_hint),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
                 item {
                     SwitchRow(
-                        title = stringResource(R.string.webdav_enable_auto),
-                        subtitle = stringResource(R.string.webdav_enable_auto_desc),
-                        checked = state.prefs.enabled,
-                        onChange = { enabled ->
-                            app.webDavSync.saveConfig(
-                                serverUrl = serverUrl,
-                                username = username,
-                                password = password,
-                                remotePath = remotePath,
-                                passphrase = passphrase,
-                                allowInsecureHttp = allowInsecureHttp,
-                                enabled = enabled,
-                            )
-                            if (enabled) {
-                                scope.launch { app.webDavSync.syncNow() }
-                            }
-                        },
+                        title = stringResource(R.string.webdav_allow_http),
+                        subtitle = stringResource(R.string.webdav_allow_http_desc),
+                        checked = allowInsecureHttp,
+                        onChange = { allowInsecureHttp = it },
                     )
                 }
-            }
-            item {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedButton(
-                            enabled = !state.testing && !state.syncing && serverUrl.isNotBlank(),
-                            onClick = {
-                                scope.launch {
-                                    app.webDavSync
-                                        .testConnection(
-                                            serverUrl = serverUrl,
-                                            username = username,
-                                            password = password,
-                                            remotePath = remotePath,
-                                            allowInsecureHttp = allowInsecureHttp,
-                                        ).onSuccess {
-                                            actions.feedback(FeedbackEvent.SUCCESS)
-                                            actions.toast(resources.getString(R.string.webdav_test_success))
-                                        }
-                                }
-                            },
-                        ) {
-                            if (state.testing) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.webdav_testing))
-                            } else {
-                                Text(stringResource(R.string.webdav_test_connection))
-                            }
-                        }
-
-                        FilledTonalButton(
-                            enabled = !state.syncing && !state.testing && serverUrl.isNotBlank(),
-                            onClick = {
+                if (state.prefs.isConfigured || state.connectionVerified) {
+                    item {
+                        SwitchRow(
+                            title = stringResource(R.string.webdav_enable_auto),
+                            subtitle = stringResource(R.string.webdav_enable_auto_desc),
+                            checked = state.prefs.enabled,
+                            onChange = { enabled ->
                                 app.webDavSync.saveConfig(
                                     serverUrl = serverUrl,
                                     username = username,
@@ -279,111 +291,167 @@ private fun WebDavSyncSection() {
                                     remotePath = remotePath,
                                     passphrase = passphrase,
                                     allowInsecureHttp = allowInsecureHttp,
-                                    enabled = state.prefs.enabled || state.connectionVerified,
+                                    enabled = enabled,
                                 )
-                                scope.launch {
-                                    app.webDavSync.syncNow().onSuccess { outcome ->
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(
-                                            resources.getString(
-                                                R.string.webdav_sync_done_toast,
-                                                outcome.mergeResult.pulledCount,
-                                                outcome.mergeResult.pushedCount,
-                                            ),
-                                        )
-                                    }
+                                if (enabled) {
+                                    scope.launch { app.webDavSync.syncNow() }
                                 }
                             },
+                        )
+                    }
+                }
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (state.syncing) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.webdav_syncing))
-                            } else {
-                                Text(
-                                    stringResource(
-                                        if (state.prefs.isConfigured) R.string.sync_now else R.string.webdav_save_and_sync,
-                                    ),
-                                )
+                            OutlinedButton(
+                                enabled = !state.testing && !state.syncing && serverUrl.isNotBlank(),
+                                onClick = {
+                                    scope.launch {
+                                        app.webDavSync
+                                            .testConnection(
+                                                serverUrl = serverUrl,
+                                                username = username,
+                                                password = password,
+                                                remotePath = remotePath,
+                                                allowInsecureHttp = allowInsecureHttp,
+                                            ).onSuccess {
+                                                actions.feedback(FeedbackEvent.SUCCESS)
+                                                actions.toast(resources.getString(R.string.webdav_test_success))
+                                            }
+                                    }
+                                },
+                            ) {
+                                if (state.testing) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.webdav_testing))
+                                } else {
+                                    Text(stringResource(R.string.webdav_test_connection))
+                                }
+                            }
+
+                            FilledTonalButton(
+                                enabled = !state.syncing && !state.testing && serverUrl.isNotBlank(),
+                                onClick = {
+                                    app.webDavSync.saveConfig(
+                                        serverUrl = serverUrl,
+                                        username = username,
+                                        password = password,
+                                        remotePath = remotePath,
+                                        passphrase = passphrase,
+                                        allowInsecureHttp = allowInsecureHttp,
+                                        enabled = state.prefs.enabled || state.connectionVerified,
+                                    )
+                                    scope.launch {
+                                        app.webDavSync.syncNow().onSuccess { outcome ->
+                                            actions.feedback(FeedbackEvent.SUCCESS)
+                                            actions.toast(
+                                                resources.getString(
+                                                    R.string.webdav_sync_done_toast,
+                                                    outcome.mergeResult.pulledCount,
+                                                    outcome.mergeResult.pushedCount,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
+                            ) {
+                                if (state.syncing) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.webdav_syncing))
+                                } else {
+                                    Text(
+                                        stringResource(
+                                            if (state.prefs.isConfigured) R.string.sync_now else R.string.webdav_save_and_sync,
+                                        ),
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    InfoLine(
-                        stringResource(R.string.webdav_encryption_status),
-                        stringResource(
-                            if (passphrase.isNotEmpty() || state.prefs.hasPassphrase) {
-                                R.string.webdav_encryption_on
-                            } else {
-                                R.string.webdav_encryption_off
-                            },
-                        ),
-                    )
-                    state.prefs.lastSyncAt?.let { ts ->
-                        InfoLine(stringResource(R.string.sync_last), syncStamp(ts))
                         InfoLine(
-                            stringResource(R.string.webdav_last_result),
+                            stringResource(R.string.webdav_encryption_status),
                             stringResource(
-                                R.string.webdav_sync_stats,
-                                state.prefs.lastPulledCount,
-                                state.prefs.lastPushedCount,
-                                state.prefs.lastConflictCount,
+                                if (passphrase.isNotEmpty() || state.prefs.hasPassphrase) {
+                                    R.string.webdav_encryption_on
+                                } else {
+                                    R.string.webdav_encryption_off
+                                },
                             ),
                         )
-                    }
+                        state.prefs.lastSyncAt?.let { ts ->
+                            InfoLine(stringResource(R.string.sync_last), syncStamp(ts))
+                            InfoLine(
+                                stringResource(R.string.webdav_last_result),
+                                stringResource(
+                                    R.string.webdav_sync_stats,
+                                    state.prefs.lastPulledCount,
+                                    state.prefs.lastPushedCount,
+                                    state.prefs.lastConflictCount,
+                                ),
+                            )
+                        }
 
-                    state.lastError?.let { err ->
-                        val extraContext =
-                            remember(state.prefs.serverUrl, state.prefs.remotePath, state.prefs.hasPassphrase, err) {
-                                buildMap {
-                                    put("source", "WebDavSync")
-                                    put("remotePath", state.prefs.remotePath)
-                                    put("encrypted", state.prefs.hasPassphrase.toString())
-                                    put("raw", err)
-                                }
-                            }
-                        MintErrorBanner(
-                            message = err,
-                            modifier = Modifier.padding(top = 4.dp),
-                            primaryActionLabel = stringResource(R.string.error_banner_retry),
-                            onPrimaryAction = {
-                                scope.launch {
-                                    app.webDavSync.syncNow().onSuccess { outcome ->
-                                        actions.feedback(FeedbackEvent.SUCCESS)
-                                        actions.toast(
-                                            resources.getString(
-                                                R.string.webdav_sync_done_toast,
-                                                outcome.mergeResult.pulledCount,
-                                                outcome.mergeResult.pushedCount,
-                                            ),
-                                        )
+                        state.lastError?.let { err ->
+                            val extraContext =
+                                remember(state.prefs.serverUrl, state.prefs.remotePath, state.prefs.hasPassphrase, err) {
+                                    buildMap {
+                                        put("source", "WebDavSync")
+                                        put("remotePath", state.prefs.remotePath)
+                                        put("encrypted", state.prefs.hasPassphrase.toString())
+                                        put("raw", err)
                                     }
                                 }
-                            },
-                            primaryActionEnabled = !state.syncing,
-                            trailingAction = {
-                                CopyErrorButton(
-                                    errorSummary = err,
-                                    extraContext = extraContext,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            },
-                        )
-                    }
+                            MintErrorBanner(
+                                message = err,
+                                modifier = Modifier.padding(top = 4.dp),
+                                primaryActionLabel = stringResource(R.string.error_banner_retry),
+                                onPrimaryAction = {
+                                    scope.launch {
+                                        app.webDavSync.syncNow().onSuccess { outcome ->
+                                            actions.feedback(FeedbackEvent.SUCCESS)
+                                            actions.toast(
+                                                resources.getString(
+                                                    R.string.webdav_sync_done_toast,
+                                                    outcome.mergeResult.pulledCount,
+                                                    outcome.mergeResult.pushedCount,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
+                                primaryActionEnabled = !state.syncing,
+                                trailingAction = {
+                                    CopyErrorButton(
+                                        errorSummary = err,
+                                        extraContext = extraContext,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                },
+                            )
+                        }
 
-                    if (state.prefs.isConfigured) {
-                        TextButton(
-                            onClick = { showDisconnectConfirm = true },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Text(stringResource(R.string.webdav_disconnect))
+                        if (state.prefs.isConfigured) {
+                            TextButton(
+                                onClick = { showDisconnectConfirm = true },
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            ) {
+                                Text(stringResource(R.string.webdav_disconnect))
+                            }
                         }
                     }
                 }
             }
         }
 
-        if (state.prefs.isConfigured) {
+        if (expanded && state.prefs.isConfigured) {
             ExpressiveGroup(title = stringResource(R.string.webdav_backups_section)) {
                 item {
                     Row(
