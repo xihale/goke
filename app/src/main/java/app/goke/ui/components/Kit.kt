@@ -301,7 +301,8 @@ fun MintEditorScreen(
                     IconButton(onClick = { pageMenu = true }) {
                         Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
                     }
-                    DropdownMenu(pageMenu, { pageMenu = false }, properties = noFocusPopup) {
+                    val menuColor = (app.goke.ui.theme.LocalOpaqueColorScheme.current ?: MaterialTheme.colorScheme).surfaceContainer
+                    DropdownMenu(pageMenu, { pageMenu = false }, containerColor = menuColor, properties = noFocusPopup) {
                         DropdownMenuItem(
                             text = { Text(deleteConfirmLabel) },
                             leadingIcon = { Icon(Icons.Rounded.Delete, null) },
@@ -1065,7 +1066,10 @@ fun FloatingNavBar(
             }
         }
 
-    val isMoving = !reduce && (isDragging || abs(travel.value - selectedIndex.toFloat()) > 0.06f)
+    val isMoving by
+        remember(selectedIndex, reduce) {
+            androidx.compose.runtime.derivedStateOf { !reduce && (isDragging || abs(travel.value - selectedIndex.toFloat()) > 0.06f) }
+        }
 
     LaunchedEffect(selectedIndex, reduce, isDragging) {
         if (isDragging) return@LaunchedEffect
@@ -1259,7 +1263,7 @@ fun FloatingNavBar(
                         } else {
                             Modifier
                                 .clip(CircleShape)
-                                .background(bar)
+                                .background(if (globalWallpaper) barOpaque else bar)
                         },
                     ),
         )

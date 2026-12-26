@@ -216,7 +216,7 @@ class CalendarTimelinePreviewShotsTest {
         // Cancel tap-to-place and switch to 3-Day mode
         rule.onNodeWithText("取消").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("3日").performClick()
+        rule.onNodeWithText("叁").performClick()
         rule.waitForIdle()
         saveShot("android_calendar_3day")
     }

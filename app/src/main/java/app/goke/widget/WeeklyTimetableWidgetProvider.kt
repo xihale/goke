@@ -94,10 +94,14 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
                 remove(offsetKey(id))
             }
         }
+        for (id in appWidgetIds) {
+            cleanupWidgetFiles(context, id)
+        }
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
+        cleanupWidgetFiles(context, widgetId = null)
         WidgetKit.syncTickAlarm(context, excludingProvider = WeeklyTimetableWidgetProvider::class.java)
     }
 
@@ -213,9 +217,10 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_weekly_timetable)
             val rendered = WeeklyTimetableRenderer.render(ctx, snap, st, size, now, weekOffset)
-            val gridUri = saveWidgetBitmapUri(ctx, widgetId, rendered.bitmap)
+            val gridUri = saveWidgetBitmapUri(ctx, widgetId, size, rendered.bitmap)
             if (gridUri != null) {
                 views.setImageViewUri(R.id.weekly_grid, gridUri)
+                rendered.bitmap.recycle()
             } else {
                 views.setImageViewBitmap(R.id.weekly_grid, rendered.bitmap)
             }
@@ -272,9 +277,34 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             return views
         }
 
+        private val uriSeq =
+            java.util.concurrent.atomic
+                .AtomicLong(0L)
+
+        private fun cleanupWidgetFiles(
+            ctx: Context,
+            widgetId: Int?,
+        ) {
+            runCatching {
+                val dir = File(ctx.cacheDir, "widgets")
+                if (!dir.exists()) return@runCatching
+                val prefix = widgetId?.let { "weekly_${it}_" } ?: "weekly_"
+                dir.listFiles()?.forEach { f ->
+                    if (f.name.startsWith(prefix)) {
+                        runCatching {
+                            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                            ctx.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        f.delete()
+                    }
+                }
+            }
+        }
+
         private fun saveWidgetBitmapUri(
             ctx: Context,
             widgetId: Int,
+            size: WidgetKit.SizeClass,
             bitmap: Bitmap,
         ): android.net.Uri? =
             runCatching {
@@ -283,9 +313,16 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
                 val nowMs = System.currentTimeMillis()
                 dir.listFiles()?.forEach { f ->
                     // 避免并发刷新时删掉 Launcher 尚未异步解码完成的上一帧 PNG
-                    if (f.name.startsWith(prefix) && nowMs - f.lastModified() > 10_000L) f.delete()
+                    if (f.name.startsWith(prefix) && nowMs - f.lastModified() > 10_000L) {
+                        runCatching {
+                            val oldUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                            ctx.revokeUriPermission(oldUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        f.delete()
+                    }
                 }
-                val file = File(dir, "$prefix$nowMs.png")
+                val seq = uriSeq.incrementAndGet()
+                val file = File(dir, "$prefix${size.widthDp}x${size.heightDp}_${nowMs}_$seq.png")
                 file.outputStream().use { out ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                 }

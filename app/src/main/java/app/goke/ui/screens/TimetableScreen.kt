@@ -250,6 +250,7 @@ import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTimeBoundaryEpoch
 import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
+import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.MintColors
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayFull
@@ -841,7 +842,7 @@ fun TimetableScreen() {
                                     .heightIn(min = 32.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .let {
-                                        if (hasWallpaper) {
+                                        if (hasWallpaper && LocalLiquidGlassEnabled.current) {
                                             it.liquidGlass(RoundedCornerShape(999.dp), LiquidGlassStyle.Tinted)
                                         } else {
                                             it.background(MaterialTheme.colorScheme.primaryContainer)

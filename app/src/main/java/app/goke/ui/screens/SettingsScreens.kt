@@ -191,6 +191,7 @@ import app.goke.ui.liveSnapshot
 import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalForegroundBlurDp
+import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1933,11 +1934,17 @@ fun AppearanceScreen(onBack: () -> Unit) {
                                             Modifier
                                                 .fillMaxWidth()
                                                 .height(26.dp)
-                                                .liquidGlass(
-                                                    shape = CircleShape,
-                                                    style = LiquidGlassStyle.Regular,
-                                                    backdropOverride = previewBackdrop,
-                                                ),
+                                                .let { mod ->
+                                                    if (LocalLiquidGlassEnabled.current) {
+                                                        mod.liquidGlass(
+                                                            shape = CircleShape,
+                                                            style = LiquidGlassStyle.Regular,
+                                                            backdropOverride = previewBackdrop,
+                                                        )
+                                                    } else {
+                                                        mod.clip(CircleShape).background(scheme.surfaceContainerHigh)
+                                                    }
+                                                },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(

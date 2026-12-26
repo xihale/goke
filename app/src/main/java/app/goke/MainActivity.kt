@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
                     }
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            GokeTheme(settings) {
+            GokeTheme(settings, allowGlobalWallpaper = true) {
                 GokeRoot(app, incoming.value) { incoming.value = null }
             }
         }

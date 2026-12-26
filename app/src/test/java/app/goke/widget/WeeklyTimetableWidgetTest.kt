@@ -301,9 +301,8 @@ class WeeklyTimetableWidgetTest {
             assertTrue("Width $w exceeds max", w <= WeeklyTimetableRenderer.MAX_BITMAP_DIM_PX)
             assertTrue("Height $h exceeds max", h <= WeeklyTimetableRenderer.MAX_BITMAP_DIM_PX)
             assertTrue("Area ${w * h} exceeds max", w * h <= WeeklyTimetableRenderer.MAX_BITMAP_PIXELS)
-            // RGB_565 = 2 bytes per pixel; must stay well under 400 KB per variant
-            val bytes = w * h * 2
-            assertTrue("Bitmap bytes $bytes too large for Binder IPC", bytes <= 360_000)
+            // ARGB_8888 delivered as lossless PNG via FileProvider (no raw Bitmap Binder IPC limit)
+            assertTrue("Bitmap dimensions must be positive", w >= 64 && h >= 64)
         }
     }
 
@@ -361,7 +360,7 @@ class WeeklyTimetableWidgetTest {
         assertEquals(WeeklyTimetableRenderer.LayoutMode.TALL_GRID, result.mode)
         assertEquals(12, result.displayedWeek)
         assertEquals("12/21 - 12/27", result.dateRangeText)
-        assertEquals(Bitmap.Config.RGB_565, result.bitmap.config)
+        assertEquals(Bitmap.Config.ARGB_8888, result.bitmap.config)
 
         // Tuesday (colIndex = 1) has two overlapping courses at periods 5..6 -> 2 side-by-side lanes
         val tueConflicts = result.placements.filter { it.colIndex == 1 && it.startRow == 4 && it.endRow == 5 }
@@ -438,8 +437,8 @@ class WeeklyTimetableWidgetTest {
                         ),
                 )
             val wpResult = WeeklyTimetableRenderer.render(ctx, snap, styled, size, now)
-            // Top-left corner pixel should differ because wallpaper is drawn behind the paper scrim
-            assertNotEquals(plainResult.bitmap.getPixel(2, 2), wpResult.bitmap.getPixel(2, 2))
+            // Desktop weekly widget intentionally ignores timetable wallpaper to keep a clean native surface
+            assertEquals(plainResult.bitmap.getPixel(2, 2), wpResult.bitmap.getPixel(2, 2))
             assertEquals(4, WeeklyTimetableRenderer.computeInSampleSize(1920, 1920, 480, 480))
         } finally {
             wpFile.delete()

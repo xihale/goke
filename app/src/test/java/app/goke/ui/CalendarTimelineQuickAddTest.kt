@@ -114,7 +114,7 @@ class CalendarTimelineQuickAddTest {
         assertEquals(0, (created.blockStart?.minute ?: -1) % 15)
 
         // Switch to 3-Day mode and tap tomorrow's column
-        rule.onAllNodesWithText("3日").onFirst().performClick()
+        rule.onAllNodesWithText("叁").onFirst().performClick()
         rule.waitForIdle()
         val tomorrow = today.plusDays(1)
         rule.onNodeWithTag("timeline_day_col_$tomorrow").performTouchInput {

@@ -233,6 +233,10 @@ fun Modifier.liquidGlass(
             }
         val tintAlpha =
             when {
+                tintOverride != null && tintOverride.alpha < 0.999f -> {
+                    tintOverride.alpha
+                }
+
                 reduceMotion -> {
                     (if (dark) spec.darkTintAlpha else spec.lightTintAlpha).coerceAtLeast(0.86f)
                 }
@@ -246,7 +250,6 @@ fun Modifier.liquidGlass(
                 }
             }
 
-        val blurLayer = rememberGraphicsLayer()
         val cachedBlurEffect =
             remember(blurPx) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
@@ -260,14 +263,14 @@ fun Modifier.liquidGlass(
                     null
                 }
             }
-        val targetCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
-        val baseBackground = scheme.background
-
         val canBlur =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 !reduceMotion &&
                 cachedBlurEffect != null &&
                 backdrop != null
+        val blurLayer = if (canBlur) rememberGraphicsLayer() else null
+        val targetCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val baseBackground = scheme.background
 
         this
             .clip(shape)
@@ -277,7 +280,7 @@ fun Modifier.liquidGlass(
                 onDrawWithContent {
                     // 1. 实时背景磨砂模糊层（仅在 API 31+ 且背景已录制且非递归录制时启用）
                     var blurRendered = false
-                    if (canBlur && backdrop.hasRecording && !backdrop.isRecording) {
+                    if (canBlur && blurLayer != null && backdrop.hasRecording && !backdrop.isRecording) {
                         val rel = backdrop.relativeOffset(targetCoordsState.value)
                         if (rel != null) {
                             blurRendered =

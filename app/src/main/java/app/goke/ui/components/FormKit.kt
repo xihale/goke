@@ -615,39 +615,40 @@ fun <T> SegmentedPill(
                     )
                 }
             }
-            Row(Modifier.fillMaxWidth().fillMaxHeight()) {
-                options.forEach { (v, label) ->
-                    val on = v == selected
-                    val interaction = remember { MutableInteractionSource() }
-                    val fg by animateColorAsState(
-                        if (on) activeFg else inactiveFg,
-                        MintTheme.fastEffects(),
-                        label = "seg-pill-fg",
+        }
+        // 触控层与视觉 40dp 轨道解耦，保证每个选项满足 48dp 最小触控高度
+        Row(Modifier.fillMaxWidth().fillMaxHeight()) {
+            options.forEach { (v, label) ->
+                val on = v == selected
+                val interaction = remember { MutableInteractionSource() }
+                val fg by animateColorAsState(
+                    if (on) activeFg else inactiveFg,
+                    MintTheme.fastEffects(),
+                    label = "seg-pill-fg",
+                )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = on,
+                            interactionSource = interaction,
+                            indication = null,
+                            role = Role.RadioButton,
+                            onClick = { if (!on) onSelect(v) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        modifier = Modifier.mintPressScale(interaction, 0.96f).padding(horizontal = 4.dp),
+                        style = labelStyle,
+                        color = fg,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .selectable(
-                                selected = on,
-                                interactionSource = interaction,
-                                indication = null,
-                                role = Role.RadioButton,
-                                onClick = { if (!on) onSelect(v) },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            label,
-                            modifier = Modifier.mintPressScale(interaction, 0.96f).padding(horizontal = 4.dp),
-                            style = labelStyle,
-                            color = fg,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
             }
         }
@@ -971,11 +972,10 @@ fun MintAlertDialog(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
     shape: Shape = RoundedCornerShape(28.dp),
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    containerColor: Color = Color.Unspecified,
     dismissOnClickOutside: Boolean = true,
     dismissOnBackPress: Boolean = true,
 ) {
-    val scheme = MaterialTheme.colorScheme
     MintDialog(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
@@ -983,10 +983,12 @@ fun MintAlertDialog(
         dismissOnBackPress = dismissOnBackPress,
         maxWidth = 420.dp,
     ) {
+        val scheme = MaterialTheme.colorScheme
+        val resolvedContainerColor = if (containerColor == Color.Unspecified) scheme.surfaceContainerHigh else containerColor
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = shape,
-            color = containerColor,
+            color = resolvedContainerColor,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
         ) {
@@ -1443,7 +1445,7 @@ fun MintSheetOverlay(
                     Color.Transparent
                 }
 
-                globalWallpaper && opaqueScheme != null -> {
+                globalWallpaper && opaqueScheme != null && containerColor.alpha < 0.99f -> {
                     opaqueScheme.surfaceContainerLow
                 }
 
@@ -1455,21 +1457,21 @@ fun MintSheetOverlay(
                     containerColor
                 }
             }
-        Surface(
-            modifier =
-                surfaceModifier.then(
-                    if (sheetGlass) {
-                        Modifier.liquidGlass(shape = shape, style = LiquidGlassStyle.Sheet, tintOverride = containerColor)
-                    } else {
-                        Modifier
-                    },
-                ),
-            shape = shape,
-            color = resolvedSheetColor,
-            tonalElevation = if (sheetGlass) 0.dp else tonalElevation,
-            shadowElevation = shadowElevation,
-        ) {
-            val innerSheet: @Composable () -> Unit = {
+        val renderSheetSurface: @Composable () -> Unit = {
+            Surface(
+                modifier =
+                    surfaceModifier.then(
+                        if (sheetGlass) {
+                            Modifier.liquidGlass(shape = shape, style = LiquidGlassStyle.Sheet, tintOverride = containerColor)
+                        } else {
+                            Modifier
+                        },
+                    ),
+                shape = shape,
+                color = resolvedSheetColor,
+                tonalElevation = if (sheetGlass) 0.dp else tonalElevation,
+                shadowElevation = shadowElevation,
+            ) {
                 Column(Modifier.fillMaxWidth()) {
                     if (dragHandle) {
                         val dragState = rememberDraggableState { applyDragDelta(it) }
@@ -1497,13 +1499,13 @@ fun MintSheetOverlay(
                     content()
                 }
             }
-            if (opaqueScheme != null && !sheetGlass) {
-                CompositionLocalProvider(LocalGlobalWallpaperActive provides false) {
-                    MaterialTheme(colorScheme = opaqueScheme, content = innerSheet)
-                }
-            } else {
-                innerSheet()
+        }
+        if (opaqueScheme != null && !sheetGlass) {
+            CompositionLocalProvider(LocalGlobalWallpaperActive provides false) {
+                MaterialTheme(colorScheme = opaqueScheme, content = renderSheetSurface)
             }
+        } else {
+            renderSheetSurface()
         }
     }
 }

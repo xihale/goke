@@ -533,6 +533,7 @@ fun resolveColorScheme(
 fun GokeTheme(
     settings: Settings,
     transparentBackground: Boolean = false,
+    allowGlobalWallpaper: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dark =
@@ -547,7 +548,7 @@ fun GokeTheme(
         reduce = runCatching { !android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)
     }
     val baseScheme = resolveColorScheme(settings, dark)
-    val globalWallpaper = settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper
+    val globalWallpaper = allowGlobalWallpaper && !transparentBackground && settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper
     val cardOpacity = settings.otherCardOpacity.coerceIn(0.06f, 0.95f)
     val scheme =
         if (globalWallpaper && !transparentBackground) {

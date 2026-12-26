@@ -811,9 +811,9 @@ internal object WeeklyTimetableRenderer {
                 if (contrast >= 4.5) {
                     candidateFg
                 } else {
-                    val onLight = ColorUtils.calculateContrast(palette.primaryInk, bg)
+                    val onLight = ColorUtils.calculateContrast(0xFFF5F7FA.toInt(), bg)
                     val onDark = ColorUtils.calculateContrast(0xFF14181C.toInt(), bg)
-                    if (onLight >= onDark) palette.primaryInk else 0xFF14181C.toInt()
+                    if (onLight >= onDark) 0xFFF5F7FA.toInt() else 0xFF14181C.toInt()
                 }
             val fgAlpha = if (isFinished) 232 else 255
             val effectiveFg = ColorUtils.setAlphaComponent(fg, fgAlpha)

@@ -207,9 +207,16 @@ fun TimetableWallpaperLayer(
 ) {
     if (!style.hasWallpaper) return
     val bitmap = rememberTimetableWallpaper(style.wallpaperUpdatedAt) ?: return
-    val resolvedDim =
+    val rawDim =
         (scrimAlphaOverride ?: style.wallpaperDim)
             .coerceIn(0f, TimetableCardStyle.MAX_WALLPAPER_DIM)
+    // API 26–30 无 RenderEffect 实时模糊时，提高遮罩浓度保证磨砂卡片前景可读
+    val resolvedDim =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && blurDp > 0.dp) {
+            rawDim.coerceAtLeast(0.60f)
+        } else {
+            rawDim
+        }
     val scrimColor = MaterialTheme.colorScheme.background.copy(alpha = resolvedDim)
     val blurPx = with(LocalDensity.current) { blurDp.toPx() }
     val blurEffect =
