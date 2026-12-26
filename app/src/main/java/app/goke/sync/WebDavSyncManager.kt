@@ -53,6 +53,7 @@ class WebDavSyncManager(
     private val scope: CoroutineScope,
     private val client: WebDavClient = WebDavClient(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val debounceMs: Long = DEBOUNCE_MS,
 ) {
     private val _state = MutableStateFlow(WebDavSyncState(prefs = store.load()))
     val state: StateFlow<WebDavSyncState> = _state.asStateFlow()
@@ -130,18 +131,32 @@ class WebDavSyncManager(
         if (applyingRemote) return
         val prefs = _state.value.prefs
         if (!prefs.enabled || !prefs.isConfigured) return
-        requestDebouncedSync()
+        requestDebouncedSync(delayMs = debounceMs, respectResumeCooldown = false)
     }
 
-    fun requestDebouncedSync(delayMs: Long = DEBOUNCE_MS) {
+    fun requestDebouncedSync(
+        delayMs: Long = debounceMs,
+        respectResumeCooldown: Boolean = false,
+    ) {
         val prefs = _state.value.prefs
         if (!prefs.enabled || !prefs.isConfigured) return
+        if (respectResumeCooldown && isWithinForegroundResumeCooldown(prefs)) return
         debounceJob?.cancel()
         debounceJob =
             scope.launch(Dispatchers.IO) {
                 delay(delayMs)
                 runCatching { syncNow() }
             }
+    }
+
+    internal suspend fun awaitPendingDebouncedSync() {
+        debounceJob?.join()
+    }
+
+    private fun isWithinForegroundResumeCooldown(prefs: WebDavPrefs): Boolean {
+        val lastSyncAt = prefs.lastSyncAt ?: return false
+        val elapsed = clock() - lastSyncAt
+        return elapsed in 0 until FOREGROUND_RESUME_COOLDOWN_MS
     }
 
     suspend fun syncNow(): Result<WebDavSyncOutcome> =
@@ -307,6 +322,7 @@ class WebDavSyncManager(
 
     companion object {
         const val DEBOUNCE_MS = 3_000L
-        const val REMOTE_BACKUP_INTERVAL_MS = 60L * 60L * 1000L
+        const val FOREGROUND_RESUME_COOLDOWN_MS = 10L * 60L * 1000L
+        const val REMOTE_BACKUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
     }
 }
