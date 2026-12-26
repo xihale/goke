@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -805,5 +806,82 @@ class FocusFlowTest {
         rule.mainClock.advanceTimeByFrame()
 
         rule.onNodeWithText(ctx.getString(R.string.focus_completed_title)).assertDoesNotExist()
+    }
+
+    @Test
+    fun focusStatsEmptyStateGoTodoButtonNavigatesToTodoTab() {
+        seedTasksAndClearSessions(emptyList())
+
+        lateinit var navRef: Nav
+        rule.setContent {
+            val nav = remember { Nav(initialTab = Tab.ME).apply { push(Route.FocusStats) } }
+            navRef = nav
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_stats_go_todo_btn").assertIsDisplayed()
+        saveShot("focus_stats_empty_with_todo_cta")
+        rule.onNodeWithTag("focus_stats_go_todo_btn").performClick()
+        rule.waitForIdle()
+
+        assertEquals(Tab.TODO, navRef.tab)
+        assertFalse("Navigating to Tab.TODO should clear pushed routes", navRef.onRoute)
+    }
+
+    @Test
+    fun focusStatsSevenDayTrendChartGivesZeroAndNonZeroBarsIdenticalPlotHeights() {
+        val task = Task(id = "t-trend-align", title = "数据结构刷题")
+        val nowMs = System.currentTimeMillis()
+        // Only today (index 6) has a session; days 0..5 have 0 minutes
+        val session =
+            FocusSession(
+                id = "s-trend-today",
+                taskId = task.id,
+                courseId = null,
+                mode = FocusMode.POMODORO,
+                startedAt = nowMs - 30 * 60_000L,
+                endedAt = nowMs - 5 * 60_000L,
+                focusedMinutes = 25,
+                status = FocusSessionStatus.COMPLETED,
+            )
+        seedFocusHistory(emptyList(), listOf(task), listOf(session))
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        saveShot("focus_stats_trend_aligned")
+
+        val zeroBarPlot = rule.onNodeWithTag("focus_stats_trend_plot_0").getBoundsInRoot()
+        val nonZeroBarPlot = rule.onNodeWithTag("focus_stats_trend_plot_6").getBoundsInRoot()
+        val zeroHeightDp = zeroBarPlot.bottom.value - zeroBarPlot.top.value
+        val nonZeroHeightDp = nonZeroBarPlot.bottom.value - nonZeroBarPlot.top.value
+        assertEquals(
+            "0-minute and non-zero trend bars must share identical plot box height",
+            nonZeroHeightDp,
+            zeroHeightDp,
+            0.5f,
+        )
+        assertEquals(
+            "0-minute and non-zero trend bars must align on the same baseline",
+            nonZeroBarPlot.bottom.value,
+            zeroBarPlot.bottom.value,
+            0.5f,
+        )
     }
 }

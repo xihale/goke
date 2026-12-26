@@ -1,5 +1,6 @@
 package app.goke.focus
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -14,6 +15,7 @@ import app.goke.R
 import app.goke.core.focus.FocusPhase
 import app.goke.core.model.FocusMode
 import app.goke.notify.Notifications
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -40,11 +42,36 @@ class FocusTimerService : Service() {
             ACTION_STOP -> {
                 if (manager != null) {
                     app.scope.launch {
-                        manager.stopAndSave()
+                        if (!app.repo.ready.value) {
+                            app.repo.ready.first { it }
+                        }
+                        if (manager.state.value.active == null && manager.hasPersistedSession()) {
+                            manager.restore(allowStartForegroundService = false)
+                        }
+                        val stoppingUi = manager.state.value
+                        val stoppingActive = stoppingUi.active
+                        val saved = manager.stopAndSave(stopService = false)
+                        stopForegroundCompat()
+                        stopSelf(startId)
+                        if (stoppingActive != null && stoppingActive.phase == FocusPhase.WORK) {
+                            val body =
+                                if (saved != null) {
+                                    getString(R.string.focus_saved_toast, saved.focusedMinutes)
+                                } else {
+                                    getString(R.string.focus_short_discarded)
+                                }
+                            Notifications.postFocusStopFeedback(
+                                ctx = this@FocusTimerService,
+                                taskId = stoppingActive.taskId,
+                                title = stoppingUi.taskTitle.ifBlank { getString(R.string.focus_title) },
+                                body = body,
+                            )
+                        }
                     }
+                } else {
+                    stopForegroundCompat()
+                    stopSelf(startId)
                 }
-                stopForegroundCompat()
-                stopSelf()
                 return START_NOT_STICKY
             }
         }
@@ -52,8 +79,21 @@ class FocusTimerService : Service() {
         val uiState = manager?.state?.value
         val active = uiState?.active
         if (active == null) {
+            if (app != null && manager != null && manager.hasPersistedSession()) {
+                app.scope.launch {
+                    if (!app.repo.ready.value) {
+                        app.repo.ready.first { it }
+                    }
+                    manager.restore(allowStartForegroundService = true)
+                    if (manager.state.value.active == null) {
+                        stopForegroundCompat()
+                        stopSelf(startId)
+                    }
+                }
+                return START_STICKY
+            }
             stopForegroundCompat()
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
@@ -94,15 +134,19 @@ class FocusTimerService : Service() {
             } else {
                 0
             }
-        runCatching {
+        try {
             ServiceCompat.startForeground(
                 this,
                 Notifications.NOTIFY_FOCUS_TIMER_ID,
                 notification,
                 fgsType,
             )
+        } catch (e: RuntimeException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                // Android 12+/15+ background FGS restriction; keep completion alarm scheduled.
+            }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -121,11 +165,15 @@ class FocusTimerService : Service() {
         const val ACTION_STOP = "app.goke.focus.ACTION_STOP"
 
         fun startOrUpdate(context: Context) {
-            runCatching {
+            try {
                 ContextCompat.startForegroundService(
                     context,
                     Intent(context, FocusTimerService::class.java).setAction(ACTION_START_OR_UPDATE),
                 )
+            } catch (e: RuntimeException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                    // Android 12+/15+ background restriction; completion alarm remains scheduled.
+                }
             }
         }
 
