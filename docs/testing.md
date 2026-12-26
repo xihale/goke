@@ -3,7 +3,8 @@
 ## 常用开发命令
 
 ```bash
-./gradlew :core:test :script:test          # 纯 JVM 单元测试（JUnit 5）
+./gradlew :core:test :script:test          # 纯 JVM 单元测试（JUnit 5，:core:test 默认排除 @Tag("benchmark")）
+./gradlew :core:benchmarkTest              # :core 纯 JVM 微基准测试（显式运行 @Tag("benchmark")，不纳入 CI 门禁）
 ./gradlew :app:testDebugUnitTest           # Robolectric 渲染冒烟 + 截图输出 app/build/shots/
 ./gradlew :app:assembleDebug               # Debug APK（包名 app.goke.debug）
 ./gradlew spotlessCheck                    # ktlint 格式检查（spotlessApply 自动修复）

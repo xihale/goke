@@ -55,7 +55,8 @@ git -C adapters rev-parse HEAD > .adapters-ref                                  
 python3 scripts/check_adapters_ref.py                                                            # 校验 .adapters-ref（与 CI changes 门禁一致）
 
 # Android 构建、测试与规范检查
-./gradlew :core:test                                       # :core JUnit 5 JVM 单测
+./gradlew :core:test                                       # :core JUnit 5 JVM 单测（默认排除 @Tag("benchmark")）
+./gradlew :core:benchmarkTest                              # :core JVM 微基准测试（仅运行 @Tag("benchmark")，不纳入 CI 门禁）
 ./gradlew :app:testDebugUnitTest                           # :app Robolectric 冒烟 + 截图 app/build/shots/
 ./gradlew :app:assembleDebug                               # 构建 Debug APK
 ./gradlew :app:lintDebug                                   # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）

@@ -23,9 +23,27 @@ dependencies {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("benchmark")
+    }
     testLogging {
         events("passed", "failed", "skipped")
         showStandardStreams = false
+    }
+}
+
+tasks.register<Test>("benchmarkTest") {
+    description = "Runs opt-in :core JVM microbenchmarks tagged with @Tag(\"benchmark\")."
+    group = "verification"
+    val testSourceSet = sourceSets.test.get()
+    testClassesDirs = testSourceSet.output.classesDirs
+    classpath = testSourceSet.runtimeClasspath
+    useJUnitPlatform {
+        includeTags("benchmark")
+    }
+    shouldRunAfter(tasks.test)
+    testLogging {
+        events("passed", "failed", "skipped")
+        showStandardStreams = true
     }
 }

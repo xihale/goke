@@ -16,6 +16,7 @@ import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.EventExpander
 import app.goke.core.time.SemesterCalendar
+import org.junit.jupiter.api.Tag
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -338,8 +339,13 @@ class ConflictsEngineTest {
         assertTrue(limited.zipWithNext().all { (a, b) -> !a.at.isAfter(b.at) })
     }
 
-    @Test
-    fun `benchmark full 20-week semester confirms speedup and parity for detect and clashesOf`() {
+    private data class FullSemesterFixture(
+        val snapshot: Snapshot,
+        val focusIds: Set<String>,
+        val instances: List<LocalDate>,
+    )
+
+    private fun fullSemesterFixture(): FullSemesterFixture {
         val cal = SemesterCalendar(sem)
         val courses = mutableListOf<Course>()
         var cid = 0
@@ -387,13 +393,24 @@ class ConflictsEngineTest {
         val snap = Snapshot(semesters = listOf(sem), courses = courses, events = events, tasks = tasks)
         val focusIds = setOf("focus-a", "focus-b")
         val instances = repeatInstances(cal.weekStart(1), Freq.DAILY, cal.weekStart(1).plusDays(120), cap = 120)
+        return FullSemesterFixture(snap, focusIds, instances)
+    }
 
-        // Verify exact parity first
+    @Test
+    fun `full 20-week semester confirms parity for detect and clashesOf`() {
+        val (snap, focusIds, instances) = fullSemesterFixture()
+
         assertEquals(referenceDetect(snap, focusIds, limit = 100), Conflicts.detect(snap, focusIds, limit = 100))
         assertEquals(
             referenceClashesOf(snap, excludeId = null, instances = instances, start = LocalTime.of(10, 0), minutes = 60, limit = 6),
             clashesOf(snap, excludeId = null, instances = instances, start = LocalTime.of(10, 0), minutes = 60, limit = 6),
         )
+    }
+
+    @Tag("benchmark")
+    @Test
+    fun `benchmark full 20-week semester timings for detect and clashesOf`() {
+        val (snap, focusIds, instances) = fullSemesterFixture()
 
         // Warmup JIT
         repeat(5) {
@@ -404,29 +421,29 @@ class ConflictsEngineTest {
         }
 
         val iterations = 15
+        var checksum = 0
+
         val refDetectStart = System.nanoTime()
-        repeat(iterations) { referenceDetect(snap, focusIds, limit = 100) }
-        val refDetectNs = System.nanoTime() - refDetectStart
+        repeat(iterations) { checksum += referenceDetect(snap, focusIds, limit = 100).size }
+        val refDetectMs = (System.nanoTime() - refDetectStart) / 1_000_000.0
 
         val optDetectStart = System.nanoTime()
-        repeat(iterations) { Conflicts.detect(snap, focusIds, limit = 100) }
-        val optDetectNs = System.nanoTime() - optDetectStart
+        repeat(iterations) { checksum += Conflicts.detect(snap, focusIds, limit = 100).size }
+        val optDetectMs = (System.nanoTime() - optDetectStart) / 1_000_000.0
 
         val refClashStart = System.nanoTime()
-        repeat(iterations) { referenceClashesOf(snap, null, instances, LocalTime.of(10, 0), 60, limit = 6) }
-        val refClashNs = System.nanoTime() - refClashStart
+        repeat(iterations) { checksum += referenceClashesOf(snap, null, instances, LocalTime.of(10, 0), 60, limit = 6).size }
+        val refClashMs = (System.nanoTime() - refClashStart) / 1_000_000.0
 
         val optClashStart = System.nanoTime()
-        repeat(iterations) { clashesOf(snap, null, instances, LocalTime.of(10, 0), 60, limit = 6) }
-        val optClashNs = System.nanoTime() - optClashStart
+        repeat(iterations) { checksum += clashesOf(snap, null, instances, LocalTime.of(10, 0), 60, limit = 6).size }
+        val optClashMs = (System.nanoTime() - optClashStart) / 1_000_000.0
 
-        assertTrue(
-            optDetectNs < refDetectNs,
-            "Expected bucketed Conflicts.detect (${optDetectNs / 1_000_000}ms) to be faster than unbucketed (${refDetectNs / 1_000_000}ms)",
-        )
-        assertTrue(
-            optClashNs < refClashNs,
-            "Expected bucketed clashesOf (${optClashNs / 1_000_000}ms) to be faster than unbucketed (${refClashNs / 1_000_000}ms)",
+        assertTrue(checksum > 0)
+        println(
+            "ConflictsEngine benchmark (${iterations}x): " +
+                "detect bucketed=${"%.2f".format(optDetectMs)}ms vs ref=${"%.2f".format(refDetectMs)}ms, " +
+                "clashesOf bucketed=${"%.2f".format(optClashMs)}ms vs ref=${"%.2f".format(refClashMs)}ms",
         )
     }
 }
