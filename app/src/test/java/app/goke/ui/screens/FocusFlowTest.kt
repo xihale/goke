@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
@@ -22,7 +23,10 @@ import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.focus.FocusPhase
+import app.goke.core.model.Course
 import app.goke.core.model.FocusMode
+import app.goke.core.model.FocusSession
+import app.goke.core.model.FocusSessionStatus
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
@@ -327,6 +331,121 @@ class FocusFlowTest {
         rule.waitForIdle()
 
         assertEquals(Route.FocusTimer(openTask.id), navRef.topEntry?.route)
+    }
+
+    private fun seedFocusHistory(
+        courses: List<Course>,
+        tasks: List<Task>,
+        sessions: List<FocusSession>,
+    ) {
+        runBlocking {
+            app.repo.load()
+            val snap = app.repo.snapshot.value
+            val changes =
+                buildList<Change> {
+                    snap.courses.forEach { add(Change.Remove(it)) }
+                    snap.tasks.forEach { add(Change.Remove(it)) }
+                    snap.focusSessions.forEach { add(Change.Remove(it)) }
+                    courses.forEach { add(Change.Add(it)) }
+                    tasks.forEach { add(Change.Add(it)) }
+                    sessions.forEach { add(Change.Add(it)) }
+                }
+            if (changes.isNotEmpty()) {
+                app.repo.commit(
+                    ChangeSet("seed-focus-history-${System.nanoTime()}", "seed", Source.MANUAL, System.currentTimeMillis(), changes),
+                    record = false,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun focusStatsLazyColumnVirtualizesLargeHistoryScrollsAndDeletes() {
+        val courseMath =
+            Course(
+                id = "c-math",
+                semesterId = "sem-1",
+                name = "高等数学",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2),
+                colorIndex = 0,
+            )
+        val courseCs =
+            Course(
+                id = "c-cs",
+                semesterId = "sem-1",
+                name = "操作系统",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2),
+                colorIndex = 1,
+            )
+        val taskMath = Task(id = "t-math", title = "微积分习题", courseId = courseMath.id, estimateMinutes = 120)
+        val taskCs = Task(id = "t-cs", title = "进程调度实验", courseId = courseCs.id, estimateMinutes = 180)
+        val taskUnlinked = Task(id = "t-unlinked", title = "英语阅读打卡")
+
+        val totalSessions = 120
+        val nowMs = System.currentTimeMillis()
+        val tasks = listOf(taskMath, taskCs, taskUnlinked)
+        val sessions =
+            (0 until totalSessions).map { idx ->
+                val task = tasks[idx % tasks.size]
+                val startedAt = nowMs - (idx + 1) * 3_600_000L
+                FocusSession(
+                    id = "s-$idx",
+                    taskId = task.id,
+                    courseId = task.courseId,
+                    mode = if (idx % 2 == 0) FocusMode.POMODORO else FocusMode.STOPWATCH,
+                    startedAt = startedAt,
+                    endedAt = startedAt + 10 * 60_000L,
+                    focusedMinutes = 10,
+                    status = FocusSessionStatus.COMPLETED,
+                )
+            }
+        seedFocusHistory(listOf(courseMath, courseCs), tasks, sessions)
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Top metrics reflect all 120 sessions
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, totalSessions)).assertIsDisplayed()
+        saveShot("focus_stats_lazy_top")
+
+        // Off-screen older timeline row is not composed initially
+        val oldestId = "s-${totalSessions - 1}"
+        rule.onNodeWithTag("focus_timeline_row_$oldestId").assertDoesNotExist()
+
+        // Scrolling reaches the oldest timeline row
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-$oldestId")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_$oldestId").assertIsDisplayed()
+        saveShot("focus_stats_lazy_scrolled")
+
+        // Deleting a session updates repository state and top totals
+        rule.onNodeWithTag("focus_timeline_delete_$oldestId").performClick()
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions.size == totalSessions - 1
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_$oldestId").assertDoesNotExist()
+
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("metrics")
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, totalSessions - 1)).assertIsDisplayed()
     }
 
     @Test

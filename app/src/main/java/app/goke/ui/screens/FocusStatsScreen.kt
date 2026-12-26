@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -13,9 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -34,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -49,7 +49,9 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
+import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
 import app.goke.ui.icons.Schedule
 import java.time.Instant
@@ -61,7 +63,6 @@ private val TIMELINE_FMT = DateTimeFormatter.ofPattern("M/d HH:mm")
 
 @Composable
 fun FocusStatsScreen(onBack: () -> Unit) {
-    val ctx = LocalContext.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
@@ -77,134 +78,140 @@ fun FocusStatsScreen(onBack: () -> Unit) {
         onBack = onBack,
     ) {
         val scheme = MaterialTheme.colorScheme
-        Column(
+        LazyColumn(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .navigationBarsPadding()
+                    .testTag("focus_stats_list"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             // Top metric cards
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FocusMetricCard(
-                    label = stringResource(R.string.focus_stats_today),
-                    value = stringResource(R.string.focus_minutes_short, summary.todayMinutes),
-                    modifier = Modifier.weight(1f),
-                )
-                FocusMetricCard(
-                    label = stringResource(R.string.focus_stats_week),
-                    value = stringResource(R.string.focus_minutes_short, summary.weekMinutes),
-                    modifier = Modifier.weight(1f),
-                )
-                FocusMetricCard(
-                    label = stringResource(R.string.focus_stats_sessions),
-                    value = stringResource(R.string.focus_stats_sessions_count, summary.totalSessions),
-                    modifier = Modifier.weight(1f),
-                )
+            item(key = "metrics", contentType = "metrics") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FocusMetricCard(
+                        label = stringResource(R.string.focus_stats_today),
+                        value = stringResource(R.string.focus_minutes_short, summary.todayMinutes),
+                        modifier = Modifier.weight(1f),
+                    )
+                    FocusMetricCard(
+                        label = stringResource(R.string.focus_stats_week),
+                        value = stringResource(R.string.focus_minutes_short, summary.weekMinutes),
+                        modifier = Modifier.weight(1f),
+                    )
+                    FocusMetricCard(
+                        label = stringResource(R.string.focus_stats_sessions),
+                        value = stringResource(R.string.focus_stats_sessions_count, summary.totalSessions),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
 
             if (summary.totalSessions == 0) {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = scheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                item(key = "empty", contentType = "empty") {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = scheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     ) {
-                        Icon(Icons.Rounded.Schedule, null, tint = scheme.primary, modifier = Modifier.size(32.dp))
-                        Text(
-                            text = stringResource(R.string.focus_stats_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = { taskPickerOpen = true },
-                            modifier = Modifier.testTag("focus_stats_pick_task_btn"),
+                        Column(
+                            Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(stringResource(R.string.focus_pick_task))
+                            Icon(Icons.Rounded.Schedule, null, tint = scheme.primary, modifier = Modifier.size(32.dp))
+                            Text(
+                                text = stringResource(R.string.focus_stats_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                            Button(
+                                onClick = { taskPickerOpen = true },
+                                modifier = Modifier.testTag("focus_stats_pick_task_btn"),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.focus_pick_task))
+                            }
                         }
                     }
                 }
             } else {
                 // 7-day trend chart
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = scheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                item(key = "trend", contentType = "trend") {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = scheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.focus_stats_trend_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.onSurface,
-                        )
-                        val maxDayMinutes = (summary.dailyTrend.maxOfOrNull { it.focusedMinutes } ?: 1).coerceAtLeast(1)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().height(120.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Bottom,
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            for (point in summary.dailyTrend) {
-                                val fraction = (point.focusedMinutes.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.06f, 1f)
-                                Column(
-                                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Bottom,
-                                ) {
-                                    if (point.focusedMinutes > 0) {
+                            Text(
+                                text = stringResource(R.string.focus_stats_trend_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            val maxDayMinutes = (summary.dailyTrend.maxOfOrNull { it.focusedMinutes } ?: 1).coerceAtLeast(1)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(120.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                for (point in summary.dailyTrend) {
+                                    val fraction = (point.focusedMinutes.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.06f, 1f)
+                                    Column(
+                                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Bottom,
+                                    ) {
+                                        if (point.focusedMinutes > 0) {
+                                            Text(
+                                                text = point.focusedMinutes.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(1f),
+                                            contentAlignment = Alignment.BottomCenter,
+                                        ) {
+                                            Box(
+                                                modifier =
+                                                    Modifier
+                                                        .fillMaxWidth(0.62f)
+                                                        .fillMaxHeight(if (point.focusedMinutes > 0) fraction else 0.06f)
+                                                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                                        .background(
+                                                            if (point.focusedMinutes > 0) {
+                                                                scheme.primary
+                                                            } else {
+                                                                scheme.surfaceContainerHighest
+                                                            },
+                                                        ),
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
                                         Text(
-                                            text = point.focusedMinutes.toString(),
+                                            text = point.date.format(TREND_DATE_FMT),
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = scheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Spacer(Modifier.height(4.dp))
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f),
-                                        contentAlignment = Alignment.BottomCenter,
-                                    ) {
-                                        Box(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth(0.62f)
-                                                    .fillMaxHeight(if (point.focusedMinutes > 0) fraction else 0.06f)
-                                                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                                                    .background(
-                                                        if (point.focusedMinutes > 0) {
-                                                            scheme.primary
-                                                        } else {
-                                                            scheme.surfaceContainerHighest
-                                                        },
-                                                    ),
-                                        )
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = point.date.format(TREND_DATE_FMT),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                        color = scheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
                                 }
                             }
                         }
@@ -213,49 +220,50 @@ fun FocusStatsScreen(onBack: () -> Unit) {
 
                 // Per-course breakdown
                 if (summary.courseSummaries.isNotEmpty()) {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = scheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    item(key = "course_header", contentType = "section_header") {
+                        SectionLabel(
+                            text = stringResource(R.string.focus_stats_by_course),
+                            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                        )
+                    }
+                    val totalCourseMin = summary.totalMinutes.coerceAtLeast(1)
+                    itemsIndexed(
+                        items = summary.courseSummaries,
+                        key = { _, item -> "course-${item.courseId ?: "unlinked"}" },
+                        contentType = { _, _ -> "course_row" },
+                    ) { index, item ->
+                        val ratio = (item.focusedMinutes.toFloat() / totalCourseMin.toFloat()).coerceIn(0f, 1f)
+                        ExpressiveGroupItem(
+                            index = index,
+                            count = summary.courseSummaries.size,
                         ) {
-                            Text(
-                                text = stringResource(R.string.focus_stats_by_course),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                            )
-                            val totalCourseMin = summary.totalMinutes.coerceAtLeast(1)
-                            for (item in summary.courseSummaries) {
-                                val ratio = (item.focusedMinutes.toFloat() / totalCourseMin.toFloat()).coerceIn(0f, 1f)
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = item.courseName ?: stringResource(R.string.focus_stats_unlinked_course),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = scheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.focus_minutes_short, item.focusedMinutes),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                            color = scheme.primary,
-                                        )
-                                    }
-                                    LinearProgressIndicator(
-                                        progress = { ratio },
-                                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = item.courseName ?: stringResource(R.string.focus_stats_unlinked_course),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.focus_minutes_short, item.focusedMinutes),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = scheme.primary,
                                     )
                                 }
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                )
                             }
                         }
                     }
@@ -263,57 +271,57 @@ fun FocusStatsScreen(onBack: () -> Unit) {
 
                 // Per-task summary alongside Task.estimateMinutes
                 if (summary.taskSummaries.isNotEmpty()) {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = scheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    item(key = "task_header", contentType = "section_header") {
+                        SectionLabel(
+                            text = stringResource(R.string.focus_stats_by_task),
+                            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                        )
+                    }
+                    itemsIndexed(
+                        items = summary.taskSummaries,
+                        key = { _, item -> "task-${item.taskId}" },
+                        contentType = { _, _ -> "task_row" },
+                    ) { index, item ->
+                        val est = item.estimateMinutes?.takeIf { it > 0 }
+                        ExpressiveGroupItem(
+                            index = index,
+                            count = summary.taskSummaries.size,
                         ) {
-                            Text(
-                                text = stringResource(R.string.focus_stats_by_task),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                            )
-                            for (item in summary.taskSummaries) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = item.taskTitle.ifBlank { stringResource(R.string.focus_stats_deleted_task) },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = scheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        val est = item.estimateMinutes?.takeIf { it > 0 }
-                                        Text(
-                                            text =
-                                                if (est != null) {
-                                                    stringResource(R.string.focus_task_vs_estimate, item.focusedMinutes, est)
-                                                } else {
-                                                    stringResource(R.string.focus_minutes_short, item.focusedMinutes)
-                                                },
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                            color = scheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    val est = item.estimateMinutes?.takeIf { it > 0 }
-                                    if (est != null) {
-                                        val ratio = (item.focusedMinutes.toFloat() / est.toFloat()).coerceIn(0f, 1f)
-                                        LinearProgressIndicator(
-                                            progress = { ratio },
-                                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                                        )
-                                    }
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = item.taskTitle.ifBlank { stringResource(R.string.focus_stats_deleted_task) },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text =
+                                            if (est != null) {
+                                                stringResource(R.string.focus_task_vs_estimate, item.focusedMinutes, est)
+                                            } else {
+                                                stringResource(R.string.focus_minutes_short, item.focusedMinutes)
+                                            },
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (est != null) {
+                                    val ratio = (item.focusedMinutes.toFloat() / est.toFloat()).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { ratio },
+                                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                    )
                                 }
                             }
                         }
@@ -321,26 +329,31 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                 }
 
                 // Chronological session timeline
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = scheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
+                if (summary.timeline.isNotEmpty()) {
+                    item(key = "timeline_header", contentType = "section_header") {
+                        SectionLabel(
                             text = stringResource(R.string.focus_stats_timeline),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.onSurface,
+                            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
                         )
-                        for (entry in summary.timeline) {
-                            val s = entry.session
-                            val startedLabel = Instant.ofEpochMilli(s.startedAt).atZone(zone).format(TIMELINE_FMT)
+                    }
+                    itemsIndexed(
+                        items = summary.timeline,
+                        key = { _, entry -> "session-${entry.session.id}" },
+                        contentType = { _, _ -> "timeline_row" },
+                    ) { index, entry ->
+                        val s = entry.session
+                        val startedLabel =
+                            remember(s.startedAt, zone) {
+                                Instant.ofEpochMilli(s.startedAt).atZone(zone).format(TIMELINE_FMT)
+                            }
+                        val deleteDesc = stringResource(R.string.focus_delete_session_desc)
+                        ExpressiveGroupItem(
+                            index = index,
+                            count = summary.timeline.size,
+                            modifier = Modifier.testTag("focus_timeline_row_${s.id}"),
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -386,12 +399,12 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                     color = scheme.primary,
                                 )
-                                val deleteDesc = stringResource(R.string.focus_delete_session_desc)
                                 IconButton(
                                     onClick = {
                                         val cs = Edits.delete(snap, s, deleteDesc, System.currentTimeMillis())
                                         actions.commit(cs, deleteDesc)
                                     },
+                                    modifier = Modifier.testTag("focus_timeline_delete_${s.id}"),
                                 ) {
                                     Icon(
                                         Icons.Rounded.Delete,
