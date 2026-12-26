@@ -3,6 +3,7 @@ package app.goke.sync
 import android.content.Context
 import app.goke.R
 import app.goke.core.model.Snapshot
+import app.goke.core.model.isSafeAttachmentFileName
 import app.goke.core.sync.RemoteBackupInfo
 import app.goke.core.sync.SyncCryptoErrorCode
 import app.goke.core.sync.SyncCryptoException
@@ -12,6 +13,7 @@ import app.goke.core.sync.WebDavErrorCode
 import app.goke.core.sync.WebDavException
 import app.goke.core.sync.WebDavSyncOutcome
 import app.goke.core.util.MintJson
+import app.goke.data.Attachments
 import app.goke.data.Repository
 import app.goke.data.Telemetry
 import app.goke.data.WebDavCredentialVault
@@ -62,7 +64,9 @@ class WebDavSyncManager(
     val state: StateFlow<WebDavSyncState> = _state.asStateFlow()
 
     private val syncMutex = Mutex()
+    private val attachmentSyncMutex = Mutex()
     private var debounceJob: Job? = null
+    private var attachmentSyncJob: Job? = null
 
     @Volatile
     private var applyingRemote = false
@@ -214,13 +218,14 @@ class WebDavSyncManager(
                             lastEtag = conditionalEtag,
                         )
 
-                    val postSyncHash =
-                        if (conditionalEtag != null &&
+                    val isIdle304 =
+                        conditionalEtag != null &&
                             outcome.mergeResult.pulledCount == 0 &&
                             outcome.mergeResult.pushedCount == 0 &&
                             outcome.mergeResult.conflictCount == 0 &&
                             !outcome.mergeResult.discardPristineLocal
-                        ) {
+                    val postSyncHash =
+                        if (isIdle304) {
                             localHashBeforeSync
                         } else {
                             snapshotHash(outcome.mergeResult.mergedSnapshot)
@@ -237,6 +242,19 @@ class WebDavSyncManager(
                         )
                     store.save(nextPrefs)
                     _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null, connectionVerified = true) }
+                    val referenced =
+                        app.goke.core.model.AttachmentRefs
+                            .referencedFileNames(outcome.mergeResult.mergedSnapshot, includeDeleted = false)
+                    val hadSnapshotChanges = outcome.mergeResult.pulledCount > 0 || outcome.mergeResult.pushedCount > 0
+                    val needsAttachmentSync =
+                        if (isIdle304) {
+                            referenced.any { !Attachments.exists(context, it) }
+                        } else {
+                            referenced.isNotEmpty() || hadSnapshotChanges
+                        }
+                    if (needsAttachmentSync) {
+                        scheduleBackgroundAttachmentSync(cfg, outcome.mergeResult.mergedSnapshot)
+                    }
                     Result.success(outcome)
                 } catch (e: Exception) {
                     val msg = localizedError(e)
@@ -245,6 +263,49 @@ class WebDavSyncManager(
                     Result.failure(IllegalStateException(msg, e))
                 }
             }
+        }
+
+    /**
+     * Runs encrypted attachment upload/download/orphan-cleanup in the background after snapshot sync
+     * so timetable rendering and initial snapshot sync are never blocked by large binaries.
+     */
+    private fun scheduleBackgroundAttachmentSync(
+        config: WebDavConfig,
+        snapshot: Snapshot,
+    ) {
+        if (config.passphrase.isNullOrEmpty()) return
+        attachmentSyncJob?.cancel()
+        attachmentSyncJob =
+            scope.launch(Dispatchers.IO) {
+                attachmentSyncMutex.withLock {
+                    runCatching {
+                        client.syncAttachments(
+                            config = config,
+                            snapshot = snapshot,
+                            hasLocal = { fileName -> Attachments.exists(context, fileName) },
+                            readLocal = { fileName -> Attachments.readBytes(context, fileName) },
+                            writeLocal = { fileName, bytes -> Attachments.writeBytes(context, fileName, bytes) },
+                        )
+                    }.onFailure { e ->
+                        Telemetry.captureException("WebDavAttachmentSync", e)
+                    }
+                }
+            }
+    }
+
+    /** Lazily downloads a single missing attachment from WebDAV on demand when a user opens it. */
+    suspend fun ensureAttachmentDownloaded(fileName: String): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!isSafeAttachmentFileName(fileName)) return@withContext false
+            if (Attachments.exists(context, fileName)) return@withContext true
+            val prefs = _state.value.prefs
+            if (!prefs.enabled || !prefs.isConfigured) return@withContext false
+            val cfg = currentConfig(prefs)
+            if (cfg.passphrase.isNullOrEmpty()) return@withContext false
+            runCatching {
+                val plain = client.downloadAttachment(cfg, fileName) ?: return@runCatching false
+                Attachments.writeBytes(context, fileName, plain)
+            }.getOrDefault(false)
         }
 
     suspend fun refreshRemoteBackups(): Result<List<RemoteBackupInfo>> =

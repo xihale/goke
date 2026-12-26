@@ -194,6 +194,9 @@ class ChangeAndTodoTest {
         // 作息之外吸附到最近一节，课表上仍然看得见
         assertEquals(1..1, Agenda.blockRows(periods, LocalTime.of(7, 0), LocalTime.of(7, 30)))
         assertEquals(3..3, Agenda.blockRows(periods, LocalTime.of(22, 0), LocalTime.of(22, 30)))
+        // 跨午夜时段持续到当日最后一节
+        assertEquals(2..3, Agenda.blockRows(periods, LocalTime.of(9, 30), LocalTime.of(0, 30)))
+        assertEquals(3..3, Agenda.blockRows(periods, LocalTime.of(23, 30), LocalTime.of(0, 30)))
     }
 
     @Test fun `block without duration defaults to 30 minutes`() {
@@ -401,6 +404,31 @@ class ChangeAndTodoTest {
         assertTrue(done.done)
         assertEquals(LocalDateTime.of(2026, 10, 30, 18, 0), next!!.due)
         assertEquals(false, next.done)
+        val recBlock =
+            Task(
+                "rb",
+                "每周例会",
+                blockStart = LocalDateTime.of(2026, 10, 23, 19, 0),
+                blockMinutes = 60,
+                due = LocalDateTime.of(2026, 10, 23, 20, 0),
+                dueHasTime = true,
+                repeat = Recurrence(Freq.WEEKLY),
+            )
+        val (doneBlock, nextBlock) = TaskLogic.complete(recBlock, 1L, now, SequentialIds())
+        assertTrue(doneBlock.done)
+        assertEquals(LocalDateTime.of(2026, 10, 30, 19, 0), nextBlock!!.blockStart)
+        assertEquals(LocalDateTime.of(2026, 10, 30, 20, 0), nextBlock.due)
+        val recBlockOnly =
+            Task(
+                "rbo",
+                "仅时间块例会",
+                blockStart = LocalDateTime.of(2026, 10, 23, 19, 0),
+                blockMinutes = 60,
+                repeat = Recurrence(Freq.WEEKLY),
+            )
+        val (_, nextBlockOnly) = TaskLogic.complete(recBlockOnly, 1L, now, SequentialIds())
+        assertEquals(LocalDateTime.of(2026, 10, 30, 19, 0), nextBlockOnly!!.blockStart)
+        assertNull(nextBlockOnly.due)
         assertNull(TaskLogic.complete(Task("n", "x"), 1L, now).second)
     }
 

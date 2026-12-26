@@ -1,11 +1,53 @@
+import org.gradle.api.Action
+import org.gradle.api.Task
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileInputStream
+import java.nio.file.Files
 import java.util.Properties
 import javax.inject.Inject
+
+// 仅在 release 打包阶段对合并后的 lanweb/app 静态资源去注释与冗余空白，仓库源码保持可读。
+// 使用独立 Action 类避免捕获 Gradle 脚本实例，保证 Configuration Cache 兼容。
+class MinifyLanwebAssetsAction(
+    private val scriptPath: String,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        val scriptFile = File(scriptPath)
+        if (!scriptFile.isFile) return
+        val lanwebDirs =
+            task.outputs.files.files
+                .map { it.resolve("lanweb/app") }
+                .filter { it.isDirectory }
+        lanwebDirs.forEach { targetDir ->
+            val tmpDir = Files.createTempDirectory("goke-lanweb-min").toFile()
+            try {
+                val process =
+                    ProcessBuilder(
+                        "python3",
+                        scriptFile.absolutePath,
+                        "--src",
+                        targetDir.absolutePath,
+                        "--out",
+                        tmpDir.absolutePath,
+                    ).inheritIO().start()
+                val exitCode = process.waitFor()
+                if (exitCode != 0) {
+                    throw GradleException("minify_lanweb.py 执行失败（exit=$exitCode）")
+                }
+                tmpDir.listFiles()?.forEach { outFile ->
+                    outFile.copyTo(targetDir.resolve(outFile.name), overwrite = true)
+                }
+            } finally {
+                tmpDir.deleteRecursively()
+            }
+        }
+    }
+}
 
 // 通过 ValueSource 执行 git describe 以兼容 Gradle Configuration Cache。
 abstract class GitDescribeSource : ValueSource<String, GitDescribeSource.Parameters> {
@@ -195,7 +237,9 @@ android {
                     "META-INF/**/LICENSE*",
                     "META-INF/LICENSE*",
                     "META-INF/NOTICE*",
+                    "META-INF/**/verification.properties",
                     "META-INF/com/android/build/gradle/app-metadata.properties",
+                    "okhttp3/internal/publicsuffix/*",
                     "DebugProbesKt.bin",
                     "kotlin/*.kotlin_builtins",
                     "kotlin/**/*.kotlin_builtins",
@@ -220,6 +264,9 @@ android {
             // R8 全量收缩 + 资源收缩：release 才是真实流畅度（无 JIT / 无调试开销）
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo {
+                include = false
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
             ndk {
@@ -312,6 +359,14 @@ gradle.taskGraph.whenReady {
     }
 }
 
+val minifyLanwebScript = layout.projectDirectory.file("../scripts/minify_lanweb.py").asFile
+tasks.configureEach {
+    if (name == "mergeReleaseAssets") {
+        inputs.file(minifyLanwebScript)
+        doLast(MinifyLanwebAssetsAction(minifyLanwebScript.absolutePath))
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
@@ -352,7 +407,6 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.materialkolor)
-    implementation(libs.posthog.android)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.androidx.ui.tooling)

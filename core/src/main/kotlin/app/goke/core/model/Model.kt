@@ -91,6 +91,7 @@ data class Course(
     val colorIndex: Int = 0,
     val remindMinutes: Int? = null,
     val note: String = "",
+    val attachments: List<Attachment> = emptyList(),
     val source: Source = Source.MANUAL,
     override val updatedAt: Long = 0,
     override val deletedAt: Long? = null,
@@ -207,6 +208,9 @@ data class TaskList(
         deletedAt: Long?,
     ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
 }
+
+/** 单条附件最大允许字节数（20 MB），用于本地导入、备份打包与 WebDAV 同步上限。 */
+const val MAX_ATTACHMENT_BYTES: Long = 20L * 1024L * 1024L
 
 /** 校验附件文件名是否为单层安全文件名（不含路径分隔符、NUL、`.` 或 `..`）。 */
 fun isSafeAttachmentFileName(fileName: String): Boolean {

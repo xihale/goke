@@ -1,13 +1,17 @@
 package app.goke.ui
 
 import androidx.compose.ui.unit.dp
+import app.goke.core.model.PeriodTime
 import app.goke.ui.screens.LaneBox
 import app.goke.ui.screens.Slot
+import app.goke.ui.screens.isAfterLastPeriod
 import app.goke.ui.screens.layoutSlots
 import app.goke.ui.screens.slotBlockSpan
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalTime
 
 class TimetableStackLayoutTest {
     @Test
@@ -87,5 +91,31 @@ class TimetableStackLayoutTest {
         assertEquals(false, layout.slots[0].stacked)
         assertEquals(0, layout.slots[0].lane)
         assertEquals(1, layout.slots[1].lane)
+    }
+
+    @Test
+    fun sameSpanClusterOrdersByRealStartTime() {
+        val colW = 46.dp
+        val late = LaneBox(day = 5, top = 660.dp, bottom = 718.dp, colorIndex = 1, course = false, sortKey = 23L * 3600 + 30L * 60)
+        val early = LaneBox(day = 5, top = 660.dp, bottom = 718.dp, colorIndex = 2, course = false, sortKey = 20L * 3600 + 30L * 60)
+
+        val layout = layoutSlots(listOf(late, early), colW)
+
+        assertTrue(layout.slots[0].hidden)
+        assertFalse(layout.slots[1].hidden)
+        assertEquals(listOf(1, 0), layout.groups[0])
+    }
+
+    @Test
+    fun afterLastPeriodDistinguishesOverlappingEveningFromLateNight() {
+        val periods =
+            listOf(
+                PeriodTime(11, LocalTime.of(19, 20), LocalTime.of(20, 5)),
+                PeriodTime(12, LocalTime.of(20, 10), LocalTime.of(20, 55)),
+            )
+
+        assertFalse(isAfterLastPeriod(periods, LocalTime.of(20, 30)))
+        assertTrue(isAfterLastPeriod(periods, LocalTime.of(20, 55)))
+        assertTrue(isAfterLastPeriod(periods, LocalTime.of(23, 30)))
     }
 }

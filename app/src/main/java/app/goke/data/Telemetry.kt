@@ -1,16 +1,34 @@
 package app.goke.data
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
 import app.goke.BuildConfig
-import com.posthog.PersonProfiles
-import com.posthog.PostHog
-import com.posthog.PostHogEvent
-import com.posthog.android.PostHogAndroid
-import com.posthog.android.PostHogAndroidConfig
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.Properties
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 当前匿名统计告知版本号；高于旧版布尔标记 `telemetryNoticeSeen`（视为 0），老用户升级后必须重新确认。 */
 const val CURRENT_TELEMETRY_NOTICE_VERSION: Int = 2
@@ -60,11 +78,54 @@ internal interface TelemetrySink {
     fun distinctId(): String?
 }
 
-/** PostHog Android 4.x 实现：默认关闭 session replay / surveys / deep links / IP & GeoIP 富化。 */
-private class PostHogTelemetrySink : TelemetrySink {
+/**
+ * 轻量级 PostHog HTTP `/batch/` 实现：
+ * - 零第三方 SDK 依赖（复用 `HttpURLConnection` + `kotlinx.serialization.json`）；
+ * - 不采集任何 `android.os.Build` 设备指纹、session replay、surveys、deep links 或 IP/GeoIP；
+ * - 强制 `$geoip_disable = true` 与 `$process_person_profile = false`；
+ * - 遵循 `optIn()` / `optOut()`：关闭时绝不缓存或发送，并在 `optOut()` 时清空队列与本地磁盘文件；
+ * - 通过链式 `Thread.UncaughtExceptionHandler` 在崩溃时快速落盘脱敏 `$exception`（不做网络 I/O）。
+ */
+private class PostHogHttpTelemetrySink : TelemetrySink {
     @Volatile
     override var isInitialized: Boolean = false
         private set
+
+    @Volatile
+    private var optedIn: Boolean = false
+
+    @Volatile
+    private var token: String = ""
+
+    @Volatile
+    private var endpoint: String = ""
+
+    @Volatile
+    private var distinctIdValue: String? = null
+
+    @Volatile
+    private var proguardMapId: String? = null
+
+    private var queueFile: File? = null
+    private var previousExceptionHandler: Thread.UncaughtExceptionHandler? = null
+    private var uncaughtHandlerInstalled: Boolean = false
+
+    private val queueLock = Any()
+    private val queue = ArrayDeque<JsonObject>()
+    private val stepsLock = Any()
+    private val exceptionSteps = ArrayDeque<String>()
+    private val flushScheduled = AtomicBoolean(false)
+    private val isFlushing = AtomicBoolean(false)
+    private val isoFormat =
+        ThreadLocal.withInitial {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+        }
+    private val executor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "goke-telemetry").apply { isDaemon = true }
+        }
 
     override fun initialize(
         context: Context,
@@ -74,85 +135,425 @@ private class PostHogTelemetrySink : TelemetrySink {
     ) {
         if (isInitialized) return
         val appContext = context.applicationContext ?: context
-        val config =
-            PostHogAndroidConfig(
-                projectToken = token,
-                host = host,
-            ).apply {
-                this.debug = debug
-                captureApplicationLifecycleEvents = true
-                captureScreenViews = false
-                captureDeepLinks = false
-                sessionReplay = false
-                surveys = false
-                personProfiles = PersonProfiles.NEVER
-                preloadFeatureFlags = false
-                errorTrackingConfig.autoCapture = true
-                addBeforeSend(::sanitizePostHogEvent)
-            }
-        PostHogAndroid.setup(appContext, config)
+        val trimmedHost = host.trim().trimEnd('/').ifEmpty { DEFAULT_HOST }
+        this.token = token.trim()
+        this.endpoint = "$trimmedHost/batch/"
+        this.distinctIdValue = loadOrCreateDistinctId(appContext)
+        this.proguardMapId = readProguardMapId(appContext)
+        this.queueFile = File(appContext.filesDir, QUEUE_FILE_NAME)
+        installUncaughtExceptionHandler()
         isInitialized = true
     }
 
     override fun optIn() {
         if (!isInitialized) return
-        PostHog.optIn()
+        optedIn = true
+        executor.execute {
+            if (!optedIn) return@execute
+            loadQueueFromDiskIfNeeded()
+            flushNow()
+        }
     }
 
     override fun optOut() {
         if (!isInitialized) return
-        PostHog.optOut()
+        optedIn = false
+        synchronized(stepsLock) {
+            exceptionSteps.clear()
+        }
+        synchronized(queueLock) {
+            queue.clear()
+            runCatching { queueFile?.delete() }
+        }
     }
 
     override fun screen(routeKey: String) {
-        if (!isInitialized) return
-        PostHog.screen(screenTitle = routeKey)
+        if (!isInitialized || !optedIn) return
+        enqueueEvent(
+            event = "\$screen",
+            properties = mapOf("\$screen_name" to routeKey),
+        )
     }
 
     override fun capture(
         event: String,
         properties: Map<String, Any>,
     ) {
-        if (!isInitialized) return
-        PostHog.capture(event = event, properties = properties)
+        if (!isInitialized || !optedIn) return
+        enqueueEvent(event = event, properties = properties)
     }
 
     override fun captureException(
         throwable: Throwable,
         properties: Map<String, Any>,
     ) {
-        if (!isInitialized) return
-        PostHog.captureException(throwable = throwable, properties = properties)
+        if (!isInitialized || !optedIn) return
+        val eventProps = buildExceptionProperties(throwable = throwable, extra = properties, handled = true)
+        if (TelemetryFilters.shouldDropExceptionEvent(eventProps)) return
+        enqueueEvent(event = "\$exception", properties = eventProps)
     }
 
     override fun addExceptionStep(message: String) {
-        if (!isInitialized) return
-        PostHog.addExceptionStep(message)
+        if (!isInitialized || !optedIn) return
+        val clean = TelemetryFilters.sanitizeDiagnosticValue(message, MAX_STEP_CHARS)
+        if (clean.isEmpty()) return
+        synchronized(stepsLock) {
+            if (exceptionSteps.size >= MAX_EXCEPTION_STEPS) exceptionSteps.removeFirst()
+            exceptionSteps.addLast(clean)
+        }
     }
 
-    override fun distinctId(): String? {
-        if (!isInitialized) return null
-        return runCatching { PostHog.distinctId() }.getOrNull()
+    override fun distinctId(): String? = if (isInitialized) distinctIdValue else null
+
+    private fun installUncaughtExceptionHandler() {
+        if (uncaughtHandlerInstalled) return
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        previousExceptionHandler = previous
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                if (isInitialized && optedIn && !TelemetryFilters.shouldDropException(throwable)) {
+                    val eventProps =
+                        buildExceptionProperties(
+                            throwable = throwable,
+                            extra = mapOf("source" to "UncaughtException", "thread" to thread.name),
+                            handled = false,
+                        )
+                    if (!TelemetryFilters.shouldDropExceptionEvent(eventProps)) {
+                        val eventJson = buildEventJson("\$exception", eventProps)
+                        if (eventJson != null) {
+                            synchronized(queueLock) {
+                                appendToQueueLocked(eventJson)
+                                persistQueueLocked()
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // 崩溃落盘不得二次抛错覆盖原始异常
+            } finally {
+                previous?.uncaughtException(thread, throwable)
+            }
+        }
+        uncaughtHandlerInstalled = true
     }
 
-    private fun sanitizePostHogEvent(event: PostHogEvent): PostHogEvent? {
-        val props = event.properties
-        if (event.event == "\$exception" && props != null && TelemetryFilters.shouldDropExceptionEvent(props)) {
-            return null
+    private fun buildExceptionProperties(
+        throwable: Throwable,
+        extra: Map<String, Any>,
+        handled: Boolean,
+    ): LinkedHashMap<String, Any> {
+        val props = LinkedHashMap<String, Any>(extra.size + 6)
+        props.putAll(extra)
+        props["\$exception_list"] = buildExceptionList(throwable, handled)
+        props["\$exception_level"] = "error"
+        proguardMapId?.let { mapId ->
+            props["\$exception_map_id"] = mapId
+            props["map_id"] = mapId
         }
-        if (props != null) {
-            val sanitized = TelemetryFilters.sanitizeProperties(props)
-            props.clear()
-            props.putAll(sanitized)
+        val stepsSnapshot = synchronized(stepsLock) { exceptionSteps.toList() }
+        if (stepsSnapshot.isNotEmpty()) {
+            props["\$exception_steps"] = stepsSnapshot
         }
-        return event
+        return props
+    }
+
+    private fun buildExceptionList(
+        root: Throwable,
+        handled: Boolean,
+    ): List<Map<String, Any>> {
+        val items = ArrayList<Map<String, Any>>(4)
+        var current: Throwable? = root
+        var depth = 0
+        while (current != null && depth < MAX_CAUSE_DEPTH) {
+            val frames =
+                current.stackTrace.take(MAX_FRAMES_PER_EXCEPTION).map { frame ->
+                    linkedMapOf<String, Any>(
+                        "platform" to "java",
+                        "lang" to "kotlin",
+                        "function" to frame.methodName,
+                        "module" to frame.className,
+                        "lineno" to frame.lineNumber,
+                        "in_app" to frame.className.startsWith("app.goke."),
+                    ).apply {
+                        frame.fileName?.takeIf { it.isNotBlank() }?.let { put("filename", it) }
+                    }
+                }
+            val entry =
+                linkedMapOf<String, Any>(
+                    "type" to (current.javaClass.name.ifBlank { "Throwable" }),
+                    "value" to (current.message.orEmpty()),
+                    "mechanism" to
+                        mapOf(
+                            "handled" to handled,
+                            "synthetic" to false,
+                        ),
+                    "stacktrace" to
+                        mapOf(
+                            "type" to "raw",
+                            "frames" to frames,
+                        ),
+                )
+            items.add(entry)
+            current = current.cause
+            depth++
+        }
+        return items
+    }
+
+    private fun enqueueEvent(
+        event: String,
+        properties: Map<String, Any>,
+    ) {
+        val eventJson = buildEventJson(event, properties) ?: return
+        val shouldFlushImmediately: Boolean
+        synchronized(queueLock) {
+            if (!optedIn) return
+            appendToQueueLocked(eventJson)
+            shouldFlushImmediately = queue.size >= MAX_BATCH_SIZE
+        }
+        scheduleFlush(immediate = shouldFlushImmediately)
+    }
+
+    private fun buildEventJson(
+        event: String,
+        properties: Map<String, Any>,
+    ): JsonObject? {
+        val id = distinctIdValue ?: return null
+        val sanitized = TelemetryFilters.sanitizeProperties(properties)
+        sanitized["\$geoip_disable"] = true
+        sanitized["\$process_person_profile"] = false
+        sanitized["\$lib"] = LIB_NAME
+        sanitized["\$app_version"] = BuildConfig.VERSION_NAME
+        sanitized["\$app_build"] = BuildConfig.VERSION_CODE
+        val propsJson =
+            buildJsonObject {
+                for ((key, value) in sanitized) {
+                    put(key, toJsonElement(value))
+                }
+            }
+        val timestamp = isoFormat.get()?.format(Date()).orEmpty()
+        return buildJsonObject {
+            put("uuid", UUID.randomUUID().toString())
+            put("event", event)
+            put("distinct_id", id)
+            put("timestamp", timestamp)
+            put("properties", propsJson)
+        }
+    }
+
+    private fun appendToQueueLocked(eventJson: JsonObject) {
+        while (queue.size >= MAX_QUEUE_SIZE) {
+            queue.removeFirst()
+        }
+        queue.addLast(eventJson)
+    }
+
+    private fun scheduleFlush(immediate: Boolean) {
+        if (!optedIn) return
+        if (!flushScheduled.compareAndSet(false, true)) return
+        val delayMs = if (immediate) 0L else FLUSH_DELAY_MS
+        runCatching {
+            executor.schedule(
+                {
+                    flushScheduled.set(false)
+                    flushNow()
+                },
+                delayMs,
+                TimeUnit.MILLISECONDS,
+            )
+        }.onFailure {
+            flushScheduled.set(false)
+        }
+    }
+
+    private fun flushNow() {
+        if (!optedIn || token.isBlank() || endpoint.isBlank()) return
+        if (!isFlushing.compareAndSet(false, true)) return
+        try {
+            while (optedIn) {
+                val batch =
+                    synchronized(queueLock) {
+                        if (!optedIn || queue.isEmpty()) return
+                        val count = minOf(MAX_BATCH_SIZE, queue.size)
+                        List(count) { queue.elementAt(it) }
+                    }
+                val payload =
+                    buildJsonObject {
+                        put("api_key", token)
+                        put("batch", JsonArray(batch))
+                    }.toString()
+                val status = postBatch(payload)
+                when {
+                    status in 200..299 || (status in 400..499 && status != 429) -> {
+                        synchronized(queueLock) {
+                            repeat(minOf(batch.size, queue.size)) { queue.removeFirst() }
+                            persistQueueLocked()
+                        }
+                    }
+
+                    else -> {
+                        synchronized(queueLock) {
+                            if (optedIn) persistQueueLocked()
+                        }
+                        return
+                    }
+                }
+            }
+        } finally {
+            isFlushing.set(false)
+        }
+    }
+
+    private fun postBatch(body: String): Int {
+        var connection: HttpURLConnection? = null
+        return try {
+            val url = URL(endpoint)
+            connection =
+                (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            connection.outputStream.use { it.write(bytes) }
+            connection.responseCode
+        } catch (_: Throwable) {
+            -1
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun loadQueueFromDiskIfNeeded() {
+        val file = queueFile ?: return
+        if (!file.exists()) return
+        runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            val parsed = Json.parseToJsonElement(raw).jsonArray
+            synchronized(queueLock) {
+                if (!optedIn) return
+                val existing = queue.toList()
+                queue.clear()
+                for (element in parsed) {
+                    if (queue.size >= MAX_QUEUE_SIZE) break
+                    queue.addLast(element.jsonObject)
+                }
+                for (event in existing) {
+                    appendToQueueLocked(event)
+                }
+            }
+        }.onFailure {
+            runCatching { file.delete() }
+        }
+    }
+
+    private fun persistQueueLocked() {
+        val file = queueFile ?: return
+        if (queue.isEmpty()) {
+            runCatching { file.delete() }
+            return
+        }
+        runCatching {
+            val serialized = buildJsonArray { queue.forEach { add(it) } }.toString()
+            file.writeText(serialized, Charsets.UTF_8)
+        }
+    }
+
+    private fun loadOrCreateDistinctId(context: Context): String {
+        val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_DISTINCT_ID, null)?.trim()
+        if (!existing.isNullOrEmpty()) return existing
+        val created = UUID.randomUUID().toString()
+        prefs.edit { putString(KEY_DISTINCT_ID, created) }
+        return created
+    }
+
+    private fun readProguardMapId(context: Context): String? =
+        runCatching {
+            context.assets.open(META_ASSET_NAME).use { input ->
+                val props = Properties().apply { load(input) }
+                props.getProperty(META_MAP_ID_KEY)?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull()
+
+    private fun toJsonElement(value: Any?): JsonElement =
+        when (value) {
+            null -> {
+                JsonNull
+            }
+
+            is JsonElement -> {
+                value
+            }
+
+            is Boolean -> {
+                JsonPrimitive(value)
+            }
+
+            is Number -> {
+                JsonPrimitive(value)
+            }
+
+            is String -> {
+                JsonPrimitive(value)
+            }
+
+            is Map<*, *> -> {
+                buildJsonObject {
+                    for ((k, v) in value) {
+                        val key = k as? String ?: continue
+                        put(key, toJsonElement(v))
+                    }
+                }
+            }
+
+            is Iterable<*> -> {
+                buildJsonArray {
+                    for (item in value) {
+                        add(toJsonElement(item))
+                    }
+                }
+            }
+
+            is Array<*> -> {
+                buildJsonArray {
+                    for (item in value) {
+                        add(toJsonElement(item))
+                    }
+                }
+            }
+
+            else -> {
+                JsonPrimitive(value.toString())
+            }
+        }
+
+    companion object {
+        private const val DEFAULT_HOST = "https://eu.i.posthog.com"
+        private const val PREFS_NAME = "goke_telemetry"
+        private const val KEY_DISTINCT_ID = "distinct_id"
+        private const val META_ASSET_NAME = "posthog-meta.properties"
+        private const val META_MAP_ID_KEY = "io.posthog.proguard.mapid"
+        private const val QUEUE_FILE_NAME = "posthog_queue.json"
+        private const val LIB_NAME = "goke-http"
+        private const val MAX_QUEUE_SIZE = 100
+        private const val MAX_BATCH_SIZE = 20
+        private const val MAX_EXCEPTION_STEPS = 40
+        private const val MAX_STEP_CHARS = 160
+        private const val MAX_CAUSE_DEPTH = 10
+        private const val MAX_FRAMES_PER_EXCEPTION = 60
+        private const val CONNECT_TIMEOUT_MS = 5_000
+        private const val READ_TIMEOUT_MS = 10_000
+        private const val FLUSH_DELAY_MS = 5_000L
     }
 }
 
 /**
  * 统一匿名使用统计与崩溃上报入口（PostHog Cloud EU）：
  * - 门控：`telemetryNoticeVersion >= CURRENT_TELEMETRY_NOTICE_VERSION && telemetryEnabled && token.isNotBlank()`；
- * - 未通过门控前绝不调用 `PostHogAndroid.setup`（零网络）；
+ * - 未通过门控前绝不初始化 HTTP sink（零网络）；
  * - 异常上报前统一经 [TelemetryFilters] 过滤预期内网络失败、用户输入/凭据类错误、协程取消与系统进程死亡；
  * - 本地保留最近 40 条脱敏面包屑，供错误横幅复制排查信息时复用。
  */
@@ -167,7 +568,7 @@ object Telemetry {
     private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
     @Volatile
-    internal var sink: TelemetrySink = PostHogTelemetrySink()
+    internal var sink: TelemetrySink = PostHogHttpTelemetrySink()
 
     @Volatile
     private var enabled: Boolean = false

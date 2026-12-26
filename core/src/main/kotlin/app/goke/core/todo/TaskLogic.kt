@@ -220,7 +220,7 @@ object TaskLogic {
     ): Pair<Task, Task?> {
         val finished = task.copy(done = true, doneAt = nowMillis, updatedAt = nowMillis)
         val rule: Recurrence = task.repeat ?: return finished to null
-        val anchorDate = (task.due?.toLocalDate() ?: task.startDate ?: now.toLocalDate())
+        val anchorDate = (task.due?.toLocalDate() ?: task.blockStart?.toLocalDate() ?: task.startDate ?: now.toLocalDate())
         val nextDate = RecurrenceEngine.next(rule.copy(count = null), anchorDate, maxOf(anchorDate, now.toLocalDate().minusDays(0))) ?: return finished to null
         val shift =
             java.time.temporal.ChronoUnit.DAYS
@@ -232,7 +232,7 @@ object TaskLogic {
                 doneAt = null,
                 due = task.due?.plusDays(shift),
                 startDate = task.startDate?.plusDays(shift),
-                blockStart = null,
+                blockStart = task.blockStart?.plusDays(shift),
                 updatedAt = nowMillis,
                 repeat = rule.copy(count = rule.count?.minus(1)).takeIf { rule.count == null || rule.count > 1 },
             )

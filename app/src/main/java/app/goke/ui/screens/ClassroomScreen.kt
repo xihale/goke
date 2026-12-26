@@ -8,10 +8,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -118,7 +116,6 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.Agenda
-import app.goke.core.change.repeatInstances
 import app.goke.core.jxfw.ClassroomBuilding
 import app.goke.core.jxfw.ClassroomOccupancy
 import app.goke.core.jxfw.ClassroomRoom
@@ -127,6 +124,7 @@ import app.goke.core.model.GdutPeriods
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Snapshot
 import app.goke.core.recurrence.CourseExpander
+import app.goke.core.recurrence.RecurrenceEngine
 import app.goke.core.time.SemesterCalendar
 import app.goke.jxfw.JxfwException
 import app.goke.ui.LocalActions
@@ -435,11 +433,12 @@ internal object ClassroomGridHelper {
             .filter { t -> t.parentId == null && t.parcelCode() == null && (t.blockStart ?: t.due) != null }
             .forEach { t ->
                 val at = t.blockStart ?: t.due ?: return@forEach
+                val rule = t.repeat
                 val days =
-                    if (t.blockStart == null) {
+                    if (t.blockStart == null || t.done || rule == null) {
                         listOf(at.toLocalDate())
                     } else {
-                        repeatInstances(at.toLocalDate(), t.repeat?.freq, t.repeat?.until)
+                        RecurrenceEngine.dates(rule, at.toLocalDate(), weekStart, weekEnd)
                     }
                 val mins = t.blockMinutes ?: 60
                 if (t.blockStart != null && mins > 180) return@forEach
@@ -651,7 +650,7 @@ fun ClassroomScreen(
         } catch (e: CancellationException) {
             roomBackScope.launch {
                 if (roomPredictiveProgress.value > 0f && !roomReduce) {
-                    roomPredictiveProgress.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1400f))
+                    roomPredictiveProgress.animateTo(0f, MintTheme.pressSpec(roomReduce))
                 } else {
                     roomPredictiveProgress.snapTo(0f)
                 }
@@ -1070,7 +1069,7 @@ internal fun ClassroomFinderView(
                             }
                         val textColor by animateColorAsState(
                             targetTextColor,
-                            MintTheme.press(),
+                            MintTheme.fastEffects(),
                             label = "weekday-text-color",
                         )
                         Column(
@@ -2689,7 +2688,7 @@ private fun ClassroomWeekGrid(
                 val boxVisible = box != null
                 val boxAlpha by animateFloatAsState(
                     if (boxVisible) 1f else 0f,
-                    MintTheme.press(),
+                    MintTheme.fastEffects(),
                     label = "classroom-box-alpha",
                 )
                 val boxScale by animateFloatAsState(

@@ -186,7 +186,12 @@ object Agenda {
         if (periods.isEmpty()) return null
         val sorted = periods.sortedBy { it.index }
         val first = sorted.indexOfFirst { start < it.end }.let { if (it >= 0) it else sorted.lastIndex }
-        val last = sorted.indexOfLast { end > it.start }.coerceIn(first, sorted.lastIndex)
+        val last =
+            if (end < start) {
+                sorted.lastIndex
+            } else {
+                sorted.indexOfLast { end > it.start }.coerceIn(first, sorted.lastIndex)
+            }
         return sorted[first].index..sorted[last].index
     }
 

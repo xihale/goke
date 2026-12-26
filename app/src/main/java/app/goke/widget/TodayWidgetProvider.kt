@@ -3,7 +3,6 @@ package app.goke.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -38,34 +37,21 @@ class TodayWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val ids = appWidgetIds.copyOf()
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
-            updateWidgets(appCtx, manager, ids, snap, st)
-        }
-    }
-
-    private fun updateWidgets(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-        snap: Snapshot,
-        st: Settings,
-    ) {
-        val now = LocalDateTime.now()
-        val miniActiveRows =
-            lazy(LazyThreadSafetyMode.NONE) {
-                buildRows(context, snap, st, now).filter { !it.finished }
-            }
-        for (id in appWidgetIds) {
-            manager.updateAppWidget(
-                id,
-                WidgetKit.buildResponsive(context, manager, id) { size ->
-                    build(context, id, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
-                },
-            )
-        }
-        manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.today_list)
-        WidgetKit.syncTickAlarm(context, snap, st)
+        WidgetKit.onUpdateAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = manager,
+            appWidgetIds = appWidgetIds,
+            listViewId = R.id.today_list,
+            prepare = { appCtx, snap, st, now ->
+                lazy(LazyThreadSafetyMode.NONE) {
+                    buildRows(appCtx, snap, st, now).filter { !it.finished }
+                }
+            },
+            build = { appCtx, id, snap, st, now, size, miniActiveRows ->
+                build(appCtx, id, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
+            },
+        )
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -74,26 +60,26 @@ class TodayWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
-        val now = LocalDateTime.now()
-        val miniActiveRows =
-            lazy(LazyThreadSafetyMode.NONE) {
-                if (snap != null) buildRows(context, snap, st, now).filter { !it.finished } else emptyList()
-            }
-        appWidgetManager.updateAppWidget(
-            appWidgetId,
-            WidgetKit.buildResponsive(context, newOptions) { size ->
-                build(context, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
-            },
-        )
-        appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.today_list)
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            val now = LocalDateTime.now()
+            val miniActiveRows =
+                lazy(LazyThreadSafetyMode.NONE) {
+                    buildRows(appCtx, snap, st, now).filter { !it.finished }
+                }
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
+                },
+            )
+            appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.today_list)
+        }
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        WidgetKit.syncTickAlarm(context, excludingProvider = TodayWidgetProvider::class.java)
+        WidgetKit.onProviderDisabled(context, TodayWidgetProvider::class.java)
     }
 
     data class Row(
@@ -132,24 +118,22 @@ class TodayWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, TodayWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-            val now = LocalDateTime.now()
-            val miniActiveRows =
-                lazy(LazyThreadSafetyMode.NONE) {
-                    buildRows(ctx, snap, st, now).filter { !it.finished }
-                }
-            for (id in ids) {
-                mgr.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, id, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
-                    },
-                )
-            }
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.today_list)
-            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx, snap, st)
+            WidgetKit.refreshAllRepoWidgets(
+                ctx = ctx,
+                providerClass = TodayWidgetProvider::class.java,
+                snap = snap,
+                st = st,
+                rescheduleTick = rescheduleTick,
+                listViewId = R.id.today_list,
+                prepare = { now ->
+                    lazy(LazyThreadSafetyMode.NONE) {
+                        buildRows(ctx, snap, st, now).filter { !it.finished }
+                    }
+                },
+                build = { id, now, size, miniActiveRows ->
+                    build(ctx, id, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
+                },
+            )
         }
 
         fun rows(
