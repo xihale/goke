@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -92,6 +93,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -99,6 +101,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -118,11 +121,15 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.goke.ui.icons.Visibility
 import app.goke.ui.icons.VisibilityOff
+import app.goke.ui.theme.LocalGlobalWallpaperActive
+import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity
+import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 圆角微色阶输入容器（12dp surfaceContainerHighest）：取代底边横线输入，
@@ -432,98 +439,214 @@ fun <T> SegmentedPill(
     modifier: Modifier = Modifier,
 ) {
     if (options.isEmpty()) return
+    val maxIndex = (options.size - 1).coerceAtLeast(0).toFloat()
     val rawIndex = options.indexOfFirst { it.first == selected }
     val selectedIndex = rawIndex.coerceAtLeast(0)
     val travel = remember { Animatable(selectedIndex.toFloat()) }
+    val dragLift = remember { Animatable(0f) }
     var hasInitialized by remember { mutableStateOf(rawIndex >= 0) }
+    var isDragging by remember { mutableStateOf(false) }
+    var trackWidthPx by remember { mutableFloatStateOf(0f) }
+    var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
+
     val reduce = LocalReduceMotion.current
-    // 与底栏同构：滑块是手指下的即时状态，走 fast spatial，不拖尾巴
-    val spec = MintTheme.press<Float>()
-    LaunchedEffect(rawIndex, reduce) {
+    val glassEnabled = LocalLiquidGlassEnabled.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentSelected by rememberUpdatedState(selectedIndex)
+
+    val pressSpec = MintTheme.press<Float>()
+    val liquidSpec =
+        remember(reduce, pressSpec) {
+            if (reduce) {
+                pressSpec
+            } else {
+                spring(dampingRatio = 0.72f, stiffness = 480f, visibilityThreshold = 0.001f)
+            }
+        }
+    val liftSpec =
+        remember(reduce, pressSpec) {
+            if (reduce) {
+                pressSpec
+            } else {
+                spring(dampingRatio = 0.78f, stiffness = 520f, visibilityThreshold = 0.005f)
+            }
+        }
+    LaunchedEffect(rawIndex, reduce, isDragging) {
+        if (isDragging) return@LaunchedEffect
         if (rawIndex >= 0) {
             val target = rawIndex.toFloat()
             if (!hasInitialized || reduce) {
                 travel.snapTo(target)
                 hasInitialized = true
             } else if (travel.value != target) {
-                travel.animateTo(target, spec)
+                travel.animateTo(target, liquidSpec)
             }
         }
     }
+    LaunchedEffect(isDragging, reduce) {
+        val target = if (isDragging && !reduce) 1f else 0f
+        if (reduce) {
+            dragLift.snapTo(target)
+        } else {
+            dragLift.animateTo(target, liftSpec)
+        }
+    }
+
     val scheme = MaterialTheme.colorScheme
     val labelStyle = MaterialTheme.typography.labelLarge
     val activeFg = scheme.primary
     val inactiveFg = scheme.onSurfaceVariant
+    val globalWallpaper = LocalGlobalWallpaperActive.current
+    val cardOpacity = LocalGlobalWallpaperCardOpacity.current
     val dark = scheme.background.luminance() < 0.5f
-    val track = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerHighest
-    val thumb = if (dark) lerp(track, scheme.onSurface, 0.16f) else scheme.surface
+    val track =
+        if (globalWallpaper) {
+            scheme.surfaceContainerLow
+        } else {
+            val baseTrack = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainerHighest
+            if (glassEnabled) baseTrack.copy(alpha = if (dark) 0.55f else 0.52f) else baseTrack
+        }
+    val thumb =
+        if (dark) {
+            lerp(scheme.surfaceContainerHigh.copy(alpha = 1f), scheme.onSurface, 0.12f).copy(alpha = if (globalWallpaper) 0.55f else 1f)
+        } else {
+            scheme.surface
+        }
     Box(
         modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .background(track),
+            .onSizeChanged { trackWidthPx = it.width.toFloat() }
+            .pointerInput(options.size, reduce) {
+                if (options.size <= 1) return@pointerInput
+                var dragStartIndex = 0f
+                var totalDragPx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        dragStartIndex = travel.value
+                        totalDragPx = 0f
+                        lastHapticSlot = currentSelected
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val slotW = (trackWidthPx / options.size).coerceAtLeast(1f)
+                        totalDragPx += dragAmount
+                        val raw = dragStartIndex + totalDragPx / slotW
+                        val banded = liquidRubberBand(raw, maxIndex)
+                        scope.launch { travel.snapTo(banded) }
+                        val nearest = banded.roundToInt().coerceIn(0, options.lastIndex)
+                        if (nearest != lastHapticSlot) {
+                            lastHapticSlot = nearest
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    },
+                    onDragEnd = {
+                        val targetIdx = travel.value.roundToInt().coerceIn(0, options.lastIndex)
+                        isDragging = false
+                        if (targetIdx != currentSelected) {
+                            currentOnSelect(options[targetIdx].first)
+                        }
+                        scope.launch {
+                            if (reduce) {
+                                travel.snapTo(targetIdx.toFloat())
+                            } else {
+                                travel.animateTo(targetIdx.toFloat(), liquidSpec)
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        val targetIdx = currentSelected
+                        isDragging = false
+                        scope.launch {
+                            if (reduce) {
+                                travel.snapTo(targetIdx.toFloat())
+                            } else {
+                                travel.animateTo(targetIdx.toFloat(), liquidSpec)
+                            }
+                        }
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.matchParentSize()) {
-            if (rawIndex >= 0) {
-                val inset = 3.dp.toPx()
-                val slot = size.width / options.size
-                val w = (slot - inset * 2).coerceAtLeast(0f)
-                val h = (size.height - inset * 2).coerceAtLeast(0f)
-                val baseLeft = travel.value * slot + inset
-                val stretch =
-                    if (reduce) {
-                        0f
-                    } else {
-                        (abs(travel.velocity) * 0.010f).coerceIn(0f, 0.07f) * slot
-                    }
-                val centerX = baseLeft + w * 0.5f
-                val stretchedW = w + stretch
-                val minLeft = inset
-                val maxRight = (size.width - inset).coerceAtLeast(minLeft)
-                val left = (centerX - stretchedW * 0.5f).coerceIn(minLeft, (maxRight - stretchedW).coerceAtLeast(minLeft))
-                val clampedW = stretchedW.coerceAtMost(maxRight - left).coerceAtLeast(0f)
-                drawRoundRect(
-                    color = thumb,
-                    topLeft = Offset(left, inset),
-                    size = Size(clampedW, h),
-                    cornerRadius = CornerRadius(h / 2f, h / 2f),
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth().fillMaxHeight()) {
-            options.forEach { (v, label) ->
-                val on = v == selected
-                val interaction = remember { MutableInteractionSource() }
-                val fg by animateColorAsState(
-                    if (on) activeFg else inactiveFg,
-                    MintTheme.fastEffects(),
-                    label = "seg-pill-fg",
-                )
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .selectable(
-                            selected = on,
-                            interactionSource = interaction,
-                            indication = null,
-                            role = Role.RadioButton,
-                            onClick = { if (!on) onSelect(v) },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label,
-                        modifier = Modifier.mintPressScale(interaction, 0.96f).padding(horizontal = 6.dp, vertical = 8.dp),
-                        style = labelStyle,
-                        color = fg,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .clip(CircleShape)
+                .background(track),
+        ) {
+            Canvas(Modifier.matchParentSize()) {
+                if (rawIndex >= 0) {
+                    val inset = 3.dp.toPx()
+                    val slot = size.width / options.size
+                    val baseW = (slot - inset * 2).coerceAtLeast(0f)
+                    val baseH = (size.height - inset * 2).coerceAtLeast(0f)
+                    val vel = if (reduce) 0f else travel.velocity
+                    val velEnergy = (abs(vel) * 0.14f).coerceIn(0f, 1f)
+                    val lift = dragLift.value
+                    val stretch =
+                        if (reduce) {
+                            0f
+                        } else {
+                            (abs(vel) * 0.015f).coerceIn(0f, 0.12f) * slot + lift * 4.dp.toPx()
+                        }
+                    val liftExpandH = lift * 2.dp.toPx() + velEnergy * 0.5.dp.toPx()
+                    val centerX = travel.value * slot + inset + baseW * 0.5f
+                    val stretchedW = baseW + stretch
+                    val minLeft = inset
+                    val maxRight = (size.width - inset).coerceAtLeast(minLeft)
+                    val left = (centerX - stretchedW * 0.5f).coerceIn(minLeft, (maxRight - stretchedW).coerceAtLeast(minLeft))
+                    val clampedW = stretchedW.coerceAtMost(maxRight - left).coerceAtLeast(0f)
+                    val h = (baseH + liftExpandH).coerceAtMost(size.height - inset)
+                    val top = (size.height - h) * 0.5f
+
+                    drawMatteSliderLens(
+                        left = left,
+                        top = top,
+                        width = clampedW,
+                        height = h,
+                        color = thumb,
                     )
+                }
+            }
+            Row(Modifier.fillMaxWidth().fillMaxHeight()) {
+                options.forEach { (v, label) ->
+                    val on = v == selected
+                    val interaction = remember { MutableInteractionSource() }
+                    val fg by animateColorAsState(
+                        if (on) activeFg else inactiveFg,
+                        MintTheme.fastEffects(),
+                        label = "seg-pill-fg",
+                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .selectable(
+                                selected = on,
+                                interactionSource = interaction,
+                                indication = null,
+                                role = Role.RadioButton,
+                                onClick = { if (!on) onSelect(v) },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            modifier = Modifier.mintPressScale(interaction, 0.96f).padding(horizontal = 4.dp),
+                            style = labelStyle,
+                            color = fg,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -1302,11 +1425,19 @@ fun MintSheetOverlay(
                         }
                 }.pointerInput(Unit) { detectTapGestures {} }
 
+        val sheetGlass = LocalLiquidGlassEnabled.current && LocalLiquidGlassBackdrop.current != null
         Surface(
-            modifier = surfaceModifier,
+            modifier =
+                surfaceModifier.then(
+                    if (sheetGlass) {
+                        Modifier.liquidGlass(shape = shape, style = LiquidGlassStyle.Sheet, tintOverride = containerColor)
+                    } else {
+                        Modifier
+                    },
+                ),
             shape = shape,
-            color = containerColor,
-            tonalElevation = tonalElevation,
+            color = if (sheetGlass) Color.Transparent else containerColor,
+            tonalElevation = if (sheetGlass) 0.dp else tonalElevation,
             shadowElevation = shadowElevation,
         ) {
             Column(Modifier.fillMaxWidth()) {

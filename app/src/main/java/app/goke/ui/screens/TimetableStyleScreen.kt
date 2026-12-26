@@ -93,6 +93,7 @@ import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TimetableWallpaperLayer
 import app.goke.ui.components.clearTimetableWallpaper
+import app.goke.ui.components.extractWallpaperSeedColorFromFile
 import app.goke.ui.components.importTimetableWallpaper
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberTimetableWallpaper
@@ -180,7 +181,10 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
             if (uri == null) return@rememberLauncherForActivityResult
             scope.launch {
                 val ts = importTimetableWallpaper(ctx, uri) ?: return@launch
-                persistStyle(draftStyle.resetWallpaperTransform().copy(wallpaperUpdatedAt = ts))
+                val seedColor = extractWallpaperSeedColorFromFile(ctx) ?: 0
+                val normalized = draftStyle.resetWallpaperTransform().copy(wallpaperUpdatedAt = ts).normalized()
+                draftStyle = normalized
+                app.settings.update { it.copy(timetableCardStyle = normalized, wallpaperSeedColor = seedColor) }
             }
         }
 
@@ -417,7 +421,7 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                        color = scheme.surfaceContainerLow,
+                        color = if (activeStyle.hasWallpaper) scheme.surface.copy(alpha = 0.90f) else scheme.surfaceContainerLow,
                         tonalElevation = 3.dp,
                     ) {
                         Column(
@@ -544,7 +548,14 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                 danger = true,
                 onConfirm = {
                     val hadWallpaper = draftStyle.hasWallpaper
-                    persistStyle(TimetableCardStyle.Default)
+                    val normalized = TimetableCardStyle.Default.normalized()
+                    draftStyle = normalized
+                    app.settings.update {
+                        it.copy(
+                            timetableCardStyle = normalized,
+                            wallpaperSeedColor = if (hadWallpaper) 0 else it.wallpaperSeedColor,
+                        )
+                    }
                     if (hadWallpaper) {
                         scope.launch { clearTimetableWallpaper(ctx) }
                     }
@@ -560,7 +571,9 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                 confirm = stringResource(R.string.timetable_wallpaper_remove),
                 danger = true,
                 onConfirm = {
-                    persistStyle(draftStyle.resetWallpaperTransform().copy(wallpaperUpdatedAt = 0L))
+                    val normalized = draftStyle.resetWallpaperTransform().copy(wallpaperUpdatedAt = 0L).normalized()
+                    draftStyle = normalized
+                    app.settings.update { it.copy(timetableCardStyle = normalized, wallpaperSeedColor = 0) }
                     scope.launch { clearTimetableWallpaper(ctx) }
                 },
                 onDismiss = { showRemoveWallpaperConfirm = false },

@@ -1,0 +1,347 @@
+package app.goke.ui.components
+
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import app.goke.ui.theme.LocalForegroundBlurDp
+import app.goke.ui.theme.LocalGlobalWallpaperActive
+import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity
+import app.goke.ui.theme.LocalLiquidGlassEnabled
+import app.goke.ui.theme.LocalReduceMotion
+import kotlin.math.tanh
+
+/**
+ * 哑光磨砂层档位（无高光描边、无镜面渐变、无拟物玻璃质感）：
+ * - [Regular]：悬浮底栏、提示胶囊等高频前景控件，平衡透背景与文字可读性；
+ * - [Clear]：覆盖在自定义壁纸上的轻提示卡与顶栏小胶囊，保留更多壁纸流动感；
+ * - [Sheet]：底部抽屉与重要公告横幅，更高磨砂覆盖率确保表单与长文案清晰易读；
+ * - [Tinted]：主色悬浮按钮（如 FAB）与回跳胶囊，带主题色容器着色。
+ */
+enum class LiquidGlassStyle {
+    Regular,
+    Clear,
+    Sheet,
+    Tinted,
+}
+
+@Immutable
+data class LiquidGlassSpec(
+    val blurRadius: Dp,
+    val lightTintAlpha: Float,
+    val darkTintAlpha: Float,
+)
+
+fun liquidGlassSpec(style: LiquidGlassStyle): LiquidGlassSpec =
+    when (style) {
+        LiquidGlassStyle.Regular -> {
+            LiquidGlassSpec(
+                blurRadius = 22.dp,
+                lightTintAlpha = 0.62f,
+                darkTintAlpha = 0.58f,
+            )
+        }
+
+        LiquidGlassStyle.Clear -> {
+            LiquidGlassSpec(
+                blurRadius = 16.dp,
+                lightTintAlpha = 0.52f,
+                darkTintAlpha = 0.48f,
+            )
+        }
+
+        LiquidGlassStyle.Sheet -> {
+            LiquidGlassSpec(
+                blurRadius = 26.dp,
+                lightTintAlpha = 0.82f,
+                darkTintAlpha = 0.80f,
+            )
+        }
+
+        LiquidGlassStyle.Tinted -> {
+            LiquidGlassSpec(
+                blurRadius = 16.dp,
+                lightTintAlpha = 0.78f,
+                darkTintAlpha = 0.76f,
+            )
+        }
+    }
+
+/**
+ * 磨砂背景采样源。
+ *
+ * 将底层内容录制到独立的 [GraphicsLayer]，供兄弟前景组件（如底栏、悬浮胶囊、横幅）
+ * 实时裁切偏移并施加高斯模糊，避免任何自引用递归绘制。
+ */
+@Stable
+class LiquidGlassBackdrop(
+    val layer: GraphicsLayer,
+) {
+    internal var sourceCoords: LayoutCoordinates? by mutableStateOf(null)
+    internal var hasRecording: Boolean by mutableStateOf(false)
+    internal var isRecording: Boolean = false
+    internal var sourceWidth: Float = 0f
+    internal var sourceHeight: Float = 0f
+
+    internal fun relativeOffset(targetCoords: LayoutCoordinates?): Offset? {
+        val src = sourceCoords ?: return null
+        val dst = targetCoords ?: return null
+        if (!src.isAttached || !dst.isAttached) return null
+        val srcPos = src.positionInRoot()
+        val dstPos = dst.positionInRoot()
+        return Offset(dstPos.x - srcPos.x, dstPos.y - srcPos.y)
+    }
+}
+
+@Composable
+fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
+    val layer = rememberGraphicsLayer()
+    return remember(layer) { LiquidGlassBackdrop(layer) }
+}
+
+/** 当前作用域可采样的磨砂背景源；为 null 时自动退化为半透明哑光底色。 */
+val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdrop?> { null }
+
+/**
+ * 将当前节点子树标记为磨砂层的底层采样源。
+ * 注意：消费该 [backdrop] 的磨砂组件必须位于本节点之外（例如兄弟覆盖层）。
+ */
+fun Modifier.liquidGlassSource(backdrop: LiquidGlassBackdrop): Modifier =
+    this
+        .onGloballyPositioned { coords ->
+            backdrop.sourceCoords = coords
+            backdrop.sourceWidth = coords.size.width.toFloat()
+            backdrop.sourceHeight = coords.size.height.toFloat()
+        }.drawWithContent {
+            if (backdrop.isRecording) {
+                drawContent()
+                return@drawWithContent
+            }
+            backdrop.isRecording = true
+            try {
+                backdrop.layer.record {
+                    this@drawWithContent.drawContent()
+                }
+                backdrop.hasRecording = true
+            } catch (_: Throwable) {
+                // 软件画布 / Robolectric 等环境不支持离屏录制时静默回退
+                backdrop.hasRecording = false
+            } finally {
+                backdrop.isRecording = false
+            }
+            drawLayer(backdrop.layer)
+        }
+
+/**
+ * 为组件施加纯净的哑光实时磨砂层（参考 mini-bangumi Zen 风格：无高光描边、无镜面反光、无渐变眩光）。
+ *
+ * - Android 12+（API 31+）且有可用 [backdrop] 时：实时高斯模糊背景层 + 半透明主题着色层；
+ * - Android 8–11 或无背景源时：自动退化为自适应半透明哑光底色（更高不透明度以保证可读性）；
+ * - [LocalLiquidGlassEnabled] 为 false 或开启系统减少动画时：保留干净的实色/低透明降级表面。
+ */
+fun Modifier.liquidGlass(
+    shape: Shape,
+    style: LiquidGlassStyle = LiquidGlassStyle.Regular,
+    tintOverride: Color? = null,
+    enabled: Boolean = true,
+    backdropOverride: LiquidGlassBackdrop? = null,
+): Modifier =
+    composed {
+        val globalEnabled = LocalLiquidGlassEnabled.current
+        if (!enabled || !globalEnabled) return@composed this
+
+        val backdrop = backdropOverride ?: LocalLiquidGlassBackdrop.current
+        val reduceMotion = LocalReduceMotion.current
+        val scheme = MaterialTheme.colorScheme
+        val dark = scheme.background.luminance() < 0.5f
+        val spec = remember(style) { liquidGlassSpec(style) }
+        val density = LocalDensity.current
+        val userBlurDp = LocalForegroundBlurDp.current
+        val effectiveBlurDp =
+            if (reduceMotion) {
+                0.dp
+            } else {
+                when (style) {
+                    LiquidGlassStyle.Sheet -> (userBlurDp * 1.15f).coerceIn(0f, 40f).dp
+                    LiquidGlassStyle.Clear -> (userBlurDp * 0.85f).coerceIn(0f, 36f).dp
+                    LiquidGlassStyle.Tinted -> (userBlurDp * 0.85f).coerceIn(0f, 36f).dp
+                    LiquidGlassStyle.Regular -> userBlurDp.dp
+                }
+            }
+        val blurPx = with(density) { effectiveBlurDp.toPx() }
+
+        val globalWallpaper = LocalGlobalWallpaperActive.current
+        val globalCardOpacity = LocalGlobalWallpaperCardOpacity.current
+        val tintColor =
+            tintOverride ?: when {
+                style == LiquidGlassStyle.Tinted -> {
+                    scheme.primaryContainer
+                }
+
+                style == LiquidGlassStyle.Sheet -> {
+                    if (dark) scheme.surfaceContainerLow.copy(alpha = 1f) else scheme.surfaceContainerLowest.copy(alpha = 1f)
+                }
+
+                globalWallpaper -> {
+                    if (dark) {
+                        lerp(scheme.surfaceContainerHigh.copy(alpha = 1f), scheme.onSurface, 0.14f)
+                    } else {
+                        scheme.surfaceContainerLowest.copy(alpha = 1f)
+                    }
+                }
+
+                style == LiquidGlassStyle.Clear -> {
+                    if (dark) scheme.surfaceContainerHigh.copy(alpha = 1f) else scheme.surfaceContainerLowest.copy(alpha = 1f)
+                }
+
+                else -> {
+                    if (dark) scheme.surfaceContainerHigh.copy(alpha = 1f) else scheme.surfaceContainer.copy(alpha = 1f)
+                }
+            }
+        val tintAlpha =
+            when {
+                reduceMotion -> {
+                    (if (dark) spec.darkTintAlpha else spec.lightTintAlpha).coerceAtLeast(0.86f)
+                }
+
+                globalWallpaper && tintOverride == null && (style == LiquidGlassStyle.Regular || style == LiquidGlassStyle.Clear) -> {
+                    (globalCardOpacity + 0.06f).coerceIn(0.16f, 0.85f)
+                }
+
+                else -> {
+                    if (dark) spec.darkTintAlpha else spec.lightTintAlpha
+                }
+            }
+
+        val blurLayer = rememberGraphicsLayer()
+        val cachedBlurEffect =
+            remember(blurPx) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
+                    RenderEffect
+                        .createBlurEffect(
+                            blurPx,
+                            blurPx,
+                            Shader.TileMode.CLAMP,
+                        ).asComposeRenderEffect()
+                } else {
+                    null
+                }
+            }
+        val targetCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val baseBackground = scheme.background
+
+        val canBlur =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !reduceMotion &&
+                cachedBlurEffect != null &&
+                backdrop != null
+
+        this
+            .clip(shape)
+            .onGloballyPositioned { coords ->
+                targetCoordsState.value = coords
+            }.drawWithCache {
+                onDrawWithContent {
+                    // 1. 实时背景磨砂模糊层（仅在 API 31+ 且背景已录制且非递归录制时启用）
+                    var blurRendered = false
+                    if (canBlur && backdrop.hasRecording && !backdrop.isRecording) {
+                        val rel = backdrop.relativeOffset(targetCoordsState.value)
+                        if (rel != null) {
+                            blurRendered =
+                                runCatching {
+                                    val w = size.width.toInt().coerceAtLeast(1)
+                                    val h = size.height.toInt().coerceAtLeast(1)
+                                    blurLayer.clip = true
+                                    blurLayer.renderEffect = cachedBlurEffect
+                                    blurLayer.record(size = IntSize(w, h)) {
+                                        // 先铺不透明底色，防止透明背景源导致底下未模糊的原图层锐利透出
+                                        drawRect(color = baseBackground)
+                                        translate(left = -rel.x, top = -rel.y) {
+                                            drawLayer(backdrop.layer)
+                                        }
+                                    }
+                                    drawLayer(blurLayer)
+                                    true
+                                }.getOrDefault(false)
+                        }
+                    }
+
+                    // 2. 纯净哑光主题着色层；未命中实时模糊时提高不透明度避免锐利文字穿透
+                    val resolvedTintAlpha = if (blurRendered) tintAlpha else tintAlpha.coerceAtLeast(0.86f)
+                    drawRect(color = tintColor.copy(alpha = resolvedTintAlpha))
+
+                    // 3. 绘制真实内容（无高光覆盖、无镜面描边）
+                    drawContent()
+                }
+            }
+    }
+
+/**
+ * 滑动胶囊边界橡皮筋阻尼：拖动越过 0 或 [maxIndex] 后产生柔和非线性阻力。
+ */
+fun liquidRubberBand(
+    rawIndex: Float,
+    maxIndex: Float,
+    overshootCap: Float = 0.28f,
+): Float =
+    when {
+        rawIndex < 0f -> -tanh((-rawIndex) / 1.2f) * overshootCap
+        rawIndex > maxIndex -> maxIndex + tanh((rawIndex - maxIndex) / 1.2f) * overshootCap
+        else -> rawIndex
+    }
+
+/**
+ * 绘制扁平哑光滑动胶囊滑块（参考 mini-bangumi `ZenFloatingBottomBar`）：
+ * 无阴影、无高光渐变、无镜面描边、无折射色散，仅使用干净的色调层级填充。
+ */
+fun DrawScope.drawMatteSliderLens(
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    color: Color,
+) {
+    val safeW = width.coerceAtLeast(0f)
+    val safeH = height.coerceAtLeast(0f)
+    if (safeW <= 0f || safeH <= 0f) return
+    val radius = minOf(safeW, safeH) / 2f
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(left, top),
+        size = Size(safeW, safeH),
+        cornerRadius = CornerRadius(radius, radius),
+    )
+}

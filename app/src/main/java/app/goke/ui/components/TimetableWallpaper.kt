@@ -4,8 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,12 +20,18 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.goke.data.TimetableCardStyle
 import app.goke.data.WallpaperScaleMode
+import com.materialkolor.quantize.QuantizerCelebi
+import com.materialkolor.score.Score
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -32,6 +41,7 @@ private const val WALLPAPER_FILENAME = "timetable_wallpaper.jpg"
 private const val WALLPAPER_TMP_FILENAME = "timetable_wallpaper.jpg.tmp"
 private const val MAX_WALLPAPER_DIM_PX = 1920
 private const val WALLPAPER_JPEG_QUALITY = 88
+private const val SEED_SAMPLE_MAX_PX = 112
 
 @Volatile
 private var cachedWallpaper: Pair<Long, ImageBitmap>? = null
@@ -105,6 +115,52 @@ suspend fun clearTimetableWallpaper(context: Context) {
     }
 }
 
+/**
+ * 从当前保存的自定义背景图中提取莫奈种子色（QuantizerCelebi + Score）。
+ * 仅在 IO 线程运行；若文件不存在或解析失败返回 null。
+ */
+suspend fun extractWallpaperSeedColorFromFile(context: Context): Int? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val file = File(context.filesDir, WALLPAPER_FILENAME)
+            if (!file.exists()) return@runCatching null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, SEED_SAMPLE_MAX_PX)
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@runCatching null
+            try {
+                extractSeedColorFromBitmap(decoded)
+            } finally {
+                decoded.recycle()
+            }
+        }.getOrNull()
+    }
+
+/** 使用 Material Color Utilities 从位图提取最适合作为莫奈主色的种子 ARGB。 */
+internal fun extractSeedColorFromBitmap(bitmap: Bitmap): Int? {
+    if (bitmap.width <= 0 || bitmap.height <= 0) return null
+    val maxSide = maxOf(bitmap.width, bitmap.height)
+    val scaled =
+        if (maxSide > SEED_SAMPLE_MAX_PX) {
+            val ratio = SEED_SAMPLE_MAX_PX.toFloat() / maxSide
+            val w = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+            val h = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(bitmap, w, h, true)
+        } else {
+            bitmap
+        }
+    return try {
+        val pixels = IntArray(scaled.width * scaled.height)
+        scaled.getPixels(pixels, 0, scaled.width, 0, 0, scaled.width, scaled.height)
+        val quantized = QuantizerCelebi.quantize(pixels, 128)
+        Score.score(quantized, 1, null, true).firstOrNull()
+    } finally {
+        if (scaled !== bitmap) scaled.recycle()
+    }
+}
+
 /** 按 [wallpaperUpdatedAt] 键值读取课表背景图，命中单条内存缓存时同步零闪烁返回。 */
 @Composable
 fun rememberTimetableWallpaper(wallpaperUpdatedAt: Long): ImageBitmap? {
@@ -141,15 +197,31 @@ fun rememberTimetableWallpaper(wallpaperUpdatedAt: Long): ImageBitmap? {
     return loaded
 }
 
-/** 全屏铺底的课表自定义背景图层 + 跟随深浅主题的遮罩纱幕。 */
+/** 全屏铺底的课表自定义背景图层 + 跟随深浅主题的遮罩纱幕（可选实时磨砂模糊）。 */
 @Composable
 fun TimetableWallpaperLayer(
     style: TimetableCardStyle,
     modifier: Modifier = Modifier,
+    blurDp: Dp = 0.dp,
+    scrimAlphaOverride: Float? = null,
 ) {
     if (!style.hasWallpaper) return
     val bitmap = rememberTimetableWallpaper(style.wallpaperUpdatedAt) ?: return
-    val scrimColor = MaterialTheme.colorScheme.background.copy(alpha = style.wallpaperDim.coerceIn(TimetableCardStyle.MIN_WALLPAPER_DIM, TimetableCardStyle.MAX_WALLPAPER_DIM))
+    val resolvedDim =
+        (scrimAlphaOverride ?: style.wallpaperDim)
+            .coerceIn(0f, TimetableCardStyle.MAX_WALLPAPER_DIM)
+    val scrimColor = MaterialTheme.colorScheme.background.copy(alpha = resolvedDim)
+    val blurPx = with(LocalDensity.current) { blurDp.toPx() }
+    val blurEffect =
+        androidx.compose.runtime.remember(blurPx) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
+                RenderEffect
+                    .createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+                    .asComposeRenderEffect()
+            } else {
+                null
+            }
+        }
     val contentScale =
         when (style.wallpaperScaleMode) {
             WallpaperScaleMode.CROP -> ContentScale.Crop
@@ -172,6 +244,7 @@ fun TimetableWallpaperLayer(
                         scaleY = scale
                         translationX = offsetX * size.width
                         translationY = offsetY * size.height
+                        renderEffect = blurEffect
                     },
         )
         Box(

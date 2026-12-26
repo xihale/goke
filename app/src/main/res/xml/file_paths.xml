@@ -2,6 +2,7 @@
 <paths>
     <cache-path name="share" path="share/" />
     <cache-path name="updates" path="updates/" />
+    <cache-path name="widgets" path="widgets/" />
     <files-path name="attachments" path="attachments/" />
     <external-files-path name="backup" path="backup/" />
 </paths>

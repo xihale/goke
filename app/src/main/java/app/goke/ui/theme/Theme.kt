@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 val DefaultBlueSeed = Color(0xFF2B6CB0)
 
 @Immutable
-class MintColors(
+data class MintColors(
     val courseBg: List<Color>,
     val courseFg: List<Color>,
     val added: Color,
@@ -195,6 +195,16 @@ fun MintColors.priorityColor(priority: Int): Color? =
 
 val LocalMintColors = compositionLocalOf { mintColors(false) }
 val LocalReduceMotion = compositionLocalOf { false }
+val LocalLiquidGlassEnabled = compositionLocalOf { true }
+
+/** 是否在其他页面同步启用自定义背景（磨砂）与组件半透明。 */
+val LocalGlobalWallpaperActive = compositionLocalOf { false }
+
+/** 其他页面在启用全局磨砂背景时的默认卡片/列表不透明度。 */
+val LocalGlobalWallpaperCardOpacity = compositionLocalOf { 0.32f }
+
+/** 前景浮层（底栏/抽屉/横幅/玻璃卡片）实时磨砂模糊半径（dp）。 */
+val LocalForegroundBlurDp = compositionLocalOf { 18f }
 val LocalThemeScope = compositionLocalOf { ThemeScope() }
 
 /**
@@ -427,17 +437,40 @@ private fun ColorScheme.applyAmoled(): ColorScheme =
         surfaceContainerHighest = lerp(Color(0xFF292929), surfaceContainerHighest, 0.20f),
     )
 
-/** 非 Composable 入口：供桌面小组件与后台通知复用与 App 一致的色彩解析。 */
+/**
+ * 非 Composable 入口：供桌面小组件与后台通知复用与 App 一致的色彩解析。
+ *
+ * 取色优先级（`ThemeSource.DYNAMIC` 时）：
+ * - [preferSystemDynamic] 为 `false`（应用内默认）：优先从自定义背景提取莫奈种子色，未设置时回退系统动态取色（Android 12+）或默认蓝色；
+ * - [preferSystemDynamic] 为 `true`（桌面小组件）：始终从系统壁纸动态取色（Android 12+），不受应用内自定义背景影响。
+ */
 fun resolveColorScheme(
     ctx: Context,
     settings: Settings,
     dark: Boolean,
+    preferSystemDynamic: Boolean = false,
 ): ColorScheme {
     val style = settings.paletteStyle.toKolor()
     val contrast = settings.contrastLevel.toKolor()
     val spec = ColorSpec.SpecVersion.SPEC_2021
+    val useCustomWallpaperSeed =
+        settings.themeSource == ThemeSource.DYNAMIC &&
+            !preferSystemDynamic &&
+            settings.timetableCardStyle.hasWallpaper &&
+            settings.wallpaperSeedColor != 0
     val raw =
         when {
+            useCustomWallpaperSeed -> {
+                dynamicColorScheme(
+                    seedColor = Color(settings.wallpaperSeedColor),
+                    isDark = dark,
+                    isAmoled = settings.amoledBlack,
+                    style = style,
+                    contrastLevel = contrast.value,
+                    specVersion = spec,
+                )
+            }
+
             settings.themeSource == ThemeSource.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 if (settings.paletteStyle == ThemePaletteStyle.TONAL_SPOT &&
                     settings.contrastLevel == ThemeContrast.DEFAULT
@@ -477,23 +510,27 @@ fun resolveColorScheme(
     return if (dark && settings.amoledBlack) raw.applyAmoled() else raw
 }
 
-/** 解析最终配色：自动读取系统动态取色（Android 12+）→ 默认蓝色回退 / 自定义种子色。 */
+/** 解析最终配色：应用内优先自定义背景莫奈取色，无自定义背景时回退系统动态取色（Android 12+）→ 默认蓝色 / 自定义种子色。 */
 @Composable
 fun resolveColorScheme(
     settings: Settings,
     dark: Boolean,
+    preferSystemDynamic: Boolean = false,
 ): ColorScheme {
     val ctx = LocalContext.current
     return remember(
         settings.themeSource,
         settings.seedColor,
+        settings.wallpaperSeedColor,
+        settings.timetableCardStyle.wallpaperUpdatedAt,
         settings.paletteStyle,
         settings.contrastLevel,
         settings.amoledBlack,
         settings.expressiveColorSpec,
+        preferSystemDynamic,
         dark,
     ) {
-        resolveColorScheme(ctx, settings, dark)
+        resolveColorScheme(ctx, settings, dark, preferSystemDynamic)
     }
 }
 
@@ -514,7 +551,27 @@ fun GokeTheme(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         reduce = runCatching { !android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)
     }
-    val scheme = resolveColorScheme(settings, dark)
+    val baseScheme = resolveColorScheme(settings, dark)
+    val globalWallpaper = settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper
+    val cardOpacity = settings.otherCardOpacity.coerceIn(0.06f, 0.95f)
+    val scheme =
+        if (globalWallpaper && !transparentBackground) {
+            val frostedBase =
+                if (dark) {
+                    lerp(baseScheme.surfaceContainerHigh, baseScheme.onSurface, 0.14f)
+                } else {
+                    baseScheme.surfaceContainerLowest
+                }
+            baseScheme.copy(
+                surfaceContainerLowest = frostedBase.copy(alpha = (cardOpacity * 0.85f).coerceIn(0.05f, 0.95f)),
+                surfaceContainerLow = frostedBase.copy(alpha = cardOpacity),
+                surfaceContainer = frostedBase.copy(alpha = (cardOpacity + 0.04f).coerceAtMost(0.95f)),
+                surfaceContainerHigh = frostedBase.copy(alpha = (cardOpacity + 0.08f).coerceAtMost(0.95f)),
+                surfaceContainerHighest = frostedBase.copy(alpha = (cardOpacity + 0.12f).coerceAtMost(0.95f)),
+            )
+        } else {
+            baseScheme
+        }
     val themeScope =
         remember(
             settings.themeScopeShell,
@@ -531,10 +588,24 @@ fun GokeTheme(
         }
     // 按下不闪浅底。焦点环用主题色，键盘和 TalkBack 仍能看见当前位置。
     // MintColors 是 4 个列表 + 20 个 Color 的对象：按明暗/策略 remember，主题重组不再每次重建
-    val colors = remember(dark, scheme, settings.courseColorMode) { mintColors(dark, scheme, settings.courseColorMode) }
+    val baseColors = remember(dark, baseScheme, settings.courseColorMode) { mintColors(dark, baseScheme, settings.courseColorMode) }
+    val colors =
+        remember(baseColors, globalWallpaper, cardOpacity) {
+            if (globalWallpaper) {
+                baseColors.copy(
+                    conflictBg = baseColors.conflictBg.copy(alpha = (cardOpacity + 0.16f).coerceAtMost(0.90f)),
+                )
+            } else {
+                baseColors
+            }
+        }
     CompositionLocalProvider(
         LocalMintColors provides colors,
         LocalReduceMotion provides reduce,
+        LocalLiquidGlassEnabled provides (settings.liquidGlass && !reduce),
+        LocalGlobalWallpaperActive provides globalWallpaper,
+        LocalGlobalWallpaperCardOpacity provides cardOpacity,
+        LocalForegroundBlurDp provides settings.foregroundBlurDp.coerceIn(0f, 36f),
         LocalThemeScope provides themeScope,
     ) {
         MaterialTheme(colorScheme = scheme, motionScheme = MotionScheme.standard(), shapes = MintShapes, typography = MintTypography) {

@@ -788,7 +788,7 @@ internal object WidgetKit {
         if (!settings.themeScopeWidgets) {
             return ctx.getColor(R.color.widget_accent) to ctx.getColor(R.color.widget_overdue)
         }
-        val scheme = resolveColorScheme(ctx, settings, isSystemDark(ctx))
+        val scheme = resolveColorScheme(ctx, settings, isSystemDark(ctx), preferSystemDynamic = true)
         return scheme.primary.toArgb() to scheme.error.toArgb()
     }
 
@@ -808,7 +808,7 @@ internal object WidgetKit {
             if (effectiveMode == CourseColorMode.PLANT_CLASSIC) {
                 null
             } else {
-                resolveColorScheme(ctx, settings, dark)
+                resolveColorScheme(ctx, settings, dark, preferSystemDynamic = true)
             }
         val palette = mintColors(dark, scheme, effectiveMode)
         return palette.bg(colorIndex).toArgb() to palette.fg(colorIndex).toArgb()

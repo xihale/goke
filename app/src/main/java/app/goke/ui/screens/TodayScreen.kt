@@ -117,6 +117,7 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.TaskRow
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.mintFrostedSurface
 import app.goke.ui.components.parcelCode
 import app.goke.ui.dueLabel
 import app.goke.ui.formatRooms
@@ -907,7 +908,7 @@ private fun TodayDayPage(
                         Modifier
                             .padding(start = 8.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .background(mintFrostedSurface(MaterialTheme.colorScheme.surfaceContainerHigh))
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Medium,
@@ -1025,7 +1026,7 @@ fun ProgressRing(
         }
         wasComplete = complete
     }
-    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val track = mintFrostedSurface(MaterialTheme.colorScheme.surfaceContainerHighest)
     Box(
         modifier
             .graphicsLayer {

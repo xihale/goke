@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.InteractionSource
@@ -84,36 +85,50 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -135,6 +150,9 @@ import app.goke.ui.icons.Inbox
 import app.goke.ui.icons.Timer
 import app.goke.ui.icons.Undo
 import app.goke.ui.icons.WbSunny
+import app.goke.ui.theme.LocalGlobalWallpaperActive
+import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity
+import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Job
@@ -163,11 +181,17 @@ fun MintScreen(
     content: @Composable () -> Unit,
 ) {
     val existingScope = LocalMintModalScope.current
+    val resolvedContainerColor =
+        if (LocalGlobalWallpaperActive.current && containerColor == MaterialTheme.colorScheme.background) {
+            Color.Transparent
+        } else {
+            containerColor
+        }
     val body: @Composable () -> Unit = {
         Column(
             modifier
                 .fillMaxSize()
-                .background(containerColor)
+                .background(resolvedContainerColor)
                 .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -334,23 +358,51 @@ fun MintCard(
     onClick: (() -> Unit)? = null,
     border: BorderStroke? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    glass: Boolean = false,
+    glassStyle: LiquidGlassStyle = LiquidGlassStyle.Clear,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val useGlass = glass && LocalLiquidGlassEnabled.current
+    val resolvedColor =
+        when {
+            useGlass -> Color.Transparent
+            color == MintTheme.card -> mintFrostedSurface(color)
+            else -> color
+        }
+    val resolvedBorder = if (useGlass) null else border
+    val glassModifier = if (useGlass) Modifier.liquidGlass(shape = shape, style = glassStyle) else Modifier
     val inner: @Composable () -> Unit = { Column(Modifier.fillMaxWidth().padding(contentPadding), content = content) }
     if (onClick != null) {
         val interaction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
-            modifier = modifier.mintPressScale(interaction, 0.98f),
+            modifier = modifier.mintPressScale(interaction, 0.98f).then(glassModifier),
             shape = shape,
-            color = color,
-            border = border,
+            color = resolvedColor,
+            border = resolvedBorder,
             interactionSource = interaction,
             content = inner,
         )
     } else {
-        Surface(modifier = modifier, shape = shape, color = color, border = border, content = inner)
+        Surface(
+            modifier = modifier.then(glassModifier),
+            shape = shape,
+            color = resolvedColor,
+            border = resolvedBorder,
+            content = inner,
+        )
     }
+}
+
+/** 全局磨砂背景启用时，将默认的实色卡片底色替换为轻盈通透的雾感半透明底色（已由 Theme.kt 注入透明通道的 token 直接透传避免双重衰减）。 */
+@Composable
+fun mintFrostedSurface(base: Color = MintTheme.card): Color {
+    if (!LocalGlobalWallpaperActive.current || base.alpha < 0.99f) return base
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background.luminance() < 0.5f
+    val neutral =
+        if (dark) lerp(scheme.surfaceContainerHigh.copy(alpha = 1f), scheme.onSurface, 0.14f) else scheme.surfaceContainerLowest.copy(alpha = 1f)
+    return neutral.copy(alpha = LocalGlobalWallpaperCardOpacity.current)
 }
 
 /** 指示当前行是否位于 [ExpressiveGroup] 分段卡片内部，便于自动补齐水平内边距。 */
@@ -391,6 +443,12 @@ fun ExpressiveGroup(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: ExpressiveGroupScope.() -> Unit,
 ) {
+    val resolvedContainerColor =
+        if (containerColor == MaterialTheme.colorScheme.surfaceContainerLow) {
+            mintFrostedSurface(containerColor)
+        } else {
+            containerColor
+        }
     val scope = ExpressiveGroupScope().apply(content)
     val count = scope.items.size
     Column(modifier.fillMaxWidth()) {
@@ -411,7 +469,7 @@ fun ExpressiveGroup(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = expressiveItemShape(index, count),
-                        color = containerColor,
+                        color = resolvedContainerColor,
                     ) {
                         itemContent()
                     }
@@ -430,10 +488,16 @@ fun ExpressiveGroupItem(
     color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable () -> Unit,
 ) {
+    val resolvedColor =
+        if (color == MaterialTheme.colorScheme.surfaceContainerLow) {
+            mintFrostedSurface(color)
+        } else {
+            color
+        }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = expressiveItemShape(index, count),
-        color = color,
+        color = resolvedColor,
     ) {
         CompositionLocalProvider(LocalInExpressiveGroup provides true) {
             content()
@@ -451,6 +515,12 @@ fun ExpressiveHeroCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val onPrimaryContainer = containerColor == MaterialTheme.colorScheme.primaryContainer
+    val resolvedContainerColor =
+        if (LocalGlobalWallpaperActive.current && onPrimaryContainer) {
+            containerColor.copy(alpha = (LocalGlobalWallpaperCardOpacity.current + 0.14f).coerceAtMost(0.92f))
+        } else {
+            containerColor
+        }
     val shape = RoundedCornerShape(28.dp)
     val inner: @Composable () -> Unit = {
         CompositionLocalProvider(LocalOnPrimaryContainer provides onPrimaryContainer) {
@@ -463,7 +533,7 @@ fun ExpressiveHeroCard(
             onClick = onClick,
             modifier = modifier.fillMaxWidth().mintPressScale(interaction, 0.98f),
             shape = shape,
-            color = containerColor,
+            color = resolvedContainerColor,
             interactionSource = interaction,
             content = inner,
         )
@@ -471,7 +541,7 @@ fun ExpressiveHeroCard(
         Surface(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            color = containerColor,
+            color = resolvedContainerColor,
             content = inner,
         )
     }
@@ -513,11 +583,24 @@ fun SectionLabel(
     trailingColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val globalWallpaper = LocalGlobalWallpaperActive.current
+    val dark = MintTheme.colors.dark
+    val titleColor = if (globalWallpaper && dark) scheme.onSurface.copy(alpha = 0.92f) else scheme.onSurfaceVariant
+    val textShadow =
+        if (globalWallpaper) {
+            Shadow(
+                color = (if (dark) scheme.scrim else scheme.surface).copy(alpha = if (dark) 0.65f else 0.78f),
+                offset = Offset(0f, 1f),
+                blurRadius = 8f,
+            )
+        } else {
+            null
+        }
     val pillBg =
         if (trailingColor == scheme.onSurfaceVariant) {
-            scheme.surfaceContainerHigh
+            if (globalWallpaper) scheme.surfaceContainerHigh.copy(alpha = 0.78f) else scheme.surfaceContainerHigh
         } else {
-            trailingColor.copy(alpha = 0.14f)
+            trailingColor.copy(alpha = if (globalWallpaper) 0.24f else 0.14f)
         }
     Row(
         modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
@@ -525,9 +608,9 @@ fun SectionLabel(
     ) {
         Text(
             text,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(shadow = textShadow),
             fontWeight = FontWeight.SemiBold,
-            color = scheme.onSurfaceVariant,
+            color = titleColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
@@ -549,7 +632,7 @@ fun SectionLabel(
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Medium,
-                    color = trailingColor,
+                    color = if (globalWallpaper && trailingColor == scheme.onSurfaceVariant) scheme.onSurface else trailingColor,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -947,65 +1030,283 @@ fun FloatingNavBar(
     modifier: Modifier = Modifier,
 ) {
     val items = NAV_ITEMS
-    val selectedIndex = items.indexOfFirst { it.tab == tab }
+    val maxIndex = (items.size - 1).coerceAtLeast(0).toFloat()
+    val selectedIndex = items.indexOfFirst { it.tab == tab }.coerceAtLeast(0)
     val travel = remember { Animatable(selectedIndex.toFloat()) }
+    val dragLift = remember { Animatable(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var barWidthPx by remember { mutableFloatStateOf(0f) }
+    var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
+
     val reduce = LocalReduceMotion.current
-    // 色块是「手指下的即时状态」，用 fast spatial：跨 3 格的滑动约 150ms 到位，不再拖尾巴
-    val spec = MintTheme.press<Float>()
-    LaunchedEffect(selectedIndex, reduce) {
+    val glassEnabled = LocalLiquidGlassEnabled.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val currentOnTab by rememberUpdatedState(onTab)
+    val currentSelected by rememberUpdatedState(selectedIndex)
+
+    // 哑光滑动透镜阻尼弹簧：参考 mini-bangumi ZenFloatingBottomBar，减少动画时直接吸附
+    val pressSpec = MintTheme.press<Float>()
+    val slideSpec =
+        remember(reduce, pressSpec) {
+            if (reduce) {
+                pressSpec
+            } else {
+                spring(dampingRatio = 0.78f, stiffness = 380f, visibilityThreshold = 0.001f)
+            }
+        }
+    val liftSpec =
+        remember(reduce, pressSpec) {
+            if (reduce) {
+                pressSpec
+            } else {
+                spring(dampingRatio = 0.82f, stiffness = 420f, visibilityThreshold = 0.005f)
+            }
+        }
+
+    val isMoving = !reduce && (isDragging || abs(travel.value - selectedIndex.toFloat()) > 0.06f)
+
+    LaunchedEffect(selectedIndex, reduce, isDragging) {
+        if (isDragging) return@LaunchedEffect
+        val target = selectedIndex.toFloat()
         if (reduce) {
-            travel.snapTo(selectedIndex.toFloat())
-        } else {
-            travel.animateTo(selectedIndex.toFloat(), spec)
+            travel.snapTo(target)
+        } else if (travel.value != target) {
+            travel.animateTo(target, slideSpec)
         }
     }
+    LaunchedEffect(isMoving, reduce) {
+        val target = if (isMoving && !reduce) 1f else 0f
+        if (reduce) {
+            dragLift.snapTo(target)
+        } else {
+            dragLift.animateTo(target, liftSpec)
+        }
+    }
+
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < 0.5f
+    val globalWallpaper = LocalGlobalWallpaperActive.current
     val bar = if (dark) scheme.surfaceContainerHigh else scheme.surfaceContainer
-    // 深色里 surfaceContainerHighest 和岛几乎同色，选中块会糊成一块污渍；往文字色混一档，仍是中性色
-    val thumb = if (dark) lerp(bar, scheme.onSurface, 0.16f) else scheme.surfaceContainerHighest
+    // 深色里选中滑块只做克制的一档亮度抬升（0.09），既能分辨当前项又保证 primary 图标文字高对比度
+    val thumb = if (dark) lerp(bar, scheme.onSurface, 0.09f) else scheme.surfaceContainerHighest
+    val lensColor =
+        when {
+            glassEnabled && globalWallpaper -> {
+                if (dark) {
+                    lerp(scheme.surfaceContainerHigh, scheme.onSurface, 0.24f).copy(alpha = 0.42f)
+                } else {
+                    scheme.surfaceContainerLowest.copy(alpha = 0.68f)
+                }
+            }
+
+            glassEnabled -> {
+                thumb.copy(alpha = if (dark) 0.90f else 0.88f)
+            }
+
+            else -> {
+                thumb
+            }
+        }
     val activeColor = scheme.primary
     val inactiveColor = scheme.onSurfaceVariant
 
-    Surface(
+    val restingVerticalInsetPx = with(density) { 4.dp.toPx() }
+    val overflowVerticalPx = with(density) { 4.dp.toPx() }
+    val activeHorizontalExpandPx = with(density) { 5.dp.toPx() }
+    val horizontalInsetPx = with(density) { 4.dp.toPx() }
+
+    val lensPath = remember { Path() }
+    val baseClipPath = remember { Path() }
+    val activeClipPath = remember { Path() }
+    val updateLens: Path.(width: Float, height: Float) -> Unit = { width, height ->
+        reset()
+        if (items.isNotEmpty() && width > 0f && height > 0f) {
+            val contentW = (width - horizontalInsetPx * 2f).coerceAtLeast(0f)
+            val tabW = contentW / items.size
+            val lift = if (reduce) 0f else dragLift.value.coerceIn(0f, 1f)
+            val expandX = activeHorizontalExpandPx * lift
+            val left = horizontalInsetPx + travel.value * tabW - expandX
+            val right = left + tabW + expandX * 2f
+            val top =
+                androidx.compose.ui.util
+                    .lerp(restingVerticalInsetPx, -overflowVerticalPx, lift)
+            val bottom =
+                androidx.compose.ui.util.lerp(
+                    height - restingVerticalInsetPx,
+                    height + overflowVerticalPx,
+                    lift,
+                )
+            val corner = ((bottom - top) / 2f).coerceAtLeast(0f)
+            addRoundRect(
+                RoundRect(
+                    left = left,
+                    top = top,
+                    right = right,
+                    bottom = bottom,
+                    cornerRadius = CornerRadius(corner, corner),
+                ),
+            )
+        }
+    }
+
+    Box(
         modifier =
             modifier
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = NavIslandPadding)
                 .widthIn(max = 460.dp)
-                .fillMaxWidth(),
-        shape = CircleShape,
-        color = bar,
-        shadowElevation = 3.dp,
+                .fillMaxWidth()
+                .height(NavIslandHeight)
+                .onSizeChanged { barWidthPx = it.width.toFloat() }
+                .pointerInput(items.size, reduce) {
+                    var dragStartIndex = 0f
+                    var totalDragPx = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            dragStartIndex = travel.value
+                            totalDragPx = 0f
+                            lastHapticSlot = currentSelected
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val slotW = ((barWidthPx - horizontalInsetPx * 2f) / items.size).coerceAtLeast(1f)
+                            totalDragPx += dragAmount
+                            val raw = dragStartIndex + totalDragPx / slotW
+                            val banded = liquidRubberBand(raw, maxIndex)
+                            scope.launch { travel.snapTo(banded) }
+                            val nearest = banded.roundToInt().coerceIn(0, items.lastIndex)
+                            if (nearest != lastHapticSlot) {
+                                lastHapticSlot = nearest
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onDragEnd = {
+                            val targetIdx = travel.value.roundToInt().coerceIn(0, items.lastIndex)
+                            isDragging = false
+                            currentOnTab(items[targetIdx].tab)
+                            scope.launch {
+                                if (reduce) {
+                                    travel.snapTo(targetIdx.toFloat())
+                                } else {
+                                    travel.animateTo(targetIdx.toFloat(), slideSpec)
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            val targetIdx = currentSelected
+                            isDragging = false
+                            scope.launch {
+                                if (reduce) {
+                                    travel.snapTo(targetIdx.toFloat())
+                                } else {
+                                    travel.animateTo(targetIdx.toFloat(), slideSpec)
+                                }
+                            }
+                        },
+                    )
+                },
     ) {
-        Box(Modifier.fillMaxWidth().height(NavIslandHeight)) {
-            Canvas(Modifier.fillMaxSize()) {
-                // travel 只在 draw 里读：滑动动画每帧只重绘 Canvas，不再让整条底栏逐帧重组
-                val index = travel.value
-                val inset = 4.dp.toPx()
-                val slot = size.width / items.size
-                val width = slot - inset * 2
-                val left = index * slot + inset
-                val top = inset
-                val height = size.height - inset * 2
-                drawRoundRect(
-                    color = thumb,
-                    topLeft = Offset(left, top),
-                    size = Size(width, height),
-                    cornerRadius = CornerRadius(height / 2f, height / 2f),
+        // 外层哑光磨砂胶囊底座：独立绘制阴影并避免裁切滑动透镜的纵向微溢
+        Box(
+            modifier =
+                Modifier
+                    .matchParentSize()
+                    .shadow(
+                        elevation = if (glassEnabled) 8.dp else 3.dp, // ui-lint-ok: 悬浮底栏需柔和阴影以分离前景层级
+                        shape = CircleShape,
+                        clip = false,
+                        ambientColor =
+                            scheme.scrim.copy(
+                                alpha =
+                                    if (globalWallpaper) {
+                                        0.12f
+                                    } else if (dark) {
+                                        0.28f
+                                    } else {
+                                        0.14f
+                                    },
+                            ),
+                        spotColor =
+                            scheme.scrim.copy(
+                                alpha =
+                                    if (globalWallpaper) {
+                                        0.12f
+                                    } else if (dark) {
+                                        0.28f
+                                    } else {
+                                        0.14f
+                                    },
+                            ),
+                    ).then(
+                        if (glassEnabled) {
+                            Modifier.liquidGlass(
+                                shape = CircleShape,
+                                style = LiquidGlassStyle.Regular,
+                            )
+                        } else {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(bar)
+                        },
+                    ),
+        )
+
+        // 扁平哑光滑动透镜：无高光描边或渐变，切换与拖拽时轻微向上下溢出
+        Box(
+            modifier =
+                Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        lensPath.updateLens(size.width, size.height)
+                        drawPath(path = lensPath, color = lensColor)
+                    },
+        )
+
+        // 底层未选中内容：使用 ClipOp.Difference 排除透镜覆盖区域
+        Row(
+            Modifier
+                .matchParentSize()
+                .drawWithContent {
+                    baseClipPath.updateLens(size.width, size.height)
+                    clipPath(path = baseClipPath, clipOp = ClipOp.Difference) {
+                        this@drawWithContent.drawContent()
+                    }
+                }.padding(horizontal = 4.dp),
+        ) {
+            items.forEach { item ->
+                NavBarItemView(
+                    item = item,
+                    selected = item.tab == tab,
+                    fg = inactiveColor,
+                    includeSemantics = true,
+                    onTab = onTab,
                 )
             }
-            Row(Modifier.fillMaxSize()) {
-                items.forEach { item ->
-                    val selected = item.tab == tab
-                    NavBarItemView(
-                        item = item,
-                        selected = selected,
-                        primaryColor = activeColor,
-                        unselectedColor = inactiveColor,
-                        onTab = onTab,
-                    )
-                }
+        }
+
+        // 顶层高亮内容：使用 ClipOp.Intersect 仅在透镜覆盖区域内显示主色调
+        Row(
+            Modifier
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .drawWithContent {
+                    activeClipPath.updateLens(size.width, size.height)
+                    clipPath(path = activeClipPath, clipOp = ClipOp.Intersect) {
+                        this@drawWithContent.drawContent()
+                    }
+                }.padding(horizontal = 4.dp),
+        ) {
+            items.forEach { item ->
+                NavBarItemView(
+                    item = item,
+                    selected = item.tab == tab,
+                    fg = activeColor,
+                    includeSemantics = false,
+                    onTab = onTab,
+                )
             }
         }
     }
@@ -1015,25 +1316,30 @@ fun FloatingNavBar(
 private fun RowScope.NavBarItemView(
     item: NavItem,
     selected: Boolean,
-    primaryColor: Color,
-    unselectedColor: Color,
+    fg: Color,
+    includeSemantics: Boolean,
     onTab: (Tab) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val fg = if (selected) primaryColor else unselectedColor
     Column(
         Modifier
             .weight(1f)
             .fillMaxHeight()
             .clip(CircleShape)
-            .selectable(
-                selected = selected,
-                interactionSource = interaction,
-                // 按下不做高亮：选中态由滑动的色块表达；也不振动——
-                // 标签切换是导航，不是手势，系统组件同样不在这里给触觉
-                indication = null,
-                role = Role.Tab,
-                onClick = { onTab(item.tab) },
+            .then(
+                if (includeSemantics) {
+                    Modifier.selectable(
+                        selected = selected,
+                        interactionSource = interaction,
+                        // 按下不做高亮：选中态由滑动的哑光透镜表达；也不振动——
+                        // 标签点击切换是导航，不是手势，只有横向拖拽跨格才给轻刻度触觉
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onTab(item.tab) },
+                    )
+                } else {
+                    Modifier
+                },
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -1050,7 +1356,7 @@ private fun RowScope.NavBarItemView(
         Text(
             stringResource(item.label),
             modifier = Modifier.padding(horizontal = 4.dp),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
             color = fg,
             maxLines = 1,
             softWrap = false,
@@ -1556,18 +1862,42 @@ fun MintFab(
         modifier = modifier,
     ) {
         val interaction = remember { MutableInteractionSource() }
+        val glassEnabled = LocalLiquidGlassEnabled.current
+        val fabShape = RoundedCornerShape(16.dp)
+        val scheme = MaterialTheme.colorScheme
         FloatingActionButton(
             onClick = onClick,
-            modifier = Modifier.mintPressScale(interaction, 0.96f),
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier =
+                Modifier
+                    .mintPressScale(interaction, 0.96f)
+                    .then(
+                        if (glassEnabled) {
+                            Modifier
+                                .shadow(
+                                    elevation = 4.dp,
+                                    shape = fabShape,
+                                    clip = false,
+                                    ambientColor = scheme.scrim.copy(alpha = 0.18f),
+                                    spotColor = scheme.scrim.copy(alpha = 0.18f),
+                                ).liquidGlass(shape = fabShape, style = LiquidGlassStyle.Tinted)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            shape = fabShape,
+            containerColor = if (glassEnabled) Color.Transparent else scheme.primaryContainer,
+            contentColor = scheme.onPrimaryContainer,
             elevation =
-                FloatingActionButtonDefaults.elevation(
-                    defaultElevation = 3.dp,
-                    pressedElevation = 3.dp,
-                    focusedElevation = 3.dp,
-                    hoveredElevation = 3.dp,
-                ),
+                if (glassEnabled) {
+                    FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)
+                } else {
+                    FloatingActionButtonDefaults.elevation(
+                        defaultElevation = 3.dp,
+                        pressedElevation = 3.dp,
+                        focusedElevation = 3.dp,
+                        hoveredElevation = 3.dp,
+                    )
+                },
             interactionSource = interaction,
         ) {
             Icon(Icons.Rounded.Add, description)

@@ -103,6 +103,7 @@ import app.goke.ui.icons.ContentCopy
 import app.goke.ui.icons.Event
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.screens.freqLabel
+import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
 import kotlinx.coroutines.flow.first
@@ -690,11 +691,18 @@ fun parcelPlaceAnnotatedString(
     suffix: String? = null,
 ): AnnotatedString {
     val scheme = MaterialTheme.colorScheme
+    val globalWallpaper = LocalGlobalWallpaperActive.current
     val highlightStyle =
         if (done) {
             SpanStyle(
                 color = scheme.onSurfaceVariant.copy(alpha = alpha),
                 fontWeight = FontWeight.Medium,
+            )
+        } else if (globalWallpaper) {
+            SpanStyle(
+                color = scheme.primary.copy(alpha = alpha),
+                background = scheme.primary.copy(alpha = 0.16f * alpha),
+                fontWeight = FontWeight.SemiBold,
             )
         } else {
             SpanStyle(

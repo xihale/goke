@@ -40,7 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -87,6 +89,7 @@ import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.RadioButtonUnchecked
 import app.goke.ui.taskTimeLabel
+import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.theme.priorityColor
 import kotlinx.coroutines.launch
@@ -869,17 +872,43 @@ internal fun SectionHeader(
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val smallShape = MaterialTheme.shapes.small
+    val globalWallpaper = LocalGlobalWallpaperActive.current
+    val dark = colors.dark
     val onSurfaceVariant = scheme.onSurfaceVariant
     val isOverdue = bucket == Bucket.OVERDUE
+    val textShadow =
+        if (globalWallpaper) {
+            Shadow(
+                color = (if (dark) scheme.scrim else scheme.surface).copy(alpha = if (dark) 0.72f else 0.80f),
+                offset = Offset(0f, 1f),
+                blurRadius = 8f,
+            )
+        } else {
+            null
+        }
     // 逾期桶整组用警示色；已完成弱化；其余正常标题色
     val titleColor =
         when (bucket) {
             Bucket.OVERDUE -> colors.removed
-            Bucket.DONE -> onSurfaceVariant
+            Bucket.DONE -> if (globalWallpaper && dark) scheme.onSurface.copy(alpha = 0.88f) else onSurfaceVariant
             else -> scheme.onSurface
         }
-    val pillFg = if (isOverdue) colors.removed else onSurfaceVariant
-    val pillBg = if (isOverdue) colors.removed.copy(alpha = 0.14f) else scheme.surfaceContainerHigh
+    val pillFg =
+        if (isOverdue) {
+            colors.removed
+        } else if (globalWallpaper) {
+            scheme.onSurface
+        } else {
+            onSurfaceVariant
+        }
+    val pillBg =
+        if (isOverdue) {
+            colors.removed.copy(alpha = if (globalWallpaper) 0.24f else 0.14f)
+        } else if (globalWallpaper) {
+            scheme.surfaceContainerHigh.copy(alpha = 0.78f)
+        } else {
+            scheme.surfaceContainerHigh
+        }
     val expansion = stringResource(if (collapsed) R.string.state_collapsed else R.string.state_expanded)
     val chevronMod = if (collapsed) Modifier.rotate(-90f).size(18.dp) else Modifier.size(18.dp)
     Row(
@@ -896,7 +925,7 @@ internal fun SectionHeader(
         Text(
             stringResource(bucketRes(bucket)),
             Modifier.padding(start = 6.dp),
-            style = typography.titleSmall,
+            style = typography.titleSmall.copy(shadow = textShadow),
             fontWeight = FontWeight.SemiBold,
             color = titleColor,
             maxLines = 1,
@@ -909,7 +938,7 @@ internal fun SectionHeader(
                 .clip(CircleShape)
                 .background(pillBg)
                 .padding(horizontal = 8.dp, vertical = 2.dp),
-            style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            style = typography.labelSmall.copy(fontFeatureSettings = "tnum", shadow = textShadow),
             fontWeight = FontWeight.Medium,
             color = pillFg,
         )

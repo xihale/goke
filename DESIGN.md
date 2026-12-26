@@ -128,9 +128,11 @@ spacing:
 - **莫奈动态取色引擎（`Theme.kt` & `Settings.kt`）**：
   - **默认配置**：`themeSource = ThemeSource.DYNAMIC`、`paletteStyle = ThemePaletteStyle.TONAL_SPOT`、`contrastLevel = ThemeContrast.DEFAULT`、`courseColorMode = CourseColorMode.MONET_TONAL`、`themeScopeShell = true`、`themeScopeCampus = true`、`themeScopeWidgets = true`、`amoledBlack = false`。
   - **色板解析链（`resolveColorScheme`）**：
-    1. **`ThemeSource.DYNAMIC`（Android 12+ / API 31+ 默认）**：当 `TONAL_SPOT + DEFAULT` 时直接调用系统 `dynamicLightColorScheme(ctx)` / `dynamicDarkColorScheme(ctx)`，零偏差还原壁纸莫奈色阶（含完整 5 级 `surfaceContainerLowest..Highest`，`MintTheme.card = surfaceContainerLow`）；当用户切换其他色板风格或对比度时，读取 `android.R.color.system_accent1_500` 作为种子，经 `material-kolor`（`ColorSpec.SpecVersion.SPEC_2021`）重算色阶。
+    1. **`ThemeSource.DYNAMIC`（默认）**：
+       - **应用内（`preferSystemDynamic = false`）**：若已设置自定义背景且已提取 `wallpaperSeedColor`，优先经 `material-kolor` 从自定义背景生成莫奈色板；未设置自定义背景时回退至系统动态取色（Android 12+：`TONAL_SPOT + DEFAULT` 直接调用 `dynamicLightColorScheme`/`dynamicDarkColorScheme`，其余风格/对比度读取 `system_accent1_500` 重算）。
+       - **桌面小组件（`preferSystemDynamic = true`）**：始终从系统壁纸动态取色（Android 12+），不受应用内自定义背景影响。
     2. **`ThemeSource.CUSTOM`（自定义种子色）**：以用户所选 `seedColor` 经 `material-kolor` 生成完整 MD3 色板。
-    3. **旧系统回退（Android 8–11 / API 26–30）**：不支持系统动态取色时，自动回退至默认蓝色浅/深回退色板（`defaultBlueLight()` / `defaultBlueDark()`，`#2B6CB0` / `#8FB8EE`）。
+    3. **旧系统回退（Android 8–11 / API 26–30）**：不支持系统动态取色且无自定义背景时，自动回退至默认蓝色浅/深回退色板（`defaultBlueLight()` / `defaultBlueDark()`，`#2B6CB0` / `#8FB8EE`）。
   - **5 项莫奈精细能力**：
     1. **6 套色板风格（`ThemePaletteStyle`）**：`TONAL_SPOT`（默认）、`EXPRESSIVE`、`VIBRANT`、`NEUTRAL`、`MONOCHROME`、`FIDELITY`。
     2. **对比度（`ThemeContrast`）**：UI 暴露 `DEFAULT` / `MEDIUM` / `HIGH`（枚举另含 `REDUCED`）。
@@ -144,7 +146,7 @@ spacing:
   - 单栏最大宽 `680dp`、4dp 基准网格；二级页统一用 `MintScreen`（`64dp` 顶栏，右侧至多 2 个 `48dp` 热区图标），底部抽屉统一用 `MintBottomSheet`。
   - 底栏为 `FloatingNavBar`（`68dp` 高、`maxWidth = 460dp`、`12dp` 外边距，`NavClearance = 92dp`，一级长列表底留白 `NavListInset = 176dp`；底色浅 `surfaceContainer` / 深 `surfaceContainerHigh`，滑块浅 `surfaceContainerHighest` / 深 `lerp(bar, onSurface, 0.16f)`）。
   - 列表与设置项采用 `ExpressiveGroup` + `ExpressiveGroupItem`（`surfaceContainerLow` 填充、`2dp` 组内间距、`expressiveItemShape(index, count)`：单项 `24dp`、首项 `24/24/4/4dp`、中项 `4dp`、末项 `4/4/24/24dp`，零分隔线、零阴影）。
-- **轻盈深度与动效**：仅 `FloatingNavBar` 与 `MintFab` 带 `3dp` 轻阴影，其余卡片（`MintCard`、`ExpressiveHeroCard`）、抽屉与输入框一律零阴影，靠 Tonal Surface 分层；仅固定栏交界处允许 `0.5dp` `outlineVariant` 细线。`GokeTheme` 采用 `MotionScheme.standard()`，区分空间与视觉弹簧：`MintTheme.spec()` / `press()` 用于布局展开、滑块跟随与箭头旋转，`effects()` / `fastEffects()` 用于严格无过冲的色彩/透明度过渡，`expressivePop()` / `tuckExit()` 用于浮层/浮标/勾选的轻弹入场与利落收起；所有令牌在 `LocalReduceMotion` 开启时退化为 `snap()`。连续跟手位移一律在 `Canvas` / `drawBehind` / `graphicsLayer` 阶段读取；底栏多面板切换统一用外层 `AnimatedVisibility` + 内层 `AnimatedContent(SizeTransform)` 原地形变，避免输入法上方双高度跳动。
+- **轻盈深度与动效**：仅 `FloatingNavBar` 与 `MintFab` 带轻阴影，其余卡片（`MintCard`、`ExpressiveHeroCard`）、抽屉与输入框一律零阴影，靠 Tonal Surface 分层；仅固定栏交界处允许 `0.5dp` `outlineVariant` 细线。前景浮层系统（`LiquidGlass.kt`：`Regular` / `Clear` / `Sheet` / `Tinted`）默认开启「哑光磨砂层」（可通过外观设置 `liquidGlass` 关闭，或在 `LocalReduceMotion` 下自动降级）：参考 `mini-bangumi` 的克制哑光风格，**无高光描边、无镜面渐变、无折射色散**；Android 12+ 实时采样底层 `GraphicsLayer` 并施加高斯模糊与半透明莫奈着色层，Android 8–11 自动退化为自适应半透明哑光层。`FloatingNavBar` 与 `SegmentedPill` 均采用扁平哑光滑动透镜（`FloatingNavBar` 搭配 `ClipOp.Difference`/`Intersect` 双层像素级分色裁剪，滑动时纵向微溢），支持点击与横向拖拽滑动（拖拽跨格轻刻度触觉、边缘橡皮筋阻力）。`GokeTheme` 采用 `MotionScheme.standard()`，区分空间与视觉弹簧：`MintTheme.spec()` / `press()` 用于布局展开、滑块跟随与箭头旋转，`effects()` / `fastEffects()` 用于严格无过冲的色彩/透明度过渡，`expressivePop()` / `tuckExit()` 用于浮层/浮标/勾选的轻弹入场与利落收起；所有令牌在 `LocalReduceMotion` 开启时退化为 `snap()`。连续跟手位移一律在 `Canvas` / `drawBehind` / `graphicsLayer` 阶段读取；底栏多面板切换统一用外层 `AnimatedVisibility` + 内层 `AnimatedContent(SizeTransform)` 原地形变，避免输入法上方双高度跳动。
 - **无水波纹与按压反馈**：全局 `LocalIndication` 替换为 `FocusRingIndication`（仅键盘/无障碍 `2dp` 焦点环，取自当前莫奈 `scheme.primary`）。所有可点元素必须走 `mintClickable` / `mintPressable`（`mintPressScale` 在 draw 阶段缩放：大行 `0.98x`、紧凑控件 `0.96x`，阻尼 `1f` / 刚度 `1400f`，空闲零协程）。
 - **核心原语（`ui/components/`）**：
   - `Kit.kt`：`MintScreen`、`MintCard`、`ExpressiveGroup`、`ExpressiveGroupItem`、`expressiveItemShape`、`ExpressiveHeroCard`（`28dp` 圆角色调主卡，默认 `primaryContainer` 并提供 `LocalOnPrimaryContainer`）、`TonalIconBadge`（`36dp` 槽 / `12dp` 圆角 / `18dp` 图标）、`LocalInExpressiveGroup`、`SectionLabel`、`Tag`、`MintCheck`（`4dp` 微圆角方框区分于全圆状态胶囊）、`SwitchRow`、`NavRow`、`FloatingNavBar`、`MintFab`、`EmptyState`、`ConflictCard`。

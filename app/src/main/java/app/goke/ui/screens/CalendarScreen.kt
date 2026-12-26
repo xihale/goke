@@ -64,6 +64,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -115,6 +116,7 @@ import app.goke.ui.components.NavListInset
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.mintFrostedSurface
 import app.goke.ui.components.mintPressScale
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Sync
@@ -124,6 +126,7 @@ import app.goke.ui.reduceMotion
 import app.goke.ui.rememberNowGatedState
 import app.goke.ui.rememberTodayGated
 import app.goke.ui.settingsState
+import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import app.goke.ui.yearMonth
@@ -591,9 +594,22 @@ private fun DayAgendaSection(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                val globalWallpaper = LocalGlobalWallpaperActive.current
+                val dark = MintTheme.colors.dark
+                val scheme = MaterialTheme.colorScheme
+                val dateShadow =
+                    if (globalWallpaper) {
+                        Shadow(
+                            color = (if (dark) scheme.scrim else scheme.surface).copy(alpha = if (dark) 0.65f else 0.78f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 8f,
+                        )
+                    } else {
+                        null
+                    }
                 Text(
                     dateTitle,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(shadow = dateShadow),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -797,7 +813,7 @@ private fun CalendarGrid(
             modifier
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.large)
-                .background(MintTheme.card)
+                .background(mintFrostedSurface(MintTheme.card))
                 .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth()) {
@@ -1321,7 +1337,7 @@ private fun CalendarHeaderRow(
         }
         Box(
             Modifier
-                .size(48.dp)
+                .size(44.dp)
                 .clip(CircleShape)
                 .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onOpenSync)
                 .semantics { contentDescription = syncActionDesc },
@@ -1344,7 +1360,7 @@ private fun CalendarHeaderRow(
                 ),
             selected = mode,
             onSelect = onSelectMode,
-            modifier = Modifier.widthIn(min = 164.dp, max = 188.dp),
+            modifier = Modifier.widthIn(min = 148.dp, max = 160.dp),
         )
     }
 }

@@ -47,8 +47,8 @@ internal object WeeklyTimetableRenderer {
     internal const val WALLPAPER_FILENAME = "timetable_wallpaper.jpg"
     internal const val DEFAULT_WIDTH_DP = 320
     internal const val DEFAULT_HEIGHT_DP = 240
-    internal const val MAX_BITMAP_DIM_PX = 540
-    internal const val MAX_BITMAP_PIXELS = 180_000
+    internal const val MAX_BITMAP_DIM_PX = 1600
+    internal const val MAX_BITMAP_PIXELS = 2_000_000
     internal const val HEADER_RESERVE_DP = 38f
 
     enum class LayoutMode {
@@ -132,7 +132,7 @@ internal object WeeklyTimetableRenderer {
     ): Pair<Int, Int> {
         val safeW = if (widthDp > 0) widthDp else DEFAULT_WIDTH_DP
         val safeH = if (heightDp > 0) heightDp else DEFAULT_HEIGHT_DP
-        val safeDensity = density.coerceIn(1f, 3f)
+        val safeDensity = density.coerceIn(2f, 4f)
         var w = (safeW * safeDensity).roundToInt().coerceAtLeast(64)
         var h = (safeH * safeDensity).roundToInt().coerceAtLeast(64)
 
@@ -283,18 +283,18 @@ internal object WeeklyTimetableRenderer {
     ): RenderPalette {
         val dark = WidgetKit.isSystemDark(ctx)
         return if (settings.themeScopeWidgets) {
-            val scheme = resolveColorScheme(ctx, settings, dark)
+            val scheme = resolveColorScheme(ctx, settings, dark, preferSystemDynamic = true)
             val outline = scheme.outlineVariant.toArgb()
             RenderPalette(
-                paperBg = scheme.surface.toArgb(),
+                paperBg = if (dark) scheme.surfaceContainerLow.toArgb() else scheme.surface.toArgb(),
                 primaryInk = scheme.onSurface.toArgb(),
                 secondaryInk = scheme.onSurfaceVariant.toArgb(),
                 accentBg = scheme.primary.toArgb(),
                 onAccent = scheme.onPrimary.toArgb(),
-                todayColTint = ColorUtils.setAlphaComponent(scheme.primaryContainer.toArgb(), if (hasWallpaper) 66 else 54),
-                dividerColor = ColorUtils.setAlphaComponent(outline, 118),
-                gridLineColor = ColorUtils.setAlphaComponent(outline, 72),
-                headerAccent = scheme.primary.toArgb(),
+                todayColTint = ColorUtils.setAlphaComponent(scheme.primaryContainer.toArgb(), if (hasWallpaper) 54 else 0),
+                dividerColor = ColorUtils.setAlphaComponent(outline, if (dark) 48 else 84),
+                gridLineColor = ColorUtils.setAlphaComponent(outline, if (dark) 28 else 52),
+                headerAccent = scheme.onSurface.toArgb(),
                 dark = dark,
             )
         } else {
@@ -330,13 +330,12 @@ internal object WeeklyTimetableRenderer {
         val effectiveHDp = (if (size.heightDp > 0) size.heightDp else DEFAULT_HEIGHT_DP).toFloat()
         val pxPerDp = minOf(bmpW / effectiveWDp, bmpH / effectiveHDp).coerceAtLeast(0.6f)
 
-        val wallpaperFile = if (cardStyle.hasWallpaper) File(ctx.filesDir, WALLPAPER_FILENAME) else null
-        val hasWallpaper = wallpaperFile?.exists() == true
-        val palette = resolvePalette(ctx, settings, hasWallpaper)
+        // 桌面小组件统一不绘制课表背景图，保持原生简洁质感与系统动态取色
+        val palette = resolvePalette(ctx, settings, hasWallpaper = false)
 
-        val bmp = createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+        val bmp = createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        drawBackground(canvas, bmpW, bmpH, palette, cardStyle, wallpaperFile)
+        drawBackground(canvas, bmpW, bmpH, palette, cardStyle, wallpaperFile = null)
 
         val live = snap?.live()
         val sem = live?.currentSemester
@@ -398,7 +397,7 @@ internal object WeeklyTimetableRenderer {
         val rowH = gridHeight / rowCount.toFloat()
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
 
         // 1. Weekday header row
         drawWeekdayHeader(
@@ -426,15 +425,17 @@ internal object WeeklyTimetableRenderer {
         paint.strokeWidth = (0.75f * pxPerDp).coerceAtLeast(1f)
         canvas.drawLine(padH, dividerY, gridRight, dividerY, paint)
 
-        // 2. Today column subtle highlight & optional column backdrop
-        for ((colIdx, dow) in visibleDays.withIndex()) {
-            val date = cal.dateOf(displayedWeek, dow)
-            if (date == today) {
-                val x = gridLeft + colIdx * (colW + colGap)
-                paint.style = Paint.Style.FILL
-                paint.color = palette.todayColTint
-                val colCorner = 5f * pxPerDp
-                canvas.drawRoundRect(RectF(x, gridTop, x + colW, gridBottom), colCorner, colCorner, paint)
+        // 2. 无壁纸时不再画贯穿整列的重色条，仅靠顶部当日圆标 + 当前时间细线表达今日
+        if (android.graphics.Color.alpha(palette.todayColTint) > 0) {
+            for ((colIdx, dow) in visibleDays.withIndex()) {
+                val date = cal.dateOf(displayedWeek, dow)
+                if (date == today) {
+                    val x = gridLeft + colIdx * (colW + colGap)
+                    paint.style = Paint.Style.FILL
+                    paint.color = palette.todayColTint
+                    val colCorner = 5f * pxPerDp
+                    canvas.drawRoundRect(RectF(x, gridTop, x + colW, gridBottom), colCorner, colCorner, paint)
+                }
             }
         }
 
@@ -442,7 +443,7 @@ internal object WeeklyTimetableRenderer {
         if (mode == LayoutMode.TALL_GRID) {
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.typeface = Typeface.DEFAULT
-            textPaint.textSize = (8.5f * pxPerDp).coerceIn(8f, 15f)
+            textPaint.textSize = (9f * pxPerDp).coerceIn(10f, 32f)
             textPaint.color = palette.secondaryInk
             val fm = textPaint.fontMetrics
             val baselineOffset = -(fm.ascent + fm.descent) / 2f
@@ -462,10 +463,10 @@ internal object WeeklyTimetableRenderer {
             }
         }
 
-        // Morning / afternoon / evening dividers (after periods 4 and 8)
+        // Morning / afternoon / evening hairline dividers (after periods 4 and 8)
         if (mode != LayoutMode.COMPACT_MINIMAP) {
             paint.color = palette.dividerColor
-            paint.strokeWidth = (0.85f * pxPerDp).coerceAtLeast(1f)
+            paint.strokeWidth = (0.65f * pxPerDp).coerceAtLeast(1f)
             for (splitRow in intArrayOf(4, 8)) {
                 if (splitRow < rowCount) {
                     val y = gridTop + splitRow * rowH
@@ -680,12 +681,12 @@ internal object WeeklyTimetableRenderer {
                         paint.color = palette.accentBg
                         canvas.drawRoundRect(pillRect, pillW * 0.5f, pillW * 0.5f, paint)
                     }
-                    tp.textSize = (9f * pxPerDp).coerceIn(8.5f, 16f)
+                    tp.textSize = (9.5f * pxPerDp).coerceIn(10f, 32f)
                     tp.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                     tp.color = if (isToday) palette.onAccent else palette.secondaryInk
                     canvas.drawText(weekdayText, cx, topY + 11.5f * pxPerDp, tp)
 
-                    tp.textSize = (9f * pxPerDp).coerceIn(8.5f, 16f)
+                    tp.textSize = (9.5f * pxPerDp).coerceIn(10f, 32f)
                     tp.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                     tp.color = if (isToday) palette.onAccent else palette.primaryInk
                     canvas.drawText(date.dayOfMonth.toString(), cx, topY + 23.5f * pxPerDp, tp)
@@ -699,7 +700,7 @@ internal object WeeklyTimetableRenderer {
                         paint.color = palette.accentBg
                         canvas.drawCircle(cx, cy, radius, paint)
                     }
-                    tp.textSize = (9.5f * pxPerDp).coerceIn(8.5f, 16f)
+                    tp.textSize = (9.8f * pxPerDp).coerceIn(10f, 32f)
                     tp.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                     tp.color = if (isToday) palette.onAccent else palette.secondaryInk
                     val fm = tp.fontMetrics
@@ -708,7 +709,7 @@ internal object WeeklyTimetableRenderer {
 
                 LayoutMode.COMPACT_MINIMAP -> {
                     val cy = topY + headerH * 0.5f
-                    tp.textSize = (9.5f * pxPerDp).coerceIn(8.5f, 16f)
+                    tp.textSize = (9.8f * pxPerDp).coerceIn(10f, 32f)
                     tp.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                     tp.color = if (isToday) palette.headerAccent else palette.secondaryInk
                     val fm = tp.fontMetrics
@@ -771,7 +772,8 @@ internal object WeeklyTimetableRenderer {
         pxPerDp: Float,
     ) {
         val isTall = mode == LayoutMode.TALL_GRID
-        val baseCornerDp = if (cardStyle.isDefault) (if (isTall) 6f else 5f) else (cardStyle.cornerRadiusDp * 0.55f)
+        // 与软件内 TimetableCardStyle.cornerRadiusDp 保持同一圆角语汇
+        val baseCornerDp = cardStyle.cornerRadiusDp.coerceIn(6f, 12f)
         for (placement in placements) {
             val occ = placement.occurrence
             val r = placement.rect
@@ -780,11 +782,41 @@ internal object WeeklyTimetableRenderer {
             val isFinished = phase == WidgetKit.TimePhase.FINISHED
             val isOngoing = phase == WidgetKit.TimePhase.ONGOING
 
-            val bgAlphaFraction = (if (isFinished) 0.55f else 1.0f) * cardStyle.cardOpacity
-            val bgAlpha = (bgAlphaFraction * 255f).roundToInt().coerceIn(36, 255)
-            val fgAlpha = if (isFinished) 178 else 255
-            val bg = ColorUtils.setAlphaComponent(rawBg, bgAlpha)
-            val fg = ColorUtils.setAlphaComponent(rawFg, fgAlpha)
+            // Stitch 风格：深色下统一收敛课程块亮度与饱和度，消除亮蓝贴片与灰块混杂的廉价反差；考试采用克制的暖陶土暗调
+            val opaqueRaw = ColorUtils.setAlphaComponent(rawBg, 255)
+            val harmonizedBg =
+                if (palette.dark) {
+                    val targetLum = ColorUtils.calculateLuminance(opaqueRaw)
+                    val toned =
+                        if (occ.course.isExam) {
+                            ColorUtils.blendARGB(0xFF4B3226.toInt(), opaqueRaw, 0.18f)
+                        } else if (targetLum > 0.22) {
+                            ColorUtils.blendARGB(opaqueRaw, palette.paperBg, 0.62f)
+                        } else {
+                            ColorUtils.blendARGB(opaqueRaw, palette.paperBg, 0.30f)
+                        }
+                    if (isFinished) ColorUtils.blendARGB(toned, palette.paperBg, 0.12f) else toned
+                } else {
+                    if (isFinished) ColorUtils.blendARGB(opaqueRaw, palette.paperBg, 0.14f) else opaqueRaw
+                }
+            val bg = harmonizedBg
+            val candidateFg =
+                if (palette.dark) {
+                    ColorUtils.blendARGB(ColorUtils.setAlphaComponent(rawFg, 255), palette.primaryInk, 0.65f)
+                } else {
+                    ColorUtils.setAlphaComponent(rawFg, 255)
+                }
+            val contrast = ColorUtils.calculateContrast(candidateFg, bg)
+            val fg =
+                if (contrast >= 4.5) {
+                    candidateFg
+                } else {
+                    val onLight = ColorUtils.calculateContrast(palette.primaryInk, bg)
+                    val onDark = ColorUtils.calculateContrast(0xFF14181C.toInt(), bg)
+                    if (onLight >= onDark) palette.primaryInk else 0xFF14181C.toInt()
+                }
+            val fgAlpha = if (isFinished) 232 else 255
+            val effectiveFg = ColorUtils.setAlphaComponent(fg, fgAlpha)
 
             val corner = minOf(baseCornerDp * pxPerDp, minOf(r.width(), r.height()) * 0.42f)
             paint.style = Paint.Style.FILL
@@ -794,28 +826,33 @@ internal object WeeklyTimetableRenderer {
             if (isOngoing) {
                 val progress = WidgetKit.timeProgress(occ.start, occ.end, now)
                 canvas.withClip(r) {
-                    paint.color = ColorUtils.setAlphaComponent(rawFg, 36)
+                    paint.color = ColorUtils.setAlphaComponent(fg, 28)
                     drawRect(r.left, r.top, r.right, r.top + r.height() * progress, paint)
                 }
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = (1.35f * pxPerDp).coerceAtLeast(1.2f)
+                paint.strokeWidth = (1.25f * pxPerDp).coerceAtLeast(1.2f)
                 paint.color = palette.accentBg
                 canvas.drawRoundRect(r, corner, corner, paint)
                 paint.style = Paint.Style.FILL
             } else if (cardStyle.borderWidthDp >= 0.1f) {
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = (cardStyle.borderWidthDp * 0.7f * pxPerDp).coerceAtLeast(0.75f)
-                paint.color = ColorUtils.setAlphaComponent(rawFg, 96)
+                paint.strokeWidth = (cardStyle.borderWidthDp * pxPerDp).coerceAtLeast(0.75f)
+                paint.color = ColorUtils.setAlphaComponent(fg, if (palette.dark) 52 else 64)
                 canvas.drawRoundRect(r, corner, corner, paint)
                 paint.style = Paint.Style.FILL
             }
 
             val narrow = placement.laneCount > 1 || r.width() < 34f * pxPerDp
-            val hPad = (if (narrow) 2f else 3.5f) * pxPerDp
-            val vPad = (if (narrow) 2f else 3f) * pxPerDp
+            val hPad = (if (narrow) 3f else 5f) * pxPerDp
+            val vPad =
+                when {
+                    !isTall -> 2f
+                    narrow -> 3f
+                    else -> 4.5f
+                } * pxPerDp
             val innerW = (r.width() - hPad * 2f).toInt().coerceAtLeast(1)
             val innerH = r.height() - vPad * 2f
-            if (innerH < 9f * pxPerDp || innerW < 8) continue
+            if (innerH < 6f * pxPerDp || innerW < 8) continue
 
             var contentTop = r.top + vPad
             val contentBottom = r.bottom - vPad
@@ -826,23 +863,26 @@ internal object WeeklyTimetableRenderer {
             if (occ.course.isExam) {
                 val display = JxfwSync.splitExamDisplay(occ.course.name, ctx.getString(R.string.kind_exam))
                 val pillText = display.badgeShort
-                val badgeH = 10.5f * pxPerDp
-                if (contentTop + badgeH + 8f * pxPerDp <= contentBottom && !narrow) {
-                    tp.textSize = (6.8f * pxPerDp).coerceIn(7f, 12f)
+                val badgeH = 14.5f * pxPerDp
+                if (contentTop + badgeH + 10f * pxPerDp <= contentBottom && !narrow) {
+                    tp.textSize = (8.8f * pxPerDp).coerceIn(10f, 30f)
                     tp.typeface = Typeface.DEFAULT_BOLD
-                    tp.color = fg
-                    val pillW = (tp.measureText(pillText) + 5f * pxPerDp).coerceAtMost(innerW.toFloat())
-                    paint.color = ColorUtils.setAlphaComponent(rawFg, 48)
+                    tp.color = effectiveFg
+                    val pillW = (tp.measureText(pillText) + 8f * pxPerDp).coerceAtMost(innerW.toFloat())
+                    paint.color = ColorUtils.setAlphaComponent(fg, 52)
                     canvas.drawRoundRect(
                         RectF(r.left + hPad, contentTop, r.left + hPad + pillW, contentTop + badgeH),
-                        badgeH * 0.5f,
-                        badgeH * 0.5f,
+                        badgeH * 0.42f,
+                        badgeH * 0.42f,
                         paint,
                     )
                     val fm = tp.fontMetrics
                     val baseline = contentTop + badgeH * 0.5f - (fm.ascent + fm.descent) * 0.5f
-                    canvas.drawText(pillText, r.left + hPad + 2.5f * pxPerDp, baseline, tp)
-                    contentTop += badgeH + 1.5f * pxPerDp
+                    val prevAlign = tp.textAlign
+                    tp.textAlign = Paint.Align.CENTER
+                    canvas.drawText(pillText, r.left + hPad + pillW * 0.5f, baseline, tp)
+                    tp.textAlign = prevAlign
+                    contentTop += badgeH + 3f * pxPerDp
                     titleText = display.title
                 } else {
                     titleText = "${display.badgeShort} ${display.title}"
@@ -850,24 +890,24 @@ internal object WeeklyTimetableRenderer {
                 roomLine = roomText.takeIf { it.isNotBlank() }
             } else {
                 titleText = occ.course.name
-                roomLine = roomText.takeIf { it.isNotBlank() }?.let { "@$it" }
+                roomLine = roomText.takeIf { it.isNotBlank() }
             }
 
             val baseTitleSp =
                 when {
-                    narrow -> 7.5f
-                    isTall -> 8.8f
-                    else -> 8.2f
+                    narrow -> 8.8f
+                    isTall -> 10.0f
+                    else -> 9.2f
                 } * cardStyle.fontScale
-            tp.color = fg
+            tp.color = effectiveFg
             tp.typeface = Typeface.DEFAULT_BOLD
-            tp.textSize = (baseTitleSp * pxPerDp).coerceIn(7.5f, 16f)
+            tp.textSize = (baseTitleSp * pxPerDp).coerceIn(10f, 40f)
 
-            val showRoom = roomLine != null && (contentBottom - contentTop) >= (if (isTall) 24f else 22f) * pxPerDp
-            val roomReserveH = if (showRoom) 11f * pxPerDp else 0f
+            val showRoom = roomLine != null && (contentBottom - contentTop) >= (if (isTall) 26f else 24f) * pxPerDp
+            val roomReserveH = if (showRoom) 13f * pxPerDp else 0f
             val availForTitle = (contentBottom - contentTop - roomReserveH).coerceAtLeast(tp.textSize)
             val approxLineH = (tp.textSize * 1.18f).coerceAtLeast(8f)
-            val maxTitleLines = (availForTitle / approxLineH).toInt().coerceIn(1, if (isTall) 3 else 2)
+            val maxTitleLines = (availForTitle / approxLineH).toInt().coerceIn(1, if (isTall) 4 else 2)
 
             val titleLayout =
                 StaticLayout.Builder
@@ -882,12 +922,12 @@ internal object WeeklyTimetableRenderer {
                 withTranslation(r.left + hPad, contentTop) {
                     titleLayout.draw(this)
                 }
-                val afterTitleY = contentTop + titleLayout.height + 1.5f * pxPerDp
+                val afterTitleY = contentTop + titleLayout.height + 2f * pxPerDp
                 val roomToDraw = if (showRoom) roomLine else null
                 if (roomToDraw != null && afterTitleY + 7f * pxPerDp < contentBottom) {
-                    tp.color = ColorUtils.setAlphaComponent(fg, (fgAlpha * 0.80f).roundToInt().coerceIn(64, 255))
+                    tp.color = ColorUtils.setAlphaComponent(fg, (fgAlpha * 0.78f).roundToInt().coerceIn(80, 255))
                     tp.typeface = Typeface.DEFAULT
-                    tp.textSize = ((baseTitleSp - 1.0f) * pxPerDp).coerceIn(6.8f, 13.5f)
+                    tp.textSize = ((baseTitleSp - 1.2f) * pxPerDp).coerceIn(9f, 34f)
                     val roomLineH = (tp.textSize * 1.18f).coerceAtLeast(7f)
                     val roomMaxLines = ((contentBottom - afterTitleY) / roomLineH).toInt().coerceIn(1, 2)
                     val roomLayout =

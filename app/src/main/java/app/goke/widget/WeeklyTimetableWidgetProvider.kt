@@ -6,15 +6,18 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
 import app.goke.gokeApp
+import java.io.File
 import java.time.LocalDateTime
 
 /**
@@ -210,7 +213,12 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_weekly_timetable)
             val rendered = WeeklyTimetableRenderer.render(ctx, snap, st, size, now, weekOffset)
-            views.setImageViewBitmap(R.id.weekly_grid, rendered.bitmap)
+            val gridUri = saveWidgetBitmapUri(ctx, widgetId, rendered.bitmap)
+            if (gridUri != null) {
+                views.setImageViewUri(R.id.weekly_grid, gridUri)
+            } else {
+                views.setImageViewBitmap(R.id.weekly_grid, rendered.bitmap)
+            }
 
             val openTimetable = WidgetKit.mainActivityIntent(ctx, 70, DeepLinks.timetableUri())
             views.setOnClickPendingIntent(R.id.weekly_grid, openTimetable)
@@ -263,5 +271,37 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             }
             return views
         }
+
+        private fun saveWidgetBitmapUri(
+            ctx: Context,
+            widgetId: Int,
+            bitmap: Bitmap,
+        ): android.net.Uri? =
+            runCatching {
+                val dir = File(ctx.cacheDir, "widgets").apply { mkdirs() }
+                val prefix = "weekly_${widgetId}_"
+                val nowMs = System.currentTimeMillis()
+                dir.listFiles()?.forEach { f ->
+                    // 避免并发刷新时删掉 Launcher 尚未异步解码完成的上一帧 PNG
+                    if (f.name.startsWith(prefix) && nowMs - f.lastModified() > 10_000L) f.delete()
+                }
+                val file = File(dir, "$prefix$nowMs.png")
+                file.outputStream().use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                val launcherPkgs =
+                    ctx.packageManager
+                        .queryIntentActivities(homeIntent, 0)
+                        .mapNotNull { it.activityInfo?.packageName }
+                        .toSet()
+                launcherPkgs.forEach { pkg ->
+                    runCatching {
+                        ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                uri
+            }.getOrNull()
     }
 }

@@ -67,6 +67,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -102,11 +103,19 @@ import app.goke.data.UpdateChecker
 import app.goke.ui.campus.ErkeScreen
 import app.goke.ui.campus.RepairScreen
 import app.goke.ui.components.FloatingNavBar
+import app.goke.ui.components.LiquidGlassBackdrop
+import app.goke.ui.components.LiquidGlassStyle
+import app.goke.ui.components.LocalLiquidGlassBackdrop
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.ProvideMintModalScope
 import app.goke.ui.components.SwitchRow
+import app.goke.ui.components.TimetableWallpaperLayer
+import app.goke.ui.components.extractWallpaperSeedColorFromFile
+import app.goke.ui.components.liquidGlass
+import app.goke.ui.components.liquidGlassSource
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberLiquidGlassBackdrop
 import app.goke.ui.icons.Pause
 import app.goke.ui.icons.Timer
 import app.goke.ui.icons.Undo
@@ -155,6 +164,7 @@ import app.goke.ui.screens.WidgetsScreen
 import app.goke.ui.screens.WorkStudyScreen
 import app.goke.ui.screens.formatTimerClock
 import app.goke.ui.screens.openExternalUrl
+import app.goke.ui.theme.LocalLiquidGlassEnabled
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
@@ -332,18 +342,65 @@ fun GokeRoot(
         }
     }
 
+    // 若已有自定义背景但尚未提取莫奈种子色（升级迁移场景），后台补提一次并持久化
+    LaunchedEffect(settings.timetableCardStyle.wallpaperUpdatedAt, settings.wallpaperSeedColor) {
+        if (settings.timetableCardStyle.hasWallpaper && settings.wallpaperSeedColor == 0) {
+            val extracted = extractWallpaperSeedColorFromFile(app)
+            if (extracted != null && extracted != 0) {
+                val targetUpdatedAt = settings.timetableCardStyle.wallpaperUpdatedAt
+                app.settings.update { cur ->
+                    if (cur.timetableCardStyle.wallpaperUpdatedAt == targetUpdatedAt &&
+                        cur.wallpaperSeedColor == 0
+                    ) {
+                        cur.copy(wallpaperSeedColor = extracted)
+                    } else {
+                        cur
+                    }
+                }
+            }
+        }
+    }
+
+    val tabsBackdrop = rememberLiquidGlassBackdrop()
     CompositionLocalProvider(
         LocalApp provides app,
         LocalActions provides actions,
         LocalNav provides nav,
+        LocalLiquidGlassBackdrop provides tabsBackdrop,
     ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            if (settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper) {
+                TimetableWallpaperLayer(
+                    style = settings.timetableCardStyle,
+                    blurDp = settings.otherWallpaperBlurDp.coerceIn(8f, 48f).dp,
+                    scrimAlphaOverride = settings.otherWallpaperDim.coerceIn(0f, 0.80f),
+                )
+            }
             ProvideMintModalScope(active = true) {
                 Box(Modifier.fillMaxSize()) {
                     if (ready) {
-                        Tabs(nav, onRoute, motion)
+                        Tabs(nav, onRoute, motion, tabsBackdrop)
                     }
-                    RouteStackHost(nav = nav, modifier = Modifier.fillMaxSize(), motion = motion)
+                    val routeWallpaperBackdrop: (@Composable () -> Unit)? =
+                        if (settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper) {
+                            {
+                                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                                    TimetableWallpaperLayer(
+                                        style = settings.timetableCardStyle,
+                                        blurDp = settings.otherWallpaperBlurDp.coerceIn(8f, 48f).dp,
+                                        scrimAlphaOverride = settings.otherWallpaperDim.coerceIn(0f, 0.80f),
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    RouteStackHost(
+                        nav = nav,
+                        modifier = Modifier.fillMaxSize(),
+                        motion = motion,
+                        layerBackdrop = routeWallpaperBackdrop,
+                    )
                 }
 
                 // 撤销：左下角一个圆钮，3 秒后自己消失。放左边就不和右下角的添加键打架，
@@ -467,12 +524,17 @@ internal fun TelemetryNoticeBanner(
     onDisable: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val glassEnabled = LocalLiquidGlassEnabled.current
+    val bannerShape = RoundedCornerShape(20.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = scheme.surfaceContainerHigh,
-        shadowElevation = 0.dp,
-        tonalElevation = 2.dp,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .then(if (glassEnabled) Modifier.liquidGlass(bannerShape, LiquidGlassStyle.Sheet) else Modifier),
+        shape = bannerShape,
+        color = if (glassEnabled) Color.Transparent else scheme.surfaceContainerHigh,
+        shadowElevation = if (glassEnabled) 4.dp else 0.dp, // ui-lint-ok: 液态玻璃浮层横幅微阴影区分背景
+        tonalElevation = if (glassEnabled) 0.dp else 2.dp,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -664,9 +726,10 @@ private data class StackLayer(
 fun RouteStackHost(
     nav: Nav,
     modifier: Modifier = Modifier,
+    layerBackdrop: (@Composable () -> Unit)? = null,
 ) {
     val motion = remember { RouteStackMotion(nav.topEntry) }
-    RouteStackHost(nav = nav, modifier = modifier, motion = motion)
+    RouteStackHost(nav = nav, modifier = modifier, motion = motion, layerBackdrop = layerBackdrop)
 }
 
 @Composable
@@ -674,6 +737,7 @@ private fun RouteStackHost(
     nav: Nav,
     modifier: Modifier,
     motion: RouteStackMotion,
+    layerBackdrop: (@Composable () -> Unit)? = null,
 ) {
     val reduce = LocalReduceMotion.current
     val targetTop = nav.topEntry
@@ -891,6 +955,7 @@ private fun RouteStackHost(
                         }.tabSemantics(visibleState)
                         .blockPointer(blockedState),
                 ) {
+                    layerBackdrop?.invoke()
                     saveableHolder.SaveableStateProvider(entry.id) {
                         RouteHost(
                             nav = nav,
@@ -1195,12 +1260,14 @@ private fun UndoButton(
         } else {
             Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp, max = 220.dp)
         }
+    val glassEnabled = LocalLiquidGlassEnabled.current
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 3.dp, // ui-lint-ok: 悬浮撤回键与 MintFab 对齐 3dp 轻阴影
+        color = if (glassEnabled) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = if (glassEnabled) 6.dp else 3.dp, // ui-lint-ok: 悬浮撤回键与液态玻璃底栏层级对齐
         modifier =
             baseModifier
+                .then(if (glassEnabled) Modifier.liquidGlass(CircleShape, LiquidGlassStyle.Regular) else Modifier)
                 .mintClickable(role = Role.Button) { onUndo() }
                 .semantics(mergeDescendants = true) { contentDescription = a11yDesc },
     ) {
@@ -1261,14 +1328,16 @@ private fun FocusReturnPill(
     val openDesc = stringResource(R.string.focus_return_pill_cd, taskTitle, timeText)
     val toggleDesc = stringResource(if (isRunning) R.string.focus_pause else R.string.focus_resume)
 
+    val glassEnabled = LocalLiquidGlassEnabled.current
     Surface(
         shape = CircleShape,
-        color = scheme.surfaceContainerHigh,
-        shadowElevation = 3.dp, // ui-lint-ok: 悬浮专注返回胶囊与 MintFab / UndoButton 对齐 3dp 轻阴影
+        color = if (glassEnabled) Color.Transparent else scheme.surfaceContainerHigh,
+        shadowElevation = if (glassEnabled) 6.dp else 3.dp, // ui-lint-ok: 悬浮专注返回胶囊与液态玻璃底栏层级对齐
         modifier =
             Modifier
                 .heightIn(min = 48.dp)
                 .widthIn(min = 148.dp, max = 280.dp)
+                .then(if (glassEnabled) Modifier.liquidGlass(CircleShape, LiquidGlassStyle.Regular) else Modifier)
                 .mintClickable(role = Role.Button, onClick = onOpenTimer)
                 .semantics { contentDescription = openDesc }
                 .testTag("focus_return_pill"),
@@ -1319,6 +1388,7 @@ private fun Tabs(
     nav: Nav,
     onRoute: Boolean,
     motion: RouteStackMotion,
+    backdrop: LiquidGlassBackdrop,
 ) {
     // 首次访问再懒挂载 + 空闲期静默预热：
     // 首屏冷启动只挂载默认 Tab（TIMETABLE），保证冷启 TTID/TTFD 零额外负担；
@@ -1447,6 +1517,7 @@ private fun Tabs(
         Box(
             Modifier
                 .fillMaxSize()
+                .liquidGlassSource(backdrop)
                 .graphicsLayer {
                     val tp = motion.tabBackProgress.value.coerceIn(0f, 1f)
                     if (tp > 0.001f && !onRoute) {
@@ -1467,6 +1538,15 @@ private fun Tabs(
                     }
                 },
         ) {
+            val tabSettings by LocalApp.current.settings.flow
+                .collectAsStateWithLifecycle()
+            if (tabSettings.wallpaperAllScreens && tabSettings.timetableCardStyle.hasWallpaper) {
+                TimetableWallpaperLayer(
+                    style = tabSettings.timetableCardStyle,
+                    blurDp = tabSettings.otherWallpaperBlurDp.coerceIn(8f, 48f).dp,
+                    scrimAlphaOverride = tabSettings.otherWallpaperDim.coerceIn(0f, 0.80f),
+                )
+            }
             val lifecycleOwner = LocalLifecycleOwner.current
             val lifecycleState = lifecycleOwner.lifecycle.currentStateAsState()
             Tab.entries.forEach { tab ->

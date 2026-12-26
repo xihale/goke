@@ -122,10 +122,25 @@ data class TimetableCardStyle(
 data class Settings(
     val themeSource: ThemeSource = ThemeSource.DYNAMIC,
     val seedColor: Int = 0xFF2B6CB0.toInt(),
+    /** 从当前自定义背景提取的莫奈种子色（0 表示未提取/无自定义背景，此时应用内回退系统取色）。 */
+    val wallpaperSeedColor: Int = 0,
     val darkMode: DarkMode = DarkMode.SYSTEM,
     val paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
     val contrastLevel: ThemeContrast = ThemeContrast.DEFAULT,
     val amoledBlack: Boolean = false,
+    val liquidGlass: Boolean = true,
+    /** 其他页面也铺设自定义背景并施加磨砂层，同时前景卡片/列表自动半透明。 */
+    val wallpaperAllScreens: Boolean = true,
+    /** 课表背景模糊半径（dp，0 表示清晰原图）。 */
+    val timetableWallpaperBlurDp: Float = 0f,
+    /** 其他页面背景模糊半径（dp，强制 ≥ 8dp 确保始终磨砂）。 */
+    val otherWallpaperBlurDp: Float = 24f,
+    /** 其他页面背景遮罩浓度（0.00..0.80）。 */
+    val otherWallpaperDim: Float = 0.24f,
+    /** 其他页面前景卡片/列表不透明度（0.06..0.95）。 */
+    val otherCardOpacity: Float = 0.32f,
+    /** 前景浮层（底栏/抽屉/横幅/玻璃卡片）实时磨砂模糊半径（dp，0..36）。 */
+    val foregroundBlurDp: Float = 18f,
     val expressiveColorSpec: Boolean = false,
     val themeScopeShell: Boolean = true,
     val themeScopeCampus: Boolean = true,
@@ -357,10 +372,18 @@ class SettingsStore(
         return Settings(
             themeSource = runCatching { ThemeSource.valueOf(sp.getString("themeSource", d.themeSource.name)!!) }.getOrDefault(d.themeSource),
             seedColor = sp.getInt("seedColor", d.seedColor),
+            wallpaperSeedColor = sp.getInt("wallpaperSeedColor", d.wallpaperSeedColor),
             darkMode = runCatching { DarkMode.valueOf(sp.getString("darkMode", d.darkMode.name)!!) }.getOrDefault(d.darkMode),
             paletteStyle = runCatching { ThemePaletteStyle.valueOf(sp.getString("paletteStyle", d.paletteStyle.name)!!) }.getOrDefault(d.paletteStyle),
             contrastLevel = runCatching { ThemeContrast.valueOf(sp.getString("contrastLevel", d.contrastLevel.name)!!) }.getOrDefault(d.contrastLevel),
             amoledBlack = sp.getBoolean("amoledBlack", d.amoledBlack),
+            liquidGlass = sp.getBoolean("liquidGlass", d.liquidGlass),
+            wallpaperAllScreens = sp.getBoolean("wallpaperAllScreens", d.wallpaperAllScreens),
+            timetableWallpaperBlurDp = sp.getFloat("timetableWallpaperBlurDp", d.timetableWallpaperBlurDp).coerceIn(0f, 36f),
+            otherWallpaperBlurDp = sp.getFloat("otherWallpaperBlurDp", d.otherWallpaperBlurDp).coerceIn(8f, 48f),
+            otherWallpaperDim = sp.getFloat("otherWallpaperDim", d.otherWallpaperDim).coerceIn(0f, 0.80f),
+            otherCardOpacity = sp.getFloat("otherCardOpacity", d.otherCardOpacity).coerceIn(0.06f, 0.95f),
+            foregroundBlurDp = sp.getFloat("foregroundBlurDp", d.foregroundBlurDp).coerceIn(0f, 36f),
             expressiveColorSpec = sp.getBoolean("expressiveColorSpec", d.expressiveColorSpec),
             themeScopeShell = sp.getBoolean("themeScopeShell", d.themeScopeShell),
             themeScopeCampus = sp.getBoolean("themeScopeCampus", d.themeScopeCampus),
@@ -457,10 +480,18 @@ class SettingsStore(
         sp.edit {
             putString("themeSource", n.themeSource.name)
             putInt("seedColor", n.seedColor)
+            putInt("wallpaperSeedColor", n.wallpaperSeedColor)
             putString("darkMode", n.darkMode.name)
             putString("paletteStyle", n.paletteStyle.name)
             putString("contrastLevel", n.contrastLevel.name)
             putBoolean("amoledBlack", n.amoledBlack)
+            putBoolean("liquidGlass", n.liquidGlass)
+            putBoolean("wallpaperAllScreens", n.wallpaperAllScreens)
+            putFloat("timetableWallpaperBlurDp", n.timetableWallpaperBlurDp.coerceIn(0f, 36f))
+            putFloat("otherWallpaperBlurDp", n.otherWallpaperBlurDp.coerceIn(8f, 48f))
+            putFloat("otherWallpaperDim", n.otherWallpaperDim.coerceIn(0f, 0.80f))
+            putFloat("otherCardOpacity", n.otherCardOpacity.coerceIn(0.06f, 0.95f))
+            putFloat("foregroundBlurDp", n.foregroundBlurDp.coerceIn(0f, 36f))
             putBoolean("expressiveColorSpec", n.expressiveColorSpec)
             putBoolean("themeScopeShell", n.themeScopeShell)
             putBoolean("themeScopeCampus", n.themeScopeCampus)
