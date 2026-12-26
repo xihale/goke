@@ -269,25 +269,61 @@ class WebDavClient(
         onApplyRemote: (MergeResult) -> Unit,
         shouldWriteRemoteBackup: Boolean = false,
         maxConflictRetries: Int = MAX_CONFLICT_RETRIES,
+        lastEtag: String? = null,
     ): WebDavSyncOutcome {
         val folderUrl = resolveFolderUrl(config)
-        ensureCollection(config, folderUrl)
+        val normalizedLastEtag = lastEtag?.trim()?.takeIf { it.isNotEmpty() }
+        var collectionEnsured = false
+        if (normalizedLastEtag == null) {
+            ensureCollection(config, folderUrl)
+            collectionEnsured = true
+        }
         val syncFileUrl = "${folderUrl}$SYNC_FILE_NAME"
 
         var attempt = 0
         while (true) {
             attempt++
+            val sendIfNoneMatch = attempt == 1 && normalizedLastEtag != null
+            val getHeaders =
+                if (sendIfNoneMatch) {
+                    authHeaders(config) + ("If-None-Match" to normalizedLastEtag)
+                } else {
+                    authHeaders(config)
+                }
             val getResp =
                 transport.execute(
                     WebDavHttpRequest(
                         method = "GET",
                         url = syncFileUrl,
-                        headers = authHeaders(config),
+                        headers = getHeaders,
                     ),
                 )
             val remoteBundle: ExportBundle?
             val remoteEtag: String?
             when (getResp.statusCode) {
+                304 -> {
+                    if (!sendIfNoneMatch) {
+                        throw mapErrorStatus(getResp.statusCode)
+                    }
+                    val (localSnapshot, _) = localProvider()
+                    val now = clock()
+                    val responseEtag = getResp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                    return WebDavSyncOutcome(
+                        mergeResult =
+                            MergeResult(
+                                mergedSnapshot = localSnapshot,
+                                toApplyLocally = emptyList(),
+                                pulledCount = 0,
+                                pushedCount = 0,
+                                conflictCount = 0,
+                                remoteNeedsUpdate = false,
+                            ),
+                        etag = responseEtag ?: normalizedLastEtag,
+                        syncedAt = now,
+                        remoteBackupCreated = false,
+                    )
+                }
+
                 200 -> {
                     remoteBundle =
                         try {
@@ -295,10 +331,14 @@ class WebDavClient(
                         } catch (e: SyncCryptoException) {
                             throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
                         }
-                    remoteEtag = getResp.header("ETag")
+                    remoteEtag = getResp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
                 }
 
                 404 -> {
+                    if (!collectionEnsured) {
+                        ensureCollection(config, folderUrl)
+                        collectionEnsured = true
+                    }
                     remoteBundle = null
                     remoteEtag = null
                 }
@@ -372,7 +412,7 @@ class WebDavClient(
 
             return WebDavSyncOutcome(
                 mergeResult = mergeResult,
-                etag = putResp.header("ETag") ?: remoteEtag,
+                etag = putResp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() },
                 syncedAt = now,
                 remoteBackupCreated = backupCreated,
             )

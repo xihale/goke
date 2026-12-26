@@ -419,4 +419,201 @@ class WebDavSyncCoreTest {
         assertTrue(outcome.remoteBackupCreated)
         assertEquals(listOf("https://dav.example.com/goke-sync/backups/backup-20260903-100000.json"), deletedUrls)
     }
+
+    @Test
+    fun `conditional GET with If-None-Match short-circuits on 304 without PROPFIND decryption or PUT`() {
+        val requests = mutableListOf<WebDavHttpRequest>()
+        var responseEtag: String? = null
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    requests += request
+                    val headers = responseEtag?.let { mapOf("ETag" to it) } ?: emptyMap()
+                    // Return invalid/unencrypted body bytes to prove decodeBundle is never invoked on 304
+                    return WebDavHttpResponse(304, headers, "not-valid-encrypted-json".toByteArray(Charsets.UTF_8))
+                }
+            }
+        val config =
+            WebDavConfig(
+                serverUrl = "https://dav.example.com",
+                username = "u",
+                password = "p",
+                passphrase = "secret",
+            )
+        val localSnap = sampleBundle().snapshot
+        val client = WebDavClient(transport = transport, clock = { 9000L })
+        var applied = false
+
+        val outcome1 =
+            client.sync(
+                config = config,
+                localProvider = { localSnap to emptyList() },
+                onApplyRemote = { applied = true },
+                shouldWriteRemoteBackup = true,
+                lastEtag = "\"v1\"",
+            )
+
+        assertEquals(1, requests.size)
+        assertEquals("GET", requests.single().method)
+        assertEquals("\"v1\"", requests.single().headers["If-None-Match"])
+        assertFalse(applied)
+        assertEquals("\"v1\"", outcome1.etag)
+        assertEquals(9000L, outcome1.syncedAt)
+        assertFalse(outcome1.remoteBackupCreated)
+        assertEquals(0, outcome1.mergeResult.pulledCount)
+        assertEquals(0, outcome1.mergeResult.pushedCount)
+        assertEquals(0, outcome1.mergeResult.conflictCount)
+        assertFalse(outcome1.mergeResult.remoteNeedsUpdate)
+        assertEquals(localSnap, outcome1.mergeResult.mergedSnapshot)
+
+        // When 304 response includes an updated ETag header, adopt it
+        requests.clear()
+        responseEtag = "\"v1-refreshed\""
+        val outcome2 =
+            client.sync(
+                config = config,
+                localProvider = { localSnap to emptyList() },
+                onApplyRemote = { applied = true },
+                lastEtag = "\"v1\"",
+            )
+        assertEquals(1, requests.size)
+        assertEquals("\"v1-refreshed\"", outcome2.etag)
+    }
+
+    @Test
+    fun `conditional GET with lastEtag merges normally on 200 when remote changed`() {
+        val baseSnap = sampleBundle().snapshot
+        val remoteSnap = baseSnap.put(Task(id = "task-remote-new", title = "Remote Change", updatedAt = 5000L))
+        val config = WebDavConfig("https://dav.example.com", "u", "p", passphrase = "secret")
+        val remoteBytes = SyncCrypto.encodeBundle(ExportBundle(exportedAt = 5000L, snapshot = remoteSnap), config.passphrase, iterations = 10_000)
+
+        val seenMethods = mutableListOf<String>()
+        var capturedIfNoneMatch: String? = null
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    seenMethods += request.method
+                    if (request.method == "GET") {
+                        capturedIfNoneMatch = request.headers["If-None-Match"]
+                        return WebDavHttpResponse(200, mapOf("ETag" to "\"v2\""), remoteBytes)
+                    }
+                    return WebDavHttpResponse(200)
+                }
+            }
+
+        var applied: MergeResult? = null
+        val client = WebDavClient(transport = transport, clock = { 6000L })
+        val outcome =
+            client.sync(
+                config = config,
+                localProvider = { baseSnap to emptyList() },
+                onApplyRemote = { applied = it },
+                lastEtag = "\"v1\"",
+            )
+
+        assertEquals(listOf("GET"), seenMethods)
+        assertEquals("\"v1\"", capturedIfNoneMatch)
+        assertEquals("\"v2\"", outcome.etag)
+        assertEquals(1, outcome.mergeResult.pulledCount)
+        assertEquals(0, outcome.mergeResult.pushedCount)
+        assertNotNull(applied)
+        assertNotNull(outcome.mergeResult.mergedSnapshot.find("task-remote-new"))
+    }
+
+    @Test
+    fun `conditional GET recovers missing collection on 404 before PUT and does not keep stale ETag`() {
+        val seen = mutableListOf<Pair<String, String?>>()
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    seen += request.method to request.headers["If-None-Match"]
+                    // PUT intentionally omits ETag header
+                    return when (request.method) {
+                        "GET" -> WebDavHttpResponse(404)
+                        "PROPFIND" -> WebDavHttpResponse(404)
+                        "MKCOL" -> WebDavHttpResponse(201)
+                        "PUT" -> WebDavHttpResponse(201)
+                        else -> WebDavHttpResponse(200)
+                    }
+                }
+            }
+        val config = WebDavConfig("https://dav.example.com", "u", "p")
+        val client = WebDavClient(transport = transport, clock = { 7000L })
+        val outcome =
+            client.sync(
+                config = config,
+                localProvider = { sampleBundle().snapshot to emptyList() },
+                onApplyRemote = {},
+                lastEtag = "\"stale-etag\"",
+            )
+
+        assertEquals(
+            listOf(
+                "GET" to "\"stale-etag\"",
+                "PROPFIND" to null,
+                "MKCOL" to null,
+                "PUT" to "*",
+            ),
+            seen,
+        )
+        assertNull(outcome.etag)
+    }
+
+    @Test
+    fun `http 412 retry omits stale If-None-Match and PUT omitting ETag returns null instead of pre-PUT ETag`() {
+        val config = WebDavConfig("https://dav.example.com", "u", "p", passphrase = "secret")
+        val initialRemote = sampleBundle()
+        val concurrentRemote =
+            initialRemote.copy(
+                snapshot = initialRemote.snapshot.put(Task(id = "task-concurrent", title = "Concurrent", updatedAt = 4500L)),
+            )
+
+        var currentRemoteBytes = SyncCrypto.encodeBundle(initialRemote, config.passphrase, iterations = 10_000)
+        var currentEtag = "\"v1\""
+        var putAttempts = 0
+        val capturedGetIfNoneMatch = mutableListOf<String?>()
+
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                    when (request.method) {
+                        "GET" -> {
+                            capturedGetIfNoneMatch += request.headers["If-None-Match"]
+                            WebDavHttpResponse(200, mapOf("ETag" to currentEtag), currentRemoteBytes)
+                        }
+
+                        "PUT" -> {
+                            putAttempts++
+                            if (putAttempts == 1) {
+                                currentRemoteBytes = SyncCrypto.encodeBundle(concurrentRemote, config.passphrase, iterations = 10_000)
+                                currentEtag = "\"v2\""
+                                WebDavHttpResponse(412)
+                            } else {
+                                currentRemoteBytes = request.body ?: ByteArray(0)
+                                // Deliberately omit ETag header on PUT success
+                                WebDavHttpResponse(204)
+                            }
+                        }
+
+                        else -> {
+                            WebDavHttpResponse(200)
+                        }
+                    }
+            }
+
+        val localSnap = initialRemote.snapshot.put(Task(id = "task-local", title = "Local", updatedAt = 4600L))
+        val client = WebDavClient(transport = transport, clock = { 5000L })
+
+        val outcome =
+            client.sync(
+                config = config,
+                localProvider = { localSnap to emptyList() },
+                onApplyRemote = {},
+                lastEtag = "\"v0\"",
+            )
+
+        assertEquals(2, putAttempts)
+        assertEquals(listOf("\"v0\"", null), capturedGetIfNoneMatch)
+        assertNull(outcome.etag)
+    }
 }
