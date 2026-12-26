@@ -19,6 +19,7 @@ import javax.crypto.spec.SecretKeySpec
 
 enum class SyncCryptoErrorCode {
     PASSPHRASE_REQUIRED,
+    ENCRYPTION_REQUIRED,
     WRONG_PASSPHRASE_OR_CORRUPTED,
     UNSUPPORTED_FORMAT,
     INVALID_PAYLOAD,
@@ -113,6 +114,12 @@ object SyncCrypto {
                 .getOrElse { e ->
                     throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Decrypted snapshot JSON is invalid", e)
                 }
+        }
+        if (!passphrase.isNullOrEmpty()) {
+            throw SyncCryptoException(
+                SyncCryptoErrorCode.ENCRYPTION_REQUIRED,
+                "Passphrase is configured; remote snapshot must be encrypted",
+            )
         }
         return runCatching { ExportBundle.fromJson(text) }
             .getOrElse { e ->
