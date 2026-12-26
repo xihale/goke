@@ -2498,3 +2498,27 @@ private val attachFileIcon by gokeIcon("Rounded.AttachFile") {
 
 val Icons.Rounded.AttachFile: ImageVector
     get() = attachFileIcon
+
+private val pauseIcon by gokeIcon("Rounded.Pause") {
+    solidPath {
+        moveTo(8.0f, 19.0f)
+        curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+        verticalLineTo(7.0f)
+        curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+        reflectiveCurveTo(6.0f, 5.9f, 6.0f, 7.0f)
+        verticalLineToRelative(10.0f)
+        curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+        close()
+        moveTo(14.0f, 7.0f)
+        verticalLineToRelative(10.0f)
+        curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+        reflectiveCurveToRelative(2.0f, -0.9f, 2.0f, -2.0f)
+        verticalLineTo(7.0f)
+        curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+        reflectiveCurveToRelative(-2.0f, 0.9f, -2.0f, 2.0f)
+        close()
+    }
+}
+
+val Icons.Rounded.Pause: ImageVector
+    get() = pauseIcon

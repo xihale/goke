@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -26,11 +28,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,6 +47,8 @@ import app.goke.core.focus.FocusAnalytics
 import app.goke.core.model.FocusMode
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Route
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
 import app.goke.ui.icons.Schedule
@@ -57,10 +64,13 @@ fun FocusStatsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val app = LocalApp.current
     val actions = LocalActions.current
+    val nav = LocalNav.current
     val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val live = remember(snap) { snap.live() }
     val nowMs = remember(snap) { System.currentTimeMillis() }
     val zone = remember { ZoneId.systemDefault() }
     val summary = remember(snap, nowMs, zone) { FocusAnalytics.summarize(snap, nowMs, zone, trendDays = 7) }
+    var taskPickerOpen by remember { mutableStateOf(false) }
 
     MintScreen(
         title = stringResource(R.string.focus_stats_title),
@@ -115,6 +125,14 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant,
                         )
+                        Button(
+                            onClick = { taskPickerOpen = true },
+                            modifier = Modifier.testTag("focus_stats_pick_task_btn"),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(stringResource(R.string.focus_pick_task))
+                        }
                     }
                 }
             } else {
@@ -388,6 +406,21 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (taskPickerOpen) {
+        FocusTaskPickerSheet(
+            live = live,
+            onDismiss = { taskPickerOpen = false },
+            onSelectTask = { selected ->
+                taskPickerOpen = false
+                nav.push(Route.FocusTimer(selected.id))
+            },
+            onCreateTask = {
+                taskPickerOpen = false
+                nav.push(Route.TodoEdit())
+            },
+        )
     }
 }
 

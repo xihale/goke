@@ -1,0 +1,371 @@
+package app.goke.ui.screens
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import app.goke.GokeApp
+import app.goke.SmokeTestApp
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
+import app.goke.core.model.FocusMode
+import app.goke.core.model.Source
+import app.goke.core.model.Task
+import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
+import app.goke.data.DarkMode
+import app.goke.data.Settings
+import app.goke.data.ThemeSource
+import app.goke.focus.FocusTimerUiState
+import app.goke.ui.Actions
+import app.goke.ui.GokeRoot
+import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
+import app.goke.ui.LocalNav
+import app.goke.ui.Nav
+import app.goke.ui.Route
+import app.goke.ui.Tab
+import app.goke.ui.rememberNav
+import app.goke.ui.theme.GokeTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
+class FocusFlowTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val app get() = ApplicationProvider.getApplicationContext<GokeApp>()
+
+    @After
+    fun tearDown() {
+        app.focusTimer.cancelActive()
+        app.focusTimer.dismissBanner()
+    }
+
+    private fun saveShot(name: String) {
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val tmpFile = File("/tmp/$name.png")
+        tmpFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue("Expected non-empty screenshot $name", tmpFile.exists() && tmpFile.length() > 5_000L)
+    }
+
+    private fun seedTasksAndClearSessions(tasks: List<Task>) {
+        runBlocking {
+            app.repo.load()
+            val snap = app.repo.snapshot.value
+            val changes =
+                buildList<Change> {
+                    snap.tasks.forEach { add(Change.Remove(it)) }
+                    snap.focusSessions.forEach { add(Change.Remove(it)) }
+                    tasks.forEach { add(Change.Add(it)) }
+                }
+            if (changes.isNotEmpty()) {
+                app.repo.commit(
+                    ChangeSet("seed-focus-${System.nanoTime()}", "seed", Source.MANUAL, System.currentTimeMillis(), changes),
+                    record = false,
+                )
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun backdateActiveTimerByMinutes(minutes: Int) {
+        val field =
+            app.focusTimer.javaClass
+                .getDeclaredField("_state")
+                .apply { isAccessible = true }
+        val flow = field.get(app.focusTimer) as MutableStateFlow<FocusTimerUiState>
+        val cur = flow.value
+        val active = requireNotNull(cur.active)
+        val deltaMs = minutes * 60_000L
+        flow.value = cur.copy(active = active.copy(startedAtMs = active.startedAtMs - deltaMs))
+    }
+
+    @Test
+    fun rootFocusPillAppearsOutsideFocusTimerTogglesPauseNavigatesAndClears() {
+        val today = LocalDate.now()
+        val task = Task(id = "t-focus-pill", title = "整理数据结构笔记", due = today.atStartOfDay(), dueHasTime = false)
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                telemetryNoticeVersion = CURRENT_TELEMETRY_NOTICE_VERSION,
+            )
+        }
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+
+        lateinit var navRef: Nav
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODAY)
+            navRef = nav
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                GokeRoot(
+                    app = app,
+                    incoming = null,
+                    initialTab = Tab.TODAY,
+                    nav = nav,
+                    onIncomingHandled = {},
+                )
+            }
+        }
+        rule.waitUntil(5_000) { app.repo.ready.value }
+        rule.waitForIdle()
+
+        // Floating pill is visible on Today tab
+        rule.onNodeWithTag("focus_return_pill").assertIsDisplayed()
+        saveShot("focus_root_return_pill")
+
+        // Pause and resume in place via pill toggle button
+        rule.onNodeWithTag("focus_return_pill_toggle").performClick()
+        rule.waitForIdle()
+        assertFalse(
+            app.focusTimer.state.value.active!!
+                .isRunning,
+        )
+
+        rule.onNodeWithTag("focus_return_pill_toggle").performClick()
+        rule.waitForIdle()
+        assertTrue(
+            app.focusTimer.state.value.active!!
+                .isRunning,
+        )
+
+        // Tapping the pill pushes Route.FocusTimer and hides the pill
+        rule.onNodeWithTag("focus_return_pill").performClick()
+        rule.waitForIdle()
+        assertEquals(Route.FocusTimer(task.id), navRef.topEntry?.route)
+        rule.onAllNodesWithTag("focus_return_pill").assertCountEquals(0)
+
+        // Popping back shows the pill again
+        rule.runOnIdle { navRef.pop() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_return_pill").assertIsDisplayed()
+
+        // Discarding clears the pill immediately
+        rule.runOnIdle { app.focusTimer.cancelActive() }
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("focus_return_pill").assertCountEquals(0)
+    }
+
+    @Test
+    fun cancelButtonOpensConfirmationDialogAndSupportsKeepSaveAndDiscard() {
+        val task = Task(id = "t-cancel-guard", title = "线性代数习题")
+        seedTasksAndClearSessions(listOf(task))
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.STOPWATCH,
+        )
+        backdateActiveTimerByMinutes(5)
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // First tap on cancel opens confirmation dialog without discarding
+        rule.onNodeWithTag("focus_cancel_btn").performClick()
+        rule.waitForIdle()
+        assertNotNull(app.focusTimer.state.value.active)
+        rule.onNodeWithTag("focus_cancel_dialog_keep").assertIsDisplayed()
+        rule.onNodeWithTag("focus_cancel_dialog_save").assertIsDisplayed()
+        rule.onNodeWithTag("focus_cancel_dialog_discard").assertIsDisplayed()
+        saveShot("focus_cancel_confirm_dialog")
+
+        // Keep focusing dismisses dialog and keeps active timer
+        rule.onNodeWithTag("focus_cancel_dialog_keep").performClick()
+        rule.waitForIdle()
+        assertNotNull(app.focusTimer.state.value.active)
+        rule.onAllNodesWithTag("focus_cancel_dialog_keep").assertCountEquals(0)
+
+        // Stop and save persists the 5-minute session
+        rule.onNodeWithTag("focus_cancel_btn").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_cancel_dialog_save").performClick()
+        rule.waitUntil(5_000) {
+            app.focusTimer.state.value.active == null &&
+                app.repo.snapshot.value
+                    .live()
+                    .focusSessions.size == 1
+        }
+        assertEquals(
+            5,
+            app.repo.snapshot.value
+                .live()
+                .focusSessions
+                .single()
+                .focusedMinutes,
+        )
+
+        // Start again and choose discard -> clears without adding another session
+        rule.runOnIdle {
+            app.focusTimer.start(
+                taskId = task.id,
+                taskTitle = task.title,
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.STOPWATCH,
+            )
+            backdateActiveTimerByMinutes(3)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_cancel_btn").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_cancel_dialog_discard").performClick()
+        rule.waitForIdle()
+        assertNull(app.focusTimer.state.value.active)
+        assertEquals(
+            1,
+            app.repo.snapshot.value
+                .live()
+                .focusSessions.size,
+        )
+    }
+
+    @Test
+    fun focusTimerEmptyStateAllowsPickingIncompleteTask() {
+        val openTask = Task(id = "t-open-1", title = "完成算法实验")
+        val doneTask = Task(id = "t-done-1", title = "已提交的作业", done = true)
+        seedTasksAndClearSessions(listOf(openTask, doneTask))
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = null, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_timer_pick_task_btn").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_picker_task_${openTask.id}").assertIsDisplayed()
+        rule.onAllNodesWithTag("focus_picker_task_${doneTask.id}").assertCountEquals(0)
+
+        rule.onNodeWithTag("focus_picker_task_${openTask.id}").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText(openTask.title).assertIsDisplayed()
+    }
+
+    @Test
+    fun focusStatsZeroSessionCardAllowsPickingTaskAndOpensTimer() {
+        val openTask = Task(id = "t-stats-open", title = "复习操作系统")
+        seedTasksAndClearSessions(listOf(openTask))
+
+        lateinit var navRef: Nav
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            navRef = nav
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_stats_pick_task_btn").assertIsDisplayed()
+        saveShot("focus_stats_empty_cta")
+        rule.onNodeWithTag("focus_stats_pick_task_btn").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_picker_task_${openTask.id}").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        assertEquals(Route.FocusTimer(openTask.id), navRef.topEntry?.route)
+    }
+
+    @Test
+    fun todayScreenTaskRowLaunchesFocusTimer() {
+        val today = LocalDate.now()
+        val task = Task(id = "t-today-focus", title = "准备高数小测", due = today.atStartOfDay(), dueHasTime = false)
+        seedTasksAndClearSessions(listOf(task))
+
+        lateinit var navRef: Nav
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODAY)
+            navRef = nav
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    TodayScreen()
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("task_focus_btn_${task.id}").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+
+        assertEquals(Route.FocusTimer(task.id), navRef.topEntry?.route)
+    }
+
+    @Test
+    fun settingsSearchResolvesFocusTimerAndFocusStatsRoutes() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val catalog = buildSettingsSearchCatalog(ctx)
+
+        val timerZh = searchSettings("专注计时", catalog)
+        assertTrue(timerZh.any { it.item.route == Route.FocusTimer() })
+
+        val timerEn = searchSettings("pomodoro", catalog)
+        assertTrue(timerEn.any { it.item.route == Route.FocusTimer() })
+
+        val statsZh = searchSettings("专注统计", catalog)
+        assertTrue(statsZh.any { it.item.route == Route.FocusStats })
+
+        val statsEn = searchSettings("focus stats", catalog)
+        assertTrue(statsEn.any { it.item.route == Route.FocusStats })
+    }
+}
