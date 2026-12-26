@@ -10,41 +10,16 @@ import app.goke.R
 
 /** 「待取快递」小组件列表数据源。 */
 class ParcelWidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext, intent.data?.getBooleanQueryParameter("compact", false) == true)
-
-    private class Factory(
-        private val ctx: Context,
-        private val compact: Boolean,
-    ) : RemoteViewsFactory {
-        private var rows = emptyList<ParcelWidgetProvider.Row>()
-
-        override fun onCreate() {}
-
-        override fun onDataSetChanged() {
-            rows = ParcelWidgetProvider.rows(ctx)
-        }
-
-        override fun onDestroy() {}
-
-        override fun getCount(): Int = rows.size
-
-        override fun getViewAt(position: Int): RemoteViews {
-            val r = rows.getOrNull(position) ?: return RemoteViews(ctx.packageName, R.layout.widget_parcel_item)
-            return itemView(ctx, r, compact = compact)
-        }
-
-        override fun getLoadingView(): RemoteViews? = null
-
-        override fun getViewTypeCount(): Int = 1
-
-        override fun getItemId(position: Int): Long =
-            rows
-                .getOrNull(position)
-                ?.id
-                ?.hashCode()
-                ?.toLong() ?: position.toLong()
-
-        override fun hasStableIds(): Boolean = true
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
+        val ctx = applicationContext
+        val compact = intent.data?.getBooleanQueryParameter("compact", false) == true
+        return WidgetListFactory(
+            ctx = ctx,
+            fallbackLayoutRes = R.layout.widget_parcel_item,
+            loadRows = { ParcelWidgetProvider.rows(ctx) },
+            stableKey = { it.id },
+            renderItem = { itemView(ctx, it, compact = compact) },
+        )
     }
 
     companion object {

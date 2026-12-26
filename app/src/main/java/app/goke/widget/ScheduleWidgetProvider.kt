@@ -3,7 +3,6 @@ package app.goke.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -36,34 +35,21 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val ids = appWidgetIds.copyOf()
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
-            updateWidgets(appCtx, manager, ids, snap, st)
-        }
-    }
-
-    private fun updateWidgets(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-        snap: Snapshot,
-        st: Settings,
-    ) {
-        val now = LocalDateTime.now()
-        val miniRows =
-            lazy(LazyThreadSafetyMode.NONE) {
-                buildRows(snap, st, now, seatSuffix = context.getString(R.string.widget_exam_seat_suffix))
-            }
-        for (id in appWidgetIds) {
-            manager.updateAppWidget(
-                id,
-                WidgetKit.buildResponsive(context, manager, id) { size ->
-                    build(context, id, snap, st, now = now, size = size, miniRows = miniRows)
-                },
-            )
-        }
-        manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.sched_list)
-        WidgetKit.syncTickAlarm(context, snap, st)
+        WidgetKit.onUpdateAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = manager,
+            appWidgetIds = appWidgetIds,
+            listViewId = R.id.sched_list,
+            prepare = { appCtx, snap, st, now ->
+                lazy(LazyThreadSafetyMode.NONE) {
+                    buildRows(snap, st, now, seatSuffix = appCtx.getString(R.string.widget_exam_seat_suffix))
+                }
+            },
+            build = { appCtx, id, snap, st, now, size, miniRows ->
+                build(appCtx, id, snap, st, now = now, size = size, miniRows = miniRows)
+            },
+        )
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -72,30 +58,30 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
-        val now = LocalDateTime.now()
-        val miniRows =
-            lazy(LazyThreadSafetyMode.NONE) {
-                if (snap != null) {
-                    buildRows(snap, st, now, seatSuffix = context.getString(R.string.widget_exam_seat_suffix))
-                } else {
-                    emptyList()
+        WidgetKit.updateRepoWidgetOptions(
+            ctx = context,
+            manager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            listViewId = R.id.sched_list,
+            prepare = { snap, st, now ->
+                lazy(LazyThreadSafetyMode.NONE) {
+                    if (snap != null) {
+                        buildRows(snap, st, now, seatSuffix = context.getString(R.string.widget_exam_seat_suffix))
+                    } else {
+                        emptyList()
+                    }
                 }
-            }
-        appWidgetManager.updateAppWidget(
-            appWidgetId,
-            WidgetKit.buildResponsive(context, newOptions) { size ->
+            },
+            build = { snap, st, now, size, miniRows ->
                 build(context, appWidgetId, snap, st, now = now, size = size, miniRows = miniRows)
             },
         )
-        appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.sched_list)
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        WidgetKit.syncTickAlarm(context, excludingProvider = ScheduleWidgetProvider::class.java)
+        WidgetKit.onProviderDisabled(context, ScheduleWidgetProvider::class.java)
     }
 
     internal data class Row(
@@ -122,24 +108,22 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, ScheduleWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-            val now = LocalDateTime.now()
-            val miniRows =
-                lazy(LazyThreadSafetyMode.NONE) {
-                    buildRows(snap, st, now, seatSuffix = ctx.getString(R.string.widget_exam_seat_suffix))
-                }
-            for (id in ids) {
-                mgr.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, id, snap, st, now = now, size = size, miniRows = miniRows)
-                    },
-                )
-            }
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.sched_list)
-            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx, snap, st)
+            WidgetKit.refreshAllRepoWidgets(
+                ctx = ctx,
+                providerClass = ScheduleWidgetProvider::class.java,
+                snap = snap,
+                st = st,
+                rescheduleTick = rescheduleTick,
+                listViewId = R.id.sched_list,
+                prepare = { now ->
+                    lazy(LazyThreadSafetyMode.NONE) {
+                        buildRows(snap, st, now, seatSuffix = ctx.getString(R.string.widget_exam_seat_suffix))
+                    }
+                },
+                build = { id, now, size, miniRows ->
+                    build(ctx, id, snap, st, now = now, size = size, miniRows = miniRows)
+                },
+            )
         }
 
         internal fun rows(

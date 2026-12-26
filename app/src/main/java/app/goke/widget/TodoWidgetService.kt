@@ -13,6 +13,7 @@ import app.goke.core.todo.TodoWidgetRange
 /** 待办小组件的列表数据源（RemoteViews 集合）。 */
 class TodoWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
+        val ctx = applicationContext
         val data = intent.data
         val widgetId = data?.lastPathSegment?.toIntOrNull()
         val compact = data?.getBooleanQueryParameter("compact", false) == true
@@ -20,45 +21,17 @@ class TodoWidgetService : RemoteViewsService() {
             data
                 ?.getQueryParameter("range")
                 ?.let { runCatching { TodoWidgetRange.valueOf(it) }.getOrNull() }
-        return Factory(applicationContext, widgetId, compact, uriRange)
-    }
-
-    private class Factory(
-        private val ctx: Context,
-        private val widgetId: Int?,
-        private val compact: Boolean,
-        private val uriRange: TodoWidgetRange?,
-    ) : RemoteViewsFactory {
-        private var rows = emptyList<TodoWidgetProvider.Row>()
-
-        override fun onCreate() {}
-
-        override fun onDataSetChanged() {
-            val range = widgetId?.let { TodoWidgetPrefs.getRange(ctx, it) } ?: uriRange ?: TodoWidgetRange.TODAY
-            rows = TodoWidgetProvider.rows(ctx, range = range)
-        }
-
-        override fun onDestroy() {}
-
-        override fun getCount(): Int = rows.size
-
-        override fun getViewAt(position: Int): RemoteViews {
-            val r = rows.getOrNull(position) ?: return RemoteViews(ctx.packageName, R.layout.widget_todo_item)
-            return itemView(ctx, r, compact = compact)
-        }
-
-        override fun getLoadingView(): RemoteViews? = null
-
-        override fun getViewTypeCount(): Int = 2
-
-        override fun getItemId(position: Int): Long =
-            rows
-                .getOrNull(position)
-                ?.id
-                ?.hashCode()
-                ?.toLong() ?: position.toLong()
-
-        override fun hasStableIds(): Boolean = true
+        return WidgetListFactory(
+            ctx = ctx,
+            fallbackLayoutRes = R.layout.widget_todo_item,
+            viewTypeCount = 2,
+            loadRows = {
+                val range = widgetId?.let { TodoWidgetPrefs.getRange(ctx, it) } ?: uriRange ?: TodoWidgetRange.TODAY
+                TodoWidgetProvider.rows(ctx, range = range)
+            },
+            stableKey = { it.id },
+            renderItem = { itemView(ctx, it, compact = compact) },
+        )
     }
 
     companion object {

@@ -2,7 +2,6 @@ package app.goke.widget
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
 import android.util.TypedValue
@@ -19,7 +18,6 @@ import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
-import app.goke.gokeApp
 import app.goke.ui.hm
 import app.goke.ui.weekdayFull
 import java.time.LocalDateTime
@@ -32,33 +30,19 @@ class ExamWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val ids = appWidgetIds.copyOf()
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
-            updateWidgets(appCtx, manager, ids, snap, st)
-        }
-    }
-
-    private fun updateWidgets(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-        snap: Snapshot,
-        st: Settings,
-    ) {
-        val grades = readCachedGrades(context)
-        if (appWidgetIds.isNotEmpty()) {
-            val now = LocalDateTime.now()
-            val state = pickState(context, snap, st, now, grades)
-            for (id in appWidgetIds) {
-                manager.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(context, manager, id) { size ->
-                        build(context, snap, st, now = now, size = size, grades = grades, precomputedState = state)
-                    },
-                )
-            }
-        }
-        WidgetKit.syncTickAlarm(context, snap, st)
+        WidgetKit.onUpdateAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = manager,
+            appWidgetIds = appWidgetIds,
+            prepare = { appCtx, snap, st, now ->
+                val grades = readCachedGrades(appCtx)
+                grades to pickState(appCtx, snap, st, now, grades)
+            },
+            build = { appCtx, _, snap, st, now, size, (grades, state) ->
+                build(appCtx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
+            },
+        )
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -67,15 +51,16 @@ class ExamWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
-        val grades = readCachedGrades(context)
-        val now = LocalDateTime.now()
-        val state = pickState(context, snap, st, now, grades)
-        appWidgetManager.updateAppWidget(
-            appWidgetId,
-            WidgetKit.buildResponsive(context, newOptions) { size ->
+        WidgetKit.updateRepoWidgetOptions(
+            ctx = context,
+            manager = appWidgetManager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            prepare = { snap, st, now ->
+                val grades = readCachedGrades(context)
+                grades to pickState(context, snap, st, now, grades)
+            },
+            build = { snap, st, now, size, (grades, state) ->
                 build(context, snap, st, now = now, size = size, grades = grades, precomputedState = state)
             },
         )
@@ -83,7 +68,7 @@ class ExamWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        WidgetKit.syncTickAlarm(context, excludingProvider = ExamWidgetProvider::class.java)
+        WidgetKit.onProviderDisabled(context, ExamWidgetProvider::class.java)
     }
 
     companion object {
@@ -102,21 +87,20 @@ class ExamWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, ExamWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-            val now = LocalDateTime.now()
-            val grades = readCachedGrades(ctx)
-            val state = pickState(ctx, snap, st, now, grades)
-            for (id in ids) {
-                mgr.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
-                    },
-                )
-            }
-            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx, snap, st)
+            WidgetKit.refreshAllRepoWidgets(
+                ctx = ctx,
+                providerClass = ExamWidgetProvider::class.java,
+                snap = snap,
+                st = st,
+                rescheduleTick = rescheduleTick,
+                prepare = { now ->
+                    val grades = readCachedGrades(ctx)
+                    grades to pickState(ctx, snap, st, now, grades)
+                },
+                build = { _, now, size, (grades, state) ->
+                    build(ctx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
+                },
+            )
         }
 
         internal fun pickState(

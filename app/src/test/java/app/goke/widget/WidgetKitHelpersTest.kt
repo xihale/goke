@@ -528,4 +528,48 @@ class WidgetKitHelpersTest {
             )
         assertTrue(unrelatedSettingsPlan.isEmpty)
     }
+
+    @Test
+    fun widgetListFactoryHandlesLifecycleStableIdsViewTypeCountAndOutOfBoundsFallback() {
+        var sourceRows = listOf("alpha" to "Row A", "beta" to "Row B")
+        val rendered = mutableListOf<String>()
+        val factory =
+            WidgetListFactory(
+                ctx = ctx,
+                fallbackLayoutRes = R.layout.widget_todo_item,
+                viewTypeCount = 2,
+                loadRows = { sourceRows },
+                stableKey = { it.first },
+                renderItem = { (_, title) ->
+                    rendered += title
+                    RemoteViews(ctx.packageName, R.layout.widget_todo_item)
+                },
+            )
+
+        assertTrue(factory.hasStableIds())
+        assertNull(factory.loadingView)
+        assertEquals(2, factory.viewTypeCount)
+        assertEquals(0, factory.count)
+        assertEquals(3L, factory.getItemId(3))
+
+        factory.onCreate()
+        factory.onDataSetChanged()
+        assertEquals(2, factory.count)
+        assertEquals("alpha".hashCode().toLong(), factory.getItemId(0))
+        assertEquals("beta".hashCode().toLong(), factory.getItemId(1))
+        assertEquals(5L, factory.getItemId(5))
+
+        val validView = factory.getViewAt(0)
+        assertEquals(listOf("Row A"), rendered)
+        assertEquals(R.layout.widget_todo_item, validView.layoutId)
+
+        val fallbackView = factory.getViewAt(99)
+        assertEquals(listOf("Row A"), rendered)
+        assertEquals(R.layout.widget_todo_item, fallbackView.layoutId)
+
+        sourceRows = emptyList()
+        factory.onDataSetChanged()
+        assertEquals(0, factory.count)
+        factory.onDestroy()
+    }
 }
