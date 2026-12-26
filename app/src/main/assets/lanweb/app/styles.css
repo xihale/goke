@@ -861,6 +861,89 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+.create-split {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.create-split.has-split #primary-create-btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-right: 12px;
+}
+
+.create-split-toggle {
+  min-width: 32px;
+  padding: 0 9px 0 7px;
+  border-radius: 0 var(--r-pill) var(--r-pill) 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.24);
+  flex-shrink: 0;
+}
+
+.create-split-toggle .ic {
+  transition: transform 0.15s ease;
+}
+
+.create-split-toggle.is-open .ic {
+  transform: rotate(180deg);
+}
+
+.create-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 280px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 0.5px solid var(--outline-variant);
+  box-shadow: 0 12px 32px rgba(17, 19, 23, 0.14);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.create-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--r-sm);
+  color: var(--on-surface);
+  text-align: left;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.create-menu-item:hover,
+.create-menu-item:focus-visible {
+  background: var(--surface-high);
+}
+
+.create-menu-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  flex-shrink: 0;
+}
+
+.create-menu-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
 .connection-banner {
   display: flex;
   align-items: center;
@@ -2230,7 +2313,15 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 0 4px;
+}
+
+.section-head-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
 }
 
 .surface-card {
@@ -3725,6 +3816,16 @@ textarea:focus-visible {
     min-height: 30px;
     padding: 0 10px;
     font-size: 12px;
+  }
+
+  .create-split.has-split #primary-create-btn {
+    padding-right: 8px;
+  }
+
+  .create-split-toggle {
+    min-height: 30px;
+    min-width: 28px;
+    padding: 0 6px 0 5px;
   }
 }
 
