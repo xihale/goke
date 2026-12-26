@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +18,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,7 +46,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwNoticeSource
-import app.goke.jxfw.JxfwException
 import app.goke.jxfw.JxfwNoticesState
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
@@ -57,7 +54,6 @@ import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintCard

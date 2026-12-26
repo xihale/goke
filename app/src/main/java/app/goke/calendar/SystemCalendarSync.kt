@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.OperationApplicationException
 import android.content.pm.PackageManager
 import android.database.ContentObserver
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.RemoteException

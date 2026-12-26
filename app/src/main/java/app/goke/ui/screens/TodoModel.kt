@@ -1,13 +1,10 @@
 package app.goke.ui.screens
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Offset
 import app.goke.R
 import app.goke.core.change.ChangeSet
 import app.goke.core.model.Source
-import app.goke.core.model.Task
 import app.goke.core.todo.Bucket
 import app.goke.core.util.Ids
 

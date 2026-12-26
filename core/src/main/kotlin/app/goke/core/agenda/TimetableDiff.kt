@@ -8,7 +8,6 @@ import app.goke.core.model.ExceptionType
 import app.goke.core.model.Snapshot
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
-import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.WeekSets
 
 enum class CellKind { NORMAL, ADDED, MODIFIED, REMOVED }

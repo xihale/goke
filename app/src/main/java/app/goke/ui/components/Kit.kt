@@ -14,7 +14,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,7 +65,6 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -145,10 +143,7 @@ import app.goke.ui.LocalRouteBackHolder
 import app.goke.ui.Tab
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.CalendarViewWeek
-import app.goke.ui.icons.GridView
 import app.goke.ui.icons.Inbox
-import app.goke.ui.icons.Timer
-import app.goke.ui.icons.Undo
 import app.goke.ui.icons.WbSunny
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity

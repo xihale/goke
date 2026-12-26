@@ -81,10 +81,8 @@ import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.CourseItem
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.model.Snapshot
-import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
-import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
@@ -103,7 +101,6 @@ import app.goke.ui.rememberNowGatedState
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
-import app.goke.ui.weekdayShort
 import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
