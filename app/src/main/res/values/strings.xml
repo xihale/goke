@@ -1774,11 +1774,13 @@
     <string name="hotwater_bills_all">总账单</string>
     <string name="hotwater_bills_entry_desc">查看明细与总账单</string>
     <string name="hotwater_bills_summary">共 %1$d 笔 · 合计 ¥%2$.2f</string>
+    <string name="hotwater_bills_summary_partial">已加载 %1$d+ 笔 · 合计 ¥%2$.2f</string>
     <string name="hotwater_bills_empty">暂无账单记录</string>
     <string name="hotwater_bills_status_unpaid">待结算</string>
     <string name="hotwater_bills_status_paid">已支付</string>
     <string name="hotwater_bills_pay_time">支付于 %1$s</string>
     <string name="hotwater_bills_load_more">加载更多</string>
+    <string name="hotwater_bills_loading_more">加载中…</string>
     <string name="hotwater_bills_retry">重试</string>
     <string name="hotwater_bills_amount">-¥%1$s</string>
     <string name="hotwater_account_section">账号信息</string>
