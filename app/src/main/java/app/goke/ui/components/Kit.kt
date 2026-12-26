@@ -1731,14 +1731,16 @@ private class PressScaleNode(
 
     private fun animateToScale(target: Float) {
         animJob?.cancel()
+        animJob = null
         if (!isAttached) {
             currentScale = target
             return
         }
-        val reduce = currentValueOf(LocalReduceMotion)
-        if (reduce) {
-            currentScale = target
-            invalidateDraw()
+        if (currentValueOf(LocalReduceMotion)) {
+            if (currentScale != 1f) {
+                currentScale = 1f
+                invalidateDraw()
+            }
             return
         }
         val anim = animatable ?: Animatable(currentScale).also { animatable = it }

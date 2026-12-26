@@ -1210,6 +1210,7 @@ fun MintSheetOverlay(
     val currentOnExited by rememberUpdatedState(onExited)
     val currentNeedsConfirm by rememberUpdatedState(needsConfirmOnDismiss)
     val currentCanDrag by rememberUpdatedState(canDragDismiss)
+    val currentReduce by rememberUpdatedState(reduce)
 
     LaunchedEffect(visible, reduce) {
         if (visible) {
@@ -1294,10 +1295,10 @@ fun MintSheetOverlay(
         if (shouldDismiss) {
             if (currentNeedsConfirm) {
                 scope.launch {
-                    if (reduce) {
+                    if (currentReduce) {
                         dragOffsetY.snapTo(0f)
                     } else {
-                        dragOffsetY.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
+                        dragOffsetY.animateTo(0f, MintTheme.gestureSettleSpec(currentReduce))
                     }
                 }
                 currentOnConfirm()
@@ -1306,7 +1307,7 @@ fun MintSheetOverlay(
             }
         } else {
             scope.launch {
-                if (reduce) {
+                if (currentReduce) {
                     dragOffsetY.snapTo(0f)
                 } else {
                     dragOffsetY.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
