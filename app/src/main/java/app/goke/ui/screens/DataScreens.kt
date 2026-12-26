@@ -71,6 +71,8 @@ import app.goke.R
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.SnapshotDiff
 import app.goke.core.change.Unify
+import app.goke.core.export.BackupArchive
+import app.goke.core.export.BackupArchiveContent
 import app.goke.core.export.ExportBundle
 import app.goke.core.export.SharedTimetable
 import app.goke.core.export.SharedTimetableImport
@@ -93,6 +95,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.util.Ids
+import app.goke.data.Attachments
 import app.goke.data.AutoBackup
 import app.goke.debug.DebugHooks
 import app.goke.share.ShareException
@@ -184,25 +187,40 @@ private class PreSnapshotFailedException(
 internal data class RestorePreview(
     val fileName: String,
     val bundle: ExportBundle,
+    val attachments: Map<String, ByteArray> = emptyMap(),
 )
 
 internal fun parseBackupStream(
     input: InputStream,
     maxBytes: Int = MAX_BACKUP_BYTES,
-): ExportBundle {
-    val text =
+): ExportBundle = parseBackupArchiveStream(input, maxBytes).bundle
+
+internal fun parseBackupArchiveStream(
+    input: InputStream,
+    maxBytes: Int = MAX_BACKUP_BYTES,
+): BackupArchiveContent {
+    val rawBytes =
         try {
             val out = ByteArrayOutputStream()
             val buf = ByteArray(8192)
-            var total = 0
+            var total = 0L
+            val zipHeaderChecked = BooleanArray(1)
+            var isZip = false
+            val streamLimit =
+                maxOf(maxBytes.toLong(), BackupArchive.DEFAULT_MAX_TOTAL_BYTES)
             while (true) {
                 val n = input.read(buf)
                 if (n <= 0) break
-                total += n
-                if (total > maxBytes) throw BackupLoadException.TooLarge()
                 out.write(buf, 0, n)
+                total += n
+                if (!zipHeaderChecked[0] && total >= 4) {
+                    zipHeaderChecked[0] = true
+                    isZip = BackupArchive.isZipHeader(out.toByteArray())
+                }
+                val limit = if (isZip) streamLimit else maxBytes.toLong()
+                if (total > limit) throw BackupLoadException.TooLarge()
             }
-            out.toString(Charsets.UTF_8.name())
+            out.toByteArray()
         } catch (e: BackupLoadException) {
             throw e
         } catch (e: IOException) {
@@ -211,7 +229,11 @@ internal fun parseBackupStream(
             throw BackupLoadException.IoError(e)
         }
     return try {
-        ExportBundle.fromJson(text)
+        if (BackupArchive.isZipHeader(rawBytes)) {
+            BackupArchive.readZip(rawBytes.inputStream(), maxJsonBytes = maxBytes)
+        } else {
+            BackupArchiveContent(ExportBundle.fromJson(rawBytes.toString(Charsets.UTF_8)))
+        }
     } catch (e: UnsupportedBackupVersionException) {
         throw BackupLoadException.UnsupportedVersion(e.foundVersion, e)
     } catch (e: SerializationException) {
@@ -320,8 +342,8 @@ fun DataScreen(onBack: () -> Unit) {
                     withContext(Dispatchers.IO) {
                         val name = readName(ctx, uri).ifBlank { resources.getString(R.string.restore_json) }
                         val stream = ctx.contentResolver.openInputStream(uri) ?: throw BackupLoadException.IoError()
-                        val bundle = stream.use { parseBackupStream(it, MAX_BACKUP_BYTES) }
-                        RestorePreview(name, bundle)
+                        val archive = stream.use { parseBackupArchiveStream(it, MAX_BACKUP_BYTES) }
+                        RestorePreview(name, archive.bundle, archive.attachments)
                     }
                 restorePreview = preview
             } catch (e: CancellationException) {
@@ -342,8 +364,8 @@ fun DataScreen(onBack: () -> Unit) {
                 val preview =
                     withContext(Dispatchers.IO) {
                         if (!file.exists()) throw BackupLoadException.IoError()
-                        val bundle = file.inputStream().use { parseBackupStream(it, MAX_BACKUP_BYTES) }
-                        RestorePreview(file.name, bundle)
+                        val archive = file.inputStream().use { parseBackupArchiveStream(it, MAX_BACKUP_BYTES) }
+                        RestorePreview(file.name, archive.bundle, archive.attachments)
                     }
                 restorePreview = preview
             } catch (e: CancellationException) {
@@ -371,6 +393,13 @@ fun DataScreen(onBack: () -> Unit) {
                             description = desc,
                         )
                     }
+                if (preview.attachments.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        for ((fileName, bytes) in preview.attachments) {
+                            Attachments.writeBytes(ctx, fileName, bytes)
+                        }
+                    }
+                }
                 if (cs.isEmpty) {
                     actions.toast(resources.getString(R.string.restore_merge_noop))
                 } else {
@@ -410,6 +439,12 @@ fun DataScreen(onBack: () -> Unit) {
                         }
                     }
                 app.repo.replaceAll(preview.bundle.snapshot, beforeReplace = beforeReplace)
+                withContext(Dispatchers.IO) {
+                    for ((fileName, bytes) in preview.attachments) {
+                        Attachments.writeBytes(ctx, fileName, bytes)
+                    }
+                    Attachments.pruneOrphans(ctx, preview.bundle.snapshot)
+                }
                 localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
                 restorePreview = null
                 actions.feedback(FeedbackEvent.SUCCESS)
@@ -517,8 +552,8 @@ fun DataScreen(onBack: () -> Unit) {
                                 }
                                 AnimatedVisibility(
                                     visible = st.autoBackup,
-                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                                 ) {
                                     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                                         Text(stringResource(R.string.backup_keep), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
@@ -683,8 +718,8 @@ fun DataScreen(onBack: () -> Unit) {
                                 scope.launch {
                                     busy = true
                                     try {
-                                        val f = withContext(Dispatchers.IO) { Sharing.exportJson(ctx, app.repo.snapshot.value) }
-                                        Sharing.share(ctx, f, Sharing.MIME_JSON)
+                                        val (f, mime) = withContext(Dispatchers.IO) { Sharing.exportBackupBundle(ctx, app.repo.snapshot.value) }
+                                        Sharing.share(ctx, f, mime)
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Throwable) {

@@ -344,8 +344,8 @@ fun TodayScreen() {
                 }
                 AnimatedVisibility(
                     visible = currentDate != today,
-                    enter = fadeIn(MintTheme.spec()) + expandHorizontally(MintTheme.spec()),
-                    exit = fadeOut(MintTheme.spec()) + shrinkHorizontally(MintTheme.spec()),
+                    enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
+                    exit = fadeOut(MintTheme.effects()) + shrinkHorizontally(MintTheme.spec()),
                 ) {
                     Box(
                         Modifier
@@ -1011,7 +1011,7 @@ fun ProgressRing(
     val p by animateFloatAsState(clamped, MintTheme.spec(), label = "ring")
     val bar by animateColorAsState(
         if (complete) MintTheme.colors.added else MaterialTheme.colorScheme.onSurfaceVariant,
-        MintTheme.spec(),
+        MintTheme.effects(),
         label = "ring-color",
     )
     val pulse = remember { Animatable(1f) }

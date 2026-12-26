@@ -10,41 +10,16 @@ import app.goke.R
 
 /** 「今日安排」统一小组件列表数据源。 */
 class TodayWidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext, intent.data?.getBooleanQueryParameter("compact", false) == true)
-
-    private class Factory(
-        private val ctx: Context,
-        private val compact: Boolean,
-    ) : RemoteViewsFactory {
-        private var rows = emptyList<TodayWidgetProvider.Row>()
-
-        override fun onCreate() {}
-
-        override fun onDataSetChanged() {
-            rows = TodayWidgetProvider.rows(ctx)
-        }
-
-        override fun onDestroy() {}
-
-        override fun getCount(): Int = rows.size
-
-        override fun getViewAt(position: Int): RemoteViews {
-            val r = rows.getOrNull(position) ?: return RemoteViews(ctx.packageName, R.layout.widget_today_item)
-            return itemView(ctx, r, compact = compact)
-        }
-
-        override fun getLoadingView(): RemoteViews? = null
-
-        override fun getViewTypeCount(): Int = 1
-
-        override fun getItemId(position: Int): Long =
-            rows
-                .getOrNull(position)
-                ?.key
-                ?.hashCode()
-                ?.toLong() ?: position.toLong()
-
-        override fun hasStableIds(): Boolean = true
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
+        val ctx = applicationContext
+        val compact = intent.data?.getBooleanQueryParameter("compact", false) == true
+        return WidgetListFactory(
+            ctx = ctx,
+            fallbackLayoutRes = R.layout.widget_today_item,
+            loadRows = { TodayWidgetProvider.rows(ctx) },
+            stableKey = { it.key },
+            renderItem = { itemView(ctx, it, compact = compact) },
+        )
     }
 
     companion object {

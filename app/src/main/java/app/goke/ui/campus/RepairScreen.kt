@@ -12,6 +12,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -126,6 +130,7 @@ import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.theme.LocalThemeScope
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -2277,7 +2282,11 @@ private fun RepairQuickSubmitSheet(
                 )
             }
 
-            AnimatedVisibility(visible = faultQuery.isBlank() && showAllFaults && faultCategories.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = faultQuery.isBlank() && showAllFaults && faultCategories.isNotEmpty(),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            ) {
                 MintCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         InlineTabStrip(
@@ -2300,7 +2309,11 @@ private fun RepairQuickSubmitSheet(
             }
 
             // 3. 空调故障（lbs323）自动联动空调品牌
-            AnimatedVisibility(visible = selectedFault?.requiresAcBrand == true) {
+            AnimatedVisibility(
+                visible = selectedFault?.requiresAcBrand == true,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionLabel(stringResource(R.string.repair_ac_brand_label))
                     InlineTabStrip(

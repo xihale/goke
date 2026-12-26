@@ -12,6 +12,7 @@ import xml.sax.handler
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP_SRC_DIR = ROOT / "app" / "src" / "main" / "java"
 UI_DIR = APP_SRC_DIR / "app" / "goke" / "ui"
+WIDGET_OVERLAY_FILE = APP_SRC_DIR / "app" / "goke" / "widget" / "WidgetOverlayActivity.kt"
 LAYOUT_DIR = ROOT / "app" / "src" / "main" / "res" / "layout"
 STRINGS_XML = ROOT / "app" / "src" / "main" / "res" / "values" / "strings.xml"
 
@@ -33,6 +34,13 @@ TONAL_FIELD_SEARCH_ARG_RE = re.compile(
     r"\b(?:placeholder|label)\s*=\s*(?:[A-Za-z0-9_.]+\s*\(\s*)?R\.string\.[A-Za-z0-9_]*search[A-Za-z0-9_]*",
     re.IGNORECASE,
 )
+SPATIAL_TOKEN_RE = re.compile(r"\bMintTheme\.(?:spec|press|expressivePop|tuckExit)\b")
+FADE_ASSIGN_SPATIAL_RE = re.compile(
+    r"\bfade\s*=\s*MintTheme\.(?:spec|press|expressivePop|tuckExit)\b"
+)
+ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
+LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
+ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
 
 
 def has_opt_out(lines: list[str], line_no: int, marker: str) -> bool:
@@ -242,6 +250,11 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 re.compile(r"(?<![.\w])DropdownMenu\s*\("),
                 "禁止直接使用原始 DropdownMenu，工具栏高频档位请改用 HoldDragMenu（溢出菜单需用 // ui-lint-ok: 显式豁免）",
             ),
+            (
+                "no-raw-chip",
+                re.compile(r"(?<![.\w])(FilterChip|AssistChip|InputChip|SuggestionChip)\s*\("),
+                "禁止直接使用原始 Material 3 Chip，请改用 InlineTabStrip / SegmentedPill / FlatOptionGroup（确需豁免请加 // ui-lint-ok:）",
+            ),
         )
         for i, line in enumerate(lines, 1):
             stripped = line.lstrip()
@@ -299,6 +312,41 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         f"UI 代码禁止包含内部构建或逆向术语「{m_jargon.group(1)}」，请改用面向学生的平实中文文案",
                     )
                 )
+
+    # 11. no-bare-animated-visibility & no-bare-vertical-transition
+    for _name, start, call in iter_calls(text, ("AnimatedVisibility",)):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        code_call = re.sub(r"//[^\n]*", "", call)
+        has_enter = bool(re.search(r"\benter\s*=", code_call))
+        has_exit = bool(re.search(r"\bexit\s*=", code_call))
+        if (not has_enter or not has_exit) and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-bare-animated-visibility",
+                    rel,
+                    call_start_line,
+                    "AnimatedVisibility 必须显式指定 enter 与 exit（配合 MintTheme.spec() 等动效令牌以遵循系统减弱动态效果；确需豁免请加 // ui-lint-ok:）",
+                )
+            )
+
+    for name, start, call in iter_calls(text, ("expandVertically", "shrinkVertically")):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        inner = re.sub(r"//[^\n]*", "", call[call.index("(") + 1 : -1]).strip()
+        if inner == "" and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-bare-vertical-transition",
+                    rel,
+                    call_start_line,
+                    f"{name}() 禁止空参调用，请传入 MintTheme.spec() 等动效令牌以遵循系统减弱动态效果（确需豁免请加 // ui-lint-ok:）",
+                )
+            )
 
 
 class _WidgetXmlHandler(xml.sax.handler.ContentHandler):
@@ -393,15 +441,119 @@ def check_strings_xml(path: pathlib.Path, violations: list[tuple[str, str, int, 
             )
 
 
+def check_motion_rules(path: pathlib.Path, violations: list[tuple[str, str, int, str]]) -> None:
+    rel = path.relative_to(ROOT).as_posix()
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+
+    # 11. no-spatial-token-for-effects
+    for name, start, call in iter_calls(text, ("fadeIn", "fadeOut", "animateColorAsState")):
+        call_start_line = text[:start].count("\n") + 1
+        code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
+        m_spatial = SPATIAL_TOKEN_RE.search(code_call)
+        if not m_spatial:
+            continue
+        match_line = text[: start + m_spatial.start()].count("\n") + 1
+        if not has_opt_out(lines, call_start_line, KT_OPT_OUT) and not has_opt_out(
+            lines, match_line, KT_OPT_OUT
+        ):
+            violations.append(
+                (
+                    "no-spatial-token-for-effects",
+                    rel,
+                    match_line,
+                    f"{name} 属于视觉过渡，禁止使用空间弹簧 {m_spatial.group(0)}()，请改用 MintTheme.effects() 或 MintTheme.fastEffects()",
+                )
+            )
+
+    for _name, start, call in iter_calls(text, ("animateFloatAsState",)):
+        call_start_line = text[:start].count("\n") + 1
+        code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
+        m_spatial = SPATIAL_TOKEN_RE.search(code_call)
+        if not m_spatial:
+            continue
+        current_line = lines[call_start_line - 1]
+        prefix_before_call = current_line.split("animateFloatAsState", 1)[0]
+        decl_context = prefix_before_call
+        if (
+            call_start_line >= 2
+            and not re.search(r"\b(?:val|var)\b", prefix_before_call)
+            and "=" not in prefix_before_call
+            and " by " not in prefix_before_call
+        ):
+            decl_context = lines[call_start_line - 2] + " " + decl_context
+        label_match = LABEL_ARG_RE.search(code_call)
+        is_alpha = bool(ALPHA_IDENTIFIER_RE.search(decl_context)) or bool(
+            label_match and ALPHA_IDENTIFIER_RE.search(label_match.group(1))
+        )
+        if not is_alpha:
+            continue
+        match_line = text[: start + m_spatial.start()].count("\n") + 1
+        if not has_opt_out(lines, call_start_line, KT_OPT_OUT) and not has_opt_out(
+            lines, match_line, KT_OPT_OUT
+        ):
+            violations.append(
+                (
+                    "no-spatial-token-for-effects",
+                    rel,
+                    match_line,
+                    f"透明度 animateFloatAsState 禁止使用空间弹簧 {m_spatial.group(0)}()，请改用 MintTheme.effects() 或 MintTheme.fastEffects()",
+                )
+            )
+
+    for i, line in enumerate(lines, 1):
+        stripped = line.lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        code_part = line.split("//", 1)[0]
+        m_fade = FADE_ASSIGN_SPATIAL_RE.search(code_part)
+        if m_fade and not has_opt_out(lines, i, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-spatial-token-for-effects",
+                    rel,
+                    i,
+                    "淡入淡出过渡禁止使用空间弹簧令牌，请改用 MintTheme.effects() 或 MintTheme.fastEffects()",
+                )
+            )
+
+    # 12. no-adhoc-motion-spec
+    if path.name != "Theme.kt":
+        for i, line in enumerate(lines, 1):
+            stripped = line.lstrip()
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
+                continue
+            code_part = line.split("//", 1)[0]
+            m_adhoc = ADHOC_MOTION_SPEC_RE.search(code_part)
+            if m_adhoc and not has_opt_out(lines, i, KT_OPT_OUT):
+                violations.append(
+                    (
+                        "no-adhoc-motion-spec",
+                        rel,
+                        i,
+                        "禁止在 Theme.kt 外内联 spring() / tween()，请复用 MintTheme 动效令牌（特殊物理效果请加 // ui-lint-ok:）",
+                    )
+                )
+
+
 def main() -> int:
     violations: list[tuple[str, str, int, str]] = []
     app_kt_files = sorted(APP_SRC_DIR.rglob("*.kt"))
     kt_files = sorted(UI_DIR.rglob("*.kt"))
+    motion_kt_files = list(kt_files)
+    if WIDGET_OVERLAY_FILE.exists():
+        motion_kt_files.append(WIDGET_OVERLAY_FILE)
     xml_files = sorted(LAYOUT_DIR.glob("widget_*.xml"))
     for p in app_kt_files:
         check_no_collect_as_state(p, violations)
     for p in kt_files:
         check_kotlin_file(p, violations)
+    for p in motion_kt_files:
+        check_motion_rules(p, violations)
     for p in xml_files:
         check_widget_xml(p, violations)
     check_strings_xml(STRINGS_XML, violations)

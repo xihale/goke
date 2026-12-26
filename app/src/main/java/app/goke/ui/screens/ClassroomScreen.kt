@@ -7,10 +7,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -649,7 +647,7 @@ fun ClassroomScreen(
         } catch (e: CancellationException) {
             roomBackScope.launch {
                 if (roomPredictiveProgress.value > 0f && !roomReduce) {
-                    roomPredictiveProgress.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1400f))
+                    roomPredictiveProgress.animateTo(0f, MintTheme.pressSpec(roomReduce))
                 } else {
                     roomPredictiveProgress.snapTo(0f)
                 }
@@ -1068,7 +1066,7 @@ internal fun ClassroomFinderView(
                             }
                         val textColor by animateColorAsState(
                             targetTextColor,
-                            MintTheme.press(),
+                            MintTheme.fastEffects(),
                             label = "weekday-text-color",
                         )
                         Column(
@@ -2687,7 +2685,7 @@ private fun ClassroomWeekGrid(
                 val boxVisible = box != null
                 val boxAlpha by animateFloatAsState(
                     if (boxVisible) 1f else 0f,
-                    MintTheme.press(),
+                    MintTheme.fastEffects(),
                     label = "classroom-box-alpha",
                 )
                 val boxScale by animateFloatAsState(

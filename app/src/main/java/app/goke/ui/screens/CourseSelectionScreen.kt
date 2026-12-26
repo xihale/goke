@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,6 +108,7 @@ import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.JxfwErrorBanner
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
 import app.goke.ui.components.SectionLabel
@@ -439,92 +441,127 @@ internal fun CourseSelectionContent(
                 }
             }
 
-            if (tab == XkTab.AVAILABLE) {
-                item(key = "search-filters") {
-                    Box(Modifier.padding(bottom = 8.dp)) {
-                        XkSearchAndFilterPanel(
-                            searchKey = searchKey,
-                            searchQuery = searchQuery,
-                            onlyHasSeats = onlyHasSeats,
-                            onlyNoConflict = onlyNoConflict,
-                            onSearchKeyChange = { searchKey = it },
-                            onSearchQueryChange = { searchQuery = it },
-                            onSubmitSearch = { onSearch(searchKey, searchQuery.trim()) },
-                            onClearSearch = {
-                                searchQuery = ""
-                                onSearch(searchKey, "")
-                            },
-                            onToggleHasSeats = { onlyHasSeats = !onlyHasSeats },
-                            onToggleNoConflict = { onlyNoConflict = !onlyNoConflict },
-                        )
-                    }
-                }
-
-                if (visibleAvailable.isEmpty() && !xkState.loading) {
-                    item(key = "empty-available") {
-                        EmptyState(
-                            title = stringResource(R.string.xk_empty_available_title),
-                            hint = stringResource(R.string.xk_empty_available_hint),
-                            icon = Icons.Rounded.Checklist,
-                            modifier = Modifier.padding(top = 12.dp),
-                        )
-                    }
-                } else {
-                    itemsIndexed(visibleAvailable, key = { _, it -> "avail-${it.kcrwdm}" }) { idx, item ->
-                        XkCourseCard(
-                            item = item,
-                            canDrop = window.canDrop,
-                            busy = xkState.actionBusyId == item.kcrwdm,
-                            actionsDisabled = xkState.actionBusyId != null,
-                            shape = expressiveItemShape(idx, visibleAvailable.size),
-                            onClick = { selectedItem = item },
-                            onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
-                        )
-                    }
-                    if (xkState.hasMore) {
-                        item(key = "load-more") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
-                                contentAlignment = Alignment.Center,
+            item(key = "tab-content") {
+                MintContentSwap(
+                    targetState = tab,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "xk-tab-content",
+                ) { activeTab ->
+                    when (activeTab) {
+                        XkTab.AVAILABLE -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                FilledTonalButton(
-                                    onClick = onLoadMore,
-                                    enabled = !xkState.loadingMore && !xkState.loading,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    if (xkState.loadingMore) {
-                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(stringResource(R.string.xk_loading_more))
+                                Box(Modifier.padding(bottom = 8.dp)) {
+                                    XkSearchAndFilterPanel(
+                                        searchKey = searchKey,
+                                        searchQuery = searchQuery,
+                                        onlyHasSeats = onlyHasSeats,
+                                        onlyNoConflict = onlyNoConflict,
+                                        onSearchKeyChange = { searchKey = it },
+                                        onSearchQueryChange = { searchQuery = it },
+                                        onSubmitSearch = { onSearch(searchKey, searchQuery.trim()) },
+                                        onClearSearch = {
+                                            searchQuery = ""
+                                            onSearch(searchKey, "")
+                                        },
+                                        onToggleHasSeats = { onlyHasSeats = !onlyHasSeats },
+                                        onToggleNoConflict = { onlyNoConflict = !onlyNoConflict },
+                                    )
+                                }
+
+                                MintContentSwap(
+                                    targetState = visibleAvailable.isEmpty() && !xkState.loading,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = "xk-available-empty",
+                                ) { showEmpty ->
+                                    if (showEmpty) {
+                                        EmptyState(
+                                            title = stringResource(R.string.xk_empty_available_title),
+                                            hint = stringResource(R.string.xk_empty_available_hint),
+                                            icon = Icons.Rounded.Checklist,
+                                            modifier = Modifier.padding(top = 12.dp),
+                                        )
                                     } else {
-                                        Text(stringResource(R.string.xk_load_more))
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            visibleAvailable.forEachIndexed { idx, item ->
+                                                key("avail-${item.kcrwdm}") {
+                                                    XkCourseCard(
+                                                        item = item,
+                                                        canDrop = window.canDrop,
+                                                        busy = xkState.actionBusyId == item.kcrwdm,
+                                                        actionsDisabled = xkState.actionBusyId != null,
+                                                        shape = expressiveItemShape(idx, visibleAvailable.size),
+                                                        onClick = { selectedItem = item },
+                                                        onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
+                                                    )
+                                                }
+                                            }
+                                            if (xkState.hasMore) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    FilledTonalButton(
+                                                        onClick = onLoadMore,
+                                                        enabled = !xkState.loadingMore && !xkState.loading,
+                                                        modifier = Modifier.heightIn(min = 48.dp),
+                                                    ) {
+                                                        if (xkState.loadingMore) {
+                                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Text(stringResource(R.string.xk_loading_more))
+                                                        } else {
+                                                            Text(stringResource(R.string.xk_load_more))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-            } else {
-                if (xkState.enrolled.isEmpty() && !xkState.loading) {
-                    item(key = "empty-enrolled") {
-                        EmptyState(
-                            title = stringResource(R.string.xk_empty_enrolled_title),
-                            hint = stringResource(R.string.xk_empty_enrolled_hint),
-                            icon = Icons.Rounded.Checklist,
-                            modifier = Modifier.padding(top = 12.dp),
-                        )
-                    }
-                } else {
-                    itemsIndexed(xkState.enrolled, key = { _, it -> "enrolled-${it.kcrwdm}" }) { idx, item ->
-                        XkCourseCard(
-                            item = item,
-                            canDrop = window.canDrop,
-                            busy = xkState.actionBusyId == item.kcrwdm,
-                            actionsDisabled = xkState.actionBusyId != null,
-                            shape = expressiveItemShape(idx, xkState.enrolled.size),
-                            onClick = { selectedItem = item },
-                            onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
-                        )
+
+                        XkTab.ENROLLED -> {
+                            MintContentSwap(
+                                targetState = xkState.enrolled.isEmpty() && !xkState.loading,
+                                modifier = Modifier.fillMaxWidth(),
+                                label = "xk-enrolled-empty",
+                            ) { showEmpty ->
+                                if (showEmpty) {
+                                    EmptyState(
+                                        title = stringResource(R.string.xk_empty_enrolled_title),
+                                        hint = stringResource(R.string.xk_empty_enrolled_hint),
+                                        icon = Icons.Rounded.Checklist,
+                                        modifier = Modifier.padding(top = 12.dp),
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        xkState.enrolled.forEachIndexed { idx, item ->
+                                            key("enrolled-${item.kcrwdm}") {
+                                                XkCourseCard(
+                                                    item = item,
+                                                    canDrop = window.canDrop,
+                                                    busy = xkState.actionBusyId == item.kcrwdm,
+                                                    actionsDisabled = xkState.actionBusyId != null,
+                                                    shape = expressiveItemShape(idx, xkState.enrolled.size),
+                                                    onClick = { selectedItem = item },
+                                                    onDropClick = { confirmRequest = XkConfirmRequest(item, XkConfirmMode.DROP) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

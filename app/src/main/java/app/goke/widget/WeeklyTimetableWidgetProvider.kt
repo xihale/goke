@@ -16,7 +16,6 @@ import app.goke.DeepLinks
 import app.goke.R
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
-import app.goke.gokeApp
 import java.io.File
 import java.time.LocalDateTime
 
@@ -70,17 +69,17 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
-        val now = LocalDateTime.now()
-        val offset = readWeekOffset(context, appWidgetId)
-        appWidgetManager.updateAppWidget(
-            appWidgetId,
-            WidgetKit.buildResponsive(context, newOptions) { size ->
-                build(context, appWidgetId, snap, st, now = now, size = size, weekOffset = offset)
-            },
-        )
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            val now = LocalDateTime.now()
+            val offset = readWeekOffset(appCtx, appWidgetId)
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, appWidgetId, snap, st, now = now, size = size, weekOffset = offset)
+                },
+            )
+        }
     }
 
     override fun onDeleted(

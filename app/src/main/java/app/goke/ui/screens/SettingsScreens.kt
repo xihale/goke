@@ -645,8 +645,8 @@ fun RemindersScreen(onBack: () -> Unit) {
                         }
                         AnimatedVisibility(
                             visible = st.remindCourse,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                         ) {
                             Column {
                                 var remindDlg by remember { mutableStateOf(false) }
@@ -689,8 +689,8 @@ fun RemindersScreen(onBack: () -> Unit) {
                         }
                         AnimatedVisibility(
                             visible = st.remindExam,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                         ) {
                             Column {
                                 var examRemindDlg by remember { mutableStateOf(false) }
@@ -760,8 +760,8 @@ fun RemindersScreen(onBack: () -> Unit) {
                         }
                         AnimatedVisibility(
                             visible = st.dailyDigest,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                         ) {
                             Column {
                                 var pickTime by remember { mutableStateOf(false) }
@@ -791,8 +791,8 @@ fun RemindersScreen(onBack: () -> Unit) {
                         }
                         AnimatedVisibility(
                             visible = st.eveningDigest,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                         ) {
                             Column {
                                 var pickEveningTime by remember { mutableStateOf(false) }

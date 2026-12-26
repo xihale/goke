@@ -58,6 +58,7 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
@@ -149,80 +150,88 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 selected = bindMode,
                                 onSelect = { bindMode = it },
                             )
-                            when (bindMode) {
-                                HotWaterBindMode.PASSWORD -> {
-                                    TonalField(
-                                        label = stringResource(R.string.hotwater_phone_label),
-                                        value = phone,
-                                        onChange = { phone = it },
-                                        number = true,
-                                        placeholder = stringResource(R.string.hotwater_phone_placeholder),
-                                    )
-                                    TonalField(
-                                        label = stringResource(R.string.hotwater_password_label),
-                                        value = password,
-                                        onChange = { password = it },
-                                        secret = true,
-                                        placeholder = stringResource(R.string.hotwater_password_placeholder),
-                                    )
-                                }
-
-                                HotWaterBindMode.SMS -> {
-                                    TonalField(
-                                        label = stringResource(R.string.hotwater_phone_label),
-                                        value = phone,
-                                        onChange = { phone = it },
-                                        number = true,
-                                        placeholder = stringResource(R.string.hotwater_phone_placeholder),
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.Bottom,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Box(Modifier.weight(1f)) {
+                            MintContentSwap(
+                                targetState = bindMode,
+                                animateSize = true,
+                                label = "hotwater-bind-mode",
+                            ) { activeBindMode ->
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    when (activeBindMode) {
+                                        HotWaterBindMode.PASSWORD -> {
                                             TonalField(
-                                                label = stringResource(R.string.hotwater_sms_code_label),
-                                                value = smsCode,
-                                                onChange = { smsCode = it },
+                                                label = stringResource(R.string.hotwater_phone_label),
+                                                value = phone,
+                                                onChange = { phone = it },
                                                 number = true,
-                                                placeholder = stringResource(R.string.hotwater_sms_code_placeholder),
+                                                placeholder = stringResource(R.string.hotwater_phone_placeholder),
+                                            )
+                                            TonalField(
+                                                label = stringResource(R.string.hotwater_password_label),
+                                                value = password,
+                                                onChange = { password = it },
+                                                secret = true,
+                                                placeholder = stringResource(R.string.hotwater_password_placeholder),
                                             )
                                         }
-                                        OutlinedButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    val res = app.hotWater.sendSmsCode(phone.trim())
-                                                    if (res.ok) smsSent = true
+
+                                        HotWaterBindMode.SMS -> {
+                                            TonalField(
+                                                label = stringResource(R.string.hotwater_phone_label),
+                                                value = phone,
+                                                onChange = { phone = it },
+                                                number = true,
+                                                placeholder = stringResource(R.string.hotwater_phone_placeholder),
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.Bottom,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Box(Modifier.weight(1f)) {
+                                                    TonalField(
+                                                        label = stringResource(R.string.hotwater_sms_code_label),
+                                                        value = smsCode,
+                                                        onChange = { smsCode = it },
+                                                        number = true,
+                                                        placeholder = stringResource(R.string.hotwater_sms_code_placeholder),
+                                                    )
                                                 }
-                                            },
-                                            enabled = !state.busy && phone.isNotBlank(),
-                                            modifier = Modifier.padding(bottom = 4.dp),
-                                        ) {
-                                            Text(
-                                                stringResource(
-                                                    if (smsSent) R.string.hotwater_sms_sent else R.string.hotwater_send_sms,
-                                                ),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            val res = app.hotWater.sendSmsCode(phone.trim())
+                                                            if (res.ok) smsSent = true
+                                                        }
+                                                    },
+                                                    enabled = !state.busy && phone.isNotBlank(),
+                                                    modifier = Modifier.padding(bottom = 4.dp),
+                                                ) {
+                                                    Text(
+                                                        stringResource(
+                                                            if (smsSent) R.string.hotwater_sms_sent else R.string.hotwater_send_sms,
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        HotWaterBindMode.USER_ID -> {
+                                            TonalField(
+                                                label = stringResource(R.string.hotwater_userid_label),
+                                                value = userIdInput,
+                                                onChange = { userIdInput = it },
+                                                placeholder = stringResource(R.string.hotwater_userid_placeholder),
+                                            )
+                                            TonalField(
+                                                label = stringResource(R.string.hotwater_uuid_label),
+                                                value = uuidInput,
+                                                onChange = { uuidInput = it },
+                                                placeholder = stringResource(R.string.hotwater_uuid_placeholder),
                                             )
                                         }
                                     }
-                                }
-
-                                HotWaterBindMode.USER_ID -> {
-                                    TonalField(
-                                        label = stringResource(R.string.hotwater_userid_label),
-                                        value = userIdInput,
-                                        onChange = { userIdInput = it },
-                                        placeholder = stringResource(R.string.hotwater_userid_placeholder),
-                                    )
-                                    TonalField(
-                                        label = stringResource(R.string.hotwater_uuid_label),
-                                        value = uuidInput,
-                                        onChange = { uuidInput = it },
-                                        placeholder = stringResource(R.string.hotwater_uuid_placeholder),
-                                    )
                                 }
                             }
 

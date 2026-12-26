@@ -5,9 +5,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +43,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MintSearchBar
@@ -111,25 +111,15 @@ fun FaqScreen(
             )
 
             if (bundle.categories.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(
-                        selected = selectedCategory == null,
-                        onClick = { selectedCategory = null },
-                        label = { Text(stringResource(R.string.faq_category_all)) },
-                    )
-                    bundle.categories.forEach { category ->
-                        FilterChip(
-                            selected = selectedCategory == category.id,
-                            onClick = {
-                                selectedCategory = if (selectedCategory == category.id) null else category.id
-                            },
-                            label = { Text(category.title) },
-                        )
-                    }
-                }
+                val categoryOptions =
+                    listOf<Pair<String?, String>>(null to stringResource(R.string.faq_category_all)) +
+                        bundle.categories.map { it.id to it.title }
+                InlineTabStrip(
+                    options = categoryOptions,
+                    selected = selectedCategory,
+                    onSelect = { selectedCategory = it },
+                    contentPadding = PaddingValues(0.dp),
+                )
             }
 
             ExpressiveGroup {
@@ -241,8 +231,8 @@ internal fun FaqAccordionRow(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),

@@ -19,6 +19,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -126,16 +129,66 @@ class FocusTimerManagerTest {
         assertFalse("Ticker must stop immediately when uiActive becomes false", manager.isTickerActive)
 
         // Advancing clock while backgrounded should not trigger ticker updates
-        val frozenNow = manager.state.value.nowMs
+        val frozenNow = manager.nowMs.value
         now.addAndGet(5_000L)
         Thread.sleep(60L)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("nowMs should not advance from background ticker", frozenNow, manager.state.value.nowMs)
+        assertEquals("nowMs should not advance from background ticker", frozenNow, manager.nowMs.value)
 
         // Returning to foreground refreshes immediately and restarts ticker
         uiActive.value = true
-        assertEquals("Returning to foreground should refresh nowMs immediately", now.get(), manager.state.value.nowMs)
+        assertEquals("Returning to foreground should refresh nowMs immediately", now.get(), manager.nowMs.value)
         assertTrue("Ticker should restart when uiActive becomes true", manager.isTickerActive)
+    }
+
+    @Test
+    fun tickerUpdatesNowMsWithoutEmittingState() {
+        val now = AtomicLong(1_500_000L)
+        val uiActive = MutableStateFlow(true)
+        val alarms = FakeAlarmScheduler()
+        val scope = newScope()
+        val manager =
+            FocusTimerManager(
+                context = app,
+                repo = app.repo,
+                scope = scope,
+                uiActive = uiActive,
+                alarmScheduler = alarms,
+                clock = now::get,
+                ids = SequentialIds(),
+                tickIntervalMs = 20L,
+            )
+
+        manager.start(
+            taskId = "task-tick-split",
+            taskTitle = "Steady session",
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+        assertEquals(now.get(), manager.nowMs.value)
+
+        val stateEmissionsAfterStart = AtomicInteger(0)
+        val collector =
+            scope.launch {
+                manager.state.drop(1).collect {
+                    stateEmissionsAfterStart.incrementAndGet()
+                }
+            }
+
+        repeat(3) {
+            now.addAndGet(1_000L)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25))
+            assertEquals("nowMs should advance on each tick", now.get(), manager.nowMs.value)
+        }
+
+        assertEquals(
+            "Structural state must not emit during 1 Hz ticks",
+            0,
+            stateEmissionsAfterStart.get(),
+        )
+        collector.cancel()
     }
 
     @Test
@@ -349,7 +402,7 @@ class FocusTimerManagerTest {
             now.addAndGet(15 * 60_000L)
             manager.onFinishAlarm()
             assertNotNull("Session must remain active on early alarm", manager.state.value.active)
-            assertEquals(now.get(), manager.state.value.nowMs)
+            assertEquals(now.get(), manager.nowMs.value)
             assertEquals("Early alarm should reschedule for expectedFinishAtMs", expectedFinish, alarms.activeAlarmAtMs)
             assertEquals(2, alarms.scheduledAt.size)
             assertTrue(

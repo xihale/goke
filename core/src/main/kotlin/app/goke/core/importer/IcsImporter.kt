@@ -70,17 +70,7 @@ object IcsImporter {
         val warnings = mutableListOf<String>()
         val skipped = mutableListOf<String>()
 
-        data class Key(
-            val name: String,
-            val teacher: String,
-            val room: String,
-            val dow: Int,
-            val sp: Int,
-            val ep: Int,
-        )
-        val weeksByKey = LinkedHashMap<Key, MutableSet<Int>>()
-        val remindByKey = HashMap<Key, Int?>()
-        var maxWeek = 0
+        val accumulator = CourseSlotAccumulator()
         for (ev in cal.events) {
             val start = ev.start ?: continue
             val end = ev.end ?: start
@@ -102,40 +92,23 @@ object IcsImporter {
                 skipped += ev.summary
                 continue
             }
-            val dates = occurrenceDates(ev, start, zone)
-            val key = Key(ev.summary, teacher, room.ifEmpty { ev.location.takeIf { m == null }.orEmpty() }, start.dayOfWeek.value, sp, ep)
-            val set = weeksByKey.getOrPut(key) { linkedSetOf() }
-            for (d in dates) {
-                val w = sc.weekOf(d)
-                if (w >= 1) {
-                    set += w
-                    maxWeek = maxOf(maxWeek, w)
-                }
-            }
-            remindByKey[key] = ev.alarmMinutes?.takeIf { it >= 0 }
+            val validWeeks = occurrenceDates(ev, start, zone).map { sc.weekOf(it) }.filter { it >= 1 }
+            accumulator.add(
+                CourseSlotKey(
+                    name = ev.summary,
+                    teacher = teacher,
+                    room = room.ifEmpty { ev.location.takeIf { m == null }.orEmpty() },
+                    dayOfWeek = start.dayOfWeek.value,
+                    startPeriod = sp,
+                    endPeriod = ep,
+                ),
+                weeks = validWeeks,
+                remindMinutes = ev.alarmMinutes?.takeIf { it >= 0 },
+            )
         }
-        val colors = Palette.assign(weeksByKey.keys.map { it.name })
-        val courses =
-            weeksByKey
-                .map { (k, w) ->
-                    Course(
-                        id = ids.next(),
-                        semesterId = semester.id,
-                        name = k.name,
-                        teacher = k.teacher,
-                        room = k.room,
-                        dayOfWeek = k.dow,
-                        startPeriod = k.sp,
-                        endPeriod = k.ep,
-                        weeks = w.toSortedSet(),
-                        colorIndex = colors[k.name] ?: 0,
-                        remindMinutes = remindByKey[k],
-                        source = Source.IMPORT,
-                        updatedAt = now,
-                    )
-                }.filter { it.weeks.isNotEmpty() }
-        if (maxWeek > semester.totalWeeks) warnings += "weeks_exceed:$maxWeek"
-        return ImportResult(TimetableImport(courses, maxWeek, skipped), warnings)
+        val timetable = accumulator.build(semester, now, ids, skipped)
+        if (timetable.maxWeek > semester.totalWeeks) warnings += "weeks_exceed:${timetable.maxWeek}"
+        return ImportResult(timetable, warnings)
     }
 
     /** 展开一个 VEVENT 的所有出现日期（只支持每周 / 每 n 周；无 RRULE 即单次）。 */
