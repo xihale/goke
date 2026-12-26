@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
@@ -116,6 +117,7 @@ import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.mintPressScale
 import app.goke.ui.icons.ExpandMore
+import app.goke.ui.icons.Sync
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
 import app.goke.ui.reduceMotion
@@ -292,6 +294,7 @@ fun CalendarScreen() {
                     pager = pager,
                     periodStart = periodStartFn,
                     onOpenPicker = { showPicker = true },
+                    onOpenSync = { nav.push(Route.CalendarSync) },
                     onSelectMode = { mode = it },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
@@ -348,6 +351,7 @@ fun CalendarScreen() {
                         pager = pager,
                         periodStart = periodStartFn,
                         onOpenPicker = { showPicker = true },
+                        onOpenSync = { nav.push(Route.CalendarSync) },
                         onSelectMode = { mode = it },
                     )
                 }
@@ -511,6 +515,10 @@ fun CalendarScreen() {
             onDismiss = { selectedEventId = null },
             readOnly = selectedSubscribed != null,
             subscriptionTitle = selectedSubscribed?.subscriptionTitle,
+            onManageSubscriptions = {
+                selectedEventId = null
+                nav.push(Route.CalendarSync)
+            },
         )
         val courseSheetSem =
             remember(selectedCourse, snap.semesters, snap.currentSemester) {
@@ -1279,9 +1287,11 @@ private fun CalendarHeaderRow(
     pager: PagerState,
     periodStart: (Int) -> LocalDate,
     onOpenPicker: () -> Unit,
+    onOpenSync: () -> Unit,
     onSelectMode: (CalMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val syncActionDesc = stringResource(R.string.cal_sub_manage_action)
     Row(
         modifier
             .fillMaxWidth()
@@ -1294,7 +1304,7 @@ private fun CalendarHeaderRow(
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .mintClickable(role = Role.Button, pressedScale = 0.98f, onClick = onOpenPicker)
-                .padding(end = 8.dp),
+                .padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CalendarTitle(
@@ -1306,6 +1316,21 @@ private fun CalendarHeaderRow(
                 modifier = Modifier.weight(1f, fill = false),
             )
             Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(
+            Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onOpenSync)
+                .semantics { contentDescription = syncActionDesc },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.Sync,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         SegmentedPill(
             options =

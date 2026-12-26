@@ -915,7 +915,7 @@
     <string name="widget_exam_empty">暂无待考安排</string>
     <string name="widget_exam_empty_hint">同步教务或添加考试后显示</string>
     <!-- 系统日历双向同步 -->
-    <string name="cal_sync_title">系统日历同步</string>
+    <string name="cal_sync_title">同步与日历</string>
     <string name="cal_sync_section">系统日历与桌面账号</string>
     <string name="cal_sync_enable">系统日历双向同步</string>
     <string name="cal_sync_enable_desc">与手机系统日历、桌面小组件及云账号日程双向互通</string>
@@ -932,6 +932,14 @@
     <string name="cal_sync_status_on">已开启</string>
     <string name="cal_sync_status_off">未开启</string>
     <string name="cal_sync_status_count">已开启 · %1$d 个账本</string>
+    <string name="cal_sync_status_webdav_short">WebDAV</string>
+    <string name="cal_sync_status_sub_short">订阅 %1$d</string>
+    <string name="cal_sync_status_sub_count">订阅 %1$d 个</string>
+    <string name="cal_sync_status_cal_short">日历 %1$d</string>
+    <string name="cal_sync_status_cal_on_short">日历已开启</string>
+    <string name="cal_sub_manage_action">管理日历订阅</string>
+    <string name="data_section_cloud_sync">云端同步</string>
+    <string name="data_cloud_sync_desc">WebDAV 加密云同步、日历 URL 订阅与系统日历</string>
     <string name="cal_sub_section">日历 URL 订阅</string>
     <string name="cal_sub_add_url">添加订阅</string>
     <string name="cal_sub_empty_title">暂无订阅日历</string>
@@ -1864,7 +1872,7 @@
     <string name="settings_search_kw_widgets">小组件 桌面 挂件 快捷方式 widget</string>
     <string name="settings_search_kw_preferences">偏好 交互 课表 教师 手势 滑动 待办 prefs</string>
     <string name="settings_search_kw_reminders">提醒 通知 闹钟 推送 铃声 静音 remind notification</string>
-    <string name="settings_search_kw_calendar_sync">系统日历 双向同步 日历账本 课程表日历 calendar WebDAV 云同步 跨设备 加密同步</string>
+    <string name="settings_search_kw_calendar_sync">系统日历 双向同步 日历账本 课程表日历 calendar WebDAV 云同步 跨设备 加密同步 订阅 ICS webcal URL 校历</string>
     <string name="settings_search_kw_data">备份 导出 导入 恢复 数据 ics json backup export import</string>
     <string name="settings_search_kw_trash">回收站 删除 误删 还原 清空 trash</string>
     <string name="settings_search_kw_lan_web">局域网 网页 电脑端 web lan</string>
@@ -2789,6 +2797,14 @@
     <string name="webdav_disconnect_confirm">断开连接</string>
     <string name="webdav_disconnected_toast">已断开 WebDAV 连接并清除凭据</string>
     <string name="webdav_status_on">WebDAV 已开启</string>
+    <string name="webdav_status_off">未配置</string>
+    <string name="webdav_status_configured">已配置</string>
+    <string name="webdav_status_error">同步异常</string>
+    <string name="webdav_summary_unconfigured_desc">点击展开配置 WebDAV 加密跨设备同步</string>
+    <string name="webdav_summary_configured_desc">点击展开查看连接配置、手动同步与远端快照</string>
+    <string name="webdav_summary_last_sync">上次同步 %1$s</string>
+    <string name="webdav_expand_desc">展开 WebDAV 配置</string>
+    <string name="webdav_collapse_desc">收起 WebDAV 配置</string>
     <string name="webdav_error_not_configured">请先填写 WebDAV 服务器地址并保存配置</string>
     <string name="webdav_error_invalid_url">WebDAV 服务器地址格式无效，请检查链接</string>
     <string name="webdav_error_https_required">默认仅允许 HTTPS 连接；若为局域网服务请先开启「允许局域网明文 HTTP」</string>

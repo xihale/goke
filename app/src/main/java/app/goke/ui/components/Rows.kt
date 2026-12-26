@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -92,6 +93,7 @@ import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.Route
 import app.goke.ui.formatRooms
 import app.goke.ui.hm
 import app.goke.ui.icons.ContentCopy
@@ -747,6 +749,7 @@ fun EventDetailSheet(
     onDismiss: () -> Unit,
     readOnly: Boolean = false,
     subscriptionTitle: String? = null,
+    onManageSubscriptions: (() -> Unit)? = null,
 ) {
     val e = event ?: return
     val ctx = LocalContext.current
@@ -850,17 +853,35 @@ fun EventDetailSheet(
             }
             Spacer(Modifier.height(6.dp))
             if (readOnly) {
-                Text(
-                    stringResource(R.string.cal_sub_readonly_notice),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                )
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.cal_sub_readonly_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            if (onManageSubscriptions != null) {
+                                onManageSubscriptions()
+                            } else {
+                                onDismiss()
+                                nav.push(Route.CalendarSync)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.cal_sub_manage_action))
+                    }
+                }
             } else {
                 Row(
                     Modifier.fillMaxWidth(),

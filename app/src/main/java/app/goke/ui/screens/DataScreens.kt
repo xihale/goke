@@ -127,6 +127,7 @@ import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.fullDate
+import app.goke.ui.icons.Cloud
 import app.goke.ui.icons.DeleteOutline
 import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.History
@@ -295,6 +296,7 @@ fun DataScreen(onBack: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val st = settingsState()
+    val webDavState by app.webDavSync.state.collectAsStateWithLifecycle()
     var restorePreview by remember { mutableStateOf<RestorePreview?>(null) }
     var confirmReplace by remember { mutableStateOf<RestorePreview?>(null) }
     var snapshotFailedReplace by remember { mutableStateOf<RestorePreview?>(null) }
@@ -479,6 +481,26 @@ fun DataScreen(onBack: () -> Unit) {
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                item(key = "cloud_sync") {
+                    val webDavStatus =
+                        if (webDavState.prefs.enabled && webDavState.prefs.isConfigured) {
+                            stringResource(R.string.webdav_status_on)
+                        } else {
+                            stringResource(R.string.cal_sync_status_off)
+                        }
+                    ExpressiveGroup(title = stringResource(R.string.data_section_cloud_sync)) {
+                        item {
+                            NavRow(
+                                stringResource(R.string.cal_sync_title),
+                                stringResource(R.string.data_cloud_sync_desc),
+                                Icons.Rounded.Cloud,
+                                trailing = webDavStatus,
+                            ) {
+                                nav.push(Route.CalendarSync)
+                            }
+                        }
+                    }
+                }
                 item(key = "import") {
                     ExpressiveGroup(title = stringResource(R.string.section_import)) {
                         item {

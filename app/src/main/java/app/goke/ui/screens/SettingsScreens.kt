@@ -1037,15 +1037,18 @@ fun RemindersScreen(onBack: () -> Unit) {
 private fun CalendarSyncNavRow(onOpen: () -> Unit) {
     val app = LocalApp.current
     val calState by app.calendarSync.state.collectAsStateWithLifecycle()
+    val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
     val webDavState by app.webDavSync.state.collectAsStateWithLifecycle()
-    val count = calState.prefs.selectedCalendarIds.size
+    val webDavActive = webDavState.prefs.enabled && webDavState.prefs.isConfigured
+    val activeSubCount = subState.subscriptions.count { it.enabled }
+    val calCount = calState.prefs.selectedCalendarIds.size
     val status =
-        when {
-            webDavState.prefs.enabled && webDavState.prefs.isConfigured -> stringResource(R.string.webdav_status_on)
-            !calState.prefs.enabled -> stringResource(R.string.cal_sync_status_off)
-            count > 0 -> stringResource(R.string.cal_sync_status_count, count)
-            else -> stringResource(R.string.cal_sync_status_on)
-        }
+        formatCalendarSyncStatus(
+            webDavActive = webDavActive,
+            activeSubCount = activeSubCount,
+            calEnabled = calState.prefs.enabled,
+            calCount = calCount,
+        )
     NavRow(
         stringResource(R.string.cal_sync_title),
         null,
@@ -1053,6 +1056,37 @@ private fun CalendarSyncNavRow(onOpen: () -> Unit) {
         trailing = status,
         onClick = onOpen,
     )
+}
+
+@Composable
+internal fun formatCalendarSyncStatus(
+    webDavActive: Boolean,
+    activeSubCount: Int,
+    calEnabled: Boolean,
+    calCount: Int,
+): String {
+    val activeParts =
+        buildList {
+            if (webDavActive) add(stringResource(R.string.cal_sync_status_webdav_short))
+            if (activeSubCount > 0) add(stringResource(R.string.cal_sync_status_sub_short, activeSubCount))
+            if (calEnabled) {
+                add(
+                    if (calCount > 0) {
+                        stringResource(R.string.cal_sync_status_cal_short, calCount)
+                    } else {
+                        stringResource(R.string.cal_sync_status_cal_on_short)
+                    },
+                )
+            }
+        }
+    return when {
+        activeParts.size > 1 -> activeParts.joinToString(" · ")
+        webDavActive -> stringResource(R.string.webdav_status_on)
+        activeSubCount > 0 -> stringResource(R.string.cal_sync_status_sub_count, activeSubCount)
+        !calEnabled -> stringResource(R.string.cal_sync_status_off)
+        calCount > 0 -> stringResource(R.string.cal_sync_status_count, calCount)
+        else -> stringResource(R.string.cal_sync_status_on)
+    }
 }
 
 @Composable
