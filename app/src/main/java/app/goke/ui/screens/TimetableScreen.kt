@@ -501,8 +501,8 @@ fun TimetableScreen() {
         val targetId = nav.pendingSemesterId ?: return@LaunchedEffect
         if (snap.semesters.any { it.id == targetId && it.deletedAt == null }) {
             viewedSemesterId = if (primarySem != null && targetId == primarySem.id) null else targetId
+            nav.pendingSemesterId = null
         }
-        nav.pendingSemesterId = null
     }
     // 「在课表上预览」：把 Dry Run 变更集应用到快照副本上，或叠加教务同步后的只读变更对比；
     // 无主学期时预览快照可能自动创建学期，先计算用于兜底
@@ -995,7 +995,10 @@ fun TimetableScreen() {
                     semester = sem,
                     hasPrimary = primarySem != null,
                     onOpenSwitcher = { showSwitcherSheet = true },
-                    onReturnToPrimary = { viewedSemesterId = null },
+                    onReturnToPrimary = {
+                        nav.pendingSemesterId = null
+                        viewedSemesterId = null
+                    },
                 )
             }
 
@@ -1022,7 +1025,10 @@ fun TimetableScreen() {
                                 actions.toast(ctx.getString(R.string.applied_toast, it.changes.size))
                             }
                         },
-                        onDiscard = { app.advanced.discard() },
+                        onDiscard = {
+                            nav.pendingSemesterId = null
+                            app.advanced.discard()
+                        },
                     )
                 }
             }
@@ -1442,10 +1448,12 @@ fun TimetableScreen() {
             primarySemester = primarySem,
             viewedSemester = sem,
             onSelect = { target ->
+                nav.pendingSemesterId = null
                 viewedSemesterId = if (primarySem != null && target.id == primarySem.id) null else target.id
                 showSwitcherSheet = false
             },
             onCreatedAndSelect = { created ->
+                nav.pendingSemesterId = null
                 viewedSemesterId = if (primarySem != null && created.id == primarySem.id) null else created.id
                 showSwitcherSheet = false
             },
