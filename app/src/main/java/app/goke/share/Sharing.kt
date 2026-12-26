@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import app.goke.R
+import app.goke.core.export.BackupArchive
 import app.goke.core.export.ExportBundle
 import app.goke.core.export.SharedTimetable
 import app.goke.core.export.XlsxTimetableWriter
 import app.goke.core.importer.CourseCsvImporter
 import app.goke.core.importer.IcsWriter
+import app.goke.core.model.AttachmentRefs
 import app.goke.core.model.Snapshot
+import app.goke.data.Attachments
 import app.goke.data.Settings
 import java.io.File
 
@@ -18,6 +21,7 @@ object Sharing {
     const val MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     const val MIME_ICS = "text/calendar"
     const val MIME_JSON = "application/json"
+    const val MIME_ZIP = "application/zip"
     const val MIME_CSV = "text/csv"
     const val MIME_PNG = "image/png"
 
@@ -48,6 +52,26 @@ object Sharing {
         File(dir(ctx), "goke-backup.json").also {
             it.writeText(ExportBundle(exportedAt = System.currentTimeMillis(), snapshot = snap).toJson(), Charsets.UTF_8)
         }
+
+    /**
+     * 导出备份：若快照中的活跃课程或待办引用了本机附件文件，则打包为含 `backup.json` 与 `attachments/` 的 `.zip`；
+     * 否则保持轻量级纯 `.json` 备份以兼容旧版客户端。
+     */
+    fun exportBackupBundle(
+        ctx: Context,
+        snap: Snapshot,
+    ): Pair<File, String> {
+        val referenced = AttachmentRefs.referencedFileNames(snap, includeDeleted = false)
+        val hasLocalAttachments = referenced.any { Attachments.exists(ctx, it) }
+        return if (hasLocalAttachments) {
+            val bundle = ExportBundle(exportedAt = System.currentTimeMillis(), snapshot = snap)
+            val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { fileName -> Attachments.readBytes(ctx, fileName) })
+            val file = File(dir(ctx), "goke-backup.zip").also { it.writeBytes(zipBytes) }
+            file to MIME_ZIP
+        } else {
+            exportJson(ctx, snap) to MIME_JSON
+        }
+    }
 
     fun exportTimetableXlsx(
         ctx: Context,

@@ -81,7 +81,9 @@ data class ExportBundle(
 
         private fun normalize(bundle: ExportBundle): ExportBundle {
             val tasks = bundle.snapshot.tasks
-            var changed = false
+            val courses = bundle.snapshot.courses
+            var tasksChanged = false
+            var coursesChanged = false
             val normalizedTasks =
                 tasks.map { task ->
                     val cleanedAttachments =
@@ -101,7 +103,7 @@ data class ExportBundle(
                         markedImportant != task.important ||
                         normalizedExtra !== task.extra
                     ) {
-                        changed = true
+                        tasksChanged = true
                         task.copy(
                             important = markedImportant,
                             extra = normalizedExtra,
@@ -111,8 +113,23 @@ data class ExportBundle(
                         task
                     }
                 }
-            return if (changed) {
-                bundle.copy(snapshot = bundle.snapshot.copy(tasks = normalizedTasks))
+            val normalizedCourses =
+                courses.map { course ->
+                    if (course.attachments.any { !isSafeAttachmentFileName(it.file) }) {
+                        coursesChanged = true
+                        course.copy(attachments = course.attachments.filter { isSafeAttachmentFileName(it.file) })
+                    } else {
+                        course
+                    }
+                }
+            return if (tasksChanged || coursesChanged) {
+                bundle.copy(
+                    snapshot =
+                        bundle.snapshot.copy(
+                            tasks = if (tasksChanged) normalizedTasks else tasks,
+                            courses = if (coursesChanged) normalizedCourses else courses,
+                        ),
+                )
             } else {
                 bundle
             }

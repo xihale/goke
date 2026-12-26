@@ -99,7 +99,7 @@ internal fun ImageViewerDialog(
     images: List<Attachment>,
     initialIndex: Int,
     onDismiss: () -> Unit,
-    onDelete: (Attachment) -> Unit,
+    onDelete: ((Attachment) -> Unit)? = null,
 ) {
     LaunchedEffect(images.isEmpty()) {
         if (images.isEmpty()) onDismiss()
@@ -317,13 +317,15 @@ internal fun ImageViewerDialog(
                         shareImage(ctx, currentImage, actions)
                     }
 
-                    ViewerActionItem(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = stringResource(R.string.delete),
-                    ) {
-                        val removingLast = images.size <= 1
-                        onDelete(currentImage)
-                        if (removingLast) onDismiss()
+                    if (onDelete != null) {
+                        ViewerActionItem(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = stringResource(R.string.delete),
+                        ) {
+                            val removingLast = images.size <= 1
+                            onDelete(currentImage)
+                            if (removingLast) onDismiss()
+                        }
                     }
                 }
             }
