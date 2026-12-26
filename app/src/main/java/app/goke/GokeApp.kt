@@ -31,6 +31,7 @@ import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwNotice
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.data.AutoBackup
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.CourseColorMode
@@ -359,15 +360,28 @@ open class GokeApp : Application() {
                 jxfw.gradesState
                     .map { it.grades }
                     .distinctUntilChanged()
+            val subscribedOverlayEvents =
+                calendarSubscriptions.state
+                    .map { it.enabledOverlayEvents }
+                    .distinctUntilChanged()
             var prevSnap: Snapshot? = null
             var prevSettings: Settings? = null
             var prevGrades: List<JxfwGrade>? = null
-            combine(repo.snapshot, relevantSettings, relevantGrades) { s, (_, st), grades ->
-                Triple(s, st, grades)
+            var prevSubscribedEvents: List<SubscribedEvent>? = null
+            combine(
+                combine(repo.snapshot, relevantSettings) { s, (_, st) -> s to st },
+                combine(relevantGrades, subscribedOverlayEvents) { grades, events -> grades to events },
+            ) { (s, st), (grades, subscribedEvents) ->
+                (s to st) to (grades to subscribedEvents)
             }.debounce(800)
-                .collect { (snap, st, grades) ->
-                    if (prevSnap == null || prevSnap != snap || prevSettings != st) {
-                        reminders.reschedule(snap, st)
+                .collect { (snapSettings, gradesEvents) ->
+                    val (snap, st) = snapSettings
+                    val (grades, subscribedEvents) = gradesEvents
+                    val snapshotOrSettingsChanged = prevSnap == null || prevSnap != snap || prevSettings != st
+                    if (snapshotOrSettingsChanged || prevSubscribedEvents != subscribedEvents) {
+                        reminders.reschedule(snap, st, subscribedEvents = subscribedEvents)
+                    }
+                    if (snapshotOrSettingsChanged) {
                         LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
                         launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
                     }
@@ -377,6 +391,7 @@ open class GokeApp : Application() {
                     prevSnap = snap
                     prevSettings = st
                     prevGrades = grades
+                    prevSubscribedEvents = subscribedEvents
                     withContext(Dispatchers.Default) {
                         val refreshPlan =
                             WidgetKit.planRefresh(
