@@ -22,6 +22,7 @@ import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrenceIndex
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
@@ -122,10 +123,19 @@ class ReminderScheduler(
         snap: Snapshot,
         st: Settings,
         now: LocalDateTime = LocalDateTime.now(),
+        subscribedEvents: List<SubscribedEvent> = emptyList(),
     ) = withContext(Dispatchers.Default) {
         val from = now.toLocalDate()
         // Agenda 展开只做一次：提醒与静音槽共用（旧实现 compute 和 scheduleMutes 各展开一遍 8 天）
-        val days = Agenda.range(snap, from, from.plusDays(8), st.defaultBlockMinutes, includeDoneTasks = false)
+        val days =
+            Agenda.range(
+                snap,
+                from,
+                from.plusDays(8),
+                st.defaultBlockMinutes,
+                includeDoneTasks = false,
+                subscribedEvents = subscribedEvents,
+            )
         val zone = ZoneId.systemDefault()
         val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
         val all = compute(ctx, days, snap, st, now)
@@ -521,9 +531,23 @@ class ReminderScheduler(
             snap: Snapshot,
             st: Settings,
             now: LocalDateTime,
+            subscribedEvents: List<SubscribedEvent> = emptyList(),
         ): List<Reminder> {
             val from = now.toLocalDate()
-            return compute(ctx, Agenda.range(snap, from, from.plusDays(8), st.defaultBlockMinutes, includeDoneTasks = false), snap, st, now)
+            return compute(
+                ctx,
+                Agenda.range(
+                    snap,
+                    from,
+                    from.plusDays(8),
+                    st.defaultBlockMinutes,
+                    includeDoneTasks = false,
+                    subscribedEvents = subscribedEvents,
+                ),
+                snap,
+                st,
+                now,
+            )
         }
 
         /** 同上，但接受已展开的 8 天日程（调用方要与静音槽共用同一次展开时用这个）。 */
@@ -738,48 +762,169 @@ class ReminderScheduler(
             return out.filter { it.triggerAt.isAfter(now) }.sortedBy { it.triggerAt }.distinctBy { it.key }
         }
 
+        private data class DigestHighlight(
+            val timed: Boolean,
+            val sortTime: LocalDateTime,
+            val sortPeriod: Int,
+            val timeLabel: String,
+            val title: String,
+            val location: String,
+        )
+
         /**
-         * 格式化晨间摘要或晚间明日预告正文：含课程节数、首节课时间/名称/教室（非空时）与未完成待办数；
-         * 无课程且无待办时返回 null 以跳过打扰。
+         * 格式化晨间摘要或晚间明日预告正文：按去重后的 4 类条目（考试、普通课程、其他日程、未完成非考试待办）组合本地化片段，
+         * 并优先突出最早考试、其次最早课程、最后最早日程的时间、标题与地点；四类计数均为 0 时返回 null 以跳过打扰。
          */
         fun formatDigestSummary(
             ctx: Context,
             items: List<AgendaItem>,
             isEvening: Boolean,
         ): String? {
-            val courseItems = items.filterIsInstance<CourseItem>()
-            val courses = courseItems.size
-            val tasks =
-                items
-                    .mapNotNull {
-                        when {
-                            it is TaskItem && !it.task.done -> it.task.id
-                            it is BlockItem && !it.task.done -> it.task.id
-                            else -> null
+            val allDayLabel by lazy(LazyThreadSafetyMode.NONE) { ctx.getString(R.string.all_day) }
+            val examHighlights = mutableListOf<DigestHighlight>()
+            val courseHighlights = mutableListOf<DigestHighlight>()
+            val eventHighlights = mutableListOf<DigestHighlight>()
+            var examItemCount = 0
+            val examTaskIds = HashSet<String>()
+            val openRegularTaskIds = HashSet<String>()
+
+            for (item in items) {
+                when (item) {
+                    is CourseItem -> {
+                        val occ = item.occ
+                        val highlight =
+                            DigestHighlight(
+                                timed = true,
+                                sortTime = occ.start,
+                                sortPeriod = occ.startPeriod,
+                                timeLabel = "%02d:%02d".format(occ.start.hour, occ.start.minute),
+                                title = occ.course.name.trim(),
+                                location = occ.room.trim(),
+                            )
+                        if (occ.course.isExam) {
+                            examItemCount++
+                            examHighlights += highlight
+                        } else {
+                            courseHighlights += highlight
                         }
-                    }.toSet()
-                    .size
-            if (courses + tasks == 0) return null
-            val firstCourse =
-                courseItems.minWithOrNull(
-                    compareBy<CourseItem>({ it.occ.start }, { it.occ.startPeriod }, { it.occ.course.name }),
-                )
-            if (firstCourse == null) {
-                val res = if (isEvening) R.string.digest_evening_summary_tasks_only else R.string.digest_morning_summary_tasks_only
-                return ctx.getString(res, courses, tasks)
+                    }
+
+                    is EventItem -> {
+                        val timeLabel =
+                            if (item.allDay) {
+                                allDayLabel
+                            } else {
+                                "%02d:%02d".format(item.start.hour, item.start.minute)
+                            }
+                        val highlight =
+                            DigestHighlight(
+                                timed = !item.allDay,
+                                sortTime = if (item.allDay) item.start.toLocalDate().atStartOfDay() else item.start,
+                                sortPeriod = Int.MAX_VALUE,
+                                timeLabel = timeLabel,
+                                title = item.event.title.trim(),
+                                location = item.event.location.trim(),
+                            )
+                        if (item.event.kind == EventKind.EXAM) {
+                            examItemCount++
+                            examHighlights += highlight
+                        } else {
+                            eventHighlights += highlight
+                        }
+                    }
+
+                    is TaskItem -> {
+                        val task = item.task
+                        if (task.done || task.dropped) continue
+                        if (task.isExam) {
+                            examTaskIds += task.id
+                            examHighlights +=
+                                DigestHighlight(
+                                    timed = item.hasTime,
+                                    sortTime = if (item.hasTime) item.due else item.due.toLocalDate().atStartOfDay(),
+                                    sortPeriod = Int.MAX_VALUE,
+                                    timeLabel = if (item.hasTime) "%02d:%02d".format(item.due.hour, item.due.minute) else allDayLabel,
+                                    title = task.title.trim(),
+                                    location = task.extra["location"]?.trim().orEmpty(),
+                                )
+                        } else {
+                            openRegularTaskIds += task.id
+                        }
+                    }
+
+                    is BlockItem -> {
+                        val task = item.task
+                        if (task.done || task.dropped) continue
+                        if (task.isExam) {
+                            examTaskIds += task.id
+                            examHighlights +=
+                                DigestHighlight(
+                                    timed = true,
+                                    sortTime = item.start,
+                                    sortPeriod = Int.MAX_VALUE,
+                                    timeLabel = "%02d:%02d".format(item.start.hour, item.start.minute),
+                                    title = task.title.trim(),
+                                    location = task.extra["location"]?.trim().orEmpty(),
+                                )
+                        } else {
+                            openRegularTaskIds += task.id
+                        }
+                    }
+                }
             }
-            val startTime = "%02d:%02d".format(firstCourse.occ.start.hour, firstCourse.occ.start.minute)
-            val courseName =
-                firstCourse.occ.course.name
-                    .trim()
-            val room = firstCourse.occ.room.trim()
-            return if (room.isNotEmpty()) {
-                val res = if (isEvening) R.string.digest_evening_summary_with_room else R.string.digest_morning_summary_with_room
-                ctx.getString(res, courses, startTime, courseName, room, tasks)
-            } else {
-                val res = if (isEvening) R.string.digest_evening_summary_no_room else R.string.digest_morning_summary_no_room
-                ctx.getString(res, courses, startTime, courseName, tasks)
-            }
+
+            val examCount = examItemCount + examTaskIds.size
+            val courseCount = courseHighlights.size
+            val eventCount = eventHighlights.size
+            val taskCount = openRegularTaskIds.size
+            if (examCount + courseCount + eventCount + taskCount == 0) return null
+
+            val highlightComparator =
+                compareBy<DigestHighlight>({ !it.timed }, { it.sortTime }, { it.sortPeriod }, { it.title })
+            val leadSegment =
+                when {
+                    examHighlights.isNotEmpty() -> {
+                        val lead = examHighlights.minWith(highlightComparator)
+                        if (lead.location.isNotEmpty()) {
+                            ctx.getString(R.string.digest_lead_exam_with_loc, lead.timeLabel, lead.title, lead.location)
+                        } else {
+                            ctx.getString(R.string.digest_lead_exam_no_loc, lead.timeLabel, lead.title)
+                        }
+                    }
+
+                    courseHighlights.isNotEmpty() -> {
+                        val lead = courseHighlights.minWith(highlightComparator)
+                        if (lead.location.isNotEmpty()) {
+                            ctx.getString(R.string.digest_lead_course_with_room, lead.timeLabel, lead.title, lead.location)
+                        } else {
+                            ctx.getString(R.string.digest_lead_course_no_room, lead.timeLabel, lead.title)
+                        }
+                    }
+
+                    eventHighlights.isNotEmpty() -> {
+                        val lead = eventHighlights.minWith(highlightComparator)
+                        if (lead.location.isNotEmpty()) {
+                            ctx.getString(R.string.digest_lead_event_with_loc, lead.timeLabel, lead.title, lead.location)
+                        } else {
+                            ctx.getString(R.string.digest_lead_event_no_loc, lead.timeLabel, lead.title)
+                        }
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
+
+            val segments = mutableListOf<String>()
+            if (examCount > 0) segments += ctx.getString(R.string.digest_count_exams, examCount)
+            if (courseCount > 0) segments += ctx.getString(R.string.digest_count_courses, courseCount)
+            if (eventCount > 0) segments += ctx.getString(R.string.digest_count_events, eventCount)
+            if (leadSegment != null) segments += leadSegment
+            if (taskCount > 0) segments += ctx.getString(R.string.digest_count_tasks, taskCount)
+
+            val dayPrefix = ctx.getString(if (isEvening) R.string.digest_day_tomorrow else R.string.digest_day_today)
+            segments[0] = ctx.getString(R.string.digest_summary_head, dayPrefix, segments[0])
+            return segments.reduce { acc, seg -> ctx.getString(R.string.digest_summary_join, acc, seg) }
         }
 
         private fun examTaskText(

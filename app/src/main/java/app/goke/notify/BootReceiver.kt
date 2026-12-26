@@ -25,9 +25,10 @@ class BootReceiver : BroadcastReceiver() {
         app.scope.launch(Dispatchers.Default) {
             try {
                 app.repo.ready.first { it }
+                app.calendarSubscriptions.ensureLoaded()
                 val snap = app.repo.snapshot.value
                 val st = app.settings.value
-                app.reminders.reschedule(snap, st)
+                app.reminders.reschedule(snap, st, subscribedEvents = app.calendarSubscriptions.enabledOverlayEvents())
                 WidgetKit.refreshActiveTimeAwareWidgets(appCtx, snap, st)
                 withContext(Dispatchers.IO) {
                     app.jxfw.hydrate()

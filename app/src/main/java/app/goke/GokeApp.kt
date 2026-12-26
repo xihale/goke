@@ -346,12 +346,17 @@ open class GokeApp : Application() {
                             dismissedAutoDeferredExamKeys = st.dismissedAutoDeferredExamKeys,
                         ) to st
                     }.distinctUntilChanged { old, new -> old.first == new.first }
+            val subscribedOverlayEvents =
+                calendarSubscriptions.state
+                    .map { it.enabledOverlayEvents }
+                    .distinctUntilChanged()
             var prevSnap: Snapshot? = null
             var prevSettings: Settings? = null
-            combine(repo.snapshot, relevantSettings) { s, (_, st) -> s to st }
-                .debounce(800)
-                .collect { (snap, st) ->
-                    reminders.reschedule(snap, st)
+            combine(repo.snapshot, relevantSettings, subscribedOverlayEvents) { s, (_, st), subscribedEvents ->
+                Triple(s, st, subscribedEvents)
+            }.debounce(800)
+                .collect { (snap, st, subscribedEvents) ->
+                    reminders.reschedule(snap, st, subscribedEvents = subscribedEvents)
                     LiveClassNotifier.refresh(this@GokeApp, snap, st.liveClassEnabled)
                     launch(Dispatchers.IO) { AutoBackup.maybeRun(this@GokeApp, snap, st) }
                     val previousSnap = prevSnap

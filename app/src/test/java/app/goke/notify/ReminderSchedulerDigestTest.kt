@@ -4,10 +4,15 @@ import android.app.AlarmManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.goke.SmokeTestApp
+import app.goke.core.agenda.BlockItem
+import app.goke.core.agenda.TaskItem
 import app.goke.core.model.Course
+import app.goke.core.model.Event
+import app.goke.core.model.EventKind
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.core.subscription.SubscribedEvent
 import app.goke.data.Settings
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -135,7 +140,7 @@ class ReminderSchedulerDigestTest {
         assertTrue(monMorning!!.digest)
         assertNull(monMorning.digestDate)
         assertEquals(LocalDateTime.of(2026, 3, 2, 7, 30), monMorning.triggerAt)
-        assertEquals("今天 1 节课 · 首节 08:30 线性代数 @ 教1-101 · 0 项待办", monMorning.text)
+        assertEquals("今天 1 节课 · 首节 08:30 线性代数 @ 教1-101", monMorning.text)
 
         val monEvening = reminders.firstOrNull { it.key == "evening_digest2026-03-02" }
         assertNotNull(monEvening)
@@ -196,12 +201,12 @@ class ReminderSchedulerDigestTest {
         val monEvening = reminders.firstOrNull { it.key == "evening_digest2026-03-02" }
         assertNotNull(monEvening)
         assertEquals(LocalDateTime.of(2026, 3, 2, 21, 15), monEvening!!.triggerAt)
-        assertEquals("明天 1 节课 · 首节 08:30 形势与政策 · 0 项待办", monEvening.text)
+        assertEquals("明天 1 节课 · 首节 08:30 形势与政策", monEvening.text)
         assertFalse(monEvening.text.contains("@"))
 
         val tueEvening = reminders.firstOrNull { it.key == "evening_digest2026-03-03" }
         assertNotNull(tueEvening)
-        assertEquals("明天 0 节课 · 1 项待办", tueEvening!!.text)
+        assertEquals("明天 1 项待办", tueEvening!!.text)
     }
 
     @Test
@@ -402,6 +407,301 @@ class ReminderSchedulerDigestTest {
             ReminderScheduler(ctx, bootCountProvider = { 7 }).reschedule(snap, st, now)
             assertTrue(shadowAm.scheduledAlarms.isEmpty())
         }
+
+    @Test
+    fun examOnlyDaySchedulesMorningAndEveningDigestsWithTimeTitleAndLocation() {
+        val examEvent =
+            Event(
+                id = "ev-exam-1",
+                title = "高等数学期末考试",
+                start = LocalDateTime.of(2026, 3, 3, 9, 0),
+                end = LocalDateTime.of(2026, 3, 3, 11, 0),
+                location = "教3-201",
+                kind = EventKind.EXAM,
+            )
+        val snap = Snapshot(semesters = listOf(semester), events = listOf(examEvent))
+        val st =
+            Settings(
+                remindCourse = false,
+                remindExam = false,
+                remindTask = false,
+                remindEvent = false,
+                dailyDigest = true,
+                digestHour = 7,
+                digestMinute = 30,
+                eveningDigest = true,
+                eveningDigestHour = 21,
+                eveningDigestMinute = 0,
+            )
+        val now = LocalDateTime.of(2026, 3, 2, 6, 0)
+
+        val reminders = ReminderScheduler.compute(ctx, snap, st, now)
+
+        val monEvening = reminders.firstOrNull { it.key == "evening_digest2026-03-02" }
+        assertNotNull(monEvening)
+        assertEquals(LocalDate.of(2026, 3, 3), monEvening!!.digestDate)
+        assertEquals("明天 1 场考试 · 首场 09:00 高等数学期末考试 @ 教3-201", monEvening.text)
+
+        val tueMorning = reminders.firstOrNull { it.key == "digest2026-03-03" }
+        assertNotNull(tueMorning)
+        assertEquals("今天 1 场考试 · 首场 09:00 高等数学期末考试 @ 教3-201", tueMorning!!.text)
+    }
+
+    @Test
+    fun manualAndAllDayEventsScheduleDigestsWithExpectedLeadDetails() {
+        val timedEvent =
+            Event(
+                id = "ev-manual-1",
+                title = "社团招新宣讲",
+                start = LocalDateTime.of(2026, 3, 3, 14, 30),
+                end = LocalDateTime.of(2026, 3, 3, 16, 0),
+                location = "学生活动中心",
+                kind = EventKind.NORMAL,
+            )
+        val allDayEvent =
+            Event(
+                id = "ev-allday-1",
+                title = "校园开放日",
+                start = LocalDateTime.of(2026, 3, 4, 0, 0),
+                end = LocalDateTime.of(2026, 3, 4, 23, 59),
+                allDay = true,
+                location = "   ",
+                kind = EventKind.NORMAL,
+            )
+        val snap = Snapshot(semesters = listOf(semester), events = listOf(timedEvent, allDayEvent))
+        val st =
+            Settings(
+                remindCourse = false,
+                remindExam = false,
+                remindTask = false,
+                remindEvent = false,
+                dailyDigest = true,
+                digestHour = 7,
+                digestMinute = 30,
+                eveningDigest = true,
+                eveningDigestHour = 21,
+                eveningDigestMinute = 0,
+            )
+        val now = LocalDateTime.of(2026, 3, 2, 6, 0)
+
+        val reminders = ReminderScheduler.compute(ctx, snap, st, now)
+
+        val monEvening = reminders.firstOrNull { it.key == "evening_digest2026-03-02" }
+        assertNotNull(monEvening)
+        assertEquals("明天 1 项日程 · 首项 14:30 社团招新宣讲 @ 学生活动中心", monEvening!!.text)
+
+        val tueMorning = reminders.firstOrNull { it.key == "digest2026-03-03" }
+        assertNotNull(tueMorning)
+        assertEquals("今天 1 项日程 · 首项 14:30 社团招新宣讲 @ 学生活动中心", tueMorning!!.text)
+
+        val tueEvening = reminders.firstOrNull { it.key == "evening_digest2026-03-03" }
+        assertNotNull(tueEvening)
+        assertEquals("明天 1 项日程 · 首项 全天 校园开放日", tueEvening!!.text)
+        assertFalse(tueEvening.text.contains("@"))
+
+        val wedMorning = reminders.firstOrNull { it.key == "digest2026-03-04" }
+        assertNotNull(wedMorning)
+        assertEquals("今天 1 项日程 · 首项 全天 校园开放日", wedMorning!!.text)
+    }
+
+    @Test
+    fun subscribedEventSchedulesDigestsInComputeAndReschedule() =
+        runBlocking {
+            val subscribed =
+                listOf(
+                    SubscribedEvent(
+                        subscriptionId = "sub-1",
+                        subscriptionTitle = "学院通知",
+                        event =
+                            Event(
+                                id = "sub-ev-1",
+                                title = "学术报告会",
+                                start = LocalDateTime.of(2026, 3, 3, 15, 0),
+                                end = LocalDateTime.of(2026, 3, 3, 17, 0),
+                                location = "图书馆报告厅",
+                                kind = EventKind.NORMAL,
+                            ),
+                    ),
+                )
+            val snap = Snapshot(semesters = listOf(semester))
+            val st =
+                Settings(
+                    remindCourse = false,
+                    remindExam = false,
+                    remindTask = false,
+                    remindEvent = false,
+                    dailyDigest = true,
+                    digestHour = 7,
+                    digestMinute = 30,
+                    eveningDigest = true,
+                    eveningDigestHour = 21,
+                    eveningDigestMinute = 0,
+                )
+            val now = LocalDateTime.of(2026, 3, 2, 6, 0)
+
+            val withoutSub = ReminderScheduler.compute(ctx, snap, st, now)
+            assertTrue(withoutSub.isEmpty())
+
+            val withSub = ReminderScheduler.compute(ctx, snap, st, now, subscribedEvents = subscribed)
+            val monEvening = withSub.firstOrNull { it.key == "evening_digest2026-03-02" }
+            val tueMorning = withSub.firstOrNull { it.key == "digest2026-03-03" }
+            assertNotNull(monEvening)
+            assertNotNull(tueMorning)
+            assertEquals("明天 1 项日程 · 首项 15:00 学术报告会 @ 图书馆报告厅", monEvening!!.text)
+            assertEquals("今天 1 项日程 · 首项 15:00 学术报告会 @ 图书馆报告厅", tueMorning!!.text)
+
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val shadowAm = shadowOf(am)
+            ReminderScheduler.clearPersistedSignature(ctx)
+            val scheduler = ReminderScheduler(ctx)
+            scheduler.reschedule(snap, st, now, subscribedEvents = emptyList())
+            assertTrue(shadowAm.scheduledAlarms.isEmpty())
+
+            scheduler.reschedule(snap, st, now, subscribedEvents = subscribed)
+            val digestAlarms =
+                shadowAm.scheduledAlarms.filter {
+                    shadowOf(it.operation).savedIntent.getBooleanExtra(ReminderReceiver.EXTRA_DIGEST, false)
+                }
+            assertEquals(2, digestAlarms.size)
+        }
+
+    @Test
+    fun mixedDayDeduplicatesExamsAndTasksAndPrioritizesEarliestExam() {
+        val regularCourse =
+            Course(
+                id = "c-reg",
+                semesterId = "sem-1",
+                name = "大学英语",
+                room = "教1-202",
+                dayOfWeek = 2, // Tue 2026-03-03
+                startPeriod = 1,
+                endPeriod = 2,
+                startTime = LocalTime.of(8, 0),
+                endTime = LocalTime.of(9, 40),
+                weeks = setOf(1),
+            )
+        val examCourse =
+            Course(
+                id = "c-exam",
+                semesterId = "sem-1",
+                name = "线性代数期中",
+                room = "教2-301",
+                dayOfWeek = 2, // Tue 2026-03-03
+                startPeriod = 5,
+                endPeriod = 6,
+                startTime = LocalTime.of(14, 0),
+                endTime = LocalTime.of(16, 0),
+                weeks = setOf(1),
+                kind = EventKind.EXAM,
+            )
+        val manualEvent =
+            Event(
+                id = "ev-1",
+                title = "班会",
+                start = LocalDateTime.of(2026, 3, 3, 19, 0),
+                end = LocalDateTime.of(2026, 3, 3, 20, 0),
+                location = "教4-101",
+                kind = EventKind.NORMAL,
+            )
+        val examTask =
+            Task(
+                id = "jxfw-exam/1",
+                title = "大学物理测验",
+                due = LocalDateTime.of(2026, 3, 3, 10, 30),
+                dueHasTime = true,
+                blockStart = LocalDateTime.of(2026, 3, 3, 10, 0),
+                blockMinutes = 90,
+                extra = mapOf("kind" to EventKind.EXAM.name, "location" to "教5-105"),
+            )
+        val openRegularTask =
+            Task(
+                id = "t-open",
+                title = "提交实验报告",
+                due = LocalDateTime.of(2026, 3, 3, 22, 0),
+                dueHasTime = true,
+                blockStart = LocalDateTime.of(2026, 3, 3, 20, 30),
+                blockMinutes = 45,
+            )
+        val droppedTask =
+            Task(
+                id = "t-dropped",
+                title = "已放弃待办",
+                due = LocalDateTime.of(2026, 3, 3, 23, 0),
+                dueHasTime = true,
+                done = false,
+                dropped = true,
+            )
+        val doneExamTask =
+            Task(
+                id = "t-done-exam",
+                title = "已完成考试",
+                due = LocalDateTime.of(2026, 3, 3, 8, 30),
+                dueHasTime = true,
+                done = true,
+                extra = mapOf("kind" to EventKind.EXAM.name),
+            )
+
+        val snap =
+            Snapshot(
+                semesters = listOf(semester),
+                courses = listOf(regularCourse, examCourse),
+                events = listOf(manualEvent),
+                tasks = listOf(examTask, openRegularTask, droppedTask, doneExamTask),
+            )
+        val st =
+            Settings(
+                remindCourse = false,
+                remindExam = false,
+                remindTask = false,
+                remindEvent = false,
+                dailyDigest = true,
+                eveningDigest = true,
+            )
+        val now = LocalDateTime.of(2026, 3, 2, 6, 0)
+
+        val reminders = ReminderScheduler.compute(ctx, snap, st, now)
+        val monEvening = reminders.firstOrNull { it.key == "evening_digest2026-03-02" }
+        assertNotNull(monEvening)
+        // 2 exams (examCourse + deduplicated examTask), 1 regular course, 1 event, 1 open regular task
+        // Lead must be earliest exam (10:00 大学物理测验 @ 教5-105), even though regularCourse starts at 08:00
+        assertEquals(
+            "明天 2 场考试 · 1 节课 · 1 项日程 · 首场 10:00 大学物理测验 @ 教5-105 · 1 项待办",
+            monEvening!!.text,
+        )
+    }
+
+    @Test
+    fun formatDigestSummaryReturnsNullOnEmptyOrOnlyClosedTasks() {
+        val doneTask =
+            Task(
+                id = "t-done",
+                title = "已完成",
+                due = LocalDateTime.of(2026, 3, 3, 18, 0),
+                dueHasTime = true,
+                done = true,
+            )
+        val droppedTask =
+            Task(
+                id = "t-drop",
+                title = "已放弃",
+                due = LocalDateTime.of(2026, 3, 3, 19, 0),
+                dueHasTime = true,
+                done = false,
+                dropped = true,
+            )
+        assertNull(ReminderScheduler.formatDigestSummary(ctx, emptyList(), isEvening = false))
+        assertNull(
+            ReminderScheduler.formatDigestSummary(
+                ctx,
+                listOf(
+                    TaskItem(doneTask, doneTask.due!!, hasTime = true),
+                    TaskItem(droppedTask, droppedTask.due!!, hasTime = true),
+                    BlockItem(droppedTask, droppedTask.due!!, droppedTask.due!!.plusMinutes(30)),
+                ),
+                isEvening = true,
+            ),
+        )
+    }
 
     private fun computeLegacyV1Signature(
         reminders: List<Reminder>,
