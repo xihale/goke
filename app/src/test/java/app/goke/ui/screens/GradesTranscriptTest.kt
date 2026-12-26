@@ -271,7 +271,7 @@ class GradesTranscriptTest {
             assertEquals(0, refreshCalls)
 
             // Trigger CAPTCHA recovery -> resolves and resumes transcript lookup, not standard refresh
-            rule.onNodeWithText(ctx.getString(R.string.jxfw_captcha_open_action)).performClick()
+            rule.onNodeWithText(ctx.getString(R.string.jxfw_captcha_action)).performClick()
             rule.waitForIdle()
 
             assertEquals(1, prepareCaptchaCalls)
