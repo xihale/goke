@@ -9,10 +9,13 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,10 +29,13 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
 import kotlin.system.measureTimeMillis
 
 class CalendarSubscriptionManagerTest {
@@ -132,10 +138,37 @@ class CalendarSubscriptionManagerTest {
             appendLine("END:VCALENDAR")
         }
 
+    private class RecordingDispatcher(
+        threadName: String,
+        private val onBeforeRun: (() -> Unit)? = null,
+    ) : CoroutineDispatcher() {
+        private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, threadName) }
+        val dispatchCount = AtomicInteger(0)
+        val executionThreadNames = CopyOnWriteArrayList<String>()
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            dispatchCount.incrementAndGet()
+            executor.execute {
+                executionThreadNames += Thread.currentThread().name
+                onBeforeRun?.invoke()
+                block.run()
+            }
+        }
+
+        fun close() {
+            executor.shutdownNow()
+        }
+    }
+
     private fun createManager(
         client: IcsFeedClient,
         store: CalendarSubscriptionStore = CalendarSubscriptionStore(File(tempDir, "calendar_subscriptions.json")),
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        defaultDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        zoneProvider: () -> ZoneId = { ZoneId.of("Asia/Shanghai") },
     ): CalendarSubscriptionManager =
         CalendarSubscriptionManager(
             context = null,
@@ -143,8 +176,9 @@ class CalendarSubscriptionManagerTest {
             scope = scope,
             client = client,
             ioDispatcher = ioDispatcher,
+            defaultDispatcher = defaultDispatcher,
             clock = { fakeNow.get() },
-            zoneProvider = { ZoneId.of("Asia/Shanghai") },
+            zoneProvider = zoneProvider,
             onScheduleChanged = { scheduleStates += it },
         )
 
@@ -726,5 +760,241 @@ class CalendarSubscriptionManagerTest {
             // Deleting while already false does not emit a duplicate false
             manager.deleteSubscription(autoSub.id)
             assertEquals(listOf(false, true, false), scheduleStates)
+        }
+
+    private fun buildLargeSyntheticIcs(targetBytes: Int = 4_800_000): String {
+        val sb = StringBuilder(targetBytes + 1024)
+        sb.append("BEGIN:VCALENDAR\r\n")
+        sb.append("VERSION:2.0\r\n")
+        sb.append("PRODID:-//Goke Bench//EN\r\n")
+        sb.append("X-WR-CALNAME:Large Feed\r\n")
+        var idx = 0
+        while (sb.length < targetBytes) {
+            val day = (idx % 28) + 1
+            val hour = (idx % 12) + 8
+            val dd = day.toString().padStart(2, '0')
+            val hh = hour.toString().padStart(2, '0')
+            val hhEnd = (hour + 1).toString().padStart(2, '0')
+            sb.append("BEGIN:VEVENT\r\n")
+            sb.append("UID:bench-event-").append(idx).append("@test.goke.app\r\n")
+            sb.append("SUMMARY:Synthetic Lecture Event #").append(idx).append("\r\n")
+            sb
+                .append("DTSTART:202610")
+                .append(dd)
+                .append("T")
+                .append(hh)
+                .append("0000\r\n")
+            sb
+                .append("DTEND:202610")
+                .append(dd)
+                .append("T")
+                .append(hhEnd)
+                .append("0000\r\n")
+            sb.append("LOCATION:Building A Room ").append(100 + (idx % 400)).append("\r\n")
+            sb.append("DESCRIPTION:Synthetic benchmark payload for ICS subscription parsing\r\n")
+            sb.append("END:VEVENT\r\n")
+            idx++
+        }
+        sb.append("END:VCALENDAR\r\n")
+        return sb.toString()
+    }
+
+    @Test
+    fun parseFeedDispatchesToDefaultDispatcherOnAddAndRefreshButNotOnNotModifiedOrError() =
+        runBlocking {
+            val callerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "test-caller") }
+            val callerDispatcher = callerExecutor.asCoroutineDispatcher()
+            val ioDispatcher = RecordingDispatcher("test-io")
+            val defaultDispatcher = RecordingDispatcher("test-default-parser")
+            val zoneProviderThreads = CopyOnWriteArrayList<String>()
+            try {
+                val client = FakeFeedClient()
+                client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+                val manager =
+                    createManager(
+                        client = client,
+                        ioDispatcher = ioDispatcher,
+                        defaultDispatcher = defaultDispatcher,
+                        zoneProvider = {
+                            zoneProviderThreads += Thread.currentThread().name
+                            ZoneId.of("Asia/Shanghai")
+                        },
+                    )
+
+                val sub =
+                    withContext(callerDispatcher) {
+                        manager
+                            .addSubscription(
+                                rawUrl = "https://calendar.example.edu/holidays.ics",
+                                title = "Holidays",
+                                colorIndex = 0,
+                                refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                                allowInsecureHttp = false,
+                            ).getOrThrow()
+                    }
+                assertEquals(1, defaultDispatcher.dispatchCount.get())
+                assertEquals(1, defaultDispatcher.executionThreadNames.size)
+                assertTrue(defaultDispatcher.executionThreadNames.all { it.startsWith("test-default-parser") })
+                assertEquals(1, zoneProviderThreads.size)
+                assertTrue(zoneProviderThreads.all { it.startsWith("test-default-parser") })
+                assertTrue(zoneProviderThreads.none { it.startsWith("test-caller") })
+
+                // refreshOne with Success dispatches to defaultDispatcher off the caller thread
+                client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v2\"", lastModified = null) }
+                withContext(callerDispatcher) {
+                    manager.refreshOne(sub.id)
+                }
+                assertEquals(2, defaultDispatcher.dispatchCount.get())
+                assertEquals(2, zoneProviderThreads.size)
+                assertTrue(zoneProviderThreads.all { it.startsWith("test-default-parser") })
+
+                // NotModified (304) must not dispatch to defaultDispatcher
+                client.handler = { IcsFetchResult.NotModified(etag = "\"v2\"", lastModified = null) }
+                withContext(callerDispatcher) {
+                    manager.refreshOne(sub.id)
+                }
+                assertEquals(2, defaultDispatcher.dispatchCount.get())
+
+                // Fetch Error must not dispatch to defaultDispatcher
+                client.handler = { IcsFetchResult.Error(IcsFetchErrorCode.NETWORK, "offline") }
+                withContext(callerDispatcher) {
+                    manager.refreshOne(sub.id)
+                }
+                assertEquals(2, defaultDispatcher.dispatchCount.get())
+
+                // Invalid ICS payload dispatches to defaultDispatcher, records error, and retains cached events
+                client.handler = { IcsFetchResult.Success("not a valid ics payload", etag = "\"v3\"", lastModified = null) }
+                val invalidResult =
+                    withContext(callerDispatcher) {
+                        manager.refreshOne(sub.id)
+                    }
+                assertEquals(3, defaultDispatcher.dispatchCount.get())
+                assertNotNull(invalidResult?.lastError)
+                assertEquals(2, invalidResult?.eventCount)
+                assertEquals(2, manager.enabledOverlayEvents().size)
+            } finally {
+                callerDispatcher.close()
+                callerExecutor.shutdownNow()
+                ioDispatcher.close()
+                defaultDispatcher.close()
+            }
+        }
+
+    @Test
+    fun cancellingRefreshDuringDefaultDispatcherParsingClearsRefreshingIds() =
+        runBlocking {
+            val callerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "test-caller-cancel") }
+            val callerDispatcher = callerExecutor.asCoroutineDispatcher()
+            val ioDispatcher = RecordingDispatcher("test-io-cancel")
+            val blockEntered = CountDownLatch(1)
+            val blockRelease = CountDownLatch(1)
+            val blockingDefaultDispatcher =
+                RecordingDispatcher("test-default-block") {
+                    blockEntered.countDown()
+                    blockRelease.await(5, TimeUnit.SECONDS)
+                }
+            try {
+                val client = FakeFeedClient()
+                client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+                val seedManager = createManager(client = client)
+                val sub =
+                    seedManager
+                        .addSubscription(
+                            rawUrl = "https://calendar.example.edu/cancel.ics",
+                            title = "Cancel Test",
+                            colorIndex = 1,
+                            refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                            allowInsecureHttp = false,
+                        ).getOrThrow()
+
+                val manager =
+                    createManager(
+                        client = client,
+                        ioDispatcher = ioDispatcher,
+                        defaultDispatcher = blockingDefaultDispatcher,
+                    )
+                manager.ensureLoaded()
+                val refreshJob =
+                    launch(callerDispatcher) {
+                        manager.refreshOne(sub.id)
+                    }
+                assertTrue(blockEntered.await(5, TimeUnit.SECONDS))
+                assertTrue(
+                    manager.state.value.refreshingIds
+                        .contains(sub.id),
+                )
+
+                refreshJob.cancel()
+                blockRelease.countDown()
+                refreshJob.join()
+
+                assertTrue(refreshJob.isCancelled)
+                assertTrue(
+                    manager.state.value.refreshingIds
+                        .isEmpty(),
+                )
+            } finally {
+                blockRelease.countDown()
+                callerDispatcher.close()
+                callerExecutor.shutdownNow()
+                ioDispatcher.close()
+                blockingDefaultDispatcher.close()
+            }
+        }
+
+    @Test
+    fun largeFeedRefreshOffloadsParsingFromCallerThread() =
+        runBlocking {
+            val largeIcs = buildLargeSyntheticIcs()
+            val callerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "fake-main") }
+            val callerDispatcher = callerExecutor.asCoroutineDispatcher()
+            val ioDispatcher = RecordingDispatcher("fake-io")
+            val defaultDispatcher = RecordingDispatcher("fake-default")
+            val parseThreads = CopyOnWriteArrayList<String>()
+            try {
+                val client = FakeFeedClient()
+                client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+                val manager =
+                    createManager(
+                        client = client,
+                        ioDispatcher = ioDispatcher,
+                        defaultDispatcher = defaultDispatcher,
+                        zoneProvider = {
+                            parseThreads += Thread.currentThread().name
+                            ZoneId.of("Asia/Shanghai")
+                        },
+                    )
+                val sub =
+                    withContext(callerDispatcher) {
+                        manager
+                            .addSubscription(
+                                rawUrl = "https://calendar.example.edu/large.ics",
+                                title = "Large Feed",
+                                colorIndex = 0,
+                                refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                                allowInsecureHttp = false,
+                            ).getOrThrow()
+                    }
+                parseThreads.clear()
+
+                client.handler = { IcsFetchResult.Success(largeIcs, etag = "\"v2\"", lastModified = null) }
+
+                val refreshed =
+                    withContext(callerDispatcher) {
+                        manager.refreshOne(sub.id)
+                    }
+
+                assertNotNull(refreshed)
+                assertTrue((refreshed?.eventCount ?: 0) > 10_000)
+                assertEquals(2, defaultDispatcher.dispatchCount.get())
+                assertEquals(1, parseThreads.size)
+                assertTrue(parseThreads.first().startsWith("fake-default"))
+                assertFalse(parseThreads.first().startsWith("fake-main"))
+            } finally {
+                callerDispatcher.close()
+                callerExecutor.shutdownNow()
+                ioDispatcher.close()
+                defaultDispatcher.close()
+            }
         }
 }
