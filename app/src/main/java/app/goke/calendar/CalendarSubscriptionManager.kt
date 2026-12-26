@@ -69,6 +69,7 @@ class CalendarSubscriptionManager(
     private val scope: CoroutineScope,
     private val client: IcsFeedClient = HttpIcsFeedClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zoneProvider: () -> ZoneId = ZoneId::systemDefault,
     private val ids: IdGenerator = Ids,
@@ -308,13 +309,15 @@ class CalendarSubscriptionManager(
 
                 is IcsFetchResult.Success -> {
                     val parsed =
-                        IcsSubscriptionParser.parseFeed(
-                            subscriptionId = target.id,
-                            colorIndex = target.colorIndex,
-                            icsText = fetchRes.body,
-                            nowMillis = now,
-                            targetZone = zoneProvider(),
-                        )
+                        withContext(defaultDispatcher) {
+                            IcsSubscriptionParser.parseFeed(
+                                subscriptionId = target.id,
+                                colorIndex = target.colorIndex,
+                                icsText = fetchRes.body,
+                                nowMillis = now,
+                                targetZone = zoneProvider(),
+                            )
+                        }
                     val feed = parsed.value
                     if (feed == null) {
                         recordError(id, now, invalidIcsMessage())
