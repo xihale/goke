@@ -59,6 +59,7 @@ python3 scripts/check_adapters_ref.py                                           
 ./gradlew :app:testDebugUnitTest                           # :app Robolectric 冒烟 + 截图 app/build/shots/
 ./gradlew :app:assembleDebug                               # 构建 Debug APK
 ./gradlew :app:lintDebug                                   # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
+./gradlew :adapters:lintDebug                              # 私有适配器 Android Lint 静态检查（需挂载 adapters/）
 ./gradlew :benchmark:compileBenchmarkKotlin                # 编译 Macrobenchmark 模块源码
 ./gradlew spotlessCheck                                    # ktlint 检查（spotlessApply 自动修复）
 python3 scripts/check_strings.py --unused                  # Android 字符串资源检查
