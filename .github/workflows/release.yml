@@ -284,7 +284,9 @@ jobs:
           TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
           ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
         run: |
+          set -euo pipefail
           VERSION="${TAG_NAME#v}"
+          HOST_SHA="$(git rev-parse HEAD)"
           src="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$src" ]; then
             echo "::error::缺少构建产物: $src"
@@ -293,7 +295,7 @@ jobs:
           cp "$src" "release-payload/Goke-${VERSION}-arm64-v8a.apk"
           (cd release-payload && sha256sum "Goke-${VERSION}-arm64-v8a.apk" > SHA256SUMS.txt)
           HOST_SHA="$HOST_SHA" python3 -c '
-          import json, os
+          import json, os, re, sys
           metadata = {
               "tag": os.environ["TAG_NAME"],
               "host_repo": os.environ["GITHUB_REPOSITORY"],
@@ -301,6 +303,12 @@ jobs:
               "adapters_repo": "xihale/goke-adapters",
               "adapters_sha": os.environ["ADAPTERS_SHA"],
           }
+          for field in ("host_sha", "adapters_sha"):
+              if not re.fullmatch(r"[0-9a-f]{40}", metadata[field]):
+                  print(
+                      f"::error::Invalid {field}: {metadata[field]!r}; expected a 40-character lowercase hex SHA (^[0-9a-f]{{40}}$)."
+                  )
+                  sys.exit(1)
           with open("release-payload/release-metadata.json", "w", encoding="utf-8") as f:
               json.dump(metadata, f, indent=2)
               f.write("\n")
