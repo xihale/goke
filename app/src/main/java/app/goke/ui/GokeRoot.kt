@@ -7,10 +7,9 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -407,8 +406,8 @@ fun GokeRoot(
                 val undoVisible = undoPrompt != null && !nav.composerOpen && !nav.sheetOpen
                 AnimatedVisibility(
                     visible = undoVisible,
-                    enter = fadeIn(MintTheme.spec()) + scaleIn(initialScale = 0.8f, animationSpec = MintTheme.spec()),
-                    exit = fadeOut(MintTheme.spec()) + scaleOut(targetScale = 0.8f, animationSpec = MintTheme.spec()),
+                    enter = fadeIn(MintTheme.effects()) + scaleIn(initialScale = 0.8f, animationSpec = MintTheme.spec()),
+                    exit = fadeOut(MintTheme.effects()) + scaleOut(targetScale = 0.8f, animationSpec = MintTheme.spec()),
                     modifier =
                         Modifier
                             .align(Alignment.BottomStart)
@@ -428,23 +427,27 @@ fun GokeRoot(
 
                 // 专注返回胶囊：有进行中/已暂停专注且不在 FocusTimerScreen 时常驻，避让底栏、MintFab 与 UndoButton。
                 val showFocusPill = ready && activeFocus != null && !isOnFocusTimer && !nav.composerOpen && !nav.sheetOpen
-                val focusPillBottom by animateDpAsState(
-                    targetValue = (if (!onRoute) NavClearance else 16.dp) + if (undoVisible) 64.dp else 0.dp,
-                    animationSpec = MintTheme.spec(),
-                    label = "focus-pill-bottom",
-                )
+                val focusPillAnchorBottom = 16.dp
+                val focusPillExtraLiftState =
+                    animateDpAsState(
+                        targetValue =
+                            (if (!onRoute) NavClearance - focusPillAnchorBottom else 0.dp) +
+                                if (undoVisible) 64.dp else 0.dp,
+                        animationSpec = MintTheme.spec(),
+                        label = "focus-pill-lift",
+                    )
                 AnimatedVisibility(
                     visible = showFocusPill,
-                    enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
-                    exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+                    enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
+                    exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
                     modifier =
                         Modifier
                             .align(Alignment.BottomStart)
                             .zIndex(3.2f)
                             .imePadding()
                             .navigationBarsPadding()
-                            .padding(start = 16.dp, end = if (!onRoute) 88.dp else 16.dp)
-                            .padding(bottom = focusPillBottom),
+                            .padding(start = 16.dp, end = if (!onRoute) 88.dp else 16.dp, bottom = focusPillAnchorBottom)
+                            .graphicsLayer { translationY = -focusPillExtraLiftState.value.toPx() },
                 ) {
                     val active = activeFocus
                     if (active != null) {
@@ -469,8 +472,8 @@ fun GokeRoot(
 
                 AnimatedVisibility(
                     visible = needsTelemetryNotice && !onRoute && !nav.composerOpen && !nav.sheetOpen && undoPrompt == null && activeFocus == null,
-                    enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
-                    exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+                    enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
+                    exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -665,7 +668,7 @@ private class RouteStackMotion(
             if (livePredictiveId != entryId) return@launch
             liveDeltaY.snapTo(0f)
             if (livePredictiveProgress.value > 0f && !reduce) {
-                livePredictiveProgress.animateTo(0f, cancelSpringSpec())
+                livePredictiveProgress.animateTo(0f, MintTheme.pressSpec(reduce, visibilityThreshold = 0.001f))
             } else {
                 livePredictiveProgress.snapTo(0f)
             }
@@ -682,27 +685,13 @@ private class RouteStackMotion(
         scope.launch {
             tabDeltaY.snapTo(0f)
             if (animate && tabBackProgress.value > 0f) {
-                tabBackProgress.animateTo(0f, cancelSpringSpec())
+                tabBackProgress.animateTo(0f, MintTheme.pressSpec(reduceMotion = false, visibilityThreshold = 0.001f))
             } else {
                 tabBackProgress.snapTo(0f)
             }
         }
     }
 }
-
-private fun stackSpringSpec() =
-    spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 750f,
-        visibilityThreshold = 0.0005f,
-    )
-
-private fun cancelSpringSpec() =
-    spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 1400f,
-        visibilityThreshold = 0.001f,
-    )
 
 private enum class LayerRole {
     ACTIVE,
@@ -750,7 +739,7 @@ private fun RouteStackHost(
             motion.livePredictiveProgress.snapTo(0f)
             motion.liveDeltaY.snapTo(0f)
             if (!reduce) {
-                motion.anim.animateTo(1f, stackSpringSpec())
+                motion.anim.animateTo(1f, MintTheme.routeSettleSpec(reduce, visibilityThreshold = 0.0005f))
             } else {
                 motion.anim.snapTo(1f)
             }
@@ -1566,6 +1555,13 @@ private fun Tabs(
                         val blockedState = remember(tab) { mutableStateOf(!isTabActive) }
                         blockedState.value = !isTabActive
 
+                        val tabAlphaState =
+                            animateFloatAsState(
+                                targetValue = if (isCurrentTab) 1f else 0f,
+                                animationSpec = MintTheme.effects(),
+                                label = "tab-alpha-${tab.name}",
+                            )
+
                         // 结构性隔离非活跃 Tab 的返回事件分发：隐藏态或被二级页覆盖时，
                         // 即使 Tab 内部页面漏检 LocalTabVisible 也绝不可能截获系统返回。
                         val tabNavEventOwner =
@@ -1579,7 +1575,7 @@ private fun Tabs(
                             Modifier
                                 .zIndex(if (isCurrentTab) 1f else 0f)
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = if (isCurrentTab) 1f else 0f }
+                                .graphicsLayer { alpha = tabAlphaState.value }
                                 .tabSemantics(visibleState)
                                 .blockPointer(blockedState),
                         ) {
@@ -1610,8 +1606,8 @@ private fun Tabs(
         // 仅在快速添加或底部抽屉模态层展开时让位，路由推入/返回时随底层 Tabs 一起平顺视差移动。
         AnimatedVisibility(
             visible = !nav.composerOpen && !nav.sheetOpen,
-            enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
-            exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+            enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
+            exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
         ) {
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {

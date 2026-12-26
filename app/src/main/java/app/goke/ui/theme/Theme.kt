@@ -2,10 +2,12 @@ package app.goke.ui.theme
 
 import android.content.Context
 import android.os.Build
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.FocusInteraction
@@ -271,14 +273,14 @@ object MintTheme {
         get() = MaterialTheme.colorScheme.surfaceContainerLow
 
     /**
-     * 位移、尺寸、颜色共用 M3 standard 的 spatial spring（阻尼 0.9 / 刚度 700）。
-     * 旧的阻尼 0.7、低刚度会在底栏和分段上冲过再弹回。系统「移除动画」时直接切换。
+     * 位移、尺寸、旋转与缩放共用 M3 standard 的 spatial spring（阻尼 0.9 / 刚度 700）。
+     * 旧的阻尼 0.7、低刚度会在底栏和分段上冲过再弹回。颜色与透明度过渡请改用 [effects] / [fastEffects]；系统「移除动画」时直接切换。
      */
     @Composable
     fun <T> spec(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.defaultSpatialSpec()
 
     /**
-     * 手指下的即时状态（按下回弹、勾选、选中色块）用 M3 fast spatial（阻尼 1 / 刚度 1400）：
+     * 手指下的即时状态（按下回弹、勾选缩放、预测性返回取消）用 M3 fast spatial（阻尼 1 / 刚度 1400）：
      * 帧数约为 standard 的一半，没有回弹尾巴——反馈跟手，也不给每帧重组留时间。
      */
     @Composable
@@ -300,22 +302,164 @@ object MintTheme {
      * 浮层绽放、气泡升起、勾选弹出等轻盈前景强调（阻尼 0.78 / 刚度 760）。
      */
     @Composable
-    fun <T> expressivePop(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) {
-            snap()
-        } else {
-            spring(dampingRatio = 0.78f, stiffness = 760f)
-        }
+    fun <T> expressivePop(): FiniteAnimationSpec<T> = expressivePopSpec(LocalReduceMotion.current)
 
     /**
      * 浮层收拢退场、气泡回缩、面板收缩（无回弹临界阻尼 / 刚度 1100）。
      */
     @Composable
-    fun <T> tuckExit(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) {
+    fun <T> tuckExit(): FiniteAnimationSpec<T> = tuckExitSpec(LocalReduceMotion.current)
+
+    /**
+     * 网格重排、轨道展开与容器尺寸缓动（阻尼 0.85 / 中低刚度）。
+     */
+    @Composable
+    fun <T> layoutSettle(): FiniteAnimationSpec<T> = layoutSettleSpec(LocalReduceMotion.current)
+
+    /**
+     * 非 `@Composable` 即时回弹弹簧（临界阻尼 1.0 / 刚度 1400），供 `Animatable`、预测性返回取消与 `Modifier.Node` 使用。
+     */
+    fun <T> pressSpec(
+        reduceMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
             snap()
         } else {
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1100f)
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 1400f,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
+
+    /**
+     * 非 `@Composable` 轻盈前景强调弹簧（阻尼 0.78 / 刚度 760），供浮层与胶囊 `Animatable` 使用。
+     */
+    fun <T> expressivePopSpec(
+        reduceMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = 760f,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
+
+    /**
+     * 非 `@Composable` 利落收起弹簧（临界阻尼 1.0 / 刚度 1100），供抽屉、弹窗与浮层退场使用。
+     */
+    fun <T> tuckExitSpec(
+        reduceMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 1100f,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
+
+    /**
+     * 二级页压栈 / 弹栈与全屏子视图滑入滑出（临界阻尼 1.0 / 刚度 750）。
+     */
+    fun <T> routeSettleSpec(
+        reduceMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 750f,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
+
+    /**
+     * 模态弹窗与底部抽屉入场（高阻尼 0.92 / 刚度 640，稳重不晃动）。
+     */
+    fun <T> overlayEnterSpec(
+        reduceMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.92f,
+                stiffness = 640f,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
+
+    /**
+     * 拖拽释放归位、指示条滑移与周次滑块吸附（阻尼 0.85 / 刚度 750）。
+     */
+    fun <T> gestureSettleSpec(
+        reduceMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.85f,
+                stiffness = 750f,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
+
+    /**
+     * 液态滑动透镜与边缘橡皮筋回弹（阻尼 0.76 / 刚度 480）。
+     */
+    fun <T> liquidGlideSpec(
+        reduceMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.76f,
+                stiffness = 480f,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
+
+    /**
+     * 网格重排、轨道展开与标签居中滚动（阻尼 0.85 / 中低刚度）。
+     */
+    fun <T> layoutSettleSpec(
+        reduceMotion: Boolean,
+        visibilityThreshold: T? = null,
+    ): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.85f,
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = visibilityThreshold,
+            )
+        }
+
+    /**
+     * 勾选完成瞬间的粒子绽放节奏（360ms FastOutSlowIn）。
+     */
+    fun burstSpec(reduceMotion: Boolean): FiniteAnimationSpec<Float> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 360, easing = FastOutSlowInEasing)
         }
 }
 

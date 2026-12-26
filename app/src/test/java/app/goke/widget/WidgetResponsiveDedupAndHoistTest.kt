@@ -38,6 +38,8 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = SmokeTestApp::class)
@@ -48,6 +50,20 @@ class WidgetResponsiveDedupAndHoistTest {
         Bundle().apply {
             putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, ArrayList(sizes.toList()))
         }
+
+    private fun awaitAsyncBroadcast(
+        count: Int = 1,
+        action: () -> Unit,
+    ) {
+        val latch = CountDownLatch(count)
+        WidgetKit.onAsyncBroadcastFinishedForTest = { latch.countDown() }
+        try {
+            action()
+            assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+        } finally {
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
+        }
+    }
 
     private fun seedRealisticData(): Pair<Snapshot, LocalDateTime> =
         runBlocking {
@@ -223,8 +239,10 @@ class WidgetResponsiveDedupAndHoistTest {
                 SizeF(220f, 180f), // medium multi-row (MEDIUM)
                 SizeF(300f, 260f), // wide tall multi-row (WIDE)
             )
-        mgr.updateAppWidgetOptions(id1, fourSizes)
-        mgr.updateAppWidgetOptions(id2, fourSizes)
+        awaitAsyncBroadcast(count = 2) {
+            mgr.updateAppWidgetOptions(id1, fourSizes)
+            mgr.updateAppWidgetOptions(id2, fourSizes)
+        }
 
         var calls = 0
         NextWidgetProvider.onPickSummariesForTest = { calls++ }
@@ -234,7 +252,9 @@ class WidgetResponsiveDedupAndHoistTest {
             assertEquals("onUpdate should compute summaries once across 2 widgets x 4 sizes", 1, calls)
 
             calls = 0
-            provider.onAppWidgetOptionsChanged(app, mgr, id1, fourSizes)
+            awaitAsyncBroadcast {
+                provider.onAppWidgetOptionsChanged(app, mgr, id1, fourSizes)
+            }
             assertEquals("onAppWidgetOptionsChanged should compute summaries once across 4 sizes", 1, calls)
 
             calls = 0
@@ -349,24 +369,32 @@ class WidgetResponsiveDedupAndHoistTest {
             val provider = TodayWidgetProvider()
 
             // Non-mini: 0 calls
-            mgr.updateAppWidgetOptions(todayId1, nonMiniOptions)
-            mgr.updateAppWidgetOptions(todayId2, nonMiniOptions)
+            awaitAsyncBroadcast(count = 2) {
+                mgr.updateAppWidgetOptions(todayId1, nonMiniOptions)
+                mgr.updateAppWidgetOptions(todayId2, nonMiniOptions)
+            }
             provider.onUpdate(app, mgr, intArrayOf(todayId1, todayId2))
             assertEquals("Today onUpdate non-mini should perform 0 buildRows calls", 0, todayCalls)
-            provider.onAppWidgetOptionsChanged(app, mgr, todayId1, nonMiniOptions)
+            awaitAsyncBroadcast {
+                provider.onAppWidgetOptionsChanged(app, mgr, todayId1, nonMiniOptions)
+            }
             assertEquals("Today onAppWidgetOptionsChanged non-mini should perform 0 buildRows calls", 0, todayCalls)
             TodayWidgetProvider.refreshAll(app, snap, st, rescheduleTick = false)
             assertEquals("Today refreshAll non-mini should perform 0 buildRows calls", 0, todayCalls)
 
             // Mini: 1 call per refresh pass
-            mgr.updateAppWidgetOptions(todayId1, miniOptions)
-            mgr.updateAppWidgetOptions(todayId2, miniOptions)
+            awaitAsyncBroadcast(count = 2) {
+                mgr.updateAppWidgetOptions(todayId1, miniOptions)
+                mgr.updateAppWidgetOptions(todayId2, miniOptions)
+            }
             todayCalls = 0
             provider.onUpdate(app, mgr, intArrayOf(todayId1, todayId2))
             assertEquals("Today onUpdate mini should perform 1 buildRows call", 1, todayCalls)
 
             todayCalls = 0
-            provider.onAppWidgetOptionsChanged(app, mgr, todayId1, miniOptions)
+            awaitAsyncBroadcast {
+                provider.onAppWidgetOptionsChanged(app, mgr, todayId1, miniOptions)
+            }
             assertEquals("Today onAppWidgetOptionsChanged mini should perform 1 buildRows call", 1, todayCalls)
 
             todayCalls = 0
@@ -385,24 +413,32 @@ class WidgetResponsiveDedupAndHoistTest {
             val provider = ScheduleWidgetProvider()
 
             // Non-mini: 0 calls
-            mgr.updateAppWidgetOptions(schedId1, nonMiniOptions)
-            mgr.updateAppWidgetOptions(schedId2, nonMiniOptions)
+            awaitAsyncBroadcast(count = 2) {
+                mgr.updateAppWidgetOptions(schedId1, nonMiniOptions)
+                mgr.updateAppWidgetOptions(schedId2, nonMiniOptions)
+            }
             provider.onUpdate(app, mgr, intArrayOf(schedId1, schedId2))
             assertEquals("Schedule onUpdate non-mini should perform 0 buildRows calls", 0, schedCalls)
-            provider.onAppWidgetOptionsChanged(app, mgr, schedId1, nonMiniOptions)
+            awaitAsyncBroadcast {
+                provider.onAppWidgetOptionsChanged(app, mgr, schedId1, nonMiniOptions)
+            }
             assertEquals("Schedule onAppWidgetOptionsChanged non-mini should perform 0 buildRows calls", 0, schedCalls)
             ScheduleWidgetProvider.refreshAll(app, snap, st, rescheduleTick = false)
             assertEquals("Schedule refreshAll non-mini should perform 0 buildRows calls", 0, schedCalls)
 
             // Mini: 1 call per refresh pass
-            mgr.updateAppWidgetOptions(schedId1, miniOptions)
-            mgr.updateAppWidgetOptions(schedId2, miniOptions)
+            awaitAsyncBroadcast(count = 2) {
+                mgr.updateAppWidgetOptions(schedId1, miniOptions)
+                mgr.updateAppWidgetOptions(schedId2, miniOptions)
+            }
             schedCalls = 0
             provider.onUpdate(app, mgr, intArrayOf(schedId1, schedId2))
             assertEquals("Schedule onUpdate mini should perform 1 buildRows call", 1, schedCalls)
 
             schedCalls = 0
-            provider.onAppWidgetOptionsChanged(app, mgr, schedId1, miniOptions)
+            awaitAsyncBroadcast {
+                provider.onAppWidgetOptionsChanged(app, mgr, schedId1, miniOptions)
+            }
             assertEquals("Schedule onAppWidgetOptionsChanged mini should perform 1 buildRows call", 1, schedCalls)
 
             schedCalls = 0
@@ -428,8 +464,10 @@ class WidgetResponsiveDedupAndHoistTest {
                 SizeF(220f, 180f),
                 SizeF(300f, 240f),
             )
-        mgr.updateAppWidgetOptions(todoId1, fourSizes)
-        mgr.updateAppWidgetOptions(todoId2, fourSizes)
+        awaitAsyncBroadcast(count = 2) {
+            mgr.updateAppWidgetOptions(todoId1, fourSizes)
+            mgr.updateAppWidgetOptions(todoId2, fourSizes)
+        }
 
         var calls = 0
         TodoWidgetProvider.onLoadRowsForTest = { calls++ }
@@ -445,7 +483,9 @@ class WidgetResponsiveDedupAndHoistTest {
             assertEquals("Todo onUpdate same range should run loadRows once", 1, calls)
 
             calls = 0
-            provider.onAppWidgetOptionsChanged(app, mgr, todoId1, fourSizes)
+            awaitAsyncBroadcast {
+                provider.onAppWidgetOptionsChanged(app, mgr, todoId1, fourSizes)
+            }
             assertEquals("Todo onAppWidgetOptionsChanged should run loadRows once", 1, calls)
 
             calls = 0
@@ -486,8 +526,10 @@ class WidgetResponsiveDedupAndHoistTest {
                 SizeF(220f, 180f),
                 SizeF(300f, 240f),
             )
-        mgr.updateAppWidgetOptions(parcelId1, fourSizes)
-        mgr.updateAppWidgetOptions(parcelId2, fourSizes)
+        awaitAsyncBroadcast(count = 2) {
+            mgr.updateAppWidgetOptions(parcelId1, fourSizes)
+            mgr.updateAppWidgetOptions(parcelId2, fourSizes)
+        }
 
         var calls = 0
         ParcelWidgetProvider.onRowsForTest = { calls++ }
@@ -499,7 +541,9 @@ class WidgetResponsiveDedupAndHoistTest {
             assertEquals("Parcel onUpdate should run rows once across 2 widgets x 4 sizes", 1, calls)
 
             calls = 0
-            provider.onAppWidgetOptionsChanged(app, mgr, parcelId1, fourSizes)
+            awaitAsyncBroadcast {
+                provider.onAppWidgetOptionsChanged(app, mgr, parcelId1, fourSizes)
+            }
             assertEquals("Parcel onAppWidgetOptionsChanged should run rows once across 4 sizes", 1, calls)
 
             calls = 0
@@ -534,7 +578,10 @@ class WidgetResponsiveDedupAndHoistTest {
         val todoIds = listOf(shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo), shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo))
         val parcelIds = listOf(shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel), shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel))
 
-        (nextIds + todayIds + schedIds + todoIds + parcelIds).forEach { mgr.updateAppWidgetOptions(it, miniOpts) }
+        val allIds = nextIds + todayIds + schedIds + todoIds + parcelIds
+        awaitAsyncBroadcast(count = allIds.size) {
+            allIds.forEach { mgr.updateAppWidgetOptions(it, miniOpts) }
+        }
         todoIds.forEach { TodoWidgetPrefs.setRange(app, it, TodoWidgetRange.TODAY) }
 
         var nextCount = 0

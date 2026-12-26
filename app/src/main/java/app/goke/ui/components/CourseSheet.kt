@@ -620,8 +620,8 @@ fun CourseSheet(
                                     }
                                     AnimatedVisibility(
                                         visible = showTodos && relatedTodos.isNotEmpty(),
-                                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                                     ) {
                                         Column(Modifier.fillMaxWidth()) {
                                             relatedTodos.forEach { t ->
@@ -651,6 +651,14 @@ fun CourseSheet(
                                         modifier = Modifier.padding(top = 6.dp),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                         onCopied = actions::toast,
+                                    )
+                                }
+                                if (liveCourse.attachments.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    AttachmentEditor(
+                                        items = liveCourse.attachments,
+                                        onChange = {},
+                                        editable = false,
                                     )
                                 }
                                 if (activeCell.kind == CellKind.NORMAL) {
@@ -956,8 +964,8 @@ private fun ReschedulePanel(
 
         AnimatedVisibility(
             visible = clashes.isNotEmpty(),
-            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
         ) {
             ConflictCard(
                 title = stringResource(R.string.conflict_title),

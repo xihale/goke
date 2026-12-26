@@ -74,21 +74,21 @@ class TodayWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
-        val now = LocalDateTime.now()
-        val miniActiveRows =
-            lazy(LazyThreadSafetyMode.NONE) {
-                if (snap != null) buildRows(context, snap, st, now).filter { !it.finished } else emptyList()
-            }
-        appWidgetManager.updateAppWidget(
-            appWidgetId,
-            WidgetKit.buildResponsive(context, newOptions) { size ->
-                build(context, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
-            },
-        )
-        appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.today_list)
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            val now = LocalDateTime.now()
+            val miniActiveRows =
+                lazy(LazyThreadSafetyMode.NONE) {
+                    buildRows(appCtx, snap, st, now).filter { !it.finished }
+                }
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, appWidgetId, snap, st, now = now, size = size, miniActiveRows = miniActiveRows)
+                },
+            )
+            appWidgetManager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.today_list)
+        }
     }
 
     override fun onDisabled(context: Context) {

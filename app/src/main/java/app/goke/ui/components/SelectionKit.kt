@@ -4,9 +4,7 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -414,7 +412,7 @@ fun <T> HoldDragMenu(
                 launch {
                     capsuleScale.animateTo(
                         1f,
-                        spring(dampingRatio = 0.78f, stiffness = 760f),
+                        MintTheme.expressivePopSpec(latestReduce),
                     )
                 }
                 delay(45L)
@@ -433,22 +431,14 @@ fun <T> HoldDragMenu(
             } else {
                 openProgress.animateTo(
                     1f,
-                    spring(
-                        dampingRatio = 0.78f,
-                        stiffness = 760f,
-                        visibilityThreshold = 0.001f,
-                    ),
+                    MintTheme.expressivePopSpec(reduce, visibilityThreshold = 0.001f),
                 )
             }
         } else {
             if (!reduce && openProgress.value > 0.001f) {
                 openProgress.animateTo(
                     0f,
-                    spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 1100f,
-                        visibilityThreshold = 0.002f,
-                    ),
+                    MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
                 )
             } else {
                 openProgress.snapTo(0f)
@@ -496,13 +486,13 @@ fun <T> HoldDragMenu(
                 launch {
                     capsuleCenterY.animateTo(
                         targetCy,
-                        spring(dampingRatio = 0.82f, stiffness = 1050f),
+                        MintTheme.gestureSettleSpec(reduce),
                     )
                 }
                 launch {
                     capsuleHeight.animateTo(
                         targetH,
-                        spring(dampingRatio = 0.90f, stiffness = 1100f),
+                        MintTheme.gestureSettleSpec(reduce),
                     )
                 }
                 if (capsuleAlpha.value < 0.99f) {
@@ -520,7 +510,7 @@ fun <T> HoldDragMenu(
                 launch {
                     menuRubberY.animateTo(
                         0f,
-                        spring(dampingRatio = 0.80f, stiffness = 800f),
+                        MintTheme.gestureSettleSpec(reduce),
                     )
                 }
             }
@@ -679,7 +669,7 @@ fun <T> HoldDragMenu(
                                     launch {
                                         menuRubberY.animateTo(
                                             0f,
-                                            spring(dampingRatio = 0.80f, stiffness = 800f),
+                                            MintTheme.gestureSettleSpec(latestReduce),
                                         )
                                     }
                                 }
@@ -945,13 +935,13 @@ fun <T> InlineTabStrip(
                 launch {
                     indicatorCenterX.animateTo(
                         targetCx,
-                        spring(dampingRatio = 0.85f, stiffness = 820f),
+                        MintTheme.gestureSettleSpec(reduce),
                     )
                 }
                 launch {
                     indicatorWidth.animateTo(
                         targetW,
-                        spring(dampingRatio = 0.90f, stiffness = 900f),
+                        MintTheme.gestureSettleSpec(reduce),
                     )
                 }
             }
@@ -971,7 +961,7 @@ fun <T> InlineTabStrip(
             } else {
                 scrollState.animateScrollTo(
                     targetScroll,
-                    spring(dampingRatio = 0.92f, stiffness = 560f),
+                    MintTheme.layoutSettleSpec(reduce),
                 )
             }
         }

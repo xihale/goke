@@ -1,8 +1,6 @@
 package app.goke.core.importer
 
-import app.goke.core.model.Course
 import app.goke.core.model.Semester
-import app.goke.core.model.Source
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import kotlinx.serialization.json.Json
@@ -246,7 +244,21 @@ object EasHtmlTimetableImporter {
             return ImportResult(null, warnings, listOf("no_courses"))
         }
 
-        return ImportResult(buildTimetableImport(items, semester, now, ids, skipped), warnings)
+        val accumulator = CourseSlotAccumulator()
+        for (item in items) {
+            accumulator.add(
+                CourseSlotKey(
+                    name = item.name,
+                    teacher = item.teacher,
+                    room = item.room,
+                    dayOfWeek = item.dayOfWeek,
+                    startPeriod = item.startPeriod,
+                    endPeriod = item.endPeriod,
+                ),
+                weeks = item.weeks,
+            )
+        }
+        return ImportResult(accumulator.build(semester, now, ids, skipped), warnings)
     }
 
     private fun parseEmbeddedJxfwJson(html: String): List<ParsedCourseItem> {
@@ -838,49 +850,5 @@ object EasHtmlTimetableImporter {
                 if (code != null && code in 1..0x10FFFF) String(Character.toChars(code)) else m.value
             }
         return out
-    }
-
-    private fun buildTimetableImport(
-        items: List<ParsedCourseItem>,
-        semester: Semester,
-        now: Long,
-        ids: IdGenerator,
-        skipped: List<String>,
-    ): TimetableImport {
-        data class Key(
-            val name: String,
-            val room: String,
-            val teacher: String,
-            val dayOfWeek: Int,
-            val startPeriod: Int,
-            val endPeriod: Int,
-        )
-
-        val byKey = LinkedHashMap<Key, MutableSet<Int>>()
-        for (item in items) {
-            val key = Key(item.name, item.room, item.teacher, item.dayOfWeek, item.startPeriod, item.endPeriod)
-            byKey.getOrPut(key) { sortedSetOf() } += item.weeks
-        }
-
-        val colors = Palette.assign(byKey.keys.map { it.name })
-        val courses =
-            byKey.map { (k, weeks) ->
-                Course(
-                    id = ids.next(),
-                    semesterId = semester.id,
-                    name = k.name,
-                    room = k.room,
-                    teacher = k.teacher,
-                    dayOfWeek = k.dayOfWeek,
-                    startPeriod = k.startPeriod,
-                    endPeriod = k.endPeriod,
-                    weeks = weeks,
-                    colorIndex = colors[k.name] ?: 0,
-                    source = Source.IMPORT,
-                    updatedAt = now,
-                )
-            }
-        val maxWeek = courses.flatMap { it.weeks }.maxOrNull() ?: 0
-        return TimetableImport(courses = courses, maxWeek = maxWeek, skipped = skipped)
     }
 }
