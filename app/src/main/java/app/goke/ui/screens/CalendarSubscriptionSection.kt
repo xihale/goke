@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -61,6 +60,7 @@ import app.goke.core.subscription.UrlValidationResult
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCheck
 import app.goke.ui.components.SegmentedPill
@@ -613,30 +613,20 @@ private fun SubscriptionEditorSheet(
     }
 
     if (showDeleteConfirm && initial != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(stringResource(R.string.cal_sub_unsubscribe)) },
-            text = { Text(stringResource(R.string.cal_sub_unsubscribe_confirm, initial.title)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        scope.launch {
-                            app.calendarSubscriptions.deleteSubscription(initial.id)
-                            actions.feedback(FeedbackEvent.DELETE)
-                            actions.toast(resources.getString(R.string.cal_sub_deleted_toast))
-                            onSaved()
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.cal_sub_unsubscribe), color = MaterialTheme.colorScheme.error)
+        ConfirmDialog(
+            title = stringResource(R.string.cal_sub_unsubscribe),
+            text = stringResource(R.string.cal_sub_unsubscribe_confirm, initial.title),
+            confirm = stringResource(R.string.cal_sub_unsubscribe),
+            danger = true,
+            onConfirm = {
+                scope.launch {
+                    app.calendarSubscriptions.deleteSubscription(initial.id)
+                    actions.feedback(FeedbackEvent.DELETE)
+                    actions.toast(resources.getString(R.string.cal_sub_deleted_toast))
+                    onSaved()
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { showDeleteConfirm = false },
         )
     }
 }

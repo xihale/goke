@@ -34,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -87,6 +86,8 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Route
+import app.goke.ui.components.ConfirmDialog
+import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
@@ -484,44 +485,30 @@ fun FocusTimerScreen(
 
     // Single-active-timer confirmation dialog when switching tasks
     if (pendingSwitchTaskId != null && task != null && active != null) {
-        AlertDialog(
-            onDismissRequest = { pendingSwitchTaskId = null },
-            title = { Text(stringResource(R.string.focus_switch_task_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.focus_switch_task_body,
-                        timerState.taskTitle.ifBlank { stringResource(R.string.focus_title) },
-                        task.title,
-                    ),
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingSwitchTaskId = null
-                        scope.launch {
-                            app.focusTimer.stopAndSave()
-                            app.focusTimer.start(
-                                taskId = task.id,
-                                taskTitle = task.title,
-                                courseId = task.courseId,
-                                courseName = course?.name,
-                                mode = selectedMode,
-                                workMinutes = workMinutes,
-                                breakMinutes = breakMinutes,
-                            )
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.focus_switch_task_confirm))
+        ConfirmDialog(
+            title = stringResource(R.string.focus_switch_task_title),
+            text =
+                stringResource(
+                    R.string.focus_switch_task_body,
+                    timerState.taskTitle.ifBlank { stringResource(R.string.focus_title) },
+                    task.title,
+                ),
+            confirm = stringResource(R.string.focus_switch_task_confirm),
+            onConfirm = {
+                scope.launch {
+                    app.focusTimer.stopAndSave()
+                    app.focusTimer.start(
+                        taskId = task.id,
+                        taskTitle = task.title,
+                        courseId = task.courseId,
+                        courseName = course?.name,
+                        mode = selectedMode,
+                        workMinutes = workMinutes,
+                        breakMinutes = breakMinutes,
+                    )
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingSwitchTaskId = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { pendingSwitchTaskId = null },
         )
     }
 
@@ -694,33 +681,42 @@ private fun FocusCancelConfirmDialog(
     LocalRecompositionCounter.current?.invoke("FocusCancelConfirmDialog")
     val nowMs by nowMsFlow.collectAsStateWithLifecycle()
     val elapsedLabel = formatTimerClock(active.elapsedMs(nowMs))
-    AlertDialog(
+    var handled by remember { mutableStateOf(false) }
+    MintAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.focus_cancel_confirm_title)) },
         text = { Text(stringResource(R.string.focus_cancel_confirm_body, elapsedLabel)) },
         confirmButton = {
-            Button(
-                onClick = onSave,
+            TextButton(
+                enabled = !handled,
+                onClick = {
+                    if (handled) return@TextButton
+                    handled = true
+                    onSave()
+                },
                 modifier = Modifier.testTag("focus_cancel_dialog_save"),
             ) {
                 Text(stringResource(R.string.focus_stop_save))
             }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("focus_cancel_dialog_keep"),
-                ) {
-                    Text(stringResource(R.string.focus_keep_focusing))
-                }
-                TextButton(
-                    onClick = onDiscard,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("focus_cancel_dialog_discard"),
-                ) {
-                    Text(stringResource(R.string.focus_discard_session))
-                }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("focus_cancel_dialog_keep"),
+            ) {
+                Text(stringResource(R.string.focus_keep_focusing))
+            }
+            TextButton(
+                enabled = !handled,
+                onClick = {
+                    if (handled) return@TextButton
+                    handled = true
+                    onDiscard()
+                },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("focus_cancel_dialog_discard"),
+            ) {
+                Text(stringResource(R.string.focus_discard_session))
             }
         },
     )
