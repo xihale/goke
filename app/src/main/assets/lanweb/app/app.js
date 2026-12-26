@@ -6265,8 +6265,53 @@
     return pop;
   }
 
+  function clearBulkPopover() {
+    const popRoot = document.getElementById('bulk-popover-root');
+    if (!popRoot) return;
+    popRoot.classList.add('hidden');
+    popRoot.replaceChildren();
+  }
+
+  function positionBulkPopover() {
+    if (!state.bulkPopover) {
+      clearBulkPopover();
+      return;
+    }
+    const bar = document.getElementById('bulk-action-bar');
+    const popRoot = document.getElementById('bulk-popover-root');
+    const pop = popRoot ? popRoot.querySelector('.bulk-popover') : null;
+    if (!bar || bar.classList.contains('hidden') || !pop) {
+      clearBulkPopover();
+      return;
+    }
+    const trigger = bar.querySelector(`[data-bulk-action="${state.bulkPopover}"]`);
+    if (!trigger) {
+      clearBulkPopover();
+      return;
+    }
+    const barRect = bar.getBoundingClientRect();
+    const anchorRect = trigger.getBoundingClientRect();
+    if (anchorRect.right <= barRect.left + 2 || anchorRect.left >= barRect.right - 2) {
+      state.bulkPopover = null;
+      renderBulkActionBar();
+      return;
+    }
+    const margin = 8;
+    const maxHeight = Math.min(280, Math.max(120, Math.floor(barRect.top - 18)));
+    pop.style.maxHeight = `${maxHeight}px`;
+    const popRect = pop.getBoundingClientRect();
+    const idealLeft = anchorRect.left + anchorRect.width / 2 - popRect.width / 2;
+    const maxLeft = Math.max(margin, window.innerWidth - popRect.width - margin);
+    const clampedLeft = Math.min(Math.max(idealLeft, margin), maxLeft);
+    const bottomPx = Math.max(margin, window.innerHeight - barRect.top + 10);
+    pop.style.left = `${Math.round(clampedLeft)}px`;
+    pop.style.bottom = `${Math.round(bottomPx)}px`;
+    pop.style.top = 'auto';
+  }
+
   function renderBulkActionBar() {
     const bar = document.getElementById('bulk-action-bar');
+    const popRoot = document.getElementById('bulk-popover-root');
     const stage = document.getElementById('main-stage');
     if (!bar) return;
     pruneSelectedTasks();
@@ -6275,8 +6320,11 @@
     if (!visible) {
       bar.classList.add('hidden');
       bar.replaceChildren();
+      clearBulkPopover();
       return;
     }
+
+    const prevScrollLeft = bar.scrollLeft;
 
     const makeAnchor = (popKind, iconName, label, isDanger = false) => {
       const active = state.bulkPopover === popKind;
@@ -6299,7 +6347,6 @@
           icon(iconName, 'ic-16'),
           el('span', { text: label }),
         ),
-        active ? renderBulkPopover(popKind) : null,
       );
     };
 
@@ -6347,6 +6394,15 @@
       ),
     );
     bar.classList.remove('hidden');
+    if (prevScrollLeft > 0) bar.scrollLeft = prevScrollLeft;
+
+    if (popRoot && state.bulkPopover) {
+      popRoot.replaceChildren(renderBulkPopover(state.bulkPopover));
+      popRoot.classList.remove('hidden');
+      positionBulkPopover();
+    } else {
+      clearBulkPopover();
+    }
   }
 
   function renderTaskRow(task) {
@@ -11768,11 +11824,24 @@
     document.addEventListener('click', (e) => {
       if (!state.bulkPopover) return;
       const bar = document.getElementById('bulk-action-bar');
-      if (bar && !bar.contains(e.target)) {
+      const popRoot = document.getElementById('bulk-popover-root');
+      const inBar = Boolean(bar && bar.contains(e.target));
+      const inPopover = Boolean(popRoot && popRoot.contains(e.target));
+      if (!inBar && !inPopover) {
         state.bulkPopover = null;
         renderBulkActionBar();
       }
     });
+
+    const bulkBarEl = document.getElementById('bulk-action-bar');
+    if (bulkBarEl) {
+      bulkBarEl.addEventListener('scroll', () => {
+        if (state.bulkPopover) positionBulkPopover();
+      }, { passive: true });
+    }
+    window.addEventListener('resize', () => {
+      if (state.bulkPopover) positionBulkPopover();
+    }, { passive: true });
 
     // Desktop keyboard shortcuts
     document.addEventListener('keydown', (e) => {
