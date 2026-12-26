@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicReference
 
 data class LanWebUiState(
     val running: Boolean = false,
@@ -57,6 +58,7 @@ class LanWebManager internal constructor(
     private val shiftCourseTitle: () -> String = { WorkStudyLogic.DEFAULT_COURSE_TITLE },
     private val subscribedEventsProvider: () -> List<SubscribedEvent> = { emptyList() },
     private val lanIpProvider: () -> String? = Companion::detectLanIpv4,
+    private val delayFn: suspend (Long) -> Unit = { delay(it) },
 ) {
     constructor(
         context: Context,
@@ -82,6 +84,7 @@ class LanWebManager internal constructor(
     private var server: LanWebServer? = null
     private var watchdogJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkRefreshJob = AtomicReference<Job?>(null)
 
     private val _state = MutableStateFlow(LanWebUiState())
     val state: StateFlow<LanWebUiState> = _state.asStateFlow()
@@ -227,17 +230,16 @@ class LanWebManager internal constructor(
                 ) {
                     scheduleNetworkRefresh()
                 }
-
-                override fun onCapabilitiesChanged(
-                    network: Network,
-                    networkCapabilities: NetworkCapabilities,
-                ) {
-                    scheduleNetworkRefresh()
-                }
             }
+        val request =
+            NetworkRequest
+                .Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .build()
         val registered =
             runCatching {
-                cm.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
+                cm.registerNetworkCallback(request, callback)
             }.isSuccess
         if (registered) {
             networkCallback = callback
@@ -245,6 +247,7 @@ class LanWebManager internal constructor(
     }
 
     private fun unregisterNetworkCallback() {
+        networkRefreshJob.getAndSet(null)?.cancel()
         val callback = networkCallback ?: return
         networkCallback = null
         val cm = runCatching { context.getSystemService(ConnectivityManager::class.java) }.getOrNull() ?: return
@@ -253,7 +256,13 @@ class LanWebManager internal constructor(
 
     private fun scheduleNetworkRefresh() {
         if (!_state.value.running) return
-        scope.launch { refreshNetwork() }
+        val nextJob =
+            scope.launch {
+                delay(NETWORK_REFRESH_DEBOUNCE_MS)
+                if (!_state.value.running) return@launch
+                refreshNetwork()
+            }
+        networkRefreshJob.getAndSet(nextJob)?.cancel()
     }
 
     private fun stopServerOnly() {
@@ -281,15 +290,20 @@ class LanWebManager internal constructor(
                     val expiresAt = s.expiresAtMs ?: break
                     val remaining = expiresAt - clock()
                     if (remaining <= 0L) {
+                        var stopped = false
                         mutex.withLock {
                             val latest = _state.value
-                            if (latest.running && (latest.expiresAtMs ?: 0L) <= clock()) {
+                            if (!latest.running) {
+                                stopped = true
+                            } else if ((latest.expiresAtMs ?: 0L) <= clock()) {
                                 stopInternal()
+                                stopped = true
                             }
                         }
-                        break
+                        if (stopped) break
+                    } else {
+                        delayFn(remaining.coerceAtLeast(1_000L))
                     }
-                    delay(remaining.coerceAtMost(WATCHDOG_POLL_MS))
                 }
             }
     }
@@ -328,7 +342,7 @@ class LanWebManager internal constructor(
         const val DEFAULT_PORT = 17531
         const val MAX_FALLBACK_PORT = 17541
         const val IDLE_TIMEOUT_MS = 20L * 60_000L
-        private const val WATCHDOG_POLL_MS = 30_000L
+        internal const val NETWORK_REFRESH_DEBOUNCE_MS = 300L
 
         fun detectLanIpv4(): String? = app.goke.http.detectLanIpv4()
     }

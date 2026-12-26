@@ -5,10 +5,12 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
+import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import app.goke.core.util.MintJson
 import app.goke.lanweb.LanWebManager
 import app.goke.notify.Notifications
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +31,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -134,6 +138,150 @@ class LanWebManagerTest {
         assertEquals(200, httpRequest("GET", "$baseUrl/api/v1/sync/pull?since=0&limit=50", bearer = token).first)
         assertEquals(expectedExtended, manager.state.value.expiresAtMs)
         assertFalse(!manager.state.value.running)
+    }
+
+    @Test
+    fun capabilitiesChangedDoesNotInvokeLanIpProvider() {
+        val lanIpCalls = AtomicInteger(0)
+        val localManager =
+            LanWebManager(
+                context = app,
+                repo = app.repo,
+                scope = scope,
+                clock = { fakeClock.get() },
+                lanIpProvider = {
+                    lanIpCalls.incrementAndGet()
+                    fakeLanIp.get()
+                },
+            )
+        val cm = app.getSystemService(ConnectivityManager::class.java)!!
+        val shadowCm = shadowOf(cm)
+
+        try {
+            localManager.start()
+            waitUntil { localManager.state.value.running && shadowCm.networkCallbacks.isNotEmpty() }
+            assertEquals("Expected single initial LAN IP scan on start", 1, lanIpCalls.get())
+
+            val callback = shadowCm.networkCallbacks.first()
+            val activeNetwork = cm.activeNetwork!!
+            repeat(5) {
+                callback.onCapabilitiesChanged(activeNetwork, NetworkCapabilities())
+            }
+            Thread.sleep(LanWebManager.NETWORK_REFRESH_DEBOUNCE_MS + 150L)
+
+            assertEquals("onCapabilitiesChanged must not trigger LAN IP refresh", 1, lanIpCalls.get())
+        } finally {
+            localManager.stop()
+            waitUntil { !localManager.state.value.running }
+        }
+    }
+
+    @Test
+    fun rapidLinkPropertiesChangesCoalesceIntoOneRefreshAndStopCancelsPending() {
+        val lanIpCalls = AtomicInteger(0)
+        val localManager =
+            LanWebManager(
+                context = app,
+                repo = app.repo,
+                scope = scope,
+                clock = { fakeClock.get() },
+                lanIpProvider = {
+                    lanIpCalls.incrementAndGet()
+                    fakeLanIp.get()
+                },
+            )
+        val cm = app.getSystemService(ConnectivityManager::class.java)!!
+        val shadowCm = shadowOf(cm)
+
+        try {
+            localManager.start()
+            waitUntil { localManager.state.value.running && shadowCm.networkCallbacks.isNotEmpty() }
+            assertEquals(1, lanIpCalls.get())
+
+            val callback = shadowCm.networkCallbacks.first()
+            val activeNetwork = cm.activeNetwork!!
+            fakeLanIp.set("192.168.50.99")
+
+            repeat(5) {
+                callback.onLinkPropertiesChanged(activeNetwork, LinkProperties())
+                Thread.sleep(30L)
+            }
+
+            waitUntil { lanIpCalls.get() == 2 && localManager.state.value.lanIp == "192.168.50.99" }
+            Thread.sleep(LanWebManager.NETWORK_REFRESH_DEBOUNCE_MS + 100L)
+            assertEquals("Rapid link property callbacks should coalesce into one refresh", 2, lanIpCalls.get())
+
+            // Stopping while a debounced refresh is pending must cancel it
+            fakeLanIp.set("192.168.50.100")
+            callback.onLinkPropertiesChanged(activeNetwork, LinkProperties())
+            localManager.stop()
+            waitUntil { !localManager.state.value.running }
+            Thread.sleep(LanWebManager.NETWORK_REFRESH_DEBOUNCE_MS + 100L)
+            assertEquals("Pending debounced refresh must be cancelled on stop", 2, lanIpCalls.get())
+        } finally {
+            localManager.stop()
+            waitUntil { !localManager.state.value.running }
+        }
+    }
+
+    @Test
+    fun watchdogSleepsDirectlyUntilIdleDeadlineAndHonorsActivityExtension() {
+        val recordedDelays = Collections.synchronizedList(mutableListOf<Long>())
+        val nextGate = AtomicReference<CompletableDeferred<Unit>?>(null)
+        val localManager =
+            LanWebManager(
+                context = app,
+                repo = app.repo,
+                scope = scope,
+                clock = { fakeClock.get() },
+                lanIpProvider = { fakeLanIp.get() },
+                delayFn = { ms ->
+                    recordedDelays.add(ms)
+                    val gate = CompletableDeferred<Unit>()
+                    nextGate.set(gate)
+                    gate.await()
+                },
+            )
+
+        try {
+            localManager.start()
+            waitUntil { localManager.state.value.running && recordedDelays.size == 1 }
+            assertEquals(
+                "Watchdog should sleep directly for IDLE_TIMEOUT_MS instead of polling",
+                LanWebManager.IDLE_TIMEOUT_MS,
+                recordedDelays[0],
+            )
+
+            // Active login request 5 minutes before deadline extends expiresAtMs
+            val baseUrl = "http://127.0.0.1:${localManager.state.value.port}"
+            fakeClock.addAndGet(15L * 60_000L)
+            val loginRes =
+                httpRequest(
+                    "POST",
+                    "$baseUrl/api/v1/login",
+                    """{"username":"lan","password":"${localManager.state.value.pin}"}""",
+                )
+            assertEquals(200, loginRes.first)
+
+            // Wake watchdog at original 20-minute deadline; it must stay running and sleep for extended 15 min
+            fakeClock.addAndGet(5L * 60_000L)
+            nextGate.getAndSet(null)?.complete(Unit)
+
+            waitUntil { recordedDelays.size == 2 }
+            assertTrue("Server must remain running after activity extension", localManager.state.value.running)
+            assertEquals(15L * 60_000L, recordedDelays[1])
+
+            // Advance past the extended deadline and wake watchdog; server should stop
+            fakeClock.addAndGet(15L * 60_000L)
+            nextGate.getAndSet(null)?.complete(Unit)
+
+            waitUntil { !localManager.state.value.running }
+            assertEquals(2, recordedDelays.size)
+        } finally {
+            nextGate.getAndSet(null)?.complete(Unit)
+            localManager.stop()
+            waitUntil { !localManager.state.value.running }
+        }
     }
 
     private fun httpRequest(
