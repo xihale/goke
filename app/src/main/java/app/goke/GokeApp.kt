@@ -32,6 +32,7 @@ import app.goke.core.model.Snapshot
 import app.goke.data.AutoBackup
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.CourseColorMode
+import app.goke.data.HotWaterBillCacheStore
 import app.goke.data.MintDb
 import app.goke.data.ParcelRuleStore
 import app.goke.data.PortalReachabilityChecker
@@ -119,6 +120,8 @@ open class GokeApp : Application() {
         private set
     lateinit var hotWater: HotWaterAdapter
         private set
+    lateinit var hotWaterBillsCache: HotWaterBillCacheStore
+        private set
     lateinit var workStudy: WorkStudyAdapter
         private set
     lateinit var erke: ErkeAdapter
@@ -181,6 +184,7 @@ open class GokeApp : Application() {
         jxfw = adapterFactory.createJxfw(this, campusHost)
         tzcs = adapterFactory.createTzcs(this, campusHost)
         hotWater = adapterFactory.createHotWater(this, campusHost)
+        hotWaterBillsCache = HotWaterBillCacheStore(this)
         workStudy = adapterFactory.createWorkStudy(this, campusHost)
         erke = adapterFactory.createErke(this, campusHost)
         repair = adapterFactory.createRepair(this, campusHost)
