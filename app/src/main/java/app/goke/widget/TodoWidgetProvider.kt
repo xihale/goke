@@ -3,7 +3,6 @@ package app.goke.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -30,18 +29,16 @@ class TodoWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val now = LocalDateTime.now()
-        val rowsByRange = HashMap<TodoWidgetRange, Pair<List<Row>, Int>>()
-        for (id in appWidgetIds) {
-            manager.updateAppWidget(
-                id,
-                WidgetKit.buildResponsive(context, manager, id) { s ->
-                    build(context, id, now = now, size = s, precomputedRowsByRange = rowsByRange)
-                },
-            )
-        }
-        manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list)
-        WidgetKit.syncTickAlarm(context)
+        WidgetKit.updateDirectWidgets(
+            ctx = context,
+            manager = manager,
+            appWidgetIds = appWidgetIds,
+            listViewId = R.id.widget_list,
+            prepare = { HashMap<TodoWidgetRange, Pair<List<Row>, Int>>() },
+            build = { id, now, size, rowsByRange ->
+                build(context, id, now = now, size = size, precomputedRowsByRange = rowsByRange)
+            },
+        )
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -73,7 +70,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        WidgetKit.syncTickAlarm(context, excludingProvider = TodoWidgetProvider::class.java)
+        WidgetKit.onProviderDisabled(context, TodoWidgetProvider::class.java)
     }
 
     data class Row(
@@ -120,38 +117,32 @@ class TodoWidgetProvider : AppWidgetProvider() {
             ctx: Context,
             appWidgetId: Int,
         ) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val now = LocalDateTime.now()
-            val rowsByRange = HashMap<TodoWidgetRange, Pair<List<Row>, Int>>()
-            mgr.updateAppWidget(
-                appWidgetId,
-                WidgetKit.buildResponsive(ctx, mgr, appWidgetId) { size ->
-                    build(ctx, appWidgetId, now = now, size = size, precomputedRowsByRange = rowsByRange)
+            WidgetKit.updateDirectWidgets(
+                ctx = ctx,
+                manager = AppWidgetManager.getInstance(ctx),
+                appWidgetIds = intArrayOf(appWidgetId),
+                listViewId = R.id.widget_list,
+                prepare = { HashMap<TodoWidgetRange, Pair<List<Row>, Int>>() },
+                build = { id, now, size, rowsByRange ->
+                    build(ctx, id, now = now, size = size, precomputedRowsByRange = rowsByRange)
                 },
             )
-            mgr.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), R.id.widget_list)
-            WidgetKit.syncTickAlarm(ctx)
         }
 
         fun refreshAll(
             ctx: Context,
             rescheduleTick: Boolean = true,
         ) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, TodoWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-            val now = LocalDateTime.now()
-            val rowsByRange = HashMap<TodoWidgetRange, Pair<List<Row>, Int>>()
-            for (id in ids) {
-                mgr.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, id, now = now, size = size, precomputedRowsByRange = rowsByRange)
-                    },
-                )
-            }
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
-            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx)
+            WidgetKit.refreshAllDirectWidgets(
+                ctx = ctx,
+                providerClass = TodoWidgetProvider::class.java,
+                rescheduleTick = rescheduleTick,
+                listViewId = R.id.widget_list,
+                prepare = { HashMap<TodoWidgetRange, Pair<List<Row>, Int>>() },
+                build = { id, now, size, rowsByRange ->
+                    build(ctx, id, now = now, size = size, precomputedRowsByRange = rowsByRange)
+                },
+            )
         }
 
         /** 当前该显示的行：逾期 + 指定范围内的未完成顶层待办；超出 [MAX_ROWS] 时末尾追加「还有 N 项」。 */

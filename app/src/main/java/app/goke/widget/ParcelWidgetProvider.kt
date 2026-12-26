@@ -3,7 +3,6 @@ package app.goke.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -29,20 +28,16 @@ class ParcelWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        if (appWidgetIds.isNotEmpty()) {
-            val now = LocalDateTime.now()
-            val parcelRows = rows(context, now)
-            for (id in appWidgetIds) {
-                manager.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(context, manager, id) { s ->
-                        build(context, id, now = now, size = s, precomputedRows = parcelRows)
-                    },
-                )
-            }
-        }
-        manager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.parcel_list)
-        WidgetKit.syncTickAlarm(context)
+        WidgetKit.updateDirectWidgets(
+            ctx = context,
+            manager = manager,
+            appWidgetIds = appWidgetIds,
+            listViewId = R.id.parcel_list,
+            prepare = { now -> rows(context, now) },
+            build = { id, now, size, parcelRows ->
+                build(context, id, now = now, size = size, precomputedRows = parcelRows)
+            },
+        )
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -67,7 +62,7 @@ class ParcelWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        WidgetKit.syncTickAlarm(context, excludingProvider = ParcelWidgetProvider::class.java)
+        WidgetKit.onProviderDisabled(context, ParcelWidgetProvider::class.java)
     }
 
     data class Row(
@@ -86,21 +81,16 @@ class ParcelWidgetProvider : AppWidgetProvider() {
             ctx: Context,
             rescheduleTick: Boolean = true,
         ) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, ParcelWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-            val now = LocalDateTime.now()
-            val parcelRows = rows(ctx, now)
-            for (id in ids) {
-                mgr.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, id, now = now, size = size, precomputedRows = parcelRows)
-                    },
-                )
-            }
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.parcel_list)
-            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx)
+            WidgetKit.refreshAllDirectWidgets(
+                ctx = ctx,
+                providerClass = ParcelWidgetProvider::class.java,
+                rescheduleTick = rescheduleTick,
+                listViewId = R.id.parcel_list,
+                prepare = { now -> rows(ctx, now) },
+                build = { id, now, size, parcelRows ->
+                    build(ctx, id, now = now, size = size, precomputedRows = parcelRows)
+                },
+            )
         }
 
         fun rows(

@@ -3,7 +3,6 @@ package app.goke.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
@@ -34,32 +33,18 @@ class NextWidgetProvider : AppWidgetProvider() {
         manager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val ids = appWidgetIds.copyOf()
-        WidgetKit.runAfterRepoReady(this, context) { appCtx, snap, st ->
-            updateWidgets(appCtx, manager, ids, snap, st)
-        }
-    }
-
-    private fun updateWidgets(
-        context: Context,
-        manager: AppWidgetManager,
-        appWidgetIds: IntArray,
-        snap: Snapshot,
-        st: Settings,
-    ) {
-        if (appWidgetIds.isNotEmpty()) {
-            val now = LocalDateTime.now()
-            val summaries = pickSummaries(context, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
-            for (id in appWidgetIds) {
-                manager.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(context, manager, id) { size ->
-                        build(context, snap, st, now = now, size = size, precomputedSummaries = summaries)
-                    },
-                )
-            }
-        }
-        WidgetKit.syncTickAlarm(context, snap, st)
+        WidgetKit.onUpdateAfterRepoReady(
+            receiver = this,
+            ctx = context,
+            manager = manager,
+            appWidgetIds = appWidgetIds,
+            prepare = { appCtx, snap, st, now ->
+                pickSummaries(appCtx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
+            },
+            build = { appCtx, _, snap, st, now, size, summaries ->
+                build(appCtx, snap, st, now = now, size = size, precomputedSummaries = summaries)
+            },
+        )
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -83,7 +68,7 @@ class NextWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        WidgetKit.syncTickAlarm(context, excludingProvider = NextWidgetProvider::class.java)
+        WidgetKit.onProviderDisabled(context, NextWidgetProvider::class.java)
     }
 
     internal enum class BadgeTone { MUTED, CODE, OVERDUE }
@@ -125,20 +110,19 @@ class NextWidgetProvider : AppWidgetProvider() {
             st: Settings,
             rescheduleTick: Boolean = true,
         ) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, NextWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-            val now = LocalDateTime.now()
-            val summaries = pickSummaries(ctx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
-            for (id in ids) {
-                mgr.updateAppWidget(
-                    id,
-                    WidgetKit.buildResponsive(ctx, mgr, id) { size ->
-                        build(ctx, snap, st, now = now, size = size, precomputedSummaries = summaries)
-                    },
-                )
-            }
-            if (rescheduleTick) WidgetKit.syncTickAlarm(ctx, snap, st)
+            WidgetKit.refreshAllRepoWidgets(
+                ctx = ctx,
+                providerClass = NextWidgetProvider::class.java,
+                snap = snap,
+                st = st,
+                rescheduleTick = rescheduleTick,
+                prepare = { now ->
+                    pickSummaries(ctx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
+                },
+                build = { _, now, size, summaries ->
+                    build(ctx, snap, st, now = now, size = size, precomputedSummaries = summaries)
+                },
+            )
         }
 
         private fun timeRange(
