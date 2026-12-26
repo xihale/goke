@@ -14,7 +14,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -346,4 +348,39 @@ class CalendarSubscriptionManagerTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun enabledOverlayEventsMemoizesListReferenceUntilStateChanges() =
+        runBlocking {
+            val client = FakeFeedClient()
+            client.handler = {
+                IcsFetchResult.Success(
+                    body = sampleIcs,
+                    etag = "\"v-memo\"",
+                    lastModified = null,
+                )
+            }
+            val manager = createManager(client)
+            val sub =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/holidays.ics",
+                        title = "School Holidays",
+                        colorIndex = 4,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+
+            val first = manager.enabledOverlayEvents()
+            val second = manager.enabledOverlayEvents()
+            assertEquals(2, first.size)
+            assertSame(first, second)
+
+            // Toggling enabled mutates CalendarSubscriptionsState and produces a fresh list
+            manager.toggleEnabled(sub.id, enabled = false)
+            val disabled = manager.enabledOverlayEvents()
+            assertTrue(disabled.isEmpty())
+            assertNotSame(first, disabled)
+            assertSame(disabled, manager.enabledOverlayEvents())
+        }
 }
