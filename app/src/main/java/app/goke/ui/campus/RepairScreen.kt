@@ -2284,8 +2284,8 @@ private fun RepairQuickSubmitSheet(
 
             AnimatedVisibility(
                 visible = faultQuery.isBlank() && showAllFaults && faultCategories.isNotEmpty(),
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
                 MintCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2311,8 +2311,8 @@ private fun RepairQuickSubmitSheet(
             // 3. 空调故障（lbs323）自动联动空调品牌
             AnimatedVisibility(
                 visible = selectedFault?.requiresAcBrand == true,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionLabel(stringResource(R.string.repair_ac_brand_label))

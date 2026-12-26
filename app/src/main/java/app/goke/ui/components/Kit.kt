@@ -1744,7 +1744,7 @@ private class PressScaleNode(
                 if (anim.value != currentScale) {
                     anim.snapTo(currentScale)
                 }
-                anim.animateTo(target, MintTheme.pressSpec(reduce)) {
+                anim.animateTo(target, MintTheme.pressSpec(false)) {
                     currentScale = value
                     invalidateDraw()
                 }

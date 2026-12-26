@@ -210,8 +210,8 @@ internal fun GradesTrendCard(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
@@ -517,8 +517,8 @@ internal fun GradesSimulatorCard(
 
         AnimatedVisibility(
             visible = enabled,
-            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp),

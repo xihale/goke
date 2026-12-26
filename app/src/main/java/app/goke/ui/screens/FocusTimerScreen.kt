@@ -274,8 +274,8 @@ fun FocusTimerScreen(
                 if (matchingBanner != null) lastBanner = matchingBanner
                 AnimatedVisibility(
                     visible = matchingBanner != null,
-                    enter = expandVertically(MintTheme.expressivePop()) + fadeIn(MintTheme.expressivePop()),
-                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.tuckExit()),
+                    enter = expandVertically(MintTheme.expressivePop()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.effects()),
                     label = "focus-completed-banner",
                 ) {
                     val banner = matchingBanner ?: lastBanner ?: return@AnimatedVisibility
@@ -373,8 +373,8 @@ fun FocusTimerScreen(
                 // Duration configuration for Pomodoro when idle
                 AnimatedVisibility(
                     visible = !isSameTaskActive && displayMode == FocusMode.POMODORO,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                     label = "focus-pomodoro-presets",
                 ) {
                     Column(
