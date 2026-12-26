@@ -233,7 +233,9 @@ class LanWebFocusTest(unittest.TestCase):
             browser = pw.chromium.launch(headless=True)
             context = browser.new_context(viewport={"width": 1280, "height": 820})
             page = context.new_page()
-            page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+            page.on(
+                "console", lambda m: console_errors.append(m.text) if m.type == "error" else None
+            )
             page.on("pageerror", lambda e: page_errors.append(str(e)))
 
             page.add_init_script("sessionStorage.setItem('goke_lan_token', 'test-token');")

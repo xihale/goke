@@ -611,7 +611,7 @@ class LanWebNlpTriageBatchTest(unittest.TestCase):
 
             # 6. Batch priority change in one atomic push
             page.locator('#bulk-action-bar [data-bulk-action="priority"]').click()
-            page.locator('#bulk-action-bar [data-bulk-priority="3"]').click()
+            page.locator('#bulk-popover-root [data-bulk-priority="3"]').click()
             page.locator("#bulk-action-bar.hidden").wait_for(state="attached")
             self.assertEqual(len(self.server_state.pushed_batches), 1)
             self.assertEqual(len(self.server_state.pushed_batches[0]), 2)
@@ -623,7 +623,7 @@ class LanWebNlpTriageBatchTest(unittest.TestCase):
             rows.nth(0).locator(".task-select-check").click()
             rows.nth(1).locator(".task-select-check").click()
             page.locator('#bulk-action-bar [data-bulk-action="delete"]').click()
-            page.locator('#bulk-action-bar [data-bulk-delete-confirm="true"]').click()
+            page.locator('#bulk-popover-root [data-bulk-delete-confirm="true"]').click()
             page.locator("#bulk-action-bar.hidden").wait_for(state="attached")
             self.assertEqual(len(self.server_state.pushed_batches), 2)
             self.assertEqual(len(self.server_state.pushed_batches[1]), 2)
