@@ -3,7 +3,9 @@ package app.goke.core.sync
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -81,75 +83,119 @@ data class WebDavSyncOutcome(
 /**
  * Standard `HttpURLConnection` WebDAV transport (supports `PROPFIND`, `MKCOL`, `GET`, `PUT`, `DELETE`).
  */
-class HttpUrlConnectionWebDavTransport(
-    private val connectTimeoutMs: Int = 15_000,
-    private val readTimeoutMs: Int = 30_000,
-) : WebDavTransport {
-    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
-        val conn =
-            try {
-                URI.create(request.url).toURL().openConnection() as HttpURLConnection
-            } catch (e: Exception) {
-                throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
-            }
-        try {
-            conn.connectTimeout = connectTimeoutMs
-            conn.readTimeout = readTimeoutMs
-            conn.instanceFollowRedirects = false
-            setRequestMethod(conn, request.method)
-            for ((k, v) in request.headers) {
-                conn.setRequestProperty(k, v)
-            }
-            if (request.body != null) {
-                conn.doOutput = true
-                conn.setFixedLengthStreamingMode(request.body.size)
-                conn.outputStream.use { it.write(request.body) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.use { it.readBytes() } ?: ByteArray(0)
-            val respHeaders = LinkedHashMap<String, String>()
-            for ((k, v) in conn.headerFields) {
-                if (k != null && !v.isNullOrEmpty()) {
-                    respHeaders[k] = v.first()
-                }
-            }
-            return WebDavHttpResponse(code, respHeaders, body)
-        } catch (e: WebDavException) {
-            throw e
-        } catch (e: IOException) {
-            throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
-        } finally {
-            conn.disconnect()
+class HttpUrlConnectionWebDavTransport
+    @JvmOverloads
+    constructor(
+        private val connectTimeoutMs: Int = 15_000,
+        private val readTimeoutMs: Int = 30_000,
+        private val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
+    ) : WebDavTransport {
+        init {
+            require(maxResponseBytes > 0) { "maxResponseBytes must be positive" }
         }
-    }
 
-    private fun setRequestMethod(
-        conn: HttpURLConnection,
-        method: String,
-    ) {
-        try {
-            conn.requestMethod = method
-        } catch (_: java.net.ProtocolException) {
-            // HttpURLConnection rejects non-standard WebDAV verbs like PROPFIND / MKCOL; set via reflection.
-            var cls: Class<*>? = conn.javaClass
-            var set = false
-            while (cls != null && !set) {
+        override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+            val conn =
                 try {
-                    val field = cls.getDeclaredField("method")
-                    field.isAccessible = true
-                    field.set(conn, method)
-                    set = true
-                } catch (_: NoSuchFieldException) {
-                    cls = cls.superclass
+                    URI.create(request.url).toURL().openConnection() as HttpURLConnection
+                } catch (e: Exception) {
+                    throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
                 }
-            }
-            if (!set) {
-                conn.setRequestProperty("X-HTTP-Method-Override", method)
+            try {
+                conn.connectTimeout = connectTimeoutMs
+                conn.readTimeout = readTimeoutMs
+                conn.instanceFollowRedirects = false
+                setRequestMethod(conn, request.method)
+                for ((k, v) in request.headers) {
+                    conn.setRequestProperty(k, v)
+                }
+                if (request.body != null) {
+                    conn.doOutput = true
+                    conn.setFixedLengthStreamingMode(request.body.size)
+                    conn.outputStream.use { it.write(request.body) }
+                }
+                val code = conn.responseCode
+                val contentLength = conn.contentLengthLong
+                if (contentLength > maxResponseBytes.toLong()) {
+                    throw WebDavException(
+                        WebDavErrorCode.NETWORK_ERROR,
+                        "WebDAV response exceeds maximum allowed size ($maxResponseBytes bytes)",
+                        statusCode = code,
+                    )
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.use { readBoundedBytes(it, maxResponseBytes, code) } ?: ByteArray(0)
+                val respHeaders = LinkedHashMap<String, String>()
+                for ((k, v) in conn.headerFields) {
+                    if (k != null && !v.isNullOrEmpty()) {
+                        respHeaders[k] = v.first()
+                    }
+                }
+                return WebDavHttpResponse(code, respHeaders, body)
+            } catch (e: WebDavException) {
+                throw e
+            } catch (e: IOException) {
+                throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
+            } finally {
+                conn.disconnect()
             }
         }
+
+        private fun readBoundedBytes(
+            stream: InputStream,
+            maxBytes: Int,
+            statusCode: Int,
+        ): ByteArray {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(READ_BUFFER_SIZE)
+            var total = 0L
+            while (true) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes.toLong()) {
+                    throw WebDavException(
+                        WebDavErrorCode.NETWORK_ERROR,
+                        "WebDAV response exceeds maximum allowed size ($maxBytes bytes)",
+                        statusCode = statusCode,
+                    )
+                }
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
+
+        private fun setRequestMethod(
+            conn: HttpURLConnection,
+            method: String,
+        ) {
+            try {
+                conn.requestMethod = method
+            } catch (_: java.net.ProtocolException) {
+                // HttpURLConnection rejects non-standard WebDAV verbs like PROPFIND / MKCOL; set via reflection.
+                var cls: Class<*>? = conn.javaClass
+                var set = false
+                while (cls != null && !set) {
+                    try {
+                        val field = cls.getDeclaredField("method")
+                        field.isAccessible = true
+                        field.set(conn, method)
+                        set = true
+                    } catch (_: NoSuchFieldException) {
+                        cls = cls.superclass
+                    }
+                }
+                if (!set) {
+                    conn.setRequestProperty("X-HTTP-Method-Override", method)
+                }
+            }
+        }
+
+        companion object {
+            const val DEFAULT_MAX_RESPONSE_BYTES: Int = 16 * 1024 * 1024
+            private const val READ_BUFFER_SIZE: Int = 8192
+        }
     }
-}
 
 /**
  * Stateless WebDAV snapshot sync client supporting:
