@@ -469,6 +469,7 @@ internal fun GradesSimulatorCard(
     plannedCreditsText: String,
     onPlannedCreditsChange: (String) -> Unit,
     hasModifications: Boolean,
+    hasPausedDrafts: Boolean = false,
     onAddPlannedCourse: () -> Unit,
     onResetSimulation: () -> Unit,
     modifier: Modifier = Modifier,
@@ -494,7 +495,12 @@ internal fun GradesSimulatorCard(
     MintCard(modifier = modifier) {
         SwitchRow(
             title = stringResource(R.string.grades_sim_title),
-            subtitle = if (enabled) stringResource(R.string.grades_sim_hint) else null,
+            subtitle =
+                when {
+                    enabled -> stringResource(R.string.grades_sim_hint)
+                    hasPausedDrafts -> stringResource(R.string.grades_sim_paused_draft_hint)
+                    else -> null
+                },
             checked = enabled,
             icon = Icons.Rounded.Tune,
             tonalIcon = false,

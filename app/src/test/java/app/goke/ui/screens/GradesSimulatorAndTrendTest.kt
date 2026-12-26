@@ -3,13 +3,18 @@ package app.goke.ui.screens
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,14 +22,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.jxfw.GpaScale
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.data.DarkMode
 import app.goke.data.Settings
+import app.goke.data.SettingsStore
 import app.goke.jxfw.JxfwGradesState
 import app.goke.ui.theme.GokeTheme
 import org.junit.Assert.assertEquals
@@ -234,5 +243,170 @@ class GradesSimulatorAndTrendTest {
         rule.onNodeWithText(ctx.getString(R.string.grades_simulated_gpa)).performScrollTo()
         rule.waitForIdle()
         saveShot("grades_simulator_trend_dark")
+    }
+
+    private fun pressBack() {
+        rule.runOnUiThread {
+            rule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        rule.waitForIdle()
+    }
+
+    private fun scrollListToText(text: String) {
+        rule.onAllNodes(hasScrollToNodeAction())[0].performScrollToNode(hasText(text))
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun toggleOffSuspendsSimulationAndToggleOnRestoresDrafts() {
+        render(grades = sampleGrades)
+
+        // Official baseline: 3.92
+        rule.onNodeWithText("3.92").assertIsDisplayed()
+
+        // Enable simulator
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_title)).performClick()
+        rule.waitForIdle()
+
+        // Override score on "高等数学 A" (official 84 -> simulated 98)
+        scrollListToText("高等数学 A")
+        rule.onNodeWithText("高等数学 A").performClick()
+        rule.waitForIdle()
+        val detailInputs = rule.onAllNodes(hasSetTextAction())
+        val detailInputCount = detailInputs.fetchSemanticsNodes().size
+        assertTrue("Expected override text input in detail sheet", detailInputCount >= 1)
+        detailInputs[detailInputCount - 1].performTextClearance()
+        detailInputs[detailInputCount - 1].performTextInput("98")
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_override_apply)).performClick()
+        rule.waitForIdle()
+        pressBack()
+
+        // Add a planned hypothetical course
+        scrollListToText(ctx.getString(R.string.grades_sim_add_planned))
+        addPlannedCourseInSheet(name = "机器学习基础", credit = "3", score = "95")
+
+        val overrideBadge = ctx.getString(R.string.grades_sim_score_override_badge, "98", "84")
+        val plannedRowTitle = ctx.getString(R.string.grades_sim_planned_name_prefix, "机器学习基础")
+
+        // Verify simulated state is active
+        scrollListToText(ctx.getString(R.string.grades_simulated_gpa))
+        rule.onNodeWithText(ctx.getString(R.string.grades_simulated_gpa)).assertIsDisplayed()
+        scrollListToText(plannedRowTitle)
+        rule.onNodeWithText(plannedRowTitle).assertIsDisplayed()
+        scrollListToText(overrideBadge)
+        rule.onNodeWithText(overrideBadge).assertIsDisplayed()
+
+        // Toggle simulator off: official grades must immediately return while drafts stay paused
+        scrollListToText(ctx.getString(R.string.grades_sim_title))
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_title)).performClick()
+        rule.waitForIdle()
+
+        scrollListToText(ctx.getString(R.string.grades_weighted_gpa))
+        rule.onNodeWithText(ctx.getString(R.string.grades_weighted_gpa)).assertIsDisplayed()
+        rule.onNodeWithText("3.92").assertIsDisplayed()
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_simulated_gpa)).assertCountEquals(0)
+        rule.onAllNodesWithText(plannedRowTitle).assertCountEquals(0)
+        rule.onAllNodesWithText(overrideBadge).assertCountEquals(0)
+        scrollListToText(ctx.getString(R.string.grades_sim_paused_draft_hint))
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_paused_draft_hint)).assertIsDisplayed()
+        scrollListToText(ctx.getString(R.string.grades_weighted_gpa))
+        saveShot("grades_simulator_paused_draft")
+
+        // Course row shows official score and detail sheet does not apply hidden override
+        scrollListToText("高等数学 A")
+        rule.onNodeWithText("高等数学 A").assertIsDisplayed()
+        rule.onNodeWithText("84").assertIsDisplayed()
+        rule.onNodeWithText("高等数学 A").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_sim_override_section)).assertCountEquals(0)
+        pressBack()
+
+        // Independent category filter still works when simulator is off
+        scrollListToText("公共基础课")
+        rule.onNodeWithText("公共基础课").performClick()
+        rule.waitForIdle()
+        scrollListToText(ctx.getString(R.string.grades_filtered_gpa))
+        rule.onNodeWithText(ctx.getString(R.string.grades_filtered_gpa)).assertIsDisplayed()
+        scrollListToText(ctx.getString(R.string.grades_filter_all))
+        rule.onNodeWithText(ctx.getString(R.string.grades_filter_all)).performClick()
+        rule.waitForIdle()
+        scrollListToText(ctx.getString(R.string.grades_weighted_gpa))
+        rule.onNodeWithText(ctx.getString(R.string.grades_weighted_gpa)).assertIsDisplayed()
+
+        // Toggle simulator back on: drafts are restored without re-entry
+        scrollListToText(ctx.getString(R.string.grades_sim_title))
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_title)).performClick()
+        rule.waitForIdle()
+
+        scrollListToText(ctx.getString(R.string.grades_simulated_gpa))
+        rule.onNodeWithText(ctx.getString(R.string.grades_simulated_gpa)).assertIsDisplayed()
+        scrollListToText(plannedRowTitle)
+        rule.onNodeWithText(plannedRowTitle).assertIsDisplayed()
+        scrollListToText(overrideBadge)
+        rule.onNodeWithText(overrideBadge).assertIsDisplayed()
+
+        // Reset clears drafts so toggling off afterward hides the paused-draft subtitle
+        scrollListToText(ctx.getString(R.string.grades_sim_reset))
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_reset)).performClick()
+        rule.waitForIdle()
+        scrollListToText(ctx.getString(R.string.grades_sim_title))
+        rule.onNodeWithText(ctx.getString(R.string.grades_sim_title)).performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(ctx.getString(R.string.grades_sim_paused_draft_hint)).assertCountEquals(0)
+    }
+
+    @Test
+    fun selectedScalePersistsAcrossReloadViaSettingsStore() {
+        ctx
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        var activeStore by mutableStateOf(SettingsStore(ctx))
+        var reloadGeneration by mutableIntStateOf(0)
+
+        rule.setContent {
+            val store = activeStore
+            val settings by store.flow.collectAsStateWithLifecycle()
+            GokeTheme(settings) {
+                key(reloadGeneration) {
+                    GradesContent(
+                        loggedIn = true,
+                        gradesState = JxfwGradesState(grades = sampleGrades),
+                        selectedScale = settings.gpaScale,
+                        onSelectScale = { scale -> store.update { it.copy(gpaScale = scale) } },
+                        onBack = {},
+                        onOpenJxfw = {},
+                        onRefresh = {},
+                        onOpenEval = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Initial default is GDUT 5.0 (3.92)
+        assertEquals(GpaScale.GDUT_5, activeStore.value.gpaScale)
+        rule.onNodeWithText("3.92").assertIsDisplayed()
+
+        // Switch to Standard 4.0 (3.50)
+        rule.onNodeWithContentDescription(ctx.getString(R.string.grades_scale_switcher_cd)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(ctx.getString(R.string.grades_scale_standard_4)).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("3.50").assertIsDisplayed()
+        assertEquals(GpaScale.STANDARD_4, activeStore.value.gpaScale)
+
+        // Simulate app restart / screen recreation with a fresh SettingsStore reading SharedPreferences
+        val reloadedStore = SettingsStore(ctx)
+        assertEquals(GpaScale.STANDARD_4, reloadedStore.value.gpaScale)
+        rule.runOnUiThread {
+            activeStore = reloadedStore
+            reloadGeneration += 1
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.grades_scale_standard_4)).assertIsDisplayed()
+        rule.onNodeWithText("3.50").assertIsDisplayed()
     }
 }

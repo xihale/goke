@@ -107,6 +107,7 @@ fun GradesScreen(onBack: () -> Unit) {
 
     val jxfwState by app.jxfw.state.collectAsStateWithLifecycle()
     val gradesState by app.jxfw.gradesState.collectAsStateWithLifecycle()
+    val settings by app.settings.flow.collectAsStateWithLifecycle()
     var transcriptBusy by remember { mutableStateOf(false) }
     var lastFailedTranscript by remember { mutableStateOf(false) }
     var pendingTranscriptAfterAuth by remember { mutableStateOf(false) }
@@ -183,6 +184,8 @@ fun GradesScreen(onBack: () -> Unit) {
         loggedIn = jxfwState.loggedIn,
         gradesState = effectiveGradesState,
         transcriptBusy = transcriptBusy,
+        selectedScale = settings.gpaScale,
+        onSelectScale = { scale -> app.settings.update { it.copy(gpaScale = scale) } },
         onBack = onBack,
         onOpenJxfw = {
             pendingTranscriptAfterAuth = false
@@ -218,13 +221,23 @@ internal fun GradesContent(
     /** 未评教课程跳到教评页并尝试直接打开该科问卷。 */
     onOpenEval: (JxfwGrade) -> Unit,
     transcriptBusy: Boolean = false,
+    selectedScale: GpaScale? = null,
+    onSelectScale: ((GpaScale) -> Unit)? = null,
     onTranscriptLookup: () -> Unit = {},
     onRetryError: () -> Unit = onRefresh,
     onStartCaptcha: (() -> Unit)? = null,
     onPortalSelfCheck: (() -> Unit)? = null,
 ) {
     var selectedTerm by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedScale by remember { mutableStateOf(GpaScale.GDUT_5) }
+    var localSelectedScale by rememberSaveable { mutableStateOf(selectedScale ?: GpaScale.GDUT_5) }
+    val activeScale = selectedScale ?: localSelectedScale
+    val handleSelectScale: (GpaScale) -> Unit = { scale ->
+        if (onSelectScale != null) {
+            onSelectScale(scale)
+        } else {
+            localSelectedScale = scale
+        }
+    }
     var trendExpanded by remember { mutableStateOf(true) }
     var simulatorMode by remember { mutableStateOf(false) }
     var excludedKeys by remember { mutableStateOf(emptySet<String>()) }
@@ -321,23 +334,25 @@ internal fun GradesContent(
         remember(gradesState.grades) {
             JxfwParse.supersededGradeKeys(gradesState.grades)
         }
+    val activeScoreOverrides = if (simulatorMode) scoreOverrides else emptyMap()
+    val activeHypotheticals = if (simulatorMode) hypotheticals else emptyList()
     val effectiveSupersededKeys =
-        remember(officialSupersededKeys, scoreOverrides) {
-            officialSupersededKeys - scoreOverrides.keys
+        remember(officialSupersededKeys, activeScoreOverrides) {
+            officialSupersededKeys - activeScoreOverrides.keys
         }
     val simulatedTermGrades =
-        remember(termGrades, scoreOverrides, hypotheticals) {
+        remember(termGrades, activeScoreOverrides, activeHypotheticals) {
             JxfwParse.applySimulation(
                 grades = termGrades,
-                scoreOverrides = scoreOverrides,
-                hypotheticals = hypotheticals,
+                scoreOverrides = activeScoreOverrides,
+                hypotheticals = activeHypotheticals,
             )
         }
     val simulatedCurrentForTrend =
-        remember(currentGrades, scoreOverrides) {
+        remember(currentGrades, activeScoreOverrides) {
             JxfwParse.applySimulation(
                 grades = currentGrades,
-                scoreOverrides = scoreOverrides,
+                scoreOverrides = activeScoreOverrides,
             )
         }
     val visibleGrades =
@@ -345,21 +360,21 @@ internal fun GradesContent(
             JxfwParse.filterGrades(termGrades, excludedCategories = activeExcludedCategories)
         }
     val officialSummary =
-        remember(termGrades, officialSupersededKeys, selectedScale) {
+        remember(termGrades, officialSupersededKeys, activeScale) {
             JxfwParse.summarizeGrades(
                 termGrades,
                 supersededKeys = officialSupersededKeys,
-                scale = selectedScale,
+                scale = activeScale,
             )
         }
     val summary =
-        remember(simulatedTermGrades, activeExcludedKeys, activeExcludedCategories, effectiveSupersededKeys, selectedScale) {
+        remember(simulatedTermGrades, activeExcludedKeys, activeExcludedCategories, effectiveSupersededKeys, activeScale) {
             JxfwParse.summarizeGrades(
                 simulatedTermGrades,
                 excludedKeys = activeExcludedKeys,
                 excludedCategories = activeExcludedCategories,
                 supersededKeys = effectiveSupersededKeys,
-                scale = selectedScale,
+                scale = activeScale,
             )
         }
     val weightedAverageScore =
@@ -372,17 +387,18 @@ internal fun GradesContent(
             )
         }
     val trendPoints =
-        remember(simulatedCurrentForTrend, activeExcludedKeys, activeExcludedCategories, effectiveSupersededKeys, selectedScale) {
+        remember(simulatedCurrentForTrend, activeExcludedKeys, activeExcludedCategories, effectiveSupersededKeys, activeScale) {
             JxfwParse.summarizeTermTrends(
                 grades = simulatedCurrentForTrend,
                 excludedKeys = activeExcludedKeys,
                 excludedCategories = activeExcludedCategories,
                 supersededKeys = effectiveSupersededKeys,
-                scale = selectedScale,
+                scale = activeScale,
             )
         }
     val hasFilter = activeExcludedKeys.isNotEmpty() || activeExcludedCategories.isNotEmpty()
-    val hasSimulationEdits = scoreOverrides.isNotEmpty() || hypotheticals.isNotEmpty()
+    val hasSimulationEdits = activeScoreOverrides.isNotEmpty() || activeHypotheticals.isNotEmpty()
+    val hasSavedSimulationDrafts = scoreOverrides.isNotEmpty() || hypotheticals.isNotEmpty()
     val hasAnyModification = hasFilter || hasSimulationEdits
     val gpaDelta =
         remember(hasAnyModification, summary.weightedGpa, officialSummary.weightedGpa) {
@@ -464,8 +480,8 @@ internal fun GradesContent(
                     officialSummary = officialSummary,
                     weightedAverageScore = weightedAverageScore,
                     gpaDelta = gpaDelta,
-                    scale = selectedScale,
-                    onSelectScale = { selectedScale = it },
+                    scale = activeScale,
+                    onSelectScale = handleSelectScale,
                     gradesState = gradesState,
                     filteredByTerm = activeTerm != null,
                     hasFilter = hasFilter,
@@ -477,7 +493,7 @@ internal fun GradesContent(
                 item(key = "trend") {
                     GradesTrendCard(
                         points = trendPoints,
-                        scale = selectedScale,
+                        scale = activeScale,
                         selectedTerm = activeTerm,
                         expanded = trendExpanded,
                         onToggleExpanded = { trendExpanded = !trendExpanded },
@@ -492,7 +508,7 @@ internal fun GradesContent(
                     GradesSimulatorCard(
                         enabled = simulatorMode,
                         onToggleEnabled = { simulatorMode = it },
-                        scale = selectedScale,
+                        scale = activeScale,
                         currentGpaCredits = summary.gpaCredits,
                         currentWeightedGpa = summary.weightedGpa,
                         targetGpaText = targetGpaText,
@@ -500,6 +516,7 @@ internal fun GradesContent(
                         plannedCreditsText = plannedCreditsText,
                         onPlannedCreditsChange = { plannedCreditsText = it },
                         hasModifications = hasAnyModification,
+                        hasPausedDrafts = hasSavedSimulationDrafts,
                         onAddPlannedCourse = { showAddPlannedSheet = true },
                         onResetSimulation = resetSimulation,
                         modifier = Modifier.padding(top = 8.dp),
@@ -605,7 +622,7 @@ internal fun GradesContent(
                     )
                 }
             } else {
-                val totalListedCount = visibleGrades.size + hypotheticals.size
+                val totalListedCount = visibleGrades.size + activeHypotheticals.size
                 item(key = "list-header") {
                     Column(
                         modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
@@ -621,14 +638,14 @@ internal fun GradesContent(
                         )
                     }
                 }
-                if (hypotheticals.isNotEmpty()) {
+                if (activeHypotheticals.isNotEmpty()) {
                     itemsIndexed(
-                        hypotheticals,
+                        activeHypotheticals,
                         key = { _, h -> "hyp|${h.id}" },
                     ) { idx, hyp ->
                         HypotheticalGradeRow(
                             item = hyp,
-                            scale = selectedScale,
+                            scale = activeScale,
                             shape = expressiveItemShape(idx, totalListedCount),
                             onClick = { editingHypothetical = hyp },
                         )
@@ -639,16 +656,16 @@ internal fun GradesContent(
                     key = { index, g -> "$index|${g.filterKey}" },
                 ) { idx, grade ->
                     val excluded = grade.filterKey in activeExcludedKeys
-                    val overriddenScore = scoreOverrides[grade.filterKey]
+                    val overriddenScore = activeScoreOverrides[grade.filterKey]
                     val superseded = grade.filterKey in effectiveSupersededKeys
                     GradeRow(
                         grade = grade,
-                        scale = selectedScale,
+                        scale = activeScale,
                         overriddenScore = overriddenScore,
                         showTerm = activeTerm == null,
                         excluded = excluded,
                         superseded = superseded,
-                        shape = expressiveItemShape(idx + hypotheticals.size, totalListedCount),
+                        shape = expressiveItemShape(idx + activeHypotheticals.size, totalListedCount),
                         onOpenEval = { onOpenEval(grade) },
                         onClick = { inspectedGrade = grade },
                     )
@@ -669,8 +686,8 @@ internal fun GradesContent(
                         ) { idx, grade ->
                             GradeRow(
                                 grade = grade,
-                                scale = selectedScale,
-                                overriddenScore = scoreOverrides[grade.filterKey],
+                                scale = activeScale,
+                                overriddenScore = activeScoreOverrides[grade.filterKey],
                                 showTerm = true,
                                 excluded = grade.filterKey in excludedKeys,
                                 superseded = grade.filterKey in effectiveSupersededKeys,
@@ -691,8 +708,8 @@ internal fun GradesContent(
                     ) { idx, grade ->
                         GradeRow(
                             grade = grade,
-                            scale = selectedScale,
-                            overriddenScore = scoreOverrides[grade.filterKey],
+                            scale = activeScale,
+                            overriddenScore = activeScoreOverrides[grade.filterKey],
                             showTerm = true,
                             excluded = grade.filterKey in excludedKeys,
                             superseded = grade.filterKey in effectiveSupersededKeys,
@@ -720,7 +737,7 @@ internal fun GradesContent(
         val currentEditing = editingHypothetical
         HypotheticalCourseSheet(
             editing = currentEditing,
-            scale = selectedScale,
+            scale = activeScale,
             onSave = { name, credit, score ->
                 if (currentEditing == null) {
                     hypotheticals =
@@ -764,9 +781,9 @@ internal fun GradesContent(
         val key = detail.filterKey
         GradeDetailSheet(
             grade = detail,
-            scale = selectedScale,
+            scale = activeScale,
             simulatorMode = simulatorMode,
-            overriddenScore = scoreOverrides[key],
+            overriddenScore = activeScoreOverrides[key],
             excluded = key in excludedKeys,
             superseded = key in effectiveSupersededKeys,
             onApplyScoreOverride = { newScore ->

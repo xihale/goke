@@ -1250,6 +1250,7 @@
     <string name="grades_trend_collapse_cd">收起学期趋势图</string>
     <string name="grades_sim_title">绩点试算</string>
     <string name="grades_sim_hint">点击课程模拟改分或排除，仅在内存生效</string>
+    <string name="grades_sim_paused_draft_hint">已暂停试算，草稿已保留；重新开启可继续或重置</string>
     <string name="grades_sim_target_gpa_label">目标均绩</string>
     <string name="grades_sim_planned_credits_label">后续学分</string>
     <string name="grades_sim_target_need">需均绩 %1$s（后续 %2$s 学分）</string>

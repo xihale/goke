@@ -3,6 +3,7 @@ package app.goke.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import app.goke.core.jxfw.GpaScale
 import app.goke.core.model.Reminders
 import app.goke.core.repair.RepairQuickDraftPrefs
 import app.goke.core.todo.QuickAddConfig
@@ -220,6 +221,8 @@ data class Settings(
     val liveClassEnabled: Boolean = true,
     /** 总务报修本地常用地点预设与最近故障偏好（仅存本机，不进跨设备同步包）。 */
     val repairDraftPrefs: RepairQuickDraftPrefs = RepairQuickDraftPrefs(),
+    /** 成绩页默认使用的绩点制式（5.0 / 4.0 / WES / 百分制）。 */
+    val gpaScale: GpaScale = GpaScale.GDUT_5,
 ) {
     val smsCaptureEnabled: Boolean
         get() = parcelEnabled || showSmsEnabled
@@ -425,6 +428,7 @@ class SettingsStore(
                 sp.getString("repairDraftPrefs", null)?.let { raw ->
                     runCatching { json.decodeFromString<RepairQuickDraftPrefs>(raw) }.getOrNull()
                 } ?: d.repairDraftPrefs,
+            gpaScale = runCatching { GpaScale.valueOf(sp.getString("gpaScale", d.gpaScale.name)!!) }.getOrDefault(d.gpaScale),
         )
     }
 
@@ -535,6 +539,7 @@ class SettingsStore(
             putString("workStudyCarryoverJson", n.workStudyCarryoverJson)
             putBoolean("liveClassEnabled", n.liveClassEnabled)
             putString("repairDraftPrefs", json.encodeToString(RepairQuickDraftPrefs.serializer(), n.repairDraftPrefs))
+            putString("gpaScale", n.gpaScale.name)
         }
         _flow.value = n
     }
