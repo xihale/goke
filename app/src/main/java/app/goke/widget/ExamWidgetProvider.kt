@@ -19,7 +19,6 @@ import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Snapshot
 import app.goke.data.Settings
-import app.goke.gokeApp
 import app.goke.ui.hm
 import app.goke.ui.weekdayFull
 import java.time.LocalDateTime
@@ -67,18 +66,18 @@ class ExamWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
-        val grades = readCachedGrades(context)
-        val now = LocalDateTime.now()
-        val state = pickState(context, snap, st, now, grades)
-        appWidgetManager.updateAppWidget(
-            appWidgetId,
-            WidgetKit.buildResponsive(context, newOptions) { size ->
-                build(context, snap, st, now = now, size = size, grades = grades, precomputedState = state)
-            },
-        )
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            val grades = readCachedGrades(appCtx)
+            val now = LocalDateTime.now()
+            val state = pickState(appCtx, snap, st, now, grades)
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, snap, st, now = now, size = size, grades = grades, precomputedState = state)
+                },
+            )
+        }
     }
 
     override fun onDisabled(context: Context) {

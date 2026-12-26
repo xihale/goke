@@ -472,10 +472,10 @@ fun TaskRow(
     val inGroup = LocalInExpressiveGroup.current
     val titleColor by animateColorAsState(
         if (task.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-        MintTheme.press(),
+        MintTheme.fastEffects(),
         label = "task-title",
     )
-    val rowAlpha by animateFloatAsState(if (task.done) 0.45f else 1f, MintTheme.press(), label = "task-done-alpha")
+    val rowAlpha by animateFloatAsState(if (task.done) 0.45f else 1f, MintTheme.fastEffects(), label = "task-done-alpha")
     val titleWeight = if (task.done) FontWeight.Normal else FontWeight.Medium
     val ring =
         when (task.priority) {
@@ -753,7 +753,7 @@ fun ParcelCodeHeadline(
     val actions = LocalActions.current
     val color by animateColorAsState(
         if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-        MintTheme.press(),
+        MintTheme.fastEffects(),
         label = "parcel-code-color",
     )
     val clickMod =

@@ -22,7 +22,6 @@ import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
-import app.goke.gokeApp
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.hm
 import app.goke.ui.monthDay
@@ -69,17 +68,17 @@ class NextWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val app = context.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
-        val now = LocalDateTime.now()
-        val summaries = pickSummaries(context, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
-        appWidgetManager.updateAppWidget(
-            appWidgetId,
-            WidgetKit.buildResponsive(context, newOptions) { size ->
-                build(context, snap, st, now = now, size = size, precomputedSummaries = summaries)
-            },
-        )
+        val optionsCopy = Bundle(newOptions)
+        WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
+            val now = LocalDateTime.now()
+            val summaries = pickSummaries(appCtx, snap, st, now, limit = MAX_PREVIEW_SUMMARIES)
+            appWidgetManager.updateAppWidget(
+                appWidgetId,
+                WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
+                    build(appCtx, snap, st, now = now, size = size, precomputedSummaries = summaries)
+                },
+            )
+        }
     }
 
     override fun onDisabled(context: Context) {

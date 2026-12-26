@@ -15,18 +15,25 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
+import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.focus.FocusPhase
+import app.goke.core.model.Course
 import app.goke.core.model.FocusMode
+import app.goke.core.model.FocusSession
+import app.goke.core.model.FocusSessionStatus
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
+import app.goke.focus.CompletedFocusBanner
 import app.goke.focus.FocusTimerUiState
 import app.goke.ui.Actions
 import app.goke.ui.GokeRoot
@@ -39,6 +46,7 @@ import app.goke.ui.Route
 import app.goke.ui.Tab
 import app.goke.ui.rememberNav
 import app.goke.ui.theme.GokeTheme
+import app.goke.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -491,6 +499,121 @@ class FocusFlowTest {
         assertEquals(Route.FocusTimer(openTask.id), navRef.topEntry?.route)
     }
 
+    private fun seedFocusHistory(
+        courses: List<Course>,
+        tasks: List<Task>,
+        sessions: List<FocusSession>,
+    ) {
+        runBlocking {
+            app.repo.load()
+            val snap = app.repo.snapshot.value
+            val changes =
+                buildList<Change> {
+                    snap.courses.forEach { add(Change.Remove(it)) }
+                    snap.tasks.forEach { add(Change.Remove(it)) }
+                    snap.focusSessions.forEach { add(Change.Remove(it)) }
+                    courses.forEach { add(Change.Add(it)) }
+                    tasks.forEach { add(Change.Add(it)) }
+                    sessions.forEach { add(Change.Add(it)) }
+                }
+            if (changes.isNotEmpty()) {
+                app.repo.commit(
+                    ChangeSet("seed-focus-history-${System.nanoTime()}", "seed", Source.MANUAL, System.currentTimeMillis(), changes),
+                    record = false,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun focusStatsLazyColumnVirtualizesLargeHistoryScrollsAndDeletes() {
+        val courseMath =
+            Course(
+                id = "c-math",
+                semesterId = "sem-1",
+                name = "高等数学",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2),
+                colorIndex = 0,
+            )
+        val courseCs =
+            Course(
+                id = "c-cs",
+                semesterId = "sem-1",
+                name = "操作系统",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(1, 2),
+                colorIndex = 1,
+            )
+        val taskMath = Task(id = "t-math", title = "微积分习题", courseId = courseMath.id, estimateMinutes = 120)
+        val taskCs = Task(id = "t-cs", title = "进程调度实验", courseId = courseCs.id, estimateMinutes = 180)
+        val taskUnlinked = Task(id = "t-unlinked", title = "英语阅读打卡")
+
+        val totalSessions = 120
+        val nowMs = System.currentTimeMillis()
+        val tasks = listOf(taskMath, taskCs, taskUnlinked)
+        val sessions =
+            (0 until totalSessions).map { idx ->
+                val task = tasks[idx % tasks.size]
+                val startedAt = nowMs - (idx + 1) * 3_600_000L
+                FocusSession(
+                    id = "s-$idx",
+                    taskId = task.id,
+                    courseId = task.courseId,
+                    mode = if (idx % 2 == 0) FocusMode.POMODORO else FocusMode.STOPWATCH,
+                    startedAt = startedAt,
+                    endedAt = startedAt + 10 * 60_000L,
+                    focusedMinutes = 10,
+                    status = FocusSessionStatus.COMPLETED,
+                )
+            }
+        seedFocusHistory(listOf(courseMath, courseCs), tasks, sessions)
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusStatsScreen(onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Top metrics reflect all 120 sessions
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, totalSessions)).assertIsDisplayed()
+        saveShot("focus_stats_lazy_top")
+
+        // Off-screen older timeline row is not composed initially
+        val oldestId = "s-${totalSessions - 1}"
+        rule.onNodeWithTag("focus_timeline_row_$oldestId").assertDoesNotExist()
+
+        // Scrolling reaches the oldest timeline row
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("session-$oldestId")
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_$oldestId").assertIsDisplayed()
+        saveShot("focus_stats_lazy_scrolled")
+
+        // Deleting a session updates repository state and top totals
+        rule.onNodeWithTag("focus_timeline_delete_$oldestId").performClick()
+        rule.waitUntil(5_000) {
+            app.repo.snapshot.value
+                .live()
+                .focusSessions.size == totalSessions - 1
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("focus_timeline_row_$oldestId").assertDoesNotExist()
+
+        rule.onNodeWithTag("focus_stats_list").performScrollToKey("metrics")
+        rule.waitForIdle()
+        rule.onNodeWithText(app.getString(R.string.focus_stats_sessions_count, totalSessions - 1)).assertIsDisplayed()
+    }
+
     @Test
     fun todayScreenTaskRowLaunchesFocusTimer() {
         val today = LocalDate.now()
@@ -533,5 +656,154 @@ class FocusFlowTest {
 
         val statsEn = searchSettings("focus stats", catalog)
         assertTrue(statsEn.any { it.item.route == Route.FocusStats })
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun setCompletedBanner(banner: CompletedFocusBanner?) {
+        val field =
+            app.focusTimer.javaClass
+                .getDeclaredField("_state")
+                .apply { isAccessible = true }
+        val flow = field.get(app.focusTimer) as MutableStateFlow<FocusTimerUiState>
+        flow.value = flow.value.copy(completedBanner = banner)
+    }
+
+    @Test
+    fun focusTimerTransitionsAnimateIdleActiveBreakAndBannerStates() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val task = Task(id = "t-motion-flow", title = "撰写编译原理实验报告")
+        seedTasksAndClearSessions(listOf(task))
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Idle Pomodoro state: presets and start button visible
+        rule.onNodeWithText(ctx.getString(R.string.focus_work_minutes)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_start)).assertIsDisplayed()
+        saveShot("focus_timer_idle")
+
+        // Start Pomodoro -> presets collapse, active controls appear, progress ring advances
+        rule.runOnIdle {
+            app.focusTimer.start(
+                taskId = task.id,
+                taskTitle = task.title,
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+                breakMinutes = 5,
+            )
+            backdateActiveTimerByMinutes(10)
+            app.focusTimer.refreshNow()
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_cancel_btn").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_work)).assertIsDisplayed()
+        saveShot("focus_timer_active")
+
+        // Completion banner enters and then dismisses cleanly
+        rule.runOnIdle {
+            app.focusTimer.cancelActive()
+            setCompletedBanner(
+                CompletedFocusBanner(
+                    taskId = task.id,
+                    taskTitle = task.title,
+                    focusedMinutes = 25,
+                    breakMinutes = 5,
+                    fromBreak = false,
+                ),
+            )
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(ctx.getString(R.string.focus_completed_title)).assertIsDisplayed()
+        saveShot("focus_timer_banner")
+
+        // Start break from banner -> switches ring color & phase label to break
+        rule.onNodeWithText(ctx.getString(R.string.focus_start_break, 5)).performClick()
+        rule.waitForIdle()
+        assertEquals(
+            FocusPhase.BREAK,
+            app.focusTimer.state.value.active
+                ?.phase,
+        )
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_break)).assertIsDisplayed()
+    }
+
+    @Test
+    fun focusTimerReduceMotionSnapsTransitionsWithoutIntermediateFrames() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val task = Task(id = "t-reduce-motion", title = "概率论习题整理")
+        seedTasksAndClearSessions(listOf(task))
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalReduceMotion provides true,
+                ) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.onNodeWithText(ctx.getString(R.string.focus_start)).assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_work_minutes)).assertIsDisplayed()
+
+        // Start timer -> under reduce motion, snaps immediately on next frame
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+            breakMinutes = 5,
+        )
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.onNodeWithTag("focus_cancel_btn").assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.focus_phase_work)).assertIsDisplayed()
+
+        // Show completion banner -> snaps immediately on next frame
+        app.focusTimer.cancelActive()
+        setCompletedBanner(
+            CompletedFocusBanner(
+                taskId = task.id,
+                taskTitle = task.title,
+                focusedMinutes = 25,
+                breakMinutes = 5,
+                fromBreak = false,
+            ),
+        )
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.onNodeWithText(ctx.getString(R.string.focus_completed_title)).assertIsDisplayed()
+
+        // Dismiss banner -> snaps away immediately
+        app.focusTimer.dismissBanner()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.onNodeWithText(ctx.getString(R.string.focus_completed_title)).assertDoesNotExist()
     }
 }

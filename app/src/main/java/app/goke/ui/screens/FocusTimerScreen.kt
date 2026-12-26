@@ -1,6 +1,16 @@
 package app.goke.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -83,6 +94,7 @@ import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.History
 import app.goke.ui.icons.Schedule
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
@@ -257,8 +269,16 @@ fun FocusTimerScreen(
                 }
 
                 // Completed banner (offers break + mark task done)
-                val banner = timerState.completedBanner
-                if (banner != null && banner.taskId == task.id) {
+                val matchingBanner = timerState.completedBanner?.takeIf { it.taskId == task.id }
+                var lastBanner by remember(task.id) { mutableStateOf(matchingBanner) }
+                if (matchingBanner != null) lastBanner = matchingBanner
+                AnimatedVisibility(
+                    visible = matchingBanner != null,
+                    enter = expandVertically(MintTheme.expressivePop()) + fadeIn(MintTheme.expressivePop()),
+                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.tuckExit()),
+                    label = "focus-completed-banner",
+                ) {
+                    val banner = matchingBanner ?: lastBanner ?: return@AnimatedVisibility
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = scheme.primaryContainer,
@@ -358,7 +378,12 @@ fun FocusTimerScreen(
                 )
 
                 // Duration configuration for Pomodoro when idle
-                if (!isSameTaskActive && displayMode == FocusMode.POMODORO) {
+                AnimatedVisibility(
+                    visible = !isSameTaskActive && displayMode == FocusMode.POMODORO,
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    label = "focus-pomodoro-presets",
+                ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -395,56 +420,77 @@ fun FocusTimerScreen(
                 }
 
                 // Action controls
-                if (!isSameTaskActive) {
-                    Button(
-                        onClick = {
-                            if (isOtherTaskActive) {
-                                pendingSwitchTaskId = task.id
-                            } else {
-                                app.focusTimer.start(
-                                    taskId = task.id,
-                                    taskTitle = task.title,
-                                    courseId = task.courseId,
-                                    courseName = course?.name,
-                                    mode = selectedMode,
-                                    workMinutes = workMinutes,
-                                    breakMinutes = breakMinutes,
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, null)
-                        Spacer(Modifier.size(8.dp))
-                        Text(stringResource(R.string.focus_start))
-                    }
-                } else if (active != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        FilledTonalButton(
-                            onClick = { app.focusTimer.togglePauseResume() },
-                            modifier = Modifier.weight(1f).height(50.dp),
-                        ) {
-                            Text(stringResource(if (active.isRunning) R.string.focus_pause else R.string.focus_resume))
-                        }
+                var lastRunning by remember(task.id) { mutableStateOf(active?.isRunning ?: true) }
+                if (isSameTaskActive && active != null) lastRunning = active.isRunning
+                val controlsFadeSpec = MintTheme.fastEffects<Float>()
+                val controlsSizeSpec = MintTheme.spec<IntSize>()
+                AnimatedContent(
+                    targetState = isSameTaskActive,
+                    modifier = Modifier.fillMaxWidth(),
+                    transitionSpec = {
+                        (fadeIn(controlsFadeSpec) togetherWith fadeOut(controlsFadeSpec)).using(
+                            SizeTransform(clip = false) { _, _ -> controlsSizeSpec },
+                        )
+                    },
+                    label = "focus-action-controls",
+                ) { activeControls ->
+                    if (!activeControls) {
                         Button(
-                            onClick = { handleStopAndSave() },
-                            modifier = Modifier.weight(1f).height(50.dp),
+                            onClick = {
+                                if (isOtherTaskActive) {
+                                    pendingSwitchTaskId = task.id
+                                } else {
+                                    app.focusTimer.start(
+                                        taskId = task.id,
+                                        taskTitle = task.title,
+                                        courseId = task.courseId,
+                                        courseName = course?.name,
+                                        mode = selectedMode,
+                                        workMinutes = workMinutes,
+                                        breakMinutes = breakMinutes,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
                         ) {
-                            Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(stringResource(R.string.focus_stop_save))
+                            Icon(Icons.Rounded.PlayArrow, null)
+                            Spacer(Modifier.size(8.dp))
+                            Text(stringResource(R.string.focus_start))
                         }
-                    }
-                    OutlinedButton(
-                        onClick = { confirmCancelOpen = true },
-                        modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
-                    ) {
-                        Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text(stringResource(R.string.focus_cancel))
+                    } else {
+                        val running = active?.isRunning ?: lastRunning
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { app.focusTimer.togglePauseResume() },
+                                    modifier = Modifier.weight(1f).height(50.dp),
+                                ) {
+                                    Text(stringResource(if (running) R.string.focus_pause else R.string.focus_resume))
+                                }
+                                Button(
+                                    onClick = { handleStopAndSave() },
+                                    modifier = Modifier.weight(1f).height(50.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(R.string.focus_stop_save))
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { confirmCancelOpen = true },
+                                modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
+                            ) {
+                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.focus_cancel))
+                            }
+                        }
                     }
                 }
             }
@@ -539,12 +585,27 @@ private fun FocusTimerClockReadout(
     val scheme = MaterialTheme.colorScheme
     val nowMsState = nowMsFlow.collectAsStateWithLifecycle()
     val trackColor = scheme.surfaceContainerHighest
-    val ringColor =
-        if (isSameTaskActive && active?.phase == FocusPhase.BREAK) {
-            scheme.tertiary
+    val progress =
+        if (isSameTaskActive && active != null) {
+            active.progress(nowMsState.value)
         } else {
-            scheme.primary
+            0f
         }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = MintTheme.spec(),
+        label = "focus-progress",
+    )
+    val ringColor by animateColorAsState(
+        targetValue =
+            if (isSameTaskActive && active?.phase == FocusPhase.BREAK) {
+                scheme.tertiary
+            } else {
+                scheme.primary
+            },
+        animationSpec = MintTheme.effects(),
+        label = "focus-ring-color",
+    )
     val phaseLabel =
         when {
             isSameTaskActive && active?.phase == FocusPhase.BREAK -> stringResource(R.string.focus_phase_break)
@@ -558,12 +619,6 @@ private fun FocusTimerClockReadout(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize().padding(10.dp)) {
-            val progress =
-                if (isSameTaskActive && active != null) {
-                    active.progress(nowMsState.value)
-                } else {
-                    0f
-                }
             val stroke = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
             drawArc(
                 color = trackColor,
@@ -575,7 +630,7 @@ private fun FocusTimerClockReadout(
             drawArc(
                 color = ringColor,
                 startAngle = -90f,
-                sweepAngle = 360f * progress,
+                sweepAngle = 360f * animatedProgress,
                 useCenter = false,
                 style = stroke,
             )
@@ -589,11 +644,24 @@ private fun FocusTimerClockReadout(
                 nowMsProvider = { nowMsState.value },
             )
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = phaseLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = scheme.onSurfaceVariant,
-            )
+            val phaseLabelFadeSpec = MintTheme.fastEffects<Float>()
+            val phaseLabelSizeSpec = MintTheme.spec<IntSize>()
+            AnimatedContent(
+                targetState = phaseLabel,
+                transitionSpec = {
+                    (fadeIn(phaseLabelFadeSpec) togetherWith fadeOut(phaseLabelFadeSpec)).using(
+                        SizeTransform(clip = false) { _, _ -> phaseLabelSizeSpec },
+                    )
+                },
+                contentAlignment = Alignment.Center,
+                label = "focus-phase-label",
+            ) { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

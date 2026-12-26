@@ -401,8 +401,8 @@ fun ReliabilityScreen(onBack: () -> Unit) {
                             TextButton(onClick = { showOtherVendors = !showOtherVendors }) { Text(stringResource(R.string.reliability_vendor_all_toggle)) }
                             AnimatedVisibility(
                                 visible = showOtherVendors,
-                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                             ) {
                                 Text(
                                     stringResource(R.string.reliability_vendor_desc),

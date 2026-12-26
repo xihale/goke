@@ -45,6 +45,7 @@ import app.goke.notify.ReminderScheduler
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.theme.mintColors
 import app.goke.ui.theme.resolveColorScheme
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -72,6 +73,8 @@ internal object WidgetKit {
     internal const val COLD_START_HYDRATION_TIMEOUT_MS = 5_000L
     internal var coldStartHydrationTimeoutMs: Long = COLD_START_HYDRATION_TIMEOUT_MS
     internal var onColdStartHydrationFinishedForTest: (() -> Unit)? = null
+    internal var asyncBroadcastDispatcher: CoroutineDispatcher = Dispatchers.IO
+    internal var onAsyncBroadcastFinishedForTest: (() -> Unit)? = null
 
     /** 等待仓库首启水合完成，受超时约束以避免超过 BroadcastReceiver 10s ANR 上限。 */
     internal suspend fun awaitRepoReady(app: GokeApp): Boolean {
@@ -110,6 +113,42 @@ internal object WidgetKit {
                     onColdStartHydrationFinishedForTest?.invoke()
                 }
             }
+        }
+    }
+
+    /**
+     * 无条件通过 `goAsync()` 将小组件广播回调派发至后台调度器执行（温/冷启动均不阻塞主线程）：
+     * 始终等待仓库就绪（受超时保护），并在 `finally` 中必调 `pending?.finish()` 防止 ANR。
+     */
+    internal fun runAsyncAfterRepoReady(
+        receiver: BroadcastReceiver,
+        context: Context,
+        block: (appCtx: Context, snap: Snapshot, st: Settings) -> Unit,
+    ) {
+        val app = context.gokeApp
+        val appCtx = context.applicationContext ?: context
+        val pending = receiver.goAsync()
+        try {
+            app.scope.launch(asyncBroadcastDispatcher) {
+                try {
+                    if (awaitRepoReady(app)) {
+                        block(appCtx, app.repo.snapshot.value, app.settings.value)
+                    }
+                } finally {
+                    try {
+                        pending?.finish()
+                    } finally {
+                        onAsyncBroadcastFinishedForTest?.invoke()
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            try {
+                pending?.finish()
+            } finally {
+                onAsyncBroadcastFinishedForTest?.invoke()
+            }
+            throw t
         }
     }
 

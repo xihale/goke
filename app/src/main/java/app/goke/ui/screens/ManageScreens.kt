@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,6 +75,7 @@ import app.goke.ui.icons.DeleteOutline
 import app.goke.ui.icons.Tune
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalReduceMotion
+import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -236,7 +235,7 @@ fun ParcelScreen(onBack: () -> Unit) {
             } else {
                 rulesAnim.animateTo(
                     1f,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 750f, visibilityThreshold = 0.0005f),
+                    MintTheme.routeSettleSpec(reduce, visibilityThreshold = 0.0005f),
                 )
             }
         } else if (rulesMounted) {
@@ -247,7 +246,7 @@ fun ParcelScreen(onBack: () -> Unit) {
             } else {
                 rulesAnim.animateTo(
                     0f,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 750f, visibilityThreshold = 0.0005f),
+                    MintTheme.routeSettleSpec(reduce, visibilityThreshold = 0.0005f),
                 )
             }
             rulesExitFromPredictive = 0f
@@ -266,7 +265,7 @@ fun ParcelScreen(onBack: () -> Unit) {
         } catch (e: CancellationException) {
             scope.launch {
                 if (rulesPredictive.value > 0f && !reduce) {
-                    rulesPredictive.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1400f))
+                    rulesPredictive.animateTo(0f, MintTheme.pressSpec(reduce))
                 } else {
                     rulesPredictive.snapTo(0f)
                 }

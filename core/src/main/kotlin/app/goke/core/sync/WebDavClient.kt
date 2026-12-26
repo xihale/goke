@@ -1,14 +1,19 @@
 package app.goke.core.sync
 
 import app.goke.core.export.ExportBundle
+import app.goke.core.model.AttachmentRefs
+import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
+import app.goke.core.model.isSafeAttachmentFileName
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -54,6 +59,7 @@ data class WebDavHttpRequest(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     val body: ByteArray? = null,
+    val maxResponseBytes: Int? = null,
 )
 
 data class WebDavHttpResponse(
@@ -78,6 +84,13 @@ data class WebDavSyncOutcome(
     val etag: String?,
     val syncedAt: Long,
     val remoteBackupCreated: Boolean,
+)
+
+data class AttachmentSyncSummary(
+    val uploaded: Int = 0,
+    val downloaded: Int = 0,
+    val deletedRemote: Int = 0,
+    val skippedOversized: Int = 0,
 )
 
 /**
@@ -115,16 +128,17 @@ class HttpUrlConnectionWebDavTransport
                     conn.outputStream.use { it.write(request.body) }
                 }
                 val code = conn.responseCode
+                val effectiveMaxBytes = request.maxResponseBytes ?: maxResponseBytes
                 val contentLength = conn.contentLengthLong
-                if (contentLength > maxResponseBytes.toLong()) {
+                if (contentLength > effectiveMaxBytes.toLong()) {
                     throw WebDavException(
                         WebDavErrorCode.NETWORK_ERROR,
-                        "WebDAV response exceeds maximum allowed size ($maxResponseBytes bytes)",
+                        "WebDAV response exceeds maximum allowed size ($effectiveMaxBytes bytes)",
                         statusCode = code,
                     )
                 }
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.use { readBoundedBytes(it, maxResponseBytes, code) } ?: ByteArray(0)
+                val body = stream?.use { readBoundedBytes(it, effectiveMaxBytes, code) } ?: ByteArray(0)
                 val respHeaders = LinkedHashMap<String, String>()
                 for ((k, v) in conn.headerFields) {
                     if (k != null && !v.isNullOrEmpty()) {
@@ -193,6 +207,7 @@ class HttpUrlConnectionWebDavTransport
 
         companion object {
             const val DEFAULT_MAX_RESPONSE_BYTES: Int = 16 * 1024 * 1024
+            const val ATTACHMENT_MAX_RESPONSE_BYTES: Int = 32 * 1024 * 1024
             private const val READ_BUFFER_SIZE: Int = 8192
         }
     }
@@ -488,6 +503,221 @@ class WebDavClient(
         return resp.header("ETag")
     }
 
+    fun listRemoteAttachments(config: WebDavConfig): Set<String> {
+        val folderUrl = resolveFolderUrl(config)
+        val attachmentsUrl = "${folderUrl}$ATTACHMENTS_DIR_NAME/"
+        val resp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "PROPFIND",
+                    url = attachmentsUrl,
+                    headers = authHeaders(config) + ("Depth" to "1"),
+                ),
+            )
+        if (resp.statusCode == 404) return emptySet()
+        if (resp.statusCode !in 200..299) throw mapErrorStatus(resp.statusCode)
+        val xml = resp.body.toString(Charsets.UTF_8)
+        return extractRemoteAttachmentNames(xml)
+    }
+
+    fun uploadAttachment(
+        config: WebDavConfig,
+        fileName: String,
+        plainBytes: ByteArray,
+    ) {
+        require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
+        val passphrase =
+            config.passphrase?.takeIf { it.isNotEmpty() }
+                ?: throw WebDavException(
+                    WebDavErrorCode.CRYPTO_ERROR,
+                    "Passphrase is required to upload encrypted attachments",
+                )
+        if (plainBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
+            throw WebDavException(
+                WebDavErrorCode.NETWORK_ERROR,
+                "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
+            )
+        }
+        val folderUrl = resolveFolderUrl(config)
+        val attachmentsUrl = "${folderUrl}$ATTACHMENTS_DIR_NAME/"
+        ensureCollection(config, folderUrl)
+        ensureCollection(config, attachmentsUrl)
+        val encryptedPayload =
+            try {
+                SyncCrypto.encodeAttachmentBlob(plainBytes, passphrase)
+            } catch (e: SyncCryptoException) {
+                throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
+            }
+        val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
+        val putResp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "PUT",
+                    url = "$attachmentsUrl$encodedName",
+                    headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                    body = encryptedPayload,
+                ),
+            )
+        checkWriteStatus(putResp)
+    }
+
+    fun downloadAttachment(
+        config: WebDavConfig,
+        fileName: String,
+    ): ByteArray? {
+        require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
+        val passphrase =
+            config.passphrase?.takeIf { it.isNotEmpty() }
+                ?: throw WebDavException(
+                    WebDavErrorCode.CRYPTO_ERROR,
+                    "Passphrase is required to download encrypted attachments",
+                )
+        val folderUrl = resolveFolderUrl(config)
+        val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
+        val url = "${folderUrl}$ATTACHMENTS_DIR_NAME/$encodedName"
+        val resp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "GET",
+                    url = url,
+                    headers = authHeaders(config),
+                    maxResponseBytes = HttpUrlConnectionWebDavTransport.ATTACHMENT_MAX_RESPONSE_BYTES,
+                ),
+            )
+        if (resp.statusCode == 404) return null
+        if (resp.statusCode != 200) throw mapErrorStatus(resp.statusCode)
+        return try {
+            SyncCrypto.decodeAttachmentBlob(resp.body, passphrase)
+        } catch (e: SyncCryptoException) {
+            throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
+        }
+    }
+
+    fun deleteRemoteAttachment(
+        config: WebDavConfig,
+        fileName: String,
+    ) {
+        require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
+        val folderUrl = resolveFolderUrl(config)
+        val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
+        val url = "${folderUrl}$ATTACHMENTS_DIR_NAME/$encodedName"
+        val resp =
+            transport.execute(
+                WebDavHttpRequest(
+                    method = "DELETE",
+                    url = url,
+                    headers = authHeaders(config),
+                ),
+            )
+        if (resp.statusCode == 404) return
+        if (resp.statusCode !in 200..299) throw mapErrorStatus(resp.statusCode)
+    }
+
+    /**
+     * Synchronizes encrypted attachment binaries referenced by active courses and tasks:
+     * - Skips cleanly when no encryption passphrase is configured (never uploads plaintext student files).
+     * - Uploads local files missing on WebDAV (capped at [MAX_ATTACHMENT_BYTES]).
+     * - Downloads remote files missing locally.
+     * - Removes remote orphan blobs only when unreferenced by all [app.goke.core.model.Course] and [app.goke.core.model.Task] records.
+     */
+    fun syncAttachments(
+        config: WebDavConfig,
+        snapshot: Snapshot,
+        hasLocal: (String) -> Boolean,
+        readLocal: (String) -> ByteArray?,
+        writeLocal: (String, ByteArray) -> Boolean,
+        deleteRemoteOrphans: Boolean = true,
+    ): AttachmentSyncSummary {
+        val passphrase = config.passphrase?.takeIf { it.isNotEmpty() } ?: return AttachmentSyncSummary()
+        val referenced = AttachmentRefs.referencedFileNames(snapshot, includeDeleted = false)
+        val remoteFiles = listRemoteAttachments(config)
+        val folderUrl = resolveFolderUrl(config)
+        val attachmentsUrl = "${folderUrl}$ATTACHMENTS_DIR_NAME/"
+        var collectionEnsured = remoteFiles.isNotEmpty()
+
+        var uploaded = 0
+        var downloaded = 0
+        var deletedRemote = 0
+        var skippedOversized = 0
+
+        for (fileName in referenced.sorted()) {
+            if (fileName in remoteFiles) continue
+            if (!hasLocal(fileName)) continue
+            val bytes = readLocal(fileName) ?: continue
+            if (bytes.isEmpty()) continue
+            if (bytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
+                skippedOversized++
+                continue
+            }
+            if (!collectionEnsured) {
+                ensureCollection(config, folderUrl)
+                ensureCollection(config, attachmentsUrl)
+                collectionEnsured = true
+            }
+            val encryptedPayload =
+                try {
+                    SyncCrypto.encodeAttachmentBlob(bytes, passphrase)
+                } catch (_: SyncCryptoException) {
+                    continue
+                }
+            val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
+            val putResp =
+                transport.execute(
+                    WebDavHttpRequest(
+                        method = "PUT",
+                        url = "$attachmentsUrl$encodedName",
+                        headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                        body = encryptedPayload,
+                    ),
+                )
+            if (putResp.statusCode in 200..299) {
+                uploaded++
+            }
+        }
+
+        for (fileName in referenced.sorted()) {
+            if (hasLocal(fileName) || fileName !in remoteFiles) continue
+            val plain = runCatching { downloadAttachment(config, fileName) }.getOrNull() ?: continue
+            if (plain.isNotEmpty() && writeLocal(fileName, plain)) {
+                downloaded++
+            }
+        }
+
+        if (deleteRemoteOrphans && remoteFiles.isNotEmpty()) {
+            val orphans = AttachmentRefs.orphanFileNames(remoteFiles, snapshot, includeDeleted = false)
+            for (orphan in orphans) {
+                if (runCatching { deleteRemoteAttachment(config, orphan) }.isSuccess) {
+                    deletedRemote++
+                }
+            }
+        }
+
+        return AttachmentSyncSummary(
+            uploaded = uploaded,
+            downloaded = downloaded,
+            deletedRemote = deletedRemote,
+            skippedOversized = skippedOversized,
+        )
+    }
+
+    private fun extractRemoteAttachmentNames(xml: String): Set<String> {
+        val result = LinkedHashSet<String>()
+        for (match in HREF_REGEX.findAll(xml)) {
+            val rawHref = match.groupValues[1].trim().trimEnd('/')
+            val lastSegment = rawHref.substringAfterLast('/')
+            if (lastSegment.isEmpty()) continue
+            val decoded = runCatching { URLDecoder.decode(lastSegment, "UTF-8") }.getOrDefault(lastSegment)
+            if (!decoded.endsWith(ATTACHMENT_BLOB_SUFFIX)) continue
+            val baseName = decoded.removeSuffix(ATTACHMENT_BLOB_SUFFIX)
+            if (isSafeAttachmentFileName(baseName)) {
+                result.add(baseName)
+            }
+        }
+        return result
+    }
+
+    private fun encodePathSegment(segment: String): String = URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+
     private fun writeRollingBackup(
         config: WebDavConfig,
         folderUrl: String,
@@ -588,9 +818,12 @@ class WebDavClient(
     companion object {
         const val SYNC_FILE_NAME = "goke-sync.json"
         const val BACKUPS_DIR_NAME = "backups"
+        const val ATTACHMENTS_DIR_NAME = "attachments"
+        const val ATTACHMENT_BLOB_SUFFIX = ".enc"
         private const val PROBE_FILE_NAME = ".goke-probe"
         const val MAX_CONFLICT_RETRIES = 3
         private val BACKUP_STAMP_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
         private val BACKUP_NAME_REGEX = Regex("backup-[0-9]{8}-[0-9]{6}\\.json")
+        private val HREF_REGEX = Regex("<(?:[A-Za-z0-9_-]+:)?href>([^<]+)</(?:[A-Za-z0-9_-]+:)?href>", RegexOption.IGNORE_CASE)
     }
 }
