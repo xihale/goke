@@ -3,6 +3,7 @@ package app.goke.calendar
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.EventItem
 import app.goke.core.model.Snapshot
+import app.goke.core.subscription.CalendarSubscription
 import app.goke.core.subscription.SubscriptionRefreshInterval
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +31,7 @@ class CalendarSubscriptionManagerTest {
     private lateinit var tempDir: File
     private lateinit var scope: CoroutineScope
     private val fakeNow = AtomicLong(1_760_000_000_000L)
-    private val scheduleStates = mutableListOf<Boolean>()
+    private val scheduleStates = mutableListOf<Int?>()
 
     private val sampleIcs =
         """
@@ -134,7 +135,7 @@ class CalendarSubscriptionManagerTest {
             assertEquals(2, sub.eventCount)
             assertEquals("\"v1\"", sub.etag)
             assertNull(sub.lastError)
-            assertTrue(scheduleStates.last())
+            assertEquals(12, scheduleStates.last())
 
             // Verify merged into Agenda as read-only EventItem, completely separate from Snapshot.events
             val overlays = manager.enabledOverlayEvents()
@@ -346,4 +347,211 @@ class CalendarSubscriptionManagerTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun lazyStartupDefersDiskLoadAndScheduleCallbackUntilEnsureLoaded() =
+        runBlocking {
+            val storeFile = File(tempDir, "calendar_subscriptions.json")
+            CalendarSubscriptionStore(storeFile).save(
+                CalendarSubscriptionStorePayload(
+                    subscriptions =
+                        listOf(
+                            CalendarSubscription(
+                                id = "sub-1",
+                                url = "https://calendar.example.edu/holidays.ics",
+                                title = "Holidays",
+                                enabled = true,
+                                refreshInterval = SubscriptionRefreshInterval.HOURS_24,
+                            ),
+                        ),
+                ),
+            )
+            val client = FakeFeedClient()
+            val manager = createManager(client)
+
+            assertTrue(
+                "Constructing manager must not eagerly load subscriptions",
+                manager.state.value.subscriptions
+                    .isEmpty(),
+            )
+            assertTrue("Constructing manager must not invoke onScheduleChanged eagerly", scheduleStates.isEmpty())
+
+            manager.ensureLoaded()
+            assertEquals(1, manager.state.value.subscriptions.size)
+            assertEquals(24, manager.state.value.minimumAutomaticIntervalHours)
+            assertEquals(listOf<Int?>(24), scheduleStates)
+
+            // Repeated ensureLoaded() is a no-op
+            manager.ensureLoaded()
+            assertEquals(listOf<Int?>(24), scheduleStates)
+        }
+
+    @Test
+    fun scheduleCallbackSuppressedOnMetadataSavesAndTracksMinimumActiveInterval() =
+        runBlocking {
+            val client = FakeFeedClient()
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v1\"", lastModified = null) }
+            val manager = createManager(client)
+
+            val sub12 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/12h.ics",
+                        title = "Feed 12h",
+                        colorIndex = 0,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            // Initial empty load -> null, adding 12h feed -> 12, refresh metadata save suppressed
+            assertEquals(listOf<Int?>(null, 12), scheduleStates)
+            scheduleStates.clear()
+
+            // 304 Not Modified metadata save must not notify schedule callback
+            client.handler = { IcsFetchResult.NotModified(etag = "\"v1\"", lastModified = null) }
+            fakeNow.addAndGet(60_000L)
+            manager.refreshAll(dueOnly = false)
+            assertTrue(scheduleStates.isEmpty())
+
+            // 200 Updated metadata save must not notify schedule callback
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = "\"v2\"", lastModified = null) }
+            fakeNow.addAndGet(60_000L)
+            manager.refreshOne(sub12.id)
+            assertTrue(scheduleStates.isEmpty())
+
+            // Fetch error metadata save must not notify schedule callback
+            client.handler = { IcsFetchResult.Error(IcsFetchErrorCode.HTTP_STATUS, "503") }
+            fakeNow.addAndGet(60_000L)
+            manager.refreshOne(sub12.id)
+            assertTrue(scheduleStates.isEmpty())
+
+            // Non-interval update must not notify schedule callback
+            manager.updateSubscription(
+                id = sub12.id,
+                rawUrl = sub12.url,
+                title = "Feed 12h Renamed",
+                colorIndex = 3,
+                refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                allowInsecureHttp = false,
+            )
+            assertTrue(scheduleStates.isEmpty())
+
+            // Adding a faster 6h subscription lowers minimum interval to 6
+            client.handler = { IcsFetchResult.Success(sampleIcs, etag = null, lastModified = null) }
+            val sub6 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/6h.ics",
+                        title = "Feed 6h",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_6,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            assertEquals(listOf<Int?>(6), scheduleStates)
+
+            // Adding a slower 24h subscription keeps minimum interval at 6
+            val sub24 =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/24h.ics",
+                        title = "Feed 24h",
+                        colorIndex = 2,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_24,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            assertEquals(listOf<Int?>(6), scheduleStates)
+
+            // Changing 6h subscription to MANUAL raises minimum interval back to 12
+            manager.updateSubscription(
+                id = sub6.id,
+                rawUrl = sub6.url,
+                title = sub6.title,
+                colorIndex = sub6.colorIndex,
+                refreshInterval = SubscriptionRefreshInterval.MANUAL,
+                allowInsecureHttp = false,
+            )
+            assertEquals(listOf<Int?>(6, 12), scheduleStates)
+
+            // Disabling 12h subscription raises minimum interval to 24
+            manager.toggleEnabled(sub12.id, false)
+            assertEquals(listOf<Int?>(6, 12, 24), scheduleStates)
+
+            // Deleting 24h subscription leaves only MANUAL/disabled -> null
+            manager.deleteSubscription(sub24.id)
+            assertEquals(listOf<Int?>(6, 12, 24, null), scheduleStates)
+        }
+
+    @Test
+    fun refreshAllDueOnlyWithRetryFailedRetriesOnlyEnabledAutomaticFailedFeeds() =
+        runBlocking {
+            val client = FakeFeedClient()
+            val failUrls = mutableSetOf("https://calendar.example.edu/fail.ics", "https://calendar.example.edu/manual.ics", "https://calendar.example.edu/disabled.ics")
+            client.handler = { req ->
+                if (req.url in failUrls) {
+                    IcsFetchResult.Error(IcsFetchErrorCode.NETWORK, "offline")
+                } else {
+                    IcsFetchResult.Success(sampleIcs, etag = "\"ok\"", lastModified = null)
+                }
+            }
+            val manager = createManager(client)
+
+            manager
+                .addSubscription(
+                    rawUrl = "https://calendar.example.edu/ok.ics",
+                    title = "OK",
+                    colorIndex = 0,
+                    refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                    allowInsecureHttp = false,
+                ).getOrThrow()
+            val subFail =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/fail.ics",
+                        title = "Fail",
+                        colorIndex = 1,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            manager
+                .addSubscription(
+                    rawUrl = "https://calendar.example.edu/manual.ics",
+                    title = "Manual",
+                    colorIndex = 2,
+                    refreshInterval = SubscriptionRefreshInterval.MANUAL,
+                    allowInsecureHttp = false,
+                ).getOrThrow()
+            val subDisabled =
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/disabled.ics",
+                        title = "Disabled",
+                        colorIndex = 3,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+            manager.toggleEnabled(subDisabled.id, false)
+            client.requests.clear()
+
+            // 15 minutes later: nothing is due yet
+            fakeNow.addAndGet(15 * 60 * 1000L)
+            val withoutRetry = manager.refreshAll(dueOnly = true, retryFailed = false)
+            assertEquals(SubscriptionRefreshSummary(0, 0, 0), withoutRetry)
+            assertTrue(client.requests.isEmpty())
+
+            // With retryFailed = true, only enabled automatic feed with lastError != null is retried
+            failUrls.remove(subFail.url)
+            val withRetry = manager.refreshAll(dueOnly = true, retryFailed = true)
+            assertEquals(SubscriptionRefreshSummary(refreshedCount = 1, notModifiedCount = 0, failedCount = 0), withRetry)
+            assertEquals(listOf(subFail.url), client.requests.map { it.url })
+            assertNull(
+                manager.state.value.subscriptions
+                    .first { it.id == subFail.id }
+                    .lastError,
+            )
+
+            // Once recovered, retryFailed = true skips it too
+            client.requests.clear()
+            val afterRecovery = manager.refreshAll(dueOnly = true, retryFailed = true)
+            assertEquals(SubscriptionRefreshSummary(0, 0, 0), afterRecovery)
+            assertTrue(client.requests.isEmpty())
+        }
 }

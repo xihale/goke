@@ -15,6 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import app.goke.gokeApp
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,6 +32,9 @@ object PeriodicSync {
     internal const val KEY_CONTENT_TRIGGERED = "content_triggered"
     internal const val GUARD_PREFS_NAME = "goke_startup_guards"
     internal const val KEY_LEGACY_CLOUD_CANCELLED = "legacy_cloud_sync_cancelled"
+    internal const val KEY_SUB_SYNC_INTERVAL_HOURS = "sub_sync_interval_hours"
+    private const val SUB_SYNC_INTERVAL_UNSET = -1
+    private const val SUB_SYNC_INTERVAL_DISABLED = 0
 
     private val fallbackConstraints =
         Constraints
@@ -102,22 +106,35 @@ object PeriodicSync {
         WorkManager.getInstance(context).enqueueUniqueWork(CAL_CONTENT_WORK_NAME, policy, req)
     }
 
-    /** 跟随远程 ICS 订阅的自动刷新计划排 / 撤 6 小时周期后台拉取任务（每次执行按单源刷新间隔过滤到期源）。 */
+    /** 跟随远程 ICS 订阅的自动刷新计划按最短激活周期（含 flex 窗口）排 / 撤后台拉取任务，并通过偏好守卫跳过幂等重写。 */
     fun followSubscriptions(
         context: Context,
-        enabled: Boolean,
-    ) {
+        intervalHours: Int?,
+    ): Boolean {
+        val normalizedHours = intervalHours?.takeIf { it > 0 }
+        val targetPref = normalizedHours ?: SUB_SYNC_INTERVAL_DISABLED
+        val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        if (sp.getInt(KEY_SUB_SYNC_INTERVAL_HOURS, SUB_SYNC_INTERVAL_UNSET) == targetPref) {
+            return false
+        }
         val wm = WorkManager.getInstance(context)
-        if (enabled) {
+        if (normalizedHours != null) {
+            val flexHours = (normalizedHours / 4).coerceAtLeast(1)
             val req =
-                PeriodicWorkRequestBuilder<CalendarSubscriptionWorker>(6, TimeUnit.HOURS)
-                    .setConstraints(subscriptionConstraints)
+                PeriodicWorkRequestBuilder<CalendarSubscriptionWorker>(
+                    normalizedHours.toLong(),
+                    TimeUnit.HOURS,
+                    flexHours.toLong(),
+                    TimeUnit.HOURS,
+                ).setConstraints(subscriptionConstraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                     .build()
             wm.enqueueUniquePeriodicWork(SUB_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
         } else {
             wm.cancelUniqueWork(SUB_WORK_NAME)
         }
+        sp.edit { putInt(KEY_SUB_SYNC_INTERVAL_HOURS, targetPref) }
+        return true
     }
 
     /** 跟随 WebDAV 自动同步开关排 / 撤后台周期同步任务（联网 + 非低电量约束，每 1 小时一次）。 */
@@ -172,7 +189,7 @@ class CalendarSyncWorker(
     }
 }
 
-/** 后台周期刷新到期的远程 ICS 日历订阅（支持条件请求 304 跳过未变更源）。 */
+/** 后台周期刷新到期的远程 ICS 日历订阅（支持条件请求 304 跳过未变更源与有界指数退避重试）。 */
 class CalendarSubscriptionWorker(
     context: Context,
     params: WorkerParameters,
@@ -181,7 +198,24 @@ class CalendarSubscriptionWorker(
         val app = applicationContext.gokeApp
         app.calendarSubscriptions.ensureLoaded()
         if (!app.calendarSubscriptions.state.value.hasAutomaticSchedule) return Result.success()
-        runCatching { app.calendarSubscriptions.refreshAll(dueOnly = true) }
-        return Result.success()
+        val outcome =
+            runCatching {
+                app.calendarSubscriptions.refreshAll(
+                    dueOnly = true,
+                    retryFailed = runAttemptCount > 0,
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+            }
+        val shouldRetry = outcome.isFailure || outcome.getOrThrow().failedCount > 0
+        return if (shouldRetry && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
+    }
+
+    companion object {
+        internal const val MAX_RETRY_ATTEMPTS = 3
     }
 }

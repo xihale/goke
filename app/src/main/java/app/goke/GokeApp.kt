@@ -379,6 +379,7 @@ open class GokeApp : Application() {
         erke.hydrate()
         // 仅读取本机缓存快照，绝不在后台触发明文 HTTP 会话登录
         repair.hydrate()
+        scope.launch { calendarSubscriptions.ensureLoaded() }
         jxfw.ensureAlarm()
         scope.launch {
             hotWater.state
