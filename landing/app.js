@@ -229,7 +229,7 @@
       ? Array.prototype.slice.call(lightLayer.querySelectorAll('.screen-img'))
       : [];
     var darkLayer = screen.querySelector('.hero-layer--dark');
-    var hotspots = Array.prototype.slice.call(screen.querySelectorAll('.phone-nav-hotspot button'));
+    var hotspots = Array.prototype.slice.call(screen.querySelectorAll('.phone-nav-hotspot [data-tab]'));
     var thumb = tablist.querySelector('.seg-thumb');
     var slideTimer = null;
 
@@ -604,29 +604,37 @@
     }
 
     if (modeWrap) {
-      var modeTablist = initTablist(modeWrap, {
-        onSelect: function (btn) {
-          var mode = btn.getAttribute('data-mode') || 'light';
-          positionSmallThumb(modeWrap, btn);
-          applyGalleryMode(mode);
+      var modeBtns = Array.prototype.slice.call(modeWrap.querySelectorAll('button[data-mode]'));
+
+      function setGalleryMode(targetMode) {
+        var activeBtn = null;
+        modeBtns.forEach(function (btn) {
+          var on = btn.getAttribute('data-mode') === targetMode;
+          btn.classList.toggle('is-active', on);
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+          if (on) activeBtn = btn;
+        });
+        if (!activeBtn && modeBtns.length) {
+          activeBtn = modeBtns[0];
+          activeBtn.classList.add('is-active');
+          activeBtn.setAttribute('aria-pressed', 'true');
+          targetMode = activeBtn.getAttribute('data-mode') || 'light';
         }
+        if (activeBtn) {
+          positionSmallThumb(modeWrap, activeBtn);
+        }
+        applyGalleryMode(targetMode);
+      }
+
+      modeBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setGalleryMode(btn.getAttribute('data-mode') || 'light');
+        });
       });
 
-      function selectModeBtn(targetMode) {
-        if (!modeTablist) return;
-        var idx = modeTablist.tabs.findIndex(function (b) {
-          return b.getAttribute('data-mode') === targetMode;
-        });
-        if (idx >= 0) {
-          modeTablist.activate(idx, false);
-        }
-      }
-
-      if (isEffectiveDark()) {
-        selectModeBtn('dark');
-      }
+      setGalleryMode(isEffectiveDark() ? 'dark' : 'light');
       themeListeners.push(function (dark) {
-        selectModeBtn(dark ? 'dark' : 'light');
+        setGalleryMode(dark ? 'dark' : 'light');
       });
     }
 
@@ -704,9 +712,50 @@
     }
     if (lbPrev) lbPrev.addEventListener('click', function () { stepLightbox(-1); });
     if (lbNext) lbNext.addEventListener('click', function () { stepLightbox(1); });
+    var LIGHTBOX_FOCUSABLE_SELECTOR = [
+      'a[href]',
+      'button:not([disabled])',
+      'input:not([disabled]):not([type="hidden"])',
+      'select:not([disabled])',
+      'textarea:not([disabled])',
+      '[tabindex]:not([tabindex="-1"])'
+    ].join(', ');
+
+    function getLightboxFocusables() {
+      if (!lightbox) return [];
+      return Array.prototype.slice.call(lightbox.querySelectorAll(LIGHTBOX_FOCUSABLE_SELECTOR)).filter(function (el) {
+        if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+        if (el.closest && el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+        var style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        return el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0;
+      });
+    }
+
     document.addEventListener('keydown', function (e) {
       if (!lightbox || !lightbox.open) return;
-      if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
+      if (e.key === 'Tab') {
+        var focusables = getLightboxFocusables();
+        if (!focusables.length) {
+          e.preventDefault();
+          return;
+        }
+        var first = focusables[0];
+        var last = focusables[focusables.length - 1];
+        var currentIdx = focusables.indexOf(document.activeElement);
+        if (e.shiftKey) {
+          if (currentIdx <= 0) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (currentIdx === -1 || currentIdx >= focusables.length - 1) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); }
       else if (e.key === 'Escape') { e.preventDefault(); lightbox.close(); }
     });

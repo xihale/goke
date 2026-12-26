@@ -589,11 +589,12 @@ code {
   grid-template-columns: repeat(5, 1fr);
   z-index: 4;
 }
-.phone-nav-hotspot button {
+.phone-nav-hotspot [data-tab] {
   background: transparent;
   border: 0;
   padding: 0;
   border-radius: var(--radius-pill);
+  cursor: pointer;
 }
 
 /* Segmented Pill Switcher */
