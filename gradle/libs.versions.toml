@@ -14,7 +14,6 @@ work = "2.10.0"
 coroutines = "1.10.2"
 serialization = "1.11.0"
 materialKolor = "5.0.1"
-posthogAndroid = "4.5.0"
 posthogGradle = "1.10.2"
 junit = "6.1.3"
 robolectric = "4.16"
@@ -55,7 +54,6 @@ androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchm
 androidx-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 materialkolor = { group = "com.materialkolor", name = "material-kolor", version.ref = "materialKolor" }
-posthog-android = { group = "com.posthog", name = "posthog-android", version.ref = "posthogAndroid" }
 
 [plugins]
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }

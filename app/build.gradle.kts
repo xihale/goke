@@ -195,7 +195,9 @@ android {
                     "META-INF/**/LICENSE*",
                     "META-INF/LICENSE*",
                     "META-INF/NOTICE*",
+                    "META-INF/**/verification.properties",
                     "META-INF/com/android/build/gradle/app-metadata.properties",
+                    "okhttp3/internal/publicsuffix/*",
                     "DebugProbesKt.bin",
                     "kotlin/*.kotlin_builtins",
                     "kotlin/**/*.kotlin_builtins",
@@ -220,6 +222,9 @@ android {
             // R8 全量收缩 + 资源收缩：release 才是真实流畅度（无 JIT / 无调试开销）
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo {
+                include = false
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
             ndk {
@@ -352,7 +357,6 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.materialkolor)
-    implementation(libs.posthog.android)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.androidx.ui.tooling)
