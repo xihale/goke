@@ -19,14 +19,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,7 +48,9 @@ import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.Tab
+import app.goke.ui.components.EmptyState
 import app.goke.ui.components.ExpressiveGroupItem
+import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.Tag
@@ -115,52 +114,37 @@ fun FocusStatsScreen(onBack: () -> Unit) {
 
             if (summary.totalSessions == 0) {
                 item(key = "empty", contentType = "empty") {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = scheme.surfaceContainerLow,
+                    Column(
                         modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(
-                            Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        EmptyState(
+                            title = stringResource(R.string.focus_stats_empty),
+                            icon = Icons.Rounded.Schedule,
+                            actionLabel = stringResource(R.string.focus_pick_task),
+                            onAction = { taskPickerOpen = true },
+                            actionModifier = Modifier.testTag("focus_stats_pick_task_btn"),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                nav.select(Tab.TODO)
+                                nav.clearToRoot()
+                            },
+                            modifier = Modifier.testTag("focus_stats_go_todo_btn"),
                         ) {
-                            Icon(Icons.Rounded.Schedule, null, tint = scheme.primary, modifier = Modifier.size(32.dp))
-                            Text(
-                                text = stringResource(R.string.focus_stats_empty),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant,
-                            )
-                            Button(
-                                onClick = { taskPickerOpen = true },
-                                modifier = Modifier.testTag("focus_stats_pick_task_btn"),
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(stringResource(R.string.focus_pick_task))
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    nav.select(Tab.TODO)
-                                    nav.clearToRoot()
-                                },
-                                modifier = Modifier.testTag("focus_stats_go_todo_btn"),
-                            ) {
-                                Text(stringResource(R.string.go_todo))
-                            }
+                            Text(stringResource(R.string.go_todo))
                         }
                     }
                 }
             } else {
                 // 7-day trend chart
                 item(key = "trend", contentType = "trend") {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = scheme.surfaceContainerLow,
+                    MintCard(
                         modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     ) {
                         Column(
-                            Modifier.padding(16.dp),
+                            Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
@@ -461,13 +445,11 @@ private fun FocusMetricCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = scheme.surfaceContainerLow,
+    MintCard(
         modifier = modifier,
+        contentPadding = PaddingValues(14.dp),
     ) {
         Column(
-            Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
