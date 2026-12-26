@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
 import app.goke.data.TimetableCardStyle
 import app.goke.data.WallpaperScaleMode
 import com.materialkolor.quantize.QuantizerCelebi
@@ -147,7 +148,7 @@ internal fun extractSeedColorFromBitmap(bitmap: Bitmap): Int? {
             val ratio = SEED_SAMPLE_MAX_PX.toFloat() / maxSide
             val w = (bitmap.width * ratio).toInt().coerceAtLeast(1)
             val h = (bitmap.height * ratio).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(bitmap, w, h, true)
+            bitmap.scale(w, h)
         } else {
             bitmap
         }
