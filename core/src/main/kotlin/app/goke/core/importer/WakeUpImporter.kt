@@ -3,7 +3,6 @@ package app.goke.core.importer
 import app.goke.core.model.Course
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
-import app.goke.core.model.Source
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import kotlinx.serialization.Serializable
@@ -142,20 +141,7 @@ object WakeUpImporter {
         val warnings = mutableListOf<String>()
         val skipped = mutableListOf<String>()
 
-        data class SlotKey(
-            val name: String,
-            val teacher: String,
-            val room: String,
-            val dayOfWeek: Int,
-            val startPeriod: Int,
-            val endPeriod: Int,
-            val note: String,
-            val startTime: LocalTime?,
-            val endTime: LocalTime?,
-        )
-
-        val weeksByKey = LinkedHashMap<SlotKey, MutableSet<Int>>()
-        var maxWeek = 0
+        val accumulator = CourseSlotAccumulator()
 
         for (detail in courseDetails) {
             val base = baseById[detail.id]
@@ -193,8 +179,8 @@ object WakeUpImporter {
                     null to null
                 }
 
-            val key =
-                SlotKey(
+            accumulator.add(
+                CourseSlotKey(
                     name = name,
                     teacher = detail.teacher.trim(),
                     room = detail.room.trim(),
@@ -204,42 +190,19 @@ object WakeUpImporter {
                     note = base?.note?.trim().orEmpty(),
                     startTime = validCustomTimes.first,
                     endTime = validCustomTimes.second,
-                )
-            val weekSet = weeksByKey.getOrPut(key) { linkedSetOf() }
-            weekSet += weeks
-            maxWeek = maxOf(maxWeek, weeks.max())
+                ),
+                weeks = weeks,
+            )
         }
 
-        if (weeksByKey.isEmpty()) {
+        if (accumulator.isEmpty()) {
             return ImportResult(null, warnings, listOf("wakeup_no_courses"))
         }
-
-        val colors = Palette.assign(weeksByKey.keys.map { it.name })
-        val courses =
-            weeksByKey.map { (k, w) ->
-                Course(
-                    id = ids.next(),
-                    semesterId = semester.id,
-                    name = k.name,
-                    teacher = k.teacher,
-                    room = k.room,
-                    dayOfWeek = k.dayOfWeek,
-                    startPeriod = k.startPeriod,
-                    endPeriod = k.endPeriod,
-                    weeks = w.toSortedSet(),
-                    colorIndex = colors[k.name] ?: 0,
-                    note = k.note,
-                    source = Source.IMPORT,
-                    updatedAt = now,
-                    startTime = k.startTime,
-                    endTime = k.endTime,
-                )
-            }
 
         return ImportResult(
             value =
                 WakeUpImport(
-                    timetable = TimetableImport(courses = courses, maxWeek = maxWeek, skipped = skipped),
+                    timetable = accumulator.build(semester, now, ids, skipped),
                     suggestedWeek1Monday = suggestedWeek1Monday,
                     suggestedTotalWeeks = suggestedTotalWeeks,
                     suggestedPeriods = suggestedPeriods,
