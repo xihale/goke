@@ -1,11 +1,53 @@
+import org.gradle.api.Action
+import org.gradle.api.Task
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileInputStream
+import java.nio.file.Files
 import java.util.Properties
 import javax.inject.Inject
+
+// 仅在 release 打包阶段对合并后的 lanweb/app 静态资源去注释与冗余空白，仓库源码保持可读。
+// 使用独立 Action 类避免捕获 Gradle 脚本实例，保证 Configuration Cache 兼容。
+class MinifyLanwebAssetsAction(
+    private val scriptPath: String,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        val scriptFile = File(scriptPath)
+        if (!scriptFile.isFile) return
+        val lanwebDirs =
+            task.outputs.files.files
+                .map { it.resolve("lanweb/app") }
+                .filter { it.isDirectory }
+        lanwebDirs.forEach { targetDir ->
+            val tmpDir = Files.createTempDirectory("goke-lanweb-min").toFile()
+            try {
+                val process =
+                    ProcessBuilder(
+                        "python3",
+                        scriptFile.absolutePath,
+                        "--src",
+                        targetDir.absolutePath,
+                        "--out",
+                        tmpDir.absolutePath,
+                    ).inheritIO().start()
+                val exitCode = process.waitFor()
+                if (exitCode != 0) {
+                    throw GradleException("minify_lanweb.py 执行失败（exit=$exitCode）")
+                }
+                tmpDir.listFiles()?.forEach { outFile ->
+                    outFile.copyTo(targetDir.resolve(outFile.name), overwrite = true)
+                }
+            } finally {
+                tmpDir.deleteRecursively()
+            }
+        }
+    }
+}
 
 // 通过 ValueSource 执行 git describe 以兼容 Gradle Configuration Cache。
 abstract class GitDescribeSource : ValueSource<String, GitDescribeSource.Parameters> {
@@ -314,6 +356,14 @@ gradle.taskGraph.whenReady {
             "缺少 release 签名配置：请设置环境变量 SIGNING_KEYSTORE_FILE / SIGNING_KEYSTORE_PASSWORD / " +
                 "SIGNING_KEY_ALIAS / SIGNING_KEY_PASSWORD，或在根目录提供 keystore.properties。",
         )
+    }
+}
+
+val minifyLanwebScript = layout.projectDirectory.file("../scripts/minify_lanweb.py").asFile
+tasks.configureEach {
+    if (name == "mergeReleaseAssets") {
+        inputs.file(minifyLanwebScript)
+        doLast(MinifyLanwebAssetsAction(minifyLanwebScript.absolutePath))
     }
 }
 
