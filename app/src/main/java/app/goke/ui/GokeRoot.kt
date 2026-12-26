@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -34,9 +35,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,6 +93,8 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import app.goke.DeepLink
 import app.goke.GokeApp
 import app.goke.R
+import app.goke.core.focus.FocusPhase
+import app.goke.core.model.FocusMode
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.ReleaseInfo
 import app.goke.data.Telemetry
@@ -101,6 +107,8 @@ import app.goke.ui.components.NavClearance
 import app.goke.ui.components.ProvideMintModalScope
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.mintClickable
+import app.goke.ui.icons.Pause
+import app.goke.ui.icons.Timer
 import app.goke.ui.icons.Undo
 import app.goke.ui.screens.AboutScreen
 import app.goke.ui.screens.AppearanceScreen
@@ -145,6 +153,7 @@ import app.goke.ui.screens.TrashScreen
 import app.goke.ui.screens.UpdateAvailableDialog
 import app.goke.ui.screens.WidgetsScreen
 import app.goke.ui.screens.WorkStudyScreen
+import app.goke.ui.screens.formatTimerClock
 import app.goke.ui.screens.openExternalUrl
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
@@ -177,6 +186,9 @@ fun GokeRoot(
     val actions = remember { Actions(app, scope, nav) { currentView } }
     val ready by app.repo.ready.collectAsStateWithLifecycle()
     val settings by app.settings.flow.collectAsStateWithLifecycle()
+    val timerState by app.focusTimer.state.collectAsStateWithLifecycle()
+    val activeFocus = timerState.active
+    val isOnFocusTimer = nav.topEntry?.route is Route.FocusTimer
     val activeScreenKey = nav.topEntry?.route?.screenKey() ?: nav.tab.screenKey()
     LaunchedEffect(activeScreenKey, ready, settings.telemetryEnabled, settings.telemetryNoticeVersion) {
         if (ready) {
@@ -336,8 +348,9 @@ fun GokeRoot(
 
                 // 撤销：左下角一个圆钮，3 秒后自己消失。放左边就不和右下角的添加键打架，
                 // 也不用一条通栏横条去盖列表内容。
+                val undoVisible = undoPrompt != null && !nav.composerOpen && !nav.sheetOpen
                 AnimatedVisibility(
-                    visible = undoPrompt != null && !nav.composerOpen && !nav.sheetOpen,
+                    visible = undoVisible,
                     enter = fadeIn(MintTheme.spec()) + scaleIn(initialScale = 0.8f, animationSpec = MintTheme.spec()),
                     exit = fadeOut(MintTheme.spec()) + scaleOut(targetScale = 0.8f, animationSpec = MintTheme.spec()),
                     modifier =
@@ -355,10 +368,49 @@ fun GokeRoot(
                     }
                 }
 
+                // 专注返回胶囊：有进行中/已暂停专注且不在 FocusTimerScreen 时常驻，避让底栏、MintFab 与 UndoButton。
+                val showFocusPill = ready && activeFocus != null && !isOnFocusTimer && !nav.composerOpen && !nav.sheetOpen
+                val focusPillBottom by animateDpAsState(
+                    targetValue = (if (!onRoute) NavClearance else 16.dp) + if (undoVisible) 64.dp else 0.dp,
+                    animationSpec = MintTheme.spec(),
+                    label = "focus-pill-bottom",
+                )
+                AnimatedVisibility(
+                    visible = showFocusPill,
+                    enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
+                    exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .zIndex(3.2f)
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .padding(start = 16.dp, end = if (!onRoute) 88.dp else 16.dp)
+                            .padding(bottom = focusPillBottom),
+                ) {
+                    val active = activeFocus
+                    if (active != null) {
+                        val displayMs =
+                            if (active.mode == FocusMode.POMODORO) {
+                                active.remainingMs(timerState.nowMs)
+                            } else {
+                                active.elapsedMs(timerState.nowMs)
+                            }
+                        FocusReturnPill(
+                            taskTitle = timerState.taskTitle.ifBlank { stringResource(R.string.focus_title) },
+                            timeText = formatTimerClock(displayMs),
+                            isRunning = active.isRunning,
+                            isBreak = active.phase == FocusPhase.BREAK,
+                            onOpenTimer = { nav.push(Route.FocusTimer(active.taskId)) },
+                            onTogglePauseResume = { app.focusTimer.togglePauseResume() },
+                        )
+                    }
+                }
+
                 val needsTelemetryNotice = ready && settings.telemetryNoticeVersion < CURRENT_TELEMETRY_NOTICE_VERSION
 
                 AnimatedVisibility(
-                    visible = needsTelemetryNotice && !onRoute && !nav.composerOpen && !nav.sheetOpen && undoPrompt == null,
+                    visible = needsTelemetryNotice && !onRoute && !nav.composerOpen && !nav.sheetOpen && undoPrompt == null && activeFocus == null,
                     enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
                     exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
                     modifier =
@@ -1194,6 +1246,73 @@ private fun UndoButton(
 }
 
 private const val UNDO_MS = 4500
+
+@Composable
+private fun FocusReturnPill(
+    taskTitle: String,
+    timeText: String,
+    isRunning: Boolean,
+    isBreak: Boolean,
+    onOpenTimer: () -> Unit,
+    onTogglePauseResume: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val accent = if (isBreak) scheme.tertiary else scheme.primary
+    val openDesc = stringResource(R.string.focus_return_pill_cd, taskTitle, timeText)
+    val toggleDesc = stringResource(if (isRunning) R.string.focus_pause else R.string.focus_resume)
+
+    Surface(
+        shape = CircleShape,
+        color = scheme.surfaceContainerHigh,
+        shadowElevation = 3.dp, // ui-lint-ok: 悬浮专注返回胶囊与 MintFab / UndoButton 对齐 3dp 轻阴影
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .widthIn(min = 148.dp, max = 280.dp)
+                .mintClickable(role = Role.Button, onClick = onOpenTimer)
+                .semantics { contentDescription = openDesc }
+                .testTag("focus_return_pill"),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Timer,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = taskTitle,
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                maxLines = 1,
+            )
+            IconButton(
+                onClick = onTogglePauseResume,
+                modifier = Modifier.size(40.dp).testTag("focus_return_pill_toggle"),
+            ) {
+                Icon(
+                    imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = toggleDesc,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun Tabs(

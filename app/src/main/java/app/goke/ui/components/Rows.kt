@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -121,6 +123,7 @@ fun AgendaRow(
     listColors: Map<String, Int> = emptyMap(),
     shape: Shape = MaterialTheme.shapes.large,
     onRescheduleTask: ((Task) -> Unit)? = null,
+    onStartFocusTask: ((Task) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -236,6 +239,7 @@ fun AgendaRow(
         is TaskItem -> {
             val inGroup = LocalInExpressiveGroup.current
             val rescheduleAction = if (!item.task.done) onRescheduleTask else null
+            val focusAction = if (!item.task.done) onStartFocusTask else null
             val rowContent: @Composable () -> Unit = {
                 TaskRow(
                     item.task,
@@ -243,6 +247,7 @@ fun AgendaRow(
                     onOpenTask,
                     subtitle = if (item.hasTime) item.due.hm() else null,
                     onReschedule = rescheduleAction,
+                    onStartFocus = focusAction,
                 )
             }
             if (inGroup) {
@@ -263,6 +268,7 @@ fun AgendaRow(
         is BlockItem -> {
             val t = item.task
             val rescheduleAction = if (!t.done) onRescheduleTask else null
+            val focusAction = if (!t.done) onStartFocusTask else null
             if (t.parcelCode() != null) {
                 val inGroup = LocalInExpressiveGroup.current
                 val rowContent: @Composable () -> Unit = {
@@ -332,13 +338,26 @@ fun AgendaRow(
                     onClick = { onOpenTask(t.id) },
                     onLongClick = rescheduleAction?.let { action -> { action(t) } },
                     trailingAction =
-                        rescheduleAction?.let { action ->
+                        if (focusAction != null || rescheduleAction != null) {
                             { textFg ->
-                                RowRescheduleButton(
-                                    tint = textFg.copy(alpha = 0.8f),
-                                    onClick = { action(t) },
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (focusAction != null) {
+                                        RowFocusButton(
+                                            taskId = t.id,
+                                            tint = textFg.copy(alpha = 0.85f),
+                                            onClick = { focusAction(t) },
+                                        )
+                                    }
+                                    if (rescheduleAction != null) {
+                                        RowRescheduleButton(
+                                            tint = textFg.copy(alpha = 0.8f),
+                                            onClick = { rescheduleAction(t) },
+                                        )
+                                    }
+                                }
                             }
+                        } else {
+                            null
                         },
                     tag = kindTag,
                     emphasizedBorder = isExamBlock,
@@ -441,10 +460,12 @@ fun TaskRow(
     subtitle: String? = null,
     subtitleColor: androidx.compose.ui.graphics.Color? = null,
     onReschedule: ((Task) -> Unit)? = null,
+    onStartFocus: ((Task) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val code = task.parcelCode()
     val showReschedule = onReschedule != null && !task.done
+    val showFocus = onStartFocus != null && !task.done && code == null
     val colors = MintTheme.colors
     val inGroup = LocalInExpressiveGroup.current
     val titleColor by animateColorAsState(
@@ -466,7 +487,7 @@ fun TaskRow(
     val startPad = if (inGroup) 6.dp else 12.dp
     val endPad =
         when {
-            code != null || showReschedule -> if (inGroup) 6.dp else 4.dp
+            code != null || showReschedule || showFocus -> if (inGroup) 6.dp else 4.dp
             inGroup -> 14.dp
             else -> 12.dp
         }
@@ -564,12 +585,46 @@ fun TaskRow(
         if (code != null) {
             ParcelCodeCopyButton(code, alpha = rowAlpha)
         }
+        if (showFocus) {
+            RowFocusButton(
+                taskId = task.id,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = rowAlpha),
+                onClick = { onStartFocus(task) },
+            )
+        }
         if (showReschedule) {
             RowRescheduleButton(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = rowAlpha),
                 onClick = { onReschedule(task) },
             )
         }
+    }
+}
+
+/** 行尾专注按钮：快速进入对应任务的专注计时器。 */
+@Composable
+private fun RowFocusButton(
+    taskId: String,
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val description = stringResource(R.string.focus_start)
+    Box(
+        modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .testTag("task_focus_btn_$taskId"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Rounded.PlayArrow,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = tint,
+        )
     }
 }
 

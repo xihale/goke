@@ -808,6 +808,7 @@ private fun TodayDayPage(
                         subtitle = t.due?.let { ctx.getString(R.string.overdue_since, it.toLocalDate().toString().substring(5)) },
                         subtitleColor = MintTheme.colors.removed,
                         onReschedule = onRescheduleTask,
+                        onStartFocus = { nav.push(Route.FocusTimer(it.id)) },
                     )
                 }
             }
@@ -866,6 +867,7 @@ private fun TodayDayPage(
                 listColors = listColors,
                 shape = expressiveItemShape(idx, pendingItems.size),
                 onRescheduleTask = onRescheduleTask,
+                onStartFocusTask = { nav.push(Route.FocusTimer(it.id)) },
                 modifier = Modifier.animateItem(fadeInSpec = MintTheme.spec(), placementSpec = MintTheme.spec(), fadeOutSpec = MintTheme.spec()),
             )
         }

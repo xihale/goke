@@ -2869,4 +2869,15 @@
     <string name="focus_stats_empty">还没有已完成的专注记录，去待办页点按计时按钮开始第一轮专注吧。</string>
     <string name="focus_stats_sessions_count">%1$d 次</string>
     <string name="focus_delete_session_desc">删除专注记录</string>
+    <string name="focus_return_pill_cd">返回专注计时：%1$s，%2$s</string>
+    <string name="focus_cancel_confirm_title">放弃本次专注？</string>
+    <string name="focus_cancel_confirm_body">本次已专注 %1$s。放弃后将不会记录本次专注时长，你也可以选择结束并保存。</string>
+    <string name="focus_keep_focusing">继续专注</string>
+    <string name="focus_discard_session">放弃本次</string>
+    <string name="focus_pick_task">选择任务开始专注</string>
+    <string name="focus_pick_task_title">选择专注任务</string>
+    <string name="focus_picker_no_tasks">暂无未完成任务</string>
+    <string name="focus_picker_create_task">新建待办</string>
+    <string name="settings_search_kw_focus_timer">专注 番茄钟 正计时 计时器 倒计时 学习 focus pomodoro timer</string>
+    <string name="settings_search_kw_focus_stats">专注统计 专注记录 专注时长 番茄统计 历史 时间线 focus stats history</string>
 </resources>

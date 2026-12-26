@@ -53,6 +53,7 @@ import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.Grade
+import app.goke.ui.icons.History
 import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping
 import app.goke.ui.icons.MeetingRoom
@@ -64,6 +65,7 @@ import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.icons.SwapVert
 import app.goke.ui.icons.Terminal
+import app.goke.ui.icons.Timer
 import app.goke.ui.icons.Tune
 import app.goke.ui.icons.WaterDrop
 import app.goke.ui.icons.Widgets
@@ -576,6 +578,23 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             keywordsRes = R.string.settings_search_kw_periods,
             icon = Icons.Rounded.Schedule,
             route = Route.Periods(),
+        ),
+        SettingsSearchSpec(
+            id = "focus_timer",
+            titleRes = R.string.focus_title,
+            sectionRes = R.string.tab_todo,
+            keywordsRes = R.string.settings_search_kw_focus_timer,
+            icon = Icons.Rounded.Timer,
+            route = Route.FocusTimer(),
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
+            id = "focus_stats",
+            titleRes = R.string.focus_stats_title,
+            sectionRes = R.string.focus_title,
+            keywordsRes = R.string.settings_search_kw_focus_stats,
+            icon = Icons.Rounded.History,
+            route = Route.FocusStats,
         ),
     )
 
