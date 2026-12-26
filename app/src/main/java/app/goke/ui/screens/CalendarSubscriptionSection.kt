@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
+import app.goke.calendar.SubscriptionRefreshOutcome
 import app.goke.core.importer.Palette
 import app.goke.core.subscription.CalendarSubscription
 import app.goke.core.subscription.SubscriptionRefreshInterval
@@ -166,7 +167,15 @@ internal fun CalendarSubscriptionSection() {
                             },
                             onRetry = {
                                 scope.launch {
-                                    app.calendarSubscriptions.refreshOne(sub.id)
+                                    when (app.calendarSubscriptions.refreshOne(sub.id)) {
+                                        is SubscriptionRefreshOutcome.Updated,
+                                        is SubscriptionRefreshOutcome.NotModified,
+                                        -> actions.feedback(FeedbackEvent.SUCCESS)
+
+                                        is SubscriptionRefreshOutcome.Failed,
+                                        SubscriptionRefreshOutcome.Missing,
+                                        -> Unit
+                                    }
                                 }
                             },
                         )
@@ -188,11 +197,11 @@ internal fun CalendarSubscriptionSection() {
                         onClick = {
                             scope.launch {
                                 val res = app.calendarSubscriptions.refreshAll(dueOnly = false)
-                                actions.feedback(FeedbackEvent.SUCCESS)
                                 val msg =
-                                    if (res.failedCount > 0) {
+                                    if (res.hasFailures) {
                                         resources.getString(R.string.cal_sub_refreshed_with_err_toast, res.refreshedCount, res.failedCount)
                                     } else {
+                                        actions.feedback(FeedbackEvent.SUCCESS)
                                         resources.getString(R.string.cal_sub_refreshed_toast, res.refreshedCount, res.notModifiedCount)
                                     }
                                 actions.toast(msg)
@@ -355,8 +364,11 @@ private fun SubscriptionEditorSheet(
     var interval by remember(initial?.id) { mutableStateOf(initial?.refreshInterval ?: SubscriptionRefreshInterval.HOURS_12) }
     var allowInsecureHttp by remember(initial?.id) { mutableStateOf(initial?.allowInsecureHttp ?: false) }
     var saving by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var refreshFeedback by remember { mutableStateOf<RefreshInlineFeedback?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val busy = saving || refreshing
 
     val isHttpUrl = remember(url) { url.trim().startsWith("http://", ignoreCase = true) }
 
@@ -380,9 +392,10 @@ private fun SubscriptionEditorSheet(
                 label = stringResource(R.string.cal_sub_field_url),
                 value = url,
                 onChange = {
-                    if (!saving) {
+                    if (!busy) {
                         url = it
                         validationError = null
+                        refreshFeedback = null
                         if (!it.trim().startsWith("http://", ignoreCase = true)) {
                             allowInsecureHttp = false
                         }
@@ -441,7 +454,7 @@ private fun SubscriptionEditorSheet(
             TonalField(
                 label = stringResource(R.string.cal_sub_field_title),
                 value = title,
-                onChange = { if (!saving) title = it },
+                onChange = { if (!busy) title = it },
                 placeholder = stringResource(R.string.cal_sub_field_title_hint),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -496,7 +509,16 @@ private fun SubscriptionEditorSheet(
                     options = SubscriptionRefreshInterval.entries.map { it to intervalLabel(resources, it) },
                     selected = interval,
                     onSelect = { interval = it },
-                    enabled = !saving,
+                    enabled = !busy,
+                )
+            }
+
+            refreshFeedback?.let { feedback ->
+                Text(
+                    text = feedback.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (feedback.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
@@ -509,7 +531,7 @@ private fun SubscriptionEditorSheet(
             ) {
                 if (initial != null) {
                     TextButton(
-                        enabled = !saving,
+                        enabled = !busy,
                         onClick = { showDeleteConfirm = true },
                     ) {
                         Text(
@@ -518,23 +540,65 @@ private fun SubscriptionEditorSheet(
                         )
                     }
                     FilledTonalButton(
-                        enabled = !saving,
+                        enabled = !busy,
                         onClick = {
                             scope.launch {
-                                saving = true
-                                app.calendarSubscriptions.refreshOne(initial.id)
-                                saving = false
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                onSaved()
+                                refreshing = true
+                                refreshFeedback = null
+                                val outcome = app.calendarSubscriptions.refreshOne(initial.id)
+                                refreshing = false
+                                when (outcome) {
+                                    is SubscriptionRefreshOutcome.Updated -> {
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                        refreshFeedback =
+                                            RefreshInlineFeedback(
+                                                message =
+                                                    resources.getString(
+                                                        R.string.cal_sub_refresh_inline_updated,
+                                                        outcome.subscription.eventCount,
+                                                    ),
+                                                isError = false,
+                                            )
+                                    }
+
+                                    is SubscriptionRefreshOutcome.NotModified -> {
+                                        actions.feedback(FeedbackEvent.SUCCESS)
+                                        refreshFeedback =
+                                            RefreshInlineFeedback(
+                                                message = resources.getString(R.string.cal_sub_refresh_inline_not_modified),
+                                                isError = false,
+                                            )
+                                    }
+
+                                    is SubscriptionRefreshOutcome.Failed -> {
+                                        refreshFeedback =
+                                            RefreshInlineFeedback(
+                                                message = outcome.errorMessage,
+                                                isError = true,
+                                            )
+                                    }
+
+                                    SubscriptionRefreshOutcome.Missing -> {
+                                        refreshFeedback =
+                                            RefreshInlineFeedback(
+                                                message = resources.getString(R.string.cal_sub_err_not_found),
+                                                isError = true,
+                                            )
+                                    }
+                                }
                             }
                         },
                     ) {
-                        Text(stringResource(R.string.cal_sub_refresh_now))
+                        if (refreshing) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(R.string.cal_sub_refresh_now))
+                        }
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 Button(
-                    enabled = !saving,
+                    enabled = !busy,
                     onClick = {
                         when (val res = SubscriptionUrlValidator.validate(url, allowInsecureHttp = allowInsecureHttp)) {
                             is UrlValidationResult.Invalid -> {
@@ -582,16 +646,38 @@ private fun SubscriptionEditorSheet(
                                         }
                                     saving = false
                                     result
-                                        .onSuccess {
-                                            actions.feedback(FeedbackEvent.SUCCESS)
-                                            actions.toast(
-                                                resources.getString(
-                                                    if (initial == null) R.string.cal_sub_added_toast else R.string.cal_sub_saved_toast,
-                                                ),
-                                            )
+                                        .onSuccess { saveOutcome ->
+                                            val fetchError = saveOutcome.refreshError
+                                            if (fetchError != null) {
+                                                actions.toast(
+                                                    resources.getString(
+                                                        if (initial == null) {
+                                                            R.string.cal_sub_added_with_err_toast
+                                                        } else {
+                                                            R.string.cal_sub_saved_with_err_toast
+                                                        },
+                                                        fetchError,
+                                                    ),
+                                                )
+                                            } else {
+                                                actions.feedback(FeedbackEvent.SUCCESS)
+                                                actions.toast(
+                                                    resources.getString(
+                                                        if (initial == null) {
+                                                            R.string.cal_sub_added_toast
+                                                        } else {
+                                                            R.string.cal_sub_saved_toast
+                                                        },
+                                                    ),
+                                                )
+                                            }
                                             onSaved()
-                                        }.onFailure {
-                                            validationError = resources.getString(R.string.cal_sub_err_url_invalid)
+                                        }.onFailure { err ->
+                                            // ui-lint-ok: CalendarSubscriptionManager 已返回本地化校验与查找错误文案
+                                            val rawMessage = err.message
+                                            validationError =
+                                                rawMessage?.takeIf { it.isNotBlank() }
+                                                    ?: resources.getString(R.string.cal_sub_err_url_invalid)
                                         }
                                 }
                             }
@@ -640,6 +726,11 @@ private fun SubscriptionEditorSheet(
         )
     }
 }
+
+private data class RefreshInlineFeedback(
+    val message: String,
+    val isError: Boolean,
+)
 
 private fun intervalLabel(
     resources: Resources,
