@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -137,34 +136,24 @@ internal fun FeedbackBottomSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (!telemetryEnabled) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.feedback_disabled_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
+                    MintErrorBanner(
+                        message = stringResource(R.string.feedback_disabled_hint),
+                    )
                 }
-                OutlinedTextField(
+                TonalField(
+                    label = "",
                     value = note,
-                    onValueChange = { raw ->
+                    onChange = { raw ->
                         note = if (raw.length > MAX_FEEDBACK_NOTE_CHARS) raw.take(MAX_FEEDBACK_NOTE_CHARS) else raw
                         errorRes = null
                     },
-                    placeholder = {
-                        Text(stringResource(R.string.feedback_note_placeholder))
-                    },
-                    supportingText = {
-                        Text(stringResource(R.string.feedback_note_count, note.length))
-                    },
-                    enabled = telemetryEnabled,
+                    singleLine = false,
                     minLines = 3,
                     maxLines = 6,
+                    enabled = telemetryEnabled,
+                    placeholder = stringResource(R.string.feedback_note_placeholder),
+                    isError = errorRes != null,
+                    supporting = stringResource(R.string.feedback_note_count, note.length),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 errorRes?.let { res ->
