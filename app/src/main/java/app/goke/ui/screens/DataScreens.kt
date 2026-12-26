@@ -1406,8 +1406,6 @@ fun ImportScreen(
                         return@Column
                     }
                     if (s.kind == ImportState.Kind.TIMETABLE_JSON && s.sharedTimetable != null) {
-                        var committed by remember(s) { mutableStateOf(false) }
-                        var applySemesterMeta by remember(s) { mutableStateOf(false) }
                         val now = remember(s) { System.currentTimeMillis() }
                         val newSemId = remember(s) { Ids.next() }
                         val todayMonday = remember { LocalDate.now().with(DayOfWeek.MONDAY) }
@@ -1479,134 +1477,32 @@ fun ImportScreen(
                             return@Column
                         }
 
-                        val selectedExistingSem: Semester? =
-                            activeSemesters.firstOrNull { it.id == selectedSemesterId } ?: sem ?: activeSemesters.firstOrNull()
-                        val effectiveMode: ImportTargetMode =
-                            if (activeSemesters.isEmpty() && targetMode == ImportTargetMode.EXISTING_SEMESTER) {
-                                ImportTargetMode.AUTO_PRIMARY
-                            } else {
-                                targetMode
-                            }
                         val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { defaultRefName } }
-                        val autoPrimaryName = imported.semesterName.ifBlank { defaultSemName }
-                        val effectiveRefName = referenceName.trim().ifBlank { label }
-                        val desc = resources.getString(R.string.import_op_desc, fileName.ifBlank { label })
-                        val cs =
-                            remember(snap, effectiveMode, selectedExistingSem, sem, imported, applySemesterMeta, replaceImported, effectiveRefName, autoPrimaryName, newSemId, desc) {
-                                SharedTimetable.planImportForDestination(
-                                    snapshot = snap,
-                                    mode = effectiveMode,
-                                    existingSemester = selectedExistingSem,
-                                    baseFallbackSemester = sem ?: selectedExistingSem,
-                                    imported = imported,
-                                    now = now,
-                                    description = desc,
-                                    newSemesterId = newSemId,
-                                    referenceName = effectiveRefName,
-                                    autoPrimaryName = autoPrimaryName,
-                                    fallbackWeek1Monday = todayMonday,
-                                    applySemesterMetadata = applySemesterMeta,
-                                    replaceImported = replaceImported,
-                                )
-                            }
-
-                        MintCard {
-                            Text(fileName.ifBlank { label }, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                stringResource(R.string.import_kind_timetable_json),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                stringResource(R.string.share_import_summary, imported.courses.size, imported.exceptions.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null && imported.maxWeek > selectedExistingSem.totalWeeks && !applySemesterMeta) {
-                                Text(
-                                    stringResource(R.string.import_weeks_exceed, imported.maxWeek, selectedExistingSem.totalWeeks),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-
-                        ImportDestinationSection(
+                        val cardTitle = fileName.ifBlank { label }
+                        TimetableImportPlanSection(
+                            imported = imported,
+                            warnings = parseWarnings,
+                            cardTitle = cardTitle,
+                            subtitleRes = R.string.import_kind_timetable_json,
+                            opDescription = resources.getString(R.string.import_op_desc, cardTitle),
+                            metaSwitchTitleRes = R.string.import_wakeup_apply_meta,
+                            fallbackReferenceName = label,
+                            snap = snap,
                             activeSemesters = activeSemesters,
-                            mode = effectiveMode,
-                            onModeChange = { targetMode = it },
-                            selectedSemesterId = selectedExistingSem?.id,
+                            baseSemester = sem,
+                            targetMode = targetMode,
+                            onTargetModeChange = { targetMode = it },
+                            selectedSemesterId = selectedSemesterId,
                             onSelectedSemesterIdChange = { selectedSemesterId = it },
                             referenceName = referenceName,
                             onReferenceNameChange = { referenceName = it },
                             replaceImported = replaceImported,
                             onReplaceImportedChange = { replaceImported = it },
-                            autoPrimaryName = autoPrimaryName,
-                            autoPrimaryWeek1 = imported.suggestedWeek1Monday ?: todayMonday,
+                            newSemId = newSemId,
+                            todayMonday = todayMonday,
+                            now = now,
+                            onPickAgain = { picker.launch(pickerMimes) },
                         )
-
-                        if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null) {
-                            val hasMeta =
-                                (imported.suggestedWeek1Monday != null && imported.suggestedWeek1Monday != selectedExistingSem.week1Monday) ||
-                                    (imported.suggestedTotalWeeks != null && imported.suggestedTotalWeeks != selectedExistingSem.totalWeeks) ||
-                                    imported.suggestedPeriods.isNotEmpty()
-                            if (hasMeta) {
-                                val parts =
-                                    buildList {
-                                        imported.suggestedWeek1Monday?.let { add(resources.getString(R.string.import_meta_week1, ctx.fullDate(it))) }
-                                        imported.suggestedTotalWeeks?.let { add(resources.getString(R.string.import_meta_weeks, it)) }
-                                        if (imported.suggestedPeriods.isNotEmpty()) add(resources.getString(R.string.import_meta_periods, imported.suggestedPeriods.size))
-                                    }
-                                SwitchRow(
-                                    title = stringResource(R.string.import_wakeup_apply_meta),
-                                    subtitle = if (parts.isNotEmpty()) stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · ")) else null,
-                                    checked = applySemesterMeta,
-                                    onChange = { applySemesterMeta = it },
-                                )
-                            }
-                        }
-
-                        if (imported.skipped.isNotEmpty()) {
-                            Text(
-                                stringResource(R.string.import_skipped, imported.skipped.size, imported.skipped.take(3).joinToString("、")),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        parseWarnings.take(5).forEach { w ->
-                            Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-
-                        val targetSemesterId =
-                            resolveImportTargetSemesterId(
-                                mode = effectiveMode,
-                                selectedExistingSemesterId = selectedExistingSem?.id,
-                                newSemesterId = newSemId,
-                            )
-                        val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
-                        ImportActionFooter(
-                            cs = cs,
-                            committed = committed,
-                            canPreview = !isRefDestination,
-                            applyLabelRes = if (isRefDestination) R.string.import_reference_apply else R.string.apply_changes,
-                            onPreview = {
-                                app.advanced.stagePreview(cs, showOnTimetable = true)
-                                finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
-                            },
-                            onApply = {
-                                if (committed) return@ImportActionFooter
-                                committed = true
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.commit(cs, resources.getString(R.string.imported_toast))
-                                finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
-                            },
-                        )
-
-                        FilledTonalButton(
-                            enabled = !committed,
-                            onClick = { picker.launch(pickerMimes) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(stringResource(R.string.import_pick_again)) }
                         return@Column
                     }
                     if (s.kind == ImportState.Kind.SHIFT_CSV || s.kind == ImportState.Kind.SHIFT_XLSX) {
@@ -1912,30 +1808,15 @@ fun ImportScreen(
                     if (s.kind == ImportState.Kind.WAKEUP && effectiveMode != ImportTargetMode.AUTO_PRIMARY) {
                         val wu = wakeUpParsed
                         val compareSem = if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER) selectedExistingSem else sem
-                        val hasMeta =
-                            wu != null &&
-                                (
-                                    (wu.suggestedWeek1Monday != null && wu.suggestedWeek1Monday != compareSem?.week1Monday) ||
-                                        (wu.suggestedTotalWeeks != null && wu.suggestedTotalWeeks != compareSem?.totalWeeks) ||
-                                        wu.suggestedPeriods.isNotEmpty()
-                                )
-                        if (hasMeta && wu != null) {
-                            val parts =
-                                buildList {
-                                    wu.suggestedWeek1Monday?.let { add(resources.getString(R.string.import_meta_week1, ctx.fullDate(it))) }
-                                    wu.suggestedTotalWeeks?.let { add(resources.getString(R.string.import_meta_weeks, it)) }
-                                    if (wu.suggestedPeriods.isNotEmpty()) add(resources.getString(R.string.import_meta_periods, wu.suggestedPeriods.size))
-                                }
-                            SwitchRow(
-                                title = stringResource(R.string.import_wakeup_apply_meta),
-                                subtitle =
-                                    if (parts.isNotEmpty()) {
-                                        stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · "))
-                                    } else {
-                                        null
-                                    },
+                        if (wu != null) {
+                            SemesterMetadataSwitchRow(
+                                suggestedWeek1Monday = wu.suggestedWeek1Monday,
+                                suggestedTotalWeeks = wu.suggestedTotalWeeks,
+                                suggestedPeriodCount = wu.suggestedPeriods.size,
+                                compareSemester = compareSem,
+                                titleRes = R.string.import_wakeup_apply_meta,
                                 checked = applyWakeUpMeta,
-                                onChange = { applyWakeUpMeta = it },
+                                onCheckedChange = { applyWakeUpMeta = it },
                             )
                         }
                     }
@@ -1979,8 +1860,7 @@ fun ImportScreen(
                             MintErrorBanner(message = p.errors.joinToString("\n"))
                         }
                         if (p.maxWeek > effectiveSem.totalWeeks) Text(stringResource(R.string.import_weeks_exceed, p.maxWeek, effectiveSem.totalWeeks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        if (p.skipped.isNotEmpty()) Text(stringResource(R.string.import_skipped, p.skipped.size, p.skipped.take(3).joinToString("、")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        p.warnings.take(5).forEach { Text("· $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        ImportWarningsList(skipped = p.skipped, warnings = p.warnings)
 
                         val cs = finalCs
                         val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
@@ -1996,31 +1876,17 @@ fun ImportScreen(
                                 } else {
                                     null
                                 }
-                            ImportActionFooter(
+                            ImportCommitActions(
                                 cs = cs,
+                                snap = snap,
                                 committed = committed,
+                                onCommitted = { committed = true },
                                 canPreview = isTimetableImport && !isRefDestination,
-                                applyLabelRes = if (isRefDestination && isTimetableImport) R.string.import_reference_apply else R.string.apply_changes,
-                                onPreview = {
-                                    app.advanced.stagePreview(cs, showOnTimetable = true)
-                                    finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
-                                },
-                                onApply = {
-                                    if (committed) return@ImportActionFooter
-                                    committed = true
-                                    actions.feedback(FeedbackEvent.SUCCESS)
-                                    actions.commit(cs, resources.getString(R.string.imported_toast))
-                                    finishImportNavigation(nav, targetTab, targetSemesterId)
-                                },
-                                previewContent =
-                                    if (!isTimetableImport || isRefDestination) {
-                                        {
-                                            ChangeList(cs, snap)
-                                            Spacer(Modifier.height(4.dp))
-                                        }
-                                    } else {
-                                        null
-                                    },
+                                isRefDestination = isRefDestination,
+                                isTimetableImport = isTimetableImport,
+                                targetTab = targetTab,
+                                targetSemesterId = targetSemesterId,
+                                showChangeList = !isTimetableImport || isRefDestination,
                             )
                         }
                     }
@@ -2180,8 +2046,6 @@ fun ImportShareScreen(
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val app = LocalApp.current
-    val nav = LocalNav.current
-    val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val snap = liveSnapshot()
     val shareState by app.timetableShare.state.collectAsStateWithLifecycle()
@@ -2201,7 +2065,6 @@ fun ImportShareScreen(
     var fetchedPayload by remember { mutableStateOf<SharedTimetablePayload?>(null) }
     var parsedImport by remember { mutableStateOf<SharedTimetableImport?>(null) }
     var warnings by remember { mutableStateOf<List<String>>(emptyList()) }
-    var applySemesterMeta by remember { mutableStateOf(false) }
     var targetMode by remember {
         mutableStateOf(
             ImportPlanner.defaultTargetMode(activeSemesters, isShareImport = true, targetSemesterId = targetSemesterId),
@@ -2386,123 +2249,281 @@ fun ImportShareScreen(
             if (imported != null) {
                 val now = remember(imported) { System.currentTimeMillis() }
                 val label = imported.displayName.ifBlank { imported.semesterName.ifBlank { resources.getString(R.string.share_import_default_name) } }
-                val autoPrimaryName = imported.semesterName.ifBlank { resources.getString(R.string.semester_create_default_name) }
-                val effectiveRefName = referenceName.trim().ifBlank { label }
-                val selectedExistingSem =
-                    activeSemesters.firstOrNull { it.id == selectedSemesterId } ?: sem ?: activeSemesters.firstOrNull()
-                val effectiveMode =
-                    if (activeSemesters.isEmpty() && targetMode == ImportTargetMode.EXISTING_SEMESTER) {
-                        ImportTargetMode.AUTO_PRIMARY
-                    } else {
-                        targetMode
-                    }
-                val desc = resources.getString(R.string.share_import_op_desc, label)
-                val cs =
-                    remember(snap, effectiveMode, selectedExistingSem, sem, imported, applySemesterMeta, replaceImported, effectiveRefName, autoPrimaryName, newSemId, desc) {
-                        SharedTimetable.planImportForDestination(
-                            snapshot = snap,
-                            mode = effectiveMode,
-                            existingSemester = selectedExistingSem,
-                            baseFallbackSemester = sem ?: selectedExistingSem,
-                            imported = imported,
-                            now = now,
-                            description = desc,
-                            newSemesterId = newSemId,
-                            referenceName = effectiveRefName,
-                            autoPrimaryName = autoPrimaryName,
-                            fallbackWeek1Monday = todayMonday,
-                            applySemesterMetadata = applySemesterMeta,
-                            replaceImported = replaceImported,
-                        )
-                    }
-
-                MintCard {
-                    Text(label, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        stringResource(R.string.share_import_summary, imported.courses.size, imported.exceptions.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null && imported.maxWeek > selectedExistingSem.totalWeeks && !applySemesterMeta) {
-                        Text(
-                            stringResource(R.string.import_weeks_exceed, imported.maxWeek, selectedExistingSem.totalWeeks),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-
-                ImportDestinationSection(
+                TimetableImportPlanSection(
+                    imported = imported,
+                    warnings = warnings,
+                    cardTitle = label,
+                    subtitleRes = null,
+                    opDescription = resources.getString(R.string.share_import_op_desc, label),
+                    metaSwitchTitleRes = R.string.share_import_apply_semester,
+                    fallbackReferenceName = label,
+                    snap = snap,
                     activeSemesters = activeSemesters,
-                    mode = effectiveMode,
-                    onModeChange = { targetMode = it },
-                    selectedSemesterId = selectedExistingSem?.id,
+                    baseSemester = sem,
+                    targetMode = targetMode,
+                    onTargetModeChange = { targetMode = it },
+                    selectedSemesterId = selectedSemesterId,
                     onSelectedSemesterIdChange = { selectedSemesterId = it },
                     referenceName = referenceName,
                     onReferenceNameChange = { referenceName = it },
                     replaceImported = replaceImported,
                     onReplaceImportedChange = { replaceImported = it },
-                    autoPrimaryName = autoPrimaryName,
-                    autoPrimaryWeek1 = imported.suggestedWeek1Monday ?: todayMonday,
-                )
-
-                if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null) {
-                    val hasMeta =
-                        (imported.suggestedWeek1Monday != null && imported.suggestedWeek1Monday != selectedExistingSem.week1Monday) ||
-                            (imported.suggestedTotalWeeks != null && imported.suggestedTotalWeeks != selectedExistingSem.totalWeeks) ||
-                            imported.suggestedPeriods.isNotEmpty()
-                    if (hasMeta) {
-                        val parts =
-                            buildList {
-                                imported.suggestedWeek1Monday?.let { add(resources.getString(R.string.import_meta_week1, ctx.fullDate(it))) }
-                                imported.suggestedTotalWeeks?.let { add(resources.getString(R.string.import_meta_weeks, it)) }
-                                if (imported.suggestedPeriods.isNotEmpty()) add(resources.getString(R.string.import_meta_periods, imported.suggestedPeriods.size))
-                            }
-                        SwitchRow(
-                            title = stringResource(R.string.share_import_apply_semester),
-                            subtitle =
-                                if (parts.isNotEmpty()) {
-                                    stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · "))
-                                } else {
-                                    null
-                                },
-                            checked = applySemesterMeta,
-                            onChange = { applySemesterMeta = it },
-                        )
-                    }
-                }
-
-                warnings.take(5).forEach { w ->
-                    Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-
-                var committed by remember(imported) { mutableStateOf(false) }
-                val targetSemesterId =
-                    resolveImportTargetSemesterId(
-                        mode = effectiveMode,
-                        selectedExistingSemesterId = selectedExistingSem?.id,
-                        newSemesterId = newSemId,
-                    )
-                val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
-                ImportActionFooter(
-                    cs = cs,
-                    committed = committed,
-                    canPreview = !isRefDestination,
-                    applyLabelRes = if (isRefDestination) R.string.import_reference_apply else R.string.apply_changes,
-                    onPreview = {
-                        app.advanced.stagePreview(cs, showOnTimetable = true)
-                        finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
-                    },
-                    onApply = {
-                        if (committed) return@ImportActionFooter
-                        committed = true
-                        actions.feedback(FeedbackEvent.SUCCESS)
-                        actions.commit(cs, resources.getString(R.string.imported_toast))
-                        finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
-                    },
+                    newSemId = newSemId,
+                    todayMonday = todayMonday,
+                    now = now,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun TimetableImportPlanSection(
+    imported: SharedTimetableImport,
+    warnings: List<String>,
+    cardTitle: String,
+    subtitleRes: Int?,
+    opDescription: String,
+    metaSwitchTitleRes: Int,
+    fallbackReferenceName: String,
+    snap: Snapshot,
+    activeSemesters: List<Semester>,
+    baseSemester: Semester?,
+    targetMode: ImportTargetMode,
+    onTargetModeChange: (ImportTargetMode) -> Unit,
+    selectedSemesterId: String?,
+    onSelectedSemesterIdChange: (String) -> Unit,
+    referenceName: String,
+    onReferenceNameChange: (String) -> Unit,
+    replaceImported: Boolean,
+    onReplaceImportedChange: (Boolean) -> Unit,
+    newSemId: String,
+    todayMonday: LocalDate,
+    now: Long,
+    onPickAgain: (() -> Unit)? = null,
+) {
+    val defaultSemName = stringResource(R.string.semester_create_default_name)
+    var committed by remember(imported) { mutableStateOf(false) }
+    var applySemesterMeta by remember(imported) { mutableStateOf(false) }
+
+    val selectedExistingSem: Semester? =
+        activeSemesters.firstOrNull { it.id == selectedSemesterId } ?: baseSemester ?: activeSemesters.firstOrNull()
+    val effectiveMode: ImportTargetMode =
+        if (activeSemesters.isEmpty() && targetMode == ImportTargetMode.EXISTING_SEMESTER) {
+            ImportTargetMode.AUTO_PRIMARY
+        } else {
+            targetMode
+        }
+    val autoPrimaryName = imported.semesterName.ifBlank { defaultSemName }
+    val effectiveRefName = referenceName.trim().ifBlank { fallbackReferenceName }
+    val cs =
+        remember(
+            snap,
+            effectiveMode,
+            selectedExistingSem,
+            baseSemester,
+            imported,
+            applySemesterMeta,
+            replaceImported,
+            effectiveRefName,
+            autoPrimaryName,
+            newSemId,
+            opDescription,
+        ) {
+            SharedTimetable.planImportForDestination(
+                snapshot = snap,
+                mode = effectiveMode,
+                existingSemester = selectedExistingSem,
+                baseFallbackSemester = baseSemester ?: selectedExistingSem,
+                imported = imported,
+                now = now,
+                description = opDescription,
+                newSemesterId = newSemId,
+                referenceName = effectiveRefName,
+                autoPrimaryName = autoPrimaryName,
+                fallbackWeek1Monday = todayMonday,
+                applySemesterMetadata = applySemesterMeta,
+                replaceImported = replaceImported,
+            )
+        }
+
+    MintCard {
+        Text(cardTitle, style = MaterialTheme.typography.titleMedium)
+        if (subtitleRes != null) {
+            Text(
+                stringResource(subtitleRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            stringResource(R.string.share_import_summary, imported.courses.size, imported.exceptions.size),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null && imported.maxWeek > selectedExistingSem.totalWeeks && !applySemesterMeta) {
+            Text(
+                stringResource(R.string.import_weeks_exceed, imported.maxWeek, selectedExistingSem.totalWeeks),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+
+    ImportDestinationSection(
+        activeSemesters = activeSemesters,
+        mode = effectiveMode,
+        onModeChange = onTargetModeChange,
+        selectedSemesterId = selectedExistingSem?.id,
+        onSelectedSemesterIdChange = onSelectedSemesterIdChange,
+        referenceName = referenceName,
+        onReferenceNameChange = onReferenceNameChange,
+        replaceImported = replaceImported,
+        onReplaceImportedChange = onReplaceImportedChange,
+        autoPrimaryName = autoPrimaryName,
+        autoPrimaryWeek1 = imported.suggestedWeek1Monday ?: todayMonday,
+    )
+
+    if (effectiveMode == ImportTargetMode.EXISTING_SEMESTER && selectedExistingSem != null) {
+        SemesterMetadataSwitchRow(
+            suggestedWeek1Monday = imported.suggestedWeek1Monday,
+            suggestedTotalWeeks = imported.suggestedTotalWeeks,
+            suggestedPeriodCount = imported.suggestedPeriods.size,
+            compareSemester = selectedExistingSem,
+            titleRes = metaSwitchTitleRes,
+            checked = applySemesterMeta,
+            onCheckedChange = { applySemesterMeta = it },
+        )
+    }
+
+    ImportWarningsList(skipped = imported.skipped, warnings = warnings)
+
+    val targetSemesterId =
+        resolveImportTargetSemesterId(
+            mode = effectiveMode,
+            selectedExistingSemesterId = selectedExistingSem?.id,
+            newSemesterId = newSemId,
+        )
+    val isRefDestination = effectiveMode == ImportTargetMode.NEW_REFERENCE
+    ImportCommitActions(
+        cs = cs,
+        snap = snap,
+        committed = committed,
+        onCommitted = { committed = true },
+        canPreview = !isRefDestination,
+        isRefDestination = isRefDestination,
+        isTimetableImport = true,
+        targetTab = Tab.TIMETABLE,
+        targetSemesterId = targetSemesterId,
+        onPickAgain = onPickAgain,
+    )
+}
+
+@Composable
+private fun SemesterMetadataSwitchRow(
+    suggestedWeek1Monday: LocalDate?,
+    suggestedTotalWeeks: Int?,
+    suggestedPeriodCount: Int,
+    compareSemester: Semester?,
+    titleRes: Int,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val hasMeta =
+        (suggestedWeek1Monday != null && suggestedWeek1Monday != compareSemester?.week1Monday) ||
+            (suggestedTotalWeeks != null && suggestedTotalWeeks != compareSemester?.totalWeeks) ||
+            suggestedPeriodCount > 0
+    if (!hasMeta) return
+    val ctx = LocalContext.current
+    val resources = LocalResources.current
+    val parts =
+        buildList {
+            suggestedWeek1Monday?.let { add(resources.getString(R.string.import_meta_week1, ctx.fullDate(it))) }
+            suggestedTotalWeeks?.let { add(resources.getString(R.string.import_meta_weeks, it)) }
+            if (suggestedPeriodCount > 0) add(resources.getString(R.string.import_meta_periods, suggestedPeriodCount))
+        }
+    SwitchRow(
+        title = stringResource(titleRes),
+        subtitle =
+            if (parts.isNotEmpty()) {
+                stringResource(R.string.import_wakeup_meta_detail, parts.joinToString(" · "))
+            } else {
+                null
+            },
+        checked = checked,
+        onChange = onCheckedChange,
+    )
+}
+
+@Composable
+private fun ImportWarningsList(
+    skipped: List<String>,
+    warnings: List<String>,
+) {
+    if (skipped.isNotEmpty()) {
+        Text(
+            stringResource(R.string.import_skipped, skipped.size, skipped.take(3).joinToString("、")),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    warnings.take(5).forEach { w ->
+        Text("· $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ImportCommitActions(
+    cs: ChangeSet,
+    snap: Snapshot,
+    committed: Boolean,
+    onCommitted: () -> Unit,
+    canPreview: Boolean,
+    isRefDestination: Boolean,
+    isTimetableImport: Boolean,
+    targetTab: Tab,
+    targetSemesterId: String?,
+    showChangeList: Boolean = false,
+    onPickAgain: (() -> Unit)? = null,
+) {
+    val resources = LocalResources.current
+    val app = LocalApp.current
+    val nav = LocalNav.current
+    val actions = LocalActions.current
+
+    ImportActionFooter(
+        cs = cs,
+        committed = committed,
+        canPreview = canPreview,
+        applyLabelRes = if (isRefDestination && isTimetableImport) R.string.import_reference_apply else R.string.apply_changes,
+        onPreview = {
+            app.advanced.stagePreview(cs, showOnTimetable = true)
+            finishImportNavigation(nav, Tab.TIMETABLE, targetSemesterId)
+        },
+        onApply = {
+            if (committed) return@ImportActionFooter
+            onCommitted()
+            actions.feedback(FeedbackEvent.SUCCESS)
+            actions.commit(cs, resources.getString(R.string.imported_toast))
+            finishImportNavigation(nav, targetTab, targetSemesterId)
+        },
+        previewContent =
+            if (showChangeList) {
+                {
+                    ChangeList(cs, snap)
+                    Spacer(Modifier.height(4.dp))
+                }
+            } else {
+                null
+            },
+    )
+
+    if (onPickAgain != null) {
+        FilledTonalButton(
+            enabled = !committed,
+            onClick = onPickAgain,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.import_pick_again)) }
     }
 }
 

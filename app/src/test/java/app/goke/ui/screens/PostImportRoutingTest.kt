@@ -31,6 +31,9 @@ import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.export.SharedCourse
+import app.goke.core.export.SharedSemester
+import app.goke.core.export.SharedTimetablePayload
 import app.goke.core.importer.CourseCsvImporter
 import app.goke.core.importer.ImportTargetMode
 import app.goke.core.model.Course
@@ -490,5 +493,103 @@ class PostImportRoutingTest {
 
         assertNull(nav.pendingSemesterId)
         assertFalse(app.advanced.state.value.previewOnTimetable)
+    }
+
+    @Test
+    fun `ImportScreen timetable JSON renders shared plan section, metadata switch, week warning, and commits`() {
+        val primary =
+            Semester(
+                id = "sem-primary-json",
+                name = "2026 主课表",
+                week1Monday = LocalDate.of(2026, 9, 7),
+                totalWeeks = 16,
+                isCurrent = true,
+                isReference = false,
+                updatedAt = 10L,
+            )
+        seedSemesters(primary)
+
+        val payload =
+            SharedTimetablePayload(
+                name = "软件工程课表",
+                updatedAt = 20L,
+                semester =
+                    SharedSemester(
+                        name = "2026 秋季",
+                        week1Monday = "2026-09-07",
+                        totalWeeks = 20,
+                        periods = emptyList(),
+                    ),
+                courses =
+                    listOf(
+                        SharedCourse(
+                            name = "编译原理",
+                            teacher = "张老师",
+                            room = "A201",
+                            dayOfWeek = 2,
+                            startPeriod = 3,
+                            endPeriod = 4,
+                            weeks = listOf(1, 2, 18),
+                            colorIndex = 0,
+                            kind = "COURSE",
+                            note = "",
+                        ),
+                    ),
+            )
+        val jsonFile = File(ctx.cacheDir, "timetable_share.json")
+        jsonFile.writeText(payload.toJson())
+
+        val nav = Nav(initialTab = Tab.ME)
+        nav.push(Route.Import(uri = Uri.fromFile(jsonFile).toString(), targetSemesterId = primary.id))
+
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val actions = remember(nav) { Actions(app, scope, nav) }
+            CompositionLocalProvider(
+                LocalApp provides app,
+                LocalNav provides nav,
+                LocalActions provides actions,
+            ) {
+                GokeTheme(Settings()) {
+                    ImportScreen(
+                        uri = Uri.fromFile(jsonFile).toString(),
+                        onBack = { nav.pop() },
+                        targetSemesterId = primary.id,
+                    )
+                }
+            }
+        }
+
+        val subtitle = ctx.getString(R.string.import_kind_timetable_json)
+        val weeksExceed = ctx.getString(R.string.import_weeks_exceed, 18, 16)
+        val metaToggle = ctx.getString(R.string.import_wakeup_apply_meta)
+        val applyLabel = ctx.getString(R.string.apply_changes)
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText(subtitle).fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithText(metaToggle).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        rule.onNodeWithText(subtitle).assertIsDisplayed()
+        rule.onNodeWithText(weeksExceed).assertIsDisplayed()
+        rule.onNodeWithText(metaToggle).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(ctx.getString(R.string.import_pick_again)).performScrollTo().assertIsDisplayed()
+
+        // Capture visual verification screenshot of TimetableImportPlanSection
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val out = File("/tmp/import_screen_timetable_json_plan.png")
+        out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(out.exists() && out.length() > 0L)
+
+        // Enabling semester metadata toggle clears the week-overflow warning
+        rule.onNodeWithText(metaToggle).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(weeksExceed).assertCountEquals(0)
+
+        rule.onNodeWithText(applyLabel).performScrollTo().performClick()
+        rule.waitForIdle()
+
+        assertEquals(Tab.TIMETABLE, nav.tab)
+        assertEquals(primary.id, nav.pendingSemesterId)
+        assertFalse(nav.onRoute)
     }
 }
