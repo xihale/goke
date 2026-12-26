@@ -148,8 +148,8 @@ fun McpScreen(onBack: () -> Unit) {
 
             AnimatedVisibility(
                 visible = state.lastError != null,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
             ) {
                 state.lastError?.let { err ->
                     val mappedMessage = ErrorMessageMapper.mapMessage(err)
@@ -189,8 +189,8 @@ fun McpScreen(onBack: () -> Unit) {
                         )
                         AnimatedVisibility(
                             visible = state.prefs.allowLan,
-                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                         ) {
                             Text(
                                 stringResource(R.string.mcp_lan_http_warning),

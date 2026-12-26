@@ -1,8 +1,6 @@
 package app.goke.core.importer
 
-import app.goke.core.model.Course
 import app.goke.core.model.Semester
-import app.goke.core.model.Source
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 
@@ -58,16 +56,6 @@ object CourseCsvImporter {
         val weeks: Int,
     )
 
-    private data class RawEntry(
-        val name: String,
-        val dayOfWeek: Int,
-        val startPeriod: Int,
-        val endPeriod: Int,
-        val teacher: String,
-        val room: String,
-        val weeks: Set<Int>,
-    )
-
     /** 生成带 UTF-8 BOM 的 7 列课程模板文本（含 1 条示例课程，可直接回导）。 */
     fun templateCsv(): String =
         buildString {
@@ -99,7 +87,7 @@ object CourseCsvImporter {
         val cols = resolveColumns(rows.first()) ?: return ImportResult.failure("missing_course_csv_header")
         val warnings = mutableListOf<String>()
         val skipped = mutableListOf<String>()
-        val entries = mutableListOf<RawEntry>()
+        val accumulator = CourseSlotAccumulator()
 
         for (index in 1 until rows.size) {
             val row = rows[index]
@@ -140,23 +128,24 @@ object CourseCsvImporter {
             val teacher = cols.teacher?.let { row.getOrNull(it)?.trim().orEmpty() }.orEmpty()
             val room = cols.room?.let { row.getOrNull(it)?.trim().orEmpty() }.orEmpty()
 
-            entries +=
-                RawEntry(
+            accumulator.add(
+                CourseSlotKey(
                     name = name,
+                    teacher = teacher,
+                    room = room,
                     dayOfWeek = dayOfWeek,
                     startPeriod = startPeriod,
                     endPeriod = endPeriod,
-                    teacher = teacher,
-                    room = room,
-                    weeks = weeks,
-                )
+                ),
+                weeks = weeks,
+            )
         }
 
-        if (entries.isEmpty()) {
+        if (accumulator.isEmpty()) {
             return ImportResult(null, warnings, listOf("no_courses"))
         }
 
-        return ImportResult(buildTimetableImport(entries, semester, now, ids, skipped), warnings)
+        return ImportResult(accumulator.build(semester, now, ids, skipped), warnings)
     }
 
     internal fun parseDayOfWeek(raw: String): Int? {
@@ -344,50 +333,6 @@ object CourseCsvImporter {
             .trim()
             .lowercase()
             .replace(Regex("[\\s_\\-()（）]"), "")
-
-    private fun buildTimetableImport(
-        entries: List<RawEntry>,
-        semester: Semester,
-        now: Long,
-        ids: IdGenerator,
-        skipped: List<String>,
-    ): TimetableImport {
-        data class Key(
-            val name: String,
-            val room: String,
-            val teacher: String,
-            val dayOfWeek: Int,
-            val startPeriod: Int,
-            val endPeriod: Int,
-        )
-
-        val byKey = LinkedHashMap<Key, MutableSet<Int>>()
-        for (e in entries) {
-            val key = Key(e.name, e.room, e.teacher, e.dayOfWeek, e.startPeriod, e.endPeriod)
-            byKey.getOrPut(key) { sortedSetOf() } += e.weeks
-        }
-
-        val colors = Palette.assign(byKey.keys.map { it.name })
-        val courses =
-            byKey.map { (k, weeks) ->
-                Course(
-                    id = ids.next(),
-                    semesterId = semester.id,
-                    name = k.name,
-                    room = k.room,
-                    teacher = k.teacher,
-                    dayOfWeek = k.dayOfWeek,
-                    startPeriod = k.startPeriod,
-                    endPeriod = k.endPeriod,
-                    weeks = weeks,
-                    colorIndex = colors[k.name] ?: 0,
-                    source = Source.IMPORT,
-                    updatedAt = now,
-                )
-            }
-        val maxWeek = courses.flatMap { it.weeks }.maxOrNull() ?: 0
-        return TimetableImport(courses = courses, maxWeek = maxWeek, skipped = skipped)
-    }
 
     /** RFC 4180 CSV/TSV 解析器：支持引号包裹字段、转义双引号及引号内逗号/换行。 */
     internal fun parseCsvRows(text: String): List<List<String>> {

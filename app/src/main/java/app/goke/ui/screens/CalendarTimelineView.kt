@@ -404,8 +404,8 @@ internal fun CalendarTimelineView(
             // 2. Tap-to-place active banner (accessible one-handed fallback)
             AnimatedVisibility(
                 visible = tapToPlaceTask != null,
-                enter = fadeIn(MintTheme.spec()) + expandVertically(MintTheme.spec()),
-                exit = fadeOut(MintTheme.spec()) + shrinkVertically(MintTheme.spec()),
+                enter = fadeIn(MintTheme.effects()) + expandVertically(),
+                exit = fadeOut(MintTheme.effects()) + shrinkVertically(),
             ) {
                 tapToPlaceTask?.let { pendingTask ->
                     Surface(
@@ -1540,8 +1540,8 @@ private fun UnscheduledTodoDrawer(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn(MintTheme.spec()) + expandVertically(MintTheme.spec()),
-                exit = fadeOut(MintTheme.spec()) + shrinkVertically(MintTheme.spec()),
+                enter = fadeIn(MintTheme.effects()) + expandVertically(),
+                exit = fadeOut(MintTheme.effects()) + shrinkVertically(),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Filter tabs: Today / Inbox / All + quick-create trigger

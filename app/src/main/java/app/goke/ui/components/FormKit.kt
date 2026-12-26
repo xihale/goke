@@ -5,9 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -176,7 +175,7 @@ fun TonalField(
             focused -> scheme.primary.copy(alpha = 0.65f)
             else -> Color.Transparent
         },
-        MintTheme.press(),
+        MintTheme.fastEffects(),
         label = "field-border",
     )
     val outerVerticalPad = if (label.isNotBlank() || supporting != null || containerColor != Color.Transparent) 4.dp else 0.dp
@@ -438,6 +437,7 @@ fun <T> SegmentedPill(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     if (options.isEmpty()) return
     val maxIndex = (options.size - 1).coerceAtLeast(0).toFloat()
@@ -457,22 +457,13 @@ fun <T> SegmentedPill(
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentSelected by rememberUpdatedState(selectedIndex)
 
-    val pressSpec = MintTheme.press<Float>()
     val liquidSpec =
-        remember(reduce, pressSpec) {
-            if (reduce) {
-                pressSpec
-            } else {
-                spring(dampingRatio = 0.72f, stiffness = 480f, visibilityThreshold = 0.001f)
-            }
+        remember(reduce) {
+            MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.001f)
         }
     val liftSpec =
-        remember(reduce, pressSpec) {
-            if (reduce) {
-                pressSpec
-            } else {
-                spring(dampingRatio = 0.78f, stiffness = 520f, visibilityThreshold = 0.005f)
-            }
+        remember(reduce) {
+            MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.005f)
         }
     LaunchedEffect(rawIndex, reduce, isDragging) {
         if (isDragging) return@LaunchedEffect
@@ -486,6 +477,9 @@ fun <T> SegmentedPill(
             }
         }
     }
+    LaunchedEffect(enabled) {
+        if (!enabled) isDragging = false
+    }
     LaunchedEffect(isDragging, reduce) {
         val target = if (isDragging && !reduce) 1f else 0f
         if (reduce) {
@@ -494,6 +488,12 @@ fun <T> SegmentedPill(
             dragLift.animateTo(target, liftSpec)
         }
     }
+
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.5f,
+        animationSpec = MintTheme.fastEffects(),
+        label = "seg-pill-alpha",
+    )
 
     val scheme = MaterialTheme.colorScheme
     val labelStyle = MaterialTheme.typography.labelLarge
@@ -520,9 +520,10 @@ fun <T> SegmentedPill(
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .heightIn(min = 48.dp)
+            .graphicsLayer { alpha = contentAlpha }
             .onSizeChanged { trackWidthPx = it.width.toFloat() }
-            .pointerInput(options.size, reduce) {
-                if (options.size <= 1) return@pointerInput
+            .pointerInput(options.size, reduce, enabled) {
+                if (!enabled || options.size <= 1) return@pointerInput
                 var dragStartIndex = 0f
                 var totalDragPx = 0f
                 detectHorizontalDragGestures(
@@ -633,6 +634,7 @@ fun <T> SegmentedPill(
                         .clip(CircleShape)
                         .selectable(
                             selected = on,
+                            enabled = enabled,
                             interactionSource = interaction,
                             indication = null,
                             role = Role.RadioButton,
@@ -642,7 +644,7 @@ fun <T> SegmentedPill(
                 ) {
                     Text(
                         label,
-                        modifier = Modifier.mintPressScale(interaction, 0.96f).padding(horizontal = 4.dp),
+                        modifier = Modifier.mintPressScale(interaction, 0.96f, enabled = enabled).padding(horizontal = 4.dp),
                         style = labelStyle,
                         color = fg,
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
@@ -1068,22 +1070,14 @@ fun MintDialogOverlay(
             } else {
                 progress.animateTo(
                     1f,
-                    spring(
-                        dampingRatio = 0.90f,
-                        stiffness = 680f,
-                        visibilityThreshold = 0.001f,
-                    ),
+                    MintTheme.overlayEnterSpec(reduce, visibilityThreshold = 0.001f),
                 )
             }
         } else {
             if (!reduce && progress.value > 0.001f) {
                 progress.animateTo(
                     0f,
-                    spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 980f,
-                        visibilityThreshold = 0.002f,
-                    ),
+                    MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
                 )
             } else {
                 progress.snapTo(0f)
@@ -1107,11 +1101,7 @@ fun MintDialogOverlay(
                     if (predictiveProgress.value > 0f && !reduce) {
                         predictiveProgress.animateTo(
                             0f,
-                            spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = 1400f,
-                                visibilityThreshold = 0.001f,
-                            ),
+                            MintTheme.pressSpec(reduce, visibilityThreshold = 0.001f),
                         )
                     } else {
                         predictiveProgress.snapTo(0f)
@@ -1231,22 +1221,14 @@ fun MintSheetOverlay(
             } else {
                 progress.animateTo(
                     1f,
-                    spring(
-                        dampingRatio = 0.92f,
-                        stiffness = 620f,
-                        visibilityThreshold = 0.001f,
-                    ),
+                    MintTheme.overlayEnterSpec(reduce, visibilityThreshold = 0.001f),
                 )
             }
         } else {
             if (!reduce && progress.value > 0.001f) {
                 progress.animateTo(
                     0f,
-                    spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 920f,
-                        visibilityThreshold = 0.002f,
-                    ),
+                    MintTheme.tuckExitSpec(reduce, visibilityThreshold = 0.002f),
                 )
             } else {
                 progress.snapTo(0f)
@@ -1276,11 +1258,7 @@ fun MintSheetOverlay(
                         if (predictiveProgress.value > 0f && !reduce) {
                             predictiveProgress.animateTo(
                                 0f,
-                                spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = 1400f,
-                                    visibilityThreshold = 0.001f,
-                                ),
+                                MintTheme.pressSpec(reduce, visibilityThreshold = 0.001f),
                             )
                         } else {
                             predictiveProgress.snapTo(0f)
@@ -1320,7 +1298,7 @@ fun MintSheetOverlay(
                     if (currentReduce) {
                         dragOffsetY.snapTo(0f)
                     } else {
-                        dragOffsetY.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 750f))
+                        dragOffsetY.animateTo(0f, MintTheme.gestureSettleSpec(currentReduce))
                     }
                 }
                 currentOnConfirm()
@@ -1332,7 +1310,7 @@ fun MintSheetOverlay(
                 if (currentReduce) {
                     dragOffsetY.snapTo(0f)
                 } else {
-                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 750f))
+                    dragOffsetY.animateTo(0f, MintTheme.gestureSettleSpec(reduce))
                 }
             }
         }

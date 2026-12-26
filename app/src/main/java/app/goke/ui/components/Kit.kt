@@ -2,12 +2,13 @@ package app.goke.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -140,6 +141,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import app.goke.R
@@ -619,7 +621,7 @@ fun SectionLabel(
             modifier = Modifier.weight(1f, fill = false),
         )
         if (trailing != null) {
-            val fade = MintTheme.spec<Float>()
+            val fade = MintTheme.fastEffects<Float>()
             AnimatedContent(
                 trailing,
                 transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
@@ -811,7 +813,7 @@ private class MintCheckNode(
                         if (anim.value != progress) {
                             anim.snapTo(progress)
                         }
-                        anim.animateTo(target, PressScaleSpec) {
+                        anim.animateTo(target, MintTheme.pressSpec(reduceMotion)) {
                             progress = value
                             invalidateDraw()
                         }
@@ -823,7 +825,7 @@ private class MintCheckNode(
                     burstJob =
                         coroutineScope.launch {
                             burst.snapTo(0f)
-                            burst.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing)) {
+                            burst.animateTo(1f, MintTheme.burstSpec(reduceMotion)) {
                                 burstProgress = value
                                 invalidateDraw()
                             }
@@ -1050,22 +1052,13 @@ fun FloatingNavBar(
     val currentSelected by rememberUpdatedState(selectedIndex)
 
     // 哑光滑动透镜阻尼弹簧：参考 mini-bangumi ZenFloatingBottomBar，减少动画时直接吸附
-    val pressSpec = MintTheme.press<Float>()
     val slideSpec =
-        remember(reduce, pressSpec) {
-            if (reduce) {
-                pressSpec
-            } else {
-                spring(dampingRatio = 0.78f, stiffness = 380f, visibilityThreshold = 0.001f)
-            }
+        remember(reduce) {
+            MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.001f)
         }
     val liftSpec =
-        remember(reduce, pressSpec) {
-            if (reduce) {
-                pressSpec
-            } else {
-                spring(dampingRatio = 0.82f, stiffness = 420f, visibilityThreshold = 0.005f)
-            }
+        remember(reduce) {
+            MintTheme.liquidGlideSpec<Float>(reduce, visibilityThreshold = 0.005f)
         }
 
     val isMoving by
@@ -1634,8 +1627,6 @@ fun Modifier.mintPressable(
         )
 }
 
-private val PressScaleSpec = spring<Float>(dampingRatio = 1f, stiffness = 1400f)
-
 /**
  * 按压几何回弹：基于 DrawModifierNode 按需监听与绘制，未按下时零协程、零动画对象、零硬件图层；
  * 仅在按压与回弹期间通过 Canvas scale 缩放绘制内容，静止态直接 drawContent()。
@@ -1663,8 +1654,8 @@ private class PressScaleNode(
     private var pressedScale: Float,
     private var enabled: Boolean,
 ) : Modifier.Node(),
-    DrawModifierNode,
-    CompositionLocalConsumerModifierNode {
+    CompositionLocalConsumerModifierNode,
+    DrawModifierNode {
     private var currentScale: Float = 1f
     private var collectJob: Job? = null
     private var animJob: Job? = null
@@ -1758,7 +1749,7 @@ private class PressScaleNode(
                 if (anim.value != currentScale) {
                     anim.snapTo(currentScale)
                 }
-                anim.animateTo(target, PressScaleSpec) {
+                anim.animateTo(target, MintTheme.pressSpec(reduce)) {
                     currentScale = value
                     invalidateDraw()
                 }
@@ -1882,8 +1873,8 @@ fun MintFab(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(MintTheme.spec()) + scaleIn(initialScale = 0.6f, animationSpec = MintTheme.spec()),
-        exit = fadeOut(MintTheme.spec()) + scaleOut(targetScale = 0.6f, animationSpec = MintTheme.spec()),
+        enter = fadeIn(MintTheme.effects()) + scaleIn(initialScale = 0.6f, animationSpec = MintTheme.spec()),
+        exit = fadeOut(MintTheme.effects()) + scaleOut(targetScale = 0.6f, animationSpec = MintTheme.spec()),
         modifier = modifier,
     ) {
         val interaction = remember { MutableInteractionSource() }
@@ -2070,4 +2061,46 @@ fun MintErrorBanner(
             }
         }
     }
+}
+
+/**
+ * 面板、视图模式与空状态之间的统一淡入淡出切换原语：
+ * - 入场使用 [MintTheme.effects]（临界阻尼无过冲），退场使用 [MintTheme.fastEffects] 避免叠影拖尾；
+ * - 可选 [animateSize] 启用 [SizeTransform]（使用 [MintTheme.spec]）平滑过渡高度变化；
+ * - [LocalReduceMotion] 开启时退化为无过渡立即切换（`snap()`）。
+ */
+@Composable
+fun <T> MintContentSwap(
+    targetState: T,
+    modifier: Modifier = Modifier,
+    animateSize: Boolean = false,
+    contentAlignment: Alignment = Alignment.TopStart,
+    label: String = "mint-content-swap",
+    contentKey: (targetState: T) -> Any? = { it },
+    content: @Composable AnimatedContentScope.(T) -> Unit,
+) {
+    val reduce = LocalReduceMotion.current
+    val enterSpec = MintTheme.effects<Float>()
+    val exitSpec = MintTheme.fastEffects<Float>()
+    val sizeSpec = MintTheme.spec<IntSize>()
+    AnimatedContent(
+        targetState = targetState,
+        modifier = modifier,
+        transitionSpec = {
+            if (reduce) {
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            } else {
+                val transition = fadeIn(enterSpec) togetherWith fadeOut(exitSpec)
+                if (animateSize) {
+                    transition.using(SizeTransform(clip = true) { _, _ -> sizeSpec })
+                } else {
+                    transition.using(null)
+                }
+            }
+        },
+        contentAlignment = contentAlignment,
+        label = label,
+        contentKey = contentKey,
+        content = content,
+    )
 }

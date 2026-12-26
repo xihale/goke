@@ -6,8 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +27,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +64,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCheck
+import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Sync
@@ -339,7 +337,6 @@ private fun SubscriptionFeedRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubscriptionEditorSheet(
     initial: CalendarSubscription?,
@@ -496,19 +493,12 @@ private fun SubscriptionEditorSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (opt in SubscriptionRefreshInterval.entries) {
-                        FilterChip(
-                            selected = interval == opt,
-                            onClick = { interval = opt },
-                            enabled = !saving,
-                            label = { Text(intervalLabel(resources, opt)) },
-                        )
-                    }
-                }
+                SegmentedPill(
+                    options = SubscriptionRefreshInterval.entries.map { it to intervalLabel(resources, it) },
+                    selected = interval,
+                    onSelect = { interval = it },
+                    enabled = !saving,
+                )
             }
 
             Spacer(Modifier.height(4.dp))

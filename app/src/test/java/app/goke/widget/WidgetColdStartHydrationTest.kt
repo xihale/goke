@@ -31,6 +31,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
@@ -43,12 +45,14 @@ class WidgetColdStartHydrationTest {
         app = ApplicationProvider.getApplicationContext()
         WidgetKit.coldStartHydrationTimeoutMs = WidgetKit.COLD_START_HYDRATION_TIMEOUT_MS
         WidgetKit.onColdStartHydrationFinishedForTest = null
+        WidgetKit.onAsyncBroadcastFinishedForTest = null
     }
 
     @After
     fun tearDown() {
         WidgetKit.coldStartHydrationTimeoutMs = WidgetKit.COLD_START_HYDRATION_TIMEOUT_MS
         WidgetKit.onColdStartHydrationFinishedForTest = null
+        WidgetKit.onAsyncBroadcastFinishedForTest = null
         ScheduleWidgetProvider.onBuildRowsForTest = null
         TodayWidgetProvider.onBuildRowsForTest = null
         NextWidgetProvider.onPickSummariesForTest = null
@@ -159,7 +163,9 @@ class WidgetColdStartHydrationTest {
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
             val id = shadowMgr.createWidget(ScheduleWidgetProvider::class.java, R.layout.widget_schedule_mini)
-            mgr.updateAppWidgetOptions(id, miniOptions())
+            awaitAsyncBroadcast {
+                mgr.updateAppWidgetOptions(id, miniOptions())
+            }
 
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
@@ -243,7 +249,9 @@ class WidgetColdStartHydrationTest {
             val mgr = AppWidgetManager.getInstance(app)
             val shadowMgr = shadowOf(mgr)
             val id = shadowMgr.createWidget(TodayWidgetProvider::class.java, R.layout.widget_today_mini)
-            mgr.updateAppWidgetOptions(id, miniOptions())
+            awaitAsyncBroadcast {
+                mgr.updateAppWidgetOptions(id, miniOptions())
+            }
 
             val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val shadowAm = shadowOf(am)
@@ -351,6 +359,17 @@ class WidgetColdStartHydrationTest {
         shadowAm.scheduledAlarms.toList().forEach { alarm ->
             @Suppress("DEPRECATION")
             alarm.operation?.let(am::cancel)
+        }
+    }
+
+    private fun awaitAsyncBroadcast(action: () -> Unit) {
+        val latch = CountDownLatch(1)
+        WidgetKit.onAsyncBroadcastFinishedForTest = { latch.countDown() }
+        try {
+            action()
+            assertTrue("Async widget broadcast did not finish in time", latch.await(5, TimeUnit.SECONDS))
+        } finally {
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
         }
     }
 

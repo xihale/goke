@@ -834,8 +834,8 @@ fun TimetableScreen() {
                         }
                         AnimatedVisibility(
                             visible = syncDiff == null && pager.currentPage + 1 != currentWeek && currentWeek in 1..sem.totalWeeks,
-                            enter = fadeIn(MintTheme.spec()) + expandHorizontally(MintTheme.spec()),
-                            exit = fadeOut(MintTheme.spec()) + shrinkHorizontally(MintTheme.spec()),
+                            enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
+                            exit = fadeOut(MintTheme.effects()) + shrinkHorizontally(MintTheme.spec()),
                         ) {
                             Box(
                                 Modifier
@@ -945,8 +945,8 @@ fun TimetableScreen() {
 
                 AnimatedVisibility(
                     visible = !isViewingPrimary,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     TimetableViewingBanner(
                         semester = sem,
@@ -961,8 +961,8 @@ fun TimetableScreen() {
 
                 AnimatedVisibility(
                     visible = previewCs != null,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     previewCs?.let {
                         PreviewBanner(
@@ -992,8 +992,8 @@ fun TimetableScreen() {
 
                 AnimatedVisibility(
                     visible = syncDiff != null,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     syncDiff?.let { diff ->
                         SyncDiffStatusStrip(
@@ -1005,8 +1005,8 @@ fun TimetableScreen() {
 
                 AnimatedVisibility(
                     visible = pickingRescheduleFor != null,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     pickingRescheduleFor?.let { occ ->
                         ReschedulePickBanner(
@@ -1018,8 +1018,8 @@ fun TimetableScreen() {
 
                 AnimatedVisibility(
                     visible = cancelledInViewedWeek.isNotEmpty() && previewCs == null && syncDiff == null && pickingRescheduleFor == null,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     CancelledWeekStrip(
                         count = cancelledInViewedWeek.size,
@@ -1029,8 +1029,8 @@ fun TimetableScreen() {
 
                 AnimatedVisibility(
                     visible = !hasSemesterCourses && previewCs == null && !emptyBannerDismissed && !isViewingReference,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     EmptyTimetableBanner(
                         onImportJxfw = { nav.push(Route.Jxfw()) },
@@ -1040,8 +1040,8 @@ fun TimetableScreen() {
                 }
                 AnimatedVisibility(
                     visible = !hasSemesterCourses && previewCs == null && (emptyBannerDismissed || isViewingReference),
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 ) {
                     Text(
                         stringResource(R.string.timetable_empty_gesture_hint),
@@ -2823,7 +2823,7 @@ internal fun WeekGrid(
                         )
                         val highlightRingAlpha by animateFloatAsState(
                             targetValue = if (isDiffHighlighted) 1f else 0f,
-                            animationSpec = MintTheme.press(),
+                            animationSpec = MintTheme.fastEffects(),
                             label = "diff-highlight-ring",
                         )
                         val colWPx = with(gridDensity) { colW.toPx() }
@@ -3008,7 +3008,7 @@ internal fun WeekGrid(
                     }
                     // 框选高亮：出现带一拍淡入，不突兀
                     box?.let { b ->
-                        val boxAlpha by animateFloatAsState(if (box != null) 1f else 0f, MintTheme.spec(), label = "box-sel")
+                        val boxAlpha by animateFloatAsState(if (box != null) 1f else 0f, MintTheme.effects(), label = "box-sel")
                         val top = periodTop(b.first, n) + 2.dp
                         val bottom = periodTop(b.last, n) + rowH - 2.dp
                         val d1 = minOf(b.day1, b.day2)
@@ -3749,8 +3749,8 @@ internal fun TaskBlock(
         // 拖起来才出现的抓手：上边 = 改开始时间，下边 = 改结束时间；缩放淡入出现
         AnimatedVisibility(
             visible = active,
-            enter = scaleIn(initialScale = 0.5f, animationSpec = MintTheme.spec()) + fadeIn(MintTheme.spec()),
-            exit = scaleOut(targetScale = 0.5f, animationSpec = MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            enter = scaleIn(initialScale = 0.5f, animationSpec = MintTheme.spec()) + fadeIn(MintTheme.effects()),
+            exit = scaleOut(targetScale = 0.5f, animationSpec = MintTheme.spec()) + fadeOut(MintTheme.effects()),
             modifier = Modifier.align(Alignment.Center).fillMaxSize(),
         ) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.CenterHorizontally) {

@@ -45,6 +45,7 @@ import app.goke.notify.ReminderScheduler
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.theme.mintColors
 import app.goke.ui.theme.resolveColorScheme
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -72,6 +73,8 @@ internal object WidgetKit {
     internal const val COLD_START_HYDRATION_TIMEOUT_MS = 5_000L
     internal var coldStartHydrationTimeoutMs: Long = COLD_START_HYDRATION_TIMEOUT_MS
     internal var onColdStartHydrationFinishedForTest: (() -> Unit)? = null
+    internal var asyncBroadcastDispatcher: CoroutineDispatcher = Dispatchers.IO
+    internal var onAsyncBroadcastFinishedForTest: (() -> Unit)? = null
 
     /** 等待仓库首启水合完成，受超时约束以避免超过 BroadcastReceiver 10s ANR 上限。 */
     internal suspend fun awaitRepoReady(app: GokeApp): Boolean {
@@ -110,6 +113,216 @@ internal object WidgetKit {
                     onColdStartHydrationFinishedForTest?.invoke()
                 }
             }
+        }
+    }
+
+    /** 通用响应式批量更新循环：空 ID 时跳过状态准备，更新后按需触发列表视图刷新。 */
+    @Suppress("DEPRECATION")
+    internal fun <S> updateResponsiveWidgets(
+        ctx: Context,
+        manager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        listViewId: Int? = null,
+        prepare: () -> S,
+        build: (widgetId: Int, size: SizeClass, state: S) -> RemoteViews,
+    ) {
+        if (appWidgetIds.isNotEmpty()) {
+            val state = prepare()
+            for (id in appWidgetIds) {
+                manager.updateAppWidget(
+                    id,
+                    buildResponsive(ctx, manager, id) { size -> build(id, size, state) },
+                )
+            }
+        }
+        if (listViewId != null) {
+            manager.notifyAppWidgetViewDataChanged(appWidgetIds, listViewId)
+        }
+    }
+
+    /** 仓库就绪型小组件的 `onUpdate` 共享实现：等待仓库水合、批量响应式更新、按需刷新列表并同步闹钟。 */
+    internal fun <S> onUpdateAfterRepoReady(
+        receiver: BroadcastReceiver,
+        ctx: Context,
+        manager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        listViewId: Int? = null,
+        prepare: (appCtx: Context, snap: Snapshot, st: Settings, now: LocalDateTime) -> S,
+        build: (appCtx: Context, widgetId: Int, snap: Snapshot, st: Settings, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
+    ) {
+        val ids = appWidgetIds.copyOf()
+        runAfterRepoReady(receiver, ctx) { appCtx, snap, st ->
+            val now = LocalDateTime.now()
+            updateResponsiveWidgets(
+                ctx = appCtx,
+                manager = manager,
+                appWidgetIds = ids,
+                listViewId = listViewId,
+                prepare = { prepare(appCtx, snap, st, now) },
+                build = { id, size, state -> build(appCtx, id, snap, st, now, size, state) },
+            )
+            syncTickAlarm(appCtx, snap, st)
+        }
+    }
+
+    /** 直读型小组件的批量更新共享实现：不等待 `runAfterRepoReady`，更新后按需刷新列表并同步闹钟。 */
+    internal fun <S> updateDirectWidgets(
+        ctx: Context,
+        manager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        listViewId: Int? = null,
+        rescheduleTick: Boolean = true,
+        prepare: (now: LocalDateTime) -> S,
+        build: (widgetId: Int, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
+    ) {
+        val now = LocalDateTime.now()
+        updateResponsiveWidgets(
+            ctx = ctx,
+            manager = manager,
+            appWidgetIds = appWidgetIds,
+            listViewId = listViewId,
+            prepare = { prepare(now) },
+            build = { id, size, state -> build(id, now, size, state) },
+        )
+        if (rescheduleTick) syncTickAlarm(ctx)
+    }
+
+    /** 直读型小组件的 `onAppWidgetOptionsChanged` 共享实现。 */
+    @Suppress("DEPRECATION")
+    internal fun <S> updateWidgetOptions(
+        ctx: Context,
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+        listViewId: Int? = null,
+        prepare: (now: LocalDateTime) -> S,
+        build: (now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
+    ) {
+        val now = LocalDateTime.now()
+        val state = prepare(now)
+        manager.updateAppWidget(
+            appWidgetId,
+            buildResponsive(ctx, newOptions) { size -> build(now, size, state) },
+        )
+        if (listViewId != null) {
+            manager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), listViewId)
+        }
+    }
+
+    /** 仓库就绪型小组件的 `onAppWidgetOptionsChanged` 共享实现。 */
+    internal fun <S> updateRepoWidgetOptions(
+        ctx: Context,
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+        listViewId: Int? = null,
+        prepare: (snap: Snapshot?, st: Settings, now: LocalDateTime) -> S,
+        build: (snap: Snapshot?, st: Settings, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
+    ) {
+        val app = ctx.gokeApp
+        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
+        val st = app.settings.value
+        updateWidgetOptions(
+            ctx = ctx,
+            manager = manager,
+            appWidgetId = appWidgetId,
+            newOptions = newOptions,
+            listViewId = listViewId,
+            prepare = { now -> prepare(snap, st, now) },
+            build = { now, size, state -> build(snap, st, now, size, state) },
+        )
+    }
+
+    /** 小组件全部移除时的共享 `onDisabled` 闹钟同步。 */
+    internal fun onProviderDisabled(
+        ctx: Context,
+        providerClass: Class<*>,
+    ) {
+        syncTickAlarm(ctx, excludingProvider = providerClass)
+    }
+
+    /** 仓库就绪型小组件的 `refreshAll` 共享实现。 */
+    internal fun <S> refreshAllRepoWidgets(
+        ctx: Context,
+        providerClass: Class<*>,
+        snap: Snapshot,
+        st: Settings,
+        rescheduleTick: Boolean = true,
+        listViewId: Int? = null,
+        prepare: (now: LocalDateTime) -> S,
+        build: (widgetId: Int, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
+    ) {
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val ids = mgr.getAppWidgetIds(ComponentName(ctx, providerClass))
+        if (ids.isEmpty()) return
+        val now = LocalDateTime.now()
+        updateResponsiveWidgets(
+            ctx = ctx,
+            manager = mgr,
+            appWidgetIds = ids,
+            listViewId = listViewId,
+            prepare = { prepare(now) },
+            build = { id, size, state -> build(id, now, size, state) },
+        )
+        if (rescheduleTick) syncTickAlarm(ctx, snap, st)
+    }
+
+    /** 直读型小组件的 `refreshAll` 共享实现。 */
+    internal fun <S> refreshAllDirectWidgets(
+        ctx: Context,
+        providerClass: Class<*>,
+        rescheduleTick: Boolean = true,
+        listViewId: Int? = null,
+        prepare: (now: LocalDateTime) -> S,
+        build: (widgetId: Int, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
+    ) {
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val ids = mgr.getAppWidgetIds(ComponentName(ctx, providerClass))
+        if (ids.isEmpty()) return
+        updateDirectWidgets(
+            ctx = ctx,
+            manager = mgr,
+            appWidgetIds = ids,
+            listViewId = listViewId,
+            rescheduleTick = rescheduleTick,
+            prepare = prepare,
+            build = build,
+        )
+    }
+
+    /**
+     * 无条件通过 `goAsync()` 将小组件广播回调派发至后台调度器执行（温/冷启动均不阻塞主线程）：
+     * 始终等待仓库就绪（受超时保护），并在 `finally` 中必调 `pending?.finish()` 防止 ANR。
+     */
+    internal fun runAsyncAfterRepoReady(
+        receiver: BroadcastReceiver,
+        context: Context,
+        block: (appCtx: Context, snap: Snapshot, st: Settings) -> Unit,
+    ) {
+        val app = context.gokeApp
+        val appCtx = context.applicationContext ?: context
+        val pending = receiver.goAsync()
+        try {
+            app.scope.launch(asyncBroadcastDispatcher) {
+                try {
+                    if (awaitRepoReady(app)) {
+                        block(appCtx, app.repo.snapshot.value, app.settings.value)
+                    }
+                } finally {
+                    try {
+                        pending?.finish()
+                    } finally {
+                        onAsyncBroadcastFinishedForTest?.invoke()
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            try {
+                pending?.finish()
+            } finally {
+                onAsyncBroadcastFinishedForTest?.invoke()
+            }
+            throw t
         }
     }
 
