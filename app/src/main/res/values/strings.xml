@@ -263,6 +263,8 @@
     <string name="conflict_title">时间冲突</string>
     <string name="conflict_count">%1$d 项</string>
     <string name="conflict_slot_title">这段时间有 %1$d 项安排</string>
+    <string name="conflict_after_hours_title">课后有 %1$d 项安排</string>
+    <string name="timetable_after_hours">课后</string>
     <string name="conflict_line">「%1$s」与「%2$s」在 %3$s 冲突</string>
     <string name="edit_timetable">编辑课表</string>
     <string name="timetable_empty_title">还没有课表</string>

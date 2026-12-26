@@ -194,6 +194,9 @@ class ChangeAndTodoTest {
         // 作息之外吸附到最近一节，课表上仍然看得见
         assertEquals(1..1, Agenda.blockRows(periods, LocalTime.of(7, 0), LocalTime.of(7, 30)))
         assertEquals(3..3, Agenda.blockRows(periods, LocalTime.of(22, 0), LocalTime.of(22, 30)))
+        // 跨午夜时段持续到当日最后一节
+        assertEquals(2..3, Agenda.blockRows(periods, LocalTime.of(9, 30), LocalTime.of(0, 30)))
+        assertEquals(3..3, Agenda.blockRows(periods, LocalTime.of(23, 30), LocalTime.of(0, 30)))
     }
 
     @Test fun `block without duration defaults to 30 minutes`() {
