@@ -174,6 +174,7 @@
     serverWorkStudy: null,
     workStudyRev: '',
     subscribedEvents: [],
+    subscribedEventsRev: '',
     wsWageTouched: savedHourlyWage !== null,
     wsOnePeriodOneHourTouched: savedOnePeriodOneHour !== null,
 
@@ -2529,6 +2530,7 @@
         state.serverWorkStudy = null;
         state.workStudyRev = '';
         state.subscribedEvents = [];
+        state.subscribedEventsRev = '';
       }
       let hasDataChanged = false;
       const changedKinds = new Set();
@@ -2549,6 +2551,7 @@
         if (state.cursor > 0) {
           if (state.parcelHighlightsRev) params.set('parcelHighlightsRev', state.parcelHighlightsRev);
           if (state.workStudyRev) params.set('workStudyRev', state.workStudyRev);
+          if (state.subscribedEventsRev) params.set('subscribedEventsRev', state.subscribedEventsRev);
         }
         const res = await apiFetch(`/api/v1/sync/pull?${params.toString()}`);
         if (!res.ok) throw new Error(`同步失败 (${res.status})`);
@@ -2572,6 +2575,9 @@
         }
         if (typeof payload.workStudyRev === 'string') {
           state.workStudyRev = payload.workStudyRev;
+        }
+        if (typeof payload.subscribedEventsRev === 'string') {
+          state.subscribedEventsRev = payload.subscribedEventsRev;
         }
         if (payload.parcelHighlights && typeof payload.parcelHighlights === 'object') {
           if (hasParcelHighlightsDiff(state.parcelHighlights, payload.parcelHighlights)) {

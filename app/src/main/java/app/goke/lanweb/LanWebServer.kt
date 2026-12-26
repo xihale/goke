@@ -5,6 +5,7 @@ import app.goke.core.change.ChangeSet
 import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
+import app.goke.core.model.Event
 import app.goke.core.model.Record
 import app.goke.core.model.Recurrence
 import app.goke.core.model.Semester
@@ -14,6 +15,7 @@ import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.EventExpander
+import app.goke.core.recurrence.EventOccurrence
 import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
@@ -54,6 +56,7 @@ import java.io.OutputStream
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -116,6 +119,11 @@ internal class LanWebServer(
         Boolean,
         LocalDateTime,
     ) -> WorkStudyMonthSummary = WorkStudyLogic::summarizeMonth,
+    private val subscribedEventsExpander: (
+        List<Event>,
+        LocalDate,
+        LocalDate,
+    ) -> List<EventOccurrence> = EventExpander::occurrences,
 ) {
     private val tcpServer =
         LocalTcpServer(
@@ -143,6 +151,9 @@ internal class LanWebServer(
     private val workStudyCacheLock = Any()
     private var workStudyCache: CachedWorkStudy? = null
     private var workStudyRevSeq: Long = 0L
+    private val subscribedEventsCacheLock = Any()
+    private var subscribedEventsCache: CachedSubscribedEvents? = null
+    private var subscribedEventsRevSeq: Long = 0L
 
     internal val reconcileDiffCount: Int
         get() = seqTracker.reconcileDiffCount
@@ -440,6 +451,7 @@ internal class LanWebServer(
             }
         val reqParcelRev = req.queryParams["parcelHighlightsRev"]?.trim()?.takeIf { it.isNotEmpty() }
         val reqWorkStudyRev = req.queryParams["workStudyRev"]?.trim()?.takeIf { it.isNotEmpty() }
+        val reqSubscribedRev = req.queryParams["subscribedEventsRev"]?.trim()?.takeIf { it.isNotEmpty() }
 
         repo.ready.first { it }
         val slice =
@@ -454,10 +466,12 @@ internal class LanWebServer(
         val wireRecords = slice.page.map { SyncCodec.encode(it.record).copy(seq = it.seq) }
         val parcelCached = getOrComputeParcelHighlights(slice.snapshot)
         val workStudyCached = getOrComputeWorkStudy(slice.snapshot)
+        val subscribedCached = getOrComputeSubscribedEvents()
 
         val isIncremental = since > 0L
         val includeParcelHighlights = !isIncremental || reqParcelRev != parcelCached.rev
         val includeWorkStudy = !isIncremental || reqWorkStudyRev != workStudyCached.rev
+        val includeSubscribedEvents = !isIncremental || reqSubscribedRev != subscribedCached.rev
 
         val resp =
             PullResponse(
@@ -468,7 +482,8 @@ internal class LanWebServer(
                 workStudy = if (includeWorkStudy) workStudyCached.summary else null,
                 parcelHighlightsRev = parcelCached.rev,
                 workStudyRev = workStudyCached.rev,
-                subscribedEvents = buildSubscribedEvents(),
+                subscribedEvents = if (includeSubscribedEvents) subscribedCached.items else null,
+                subscribedEventsRev = subscribedCached.rev,
             )
         val jsonBytes = PullResponseJson.encodeToString(PullResponse.serializer(), resp).toByteArray(Charsets.UTF_8)
         writeResponse(output, 200, "OK", extraHeaders = apiHeaders(), contentType = JSON_CONTENT_TYPE, body = jsonBytes)
@@ -601,14 +616,51 @@ internal class LanWebServer(
             next
         }
 
-    private fun buildSubscribedEvents(): List<SubscribedOverlayPullItem> {
-        val overlays = runCatching { subscribedEventsProvider() }.getOrDefault(emptyList())
+    private fun getOrComputeSubscribedEvents(): CachedSubscribedEvents =
+        synchronized(subscribedEventsCacheLock) {
+            val today = nowProvider().toLocalDate()
+            val cached = subscribedEventsCache
+            val overlaysResult = runCatching { subscribedEventsProvider() }
+            if (overlaysResult.isFailure) {
+                return CachedSubscribedEvents(
+                    overlays = emptyList(),
+                    today = today,
+                    items = emptyList(),
+                    rev = cached?.rev ?: "0",
+                )
+            }
+            val overlays = overlaysResult.getOrThrow()
+            if (cached != null && cached.today == today && (cached.overlays === overlays || cached.overlays == overlays)) {
+                return cached
+            }
+            val computed = buildSubscribedEvents(overlays, today)
+            val rev =
+                if (cached != null && cached.items == computed) {
+                    cached.rev
+                } else {
+                    subscribedEventsRevSeq += 1L
+                    subscribedEventsRevSeq.toString()
+                }
+            val next =
+                CachedSubscribedEvents(
+                    overlays = overlays,
+                    today = today,
+                    items = computed,
+                    rev = rev,
+                )
+            subscribedEventsCache = next
+            next
+        }
+
+    private fun buildSubscribedEvents(
+        overlays: List<SubscribedEvent>,
+        today: LocalDate,
+    ): List<SubscribedOverlayPullItem> {
         if (overlays.isEmpty()) return emptyList()
-        val today = nowProvider().toLocalDate()
         val from = today.minusDays(7)
         val to = today.plusDays(30)
         val metaById = overlays.associateBy { it.event.id }
-        val occurrences = EventExpander.occurrences(overlays.map { it.event }, from, to)
+        val occurrences = subscribedEventsExpander(overlays.map { it.event }, from, to)
         val out = ArrayList<SubscribedOverlayPullItem>(occurrences.size)
         for (occ in occurrences) {
             val meta = metaById[occ.event.id] ?: continue
@@ -1110,6 +1162,13 @@ internal class LanWebServer(
         val rev: String,
     )
 
+    private class CachedSubscribedEvents(
+        val overlays: List<SubscribedEvent>,
+        val today: LocalDate,
+        val items: List<SubscribedOverlayPullItem>,
+        val rev: String,
+    )
+
     @Serializable
     private data class SubscribedOverlayPullItem(
         val id: String,
@@ -1135,7 +1194,8 @@ internal class LanWebServer(
         val workStudy: WorkStudyPullSummary? = null,
         val parcelHighlightsRev: String,
         val workStudyRev: String,
-        val subscribedEvents: List<SubscribedOverlayPullItem> = emptyList(),
+        val subscribedEvents: List<SubscribedOverlayPullItem>? = null,
+        val subscribedEventsRev: String,
     )
 
     @Serializable

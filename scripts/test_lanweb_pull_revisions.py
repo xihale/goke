@@ -30,6 +30,23 @@ def _build_initial_sync_payload() -> dict:
         "more": False,
         "parcelHighlightsRev": "rev-p-1",
         "workStudyRev": "rev-ws-1",
+        "subscribedEventsRev": "rev-sub-1",
+        "subscribedEvents": [
+            {
+                "id": f"sub-ev-1@{today.isoformat()}",
+                "subscriptionId": "sub-holidays",
+                "subscriptionTitle": "校历订阅",
+                "title": "教务处校历提醒",
+                "date": today.isoformat(),
+                "startTime": "14:00",
+                "endTime": "15:00",
+                "allDay": False,
+                "location": "行政楼",
+                "note": "只读订阅测试",
+                "colorIndex": 2,
+                "readOnly": True,
+            }
+        ],
         "records": [
             {
                 "id": "sem-1",
@@ -168,21 +185,25 @@ class _RevisionMockHandler(http.server.BaseHTTPRequestHandler):
             since = int(qs.get("since", ["0"])[0])
             parcel_rev = qs.get("parcelHighlightsRev", [""])[0]
             ws_rev = qs.get("workStudyRev", [""])[0]
+            sub_rev = qs.get("subscribedEventsRev", [""])[0]
             if since == 0:
                 self._send_json(_build_initial_sync_payload())
             else:
-                # Minimal idle response omitting parcelHighlights & workStudy when revisions match
+                # Minimal idle response omitting derived payloads when revisions match
                 resp: dict = {
                     "cursor": since,
                     "more": False,
                     "records": [],
                     "parcelHighlightsRev": "rev-p-1",
                     "workStudyRev": "rev-ws-1",
+                    "subscribedEventsRev": "rev-sub-1",
                 }
                 if parcel_rev != "rev-p-1":
                     resp["parcelHighlights"] = _build_initial_sync_payload()["parcelHighlights"]
                 if ws_rev != "rev-ws-1":
                     resp["workStudy"] = _build_initial_sync_payload()["workStudy"]
+                if sub_rev != "rev-sub-1":
+                    resp["subscribedEvents"] = _build_initial_sync_payload()["subscribedEvents"]
                 self._send_json(resp)
         else:
             self.send_error(404)
@@ -233,6 +254,7 @@ class LanWebPullRevisionsTest(unittest.TestCase):
             self.assertEqual(self.server.pull_queries[0].get("since"), ["0"])
             self.assertNotIn("parcelHighlightsRev", self.server.pull_queries[0])
             self.assertNotIn("workStudyRev", self.server.pull_queries[0])
+            self.assertNotIn("subscribedEventsRev", self.server.pull_queries[0])
 
             # Check parcel highlight is displayed in tasks view
             page.locator('#nav-list .nav-item[data-view="tasks"]').click()
@@ -250,9 +272,15 @@ class LanWebPullRevisionsTest(unittest.TestCase):
             self.assertEqual(inc_query.get("since"), ["5"])
             self.assertEqual(inc_query.get("parcelHighlightsRev"), ["rev-p-1"])
             self.assertEqual(inc_query.get("workStudyRev"), ["rev-ws-1"])
+            self.assertEqual(inc_query.get("subscribedEventsRev"), ["rev-sub-1"])
 
             # Existing parcel highlight remains visible after omitted incremental pull
             self.assertIn("西四东侧3号丰巢", page.locator("#main-stage").inner_text())
+
+            # Existing subscribed event remains visible in today view after omitted incremental pull
+            page.locator('#nav-list .nav-item[data-view="today"]').click()
+            page.wait_for_selector("#main-stage")
+            self.assertIn("教务处校历提醒", page.locator("#main-stage").inner_text())
 
             # Existing work-study data remains visible after omitted incremental pull
             page.locator('#nav-list .nav-item[data-view="workstudy"]').click()

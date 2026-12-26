@@ -7,11 +7,14 @@ import app.goke.core.jxfw.JxfwSync
 import app.goke.core.model.Course
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
+import app.goke.core.model.Freq
+import app.goke.core.model.Recurrence
 import app.goke.core.model.Semester
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
 import app.goke.core.parcel.ParcelPlaceHighlight
+import app.goke.core.recurrence.EventExpander
 import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.sync.SyncCodec
 import app.goke.core.sync.WireRecord
@@ -64,11 +67,13 @@ class LanWebServerTest {
     private val activityCount = AtomicInteger(0)
     private val parcelExtractCount = AtomicInteger(0)
     private val workStudySummarizeCount = AtomicInteger(0)
+    private val subscribedExpandCount = AtomicInteger(0)
     private var currentPin = "482913"
     private var fakeNow: LocalDateTime = LocalDateTime.of(2026, 9, 2, 12, 0)
     private var fakeSettings: Settings = Settings(workStudyHourlyWage = 25.0f, workStudyOnePeriodOneHour = false)
     private var fakeMcpStatus: McpStatusPayload = McpStatusPayload.unavailable(toolCount = 12)
     private var fakeSubscribedEvents: List<SubscribedEvent> = emptyList()
+    private var failSubscribedEventsProvider: Boolean = false
 
     private val testAssets =
         mapOf(
@@ -113,7 +118,14 @@ class LanWebServerTest {
                             now = now,
                         )
                     },
-                    subscribedEventsProvider = { fakeSubscribedEvents },
+                    subscribedEventsProvider = {
+                        if (failSubscribedEventsProvider) error("simulated subscription provider failure")
+                        fakeSubscribedEvents
+                    },
+                    subscribedEventsExpander = { events, from, to ->
+                        subscribedExpandCount.incrementAndGet()
+                        EventExpander.occurrences(events, from, to)
+                    },
                 )
             server.start()
         }
@@ -1562,6 +1574,189 @@ class LanWebServerTest {
         assertEquals("sub-holidays", item["subscriptionId"]?.jsonPrimitive?.content)
         assertEquals(3, item["colorIndex"]?.jsonPrimitive?.int)
         assertEquals(true, item["readOnly"]?.jsonPrimitive?.boolean)
+    }
+
+    @Test
+    fun subscribedEventsCacheRevisionGatesIdlePullsAndInvalidatesOnChangeMidnightAndReset() {
+        val dailyStandup =
+            SubscribedEvent(
+                subscriptionId = "sub-recurring",
+                subscriptionTitle = "Team Calendar",
+                event =
+                    Event(
+                        id = "sub-daily-1",
+                        title = "Daily Standup",
+                        start = LocalDateTime.of(2026, 8, 20, 9, 30),
+                        end = LocalDateTime.of(2026, 8, 20, 10, 0),
+                        allDay = false,
+                        location = "Room 204",
+                        note = "Recurring overlay event",
+                        colorIndex = 2,
+                        recurrence = Recurrence(freq = Freq.DAILY),
+                        source = Source.IMPORT,
+                    ),
+            )
+        val weeklySeminar =
+            SubscribedEvent(
+                subscriptionId = "sub-recurring",
+                subscriptionTitle = "Team Calendar",
+                event =
+                    Event(
+                        id = "sub-weekly-1",
+                        title = "Weekly Seminar",
+                        start = LocalDateTime.of(2026, 8, 24, 14, 0),
+                        end = LocalDateTime.of(2026, 8, 24, 15, 30),
+                        allDay = false,
+                        location = "Auditorium",
+                        note = "Lab seminar",
+                        colorIndex = 5,
+                        recurrence = Recurrence(freq = Freq.WEEKLY),
+                        source = Source.IMPORT,
+                    ),
+            )
+        fakeSubscribedEvents = listOf(dailyStandup, weeklySeminar)
+
+        val token = login()
+        val initialRes = request("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token)
+        assertEquals(200, initialRes.code)
+        val initialObj = MintJson.parseToJsonElement(initialRes.body).jsonObject
+        val cursor = initialObj["cursor"]!!.jsonPrimitive.long
+        val parcelRev = initialObj["parcelHighlightsRev"]!!.jsonPrimitive.content
+        val workStudyRev = initialObj["workStudyRev"]!!.jsonPrimitive.content
+        var subRev = initialObj["subscribedEventsRev"]!!.jsonPrimitive.content
+        assertTrue(subRev.isNotEmpty())
+        val initialItems = initialObj["subscribedEvents"]!!.jsonArray
+        // 38-day window [today-7, today+30] yields 38 daily + 5..6 weekly occurrences
+        assertTrue("Expected populated recurring occurrences, got ${initialItems.size}", initialItems.size >= 40)
+        assertEquals(1, subscribedExpandCount.get())
+
+        // 1. 100 consecutive idle pulls with matching subscribedEventsRev omit subscribedEvents and skip re-expansion
+        var totalIdleBytes = 0L
+        repeat(100) {
+            val idleRes =
+                request(
+                    "GET",
+                    "/api/v1/sync/pull?since=$cursor&limit=100&passive=1" +
+                        "&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev&subscribedEventsRev=$subRev",
+                    bearer = token,
+                )
+            assertEquals(200, idleRes.code)
+            totalIdleBytes += idleRes.body.toByteArray(Charsets.UTF_8).size
+            val idleObj = MintJson.parseToJsonElement(idleRes.body).jsonObject
+            assertFalse("subscribedEvents should be omitted on idle pull", "subscribedEvents" in idleObj)
+            assertEquals(subRev, idleObj["subscribedEventsRev"]!!.jsonPrimitive.content)
+            assertTrue("Idle response should be minimal: ${idleRes.body}", idleRes.body.length < 160)
+        }
+        assertEquals(1, subscribedExpandCount.get())
+
+        // 2. Backward compatibility: omitting subscribedEventsRev still returns subscribedEvents (and still hits cache)
+        val legacyRes =
+            request(
+                "GET",
+                "/api/v1/sync/pull?since=$cursor&limit=100&passive=1" +
+                    "&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev",
+                bearer = token,
+            )
+        assertEquals(200, legacyRes.code)
+        val legacyObj = MintJson.parseToJsonElement(legacyRes.body).jsonObject
+        assertEquals(initialItems.size, legacyObj["subscribedEvents"]!!.jsonArray.size)
+        assertEquals(subRev, legacyObj["subscribedEventsRev"]!!.jsonPrimitive.content)
+        assertEquals(1, subscribedExpandCount.get())
+        val legacyBytes =
+            legacyRes.body
+                .toByteArray(Charsets.UTF_8)
+                .size
+                .toLong()
+        assertTrue(
+            "Revision-gated idle pulls should transfer far fewer bytes than ungated pulls ($totalIdleBytes vs ${legacyBytes * 100})",
+            totalIdleBytes * 10 < legacyBytes * 100,
+        )
+
+        // 3. Full reset (since=0) with matching subscribedEventsRev still includes subscribedEvents without re-expanding
+        val resetRes =
+            request(
+                "GET",
+                "/api/v1/sync/pull?since=0&limit=100" +
+                    "&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev&subscribedEventsRev=$subRev",
+                bearer = token,
+            )
+        assertEquals(200, resetRes.code)
+        val resetObj = MintJson.parseToJsonElement(resetRes.body).jsonObject
+        assertEquals(initialItems.size, resetObj["subscribedEvents"]!!.jsonArray.size)
+        assertEquals(subRev, resetObj["subscribedEventsRev"]!!.jsonPrimitive.content)
+        assertEquals(1, subscribedExpandCount.get())
+
+        // 4. Changing subscriptions invalidates cache, re-expands once, and advances subscribedEventsRev
+        val addedEvent =
+            SubscribedEvent(
+                subscriptionId = "sub-extra",
+                subscriptionTitle = "Exams",
+                event =
+                    Event(
+                        id = "sub-exam-1",
+                        title = "Midterm Exam",
+                        start = LocalDateTime.of(2026, 9, 5, 9, 0),
+                        end = LocalDateTime.of(2026, 9, 5, 11, 0),
+                        allDay = false,
+                        colorIndex = 1,
+                        source = Source.IMPORT,
+                    ),
+            )
+        fakeSubscribedEvents = fakeSubscribedEvents + addedEvent
+        val changedRes =
+            request(
+                "GET",
+                "/api/v1/sync/pull?since=$cursor&limit=100" +
+                    "&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev&subscribedEventsRev=$subRev",
+                bearer = token,
+            )
+        assertEquals(200, changedRes.code)
+        val changedObj = MintJson.parseToJsonElement(changedRes.body).jsonObject
+        val nextRevAfterChange = changedObj["subscribedEventsRev"]!!.jsonPrimitive.content
+        assertTrue(nextRevAfterChange != subRev)
+        assertEquals(initialItems.size + 1, changedObj["subscribedEvents"]!!.jsonArray.size)
+        assertEquals(2, subscribedExpandCount.get())
+        subRev = nextRevAfterChange
+
+        // 5. Midnight rollover shifts the [today-7, today+30] window, invalidates cache, and advances rev
+        fakeNow = fakeNow.plusDays(1)
+        val midnightRes =
+            request(
+                "GET",
+                "/api/v1/sync/pull?since=$cursor&limit=100" +
+                    "&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev&subscribedEventsRev=$subRev",
+                bearer = token,
+            )
+        assertEquals(200, midnightRes.code)
+        val midnightObj = MintJson.parseToJsonElement(midnightRes.body).jsonObject
+        val nextRevAfterMidnight = midnightObj["subscribedEventsRev"]!!.jsonPrimitive.content
+        assertTrue(nextRevAfterMidnight != subRev)
+        assertTrue("subscribedEvents" in midnightObj)
+        assertEquals(3, subscribedExpandCount.get())
+        subRev = nextRevAfterMidnight
+
+        // 6. Provider failure falls back cleanly without corrupting the cache
+        failSubscribedEventsProvider = true
+        val failedFullRes = request("GET", "/api/v1/sync/pull?since=0&limit=100", bearer = token)
+        assertEquals(200, failedFullRes.code)
+        val failedFullObj = MintJson.parseToJsonElement(failedFullRes.body).jsonObject
+        assertEquals(0, failedFullObj["subscribedEvents"]!!.jsonArray.size)
+        assertEquals(subRev, failedFullObj["subscribedEventsRev"]!!.jsonPrimitive.content)
+
+        // Recovering provider still hits the intact cache without re-expanding
+        failSubscribedEventsProvider = false
+        val recoveredRes =
+            request(
+                "GET",
+                "/api/v1/sync/pull?since=$cursor&limit=100" +
+                    "&parcelHighlightsRev=$parcelRev&workStudyRev=$workStudyRev&subscribedEventsRev=$subRev",
+                bearer = token,
+            )
+        assertEquals(200, recoveredRes.code)
+        val recoveredObj = MintJson.parseToJsonElement(recoveredRes.body).jsonObject
+        assertFalse("subscribedEvents" in recoveredObj)
+        assertEquals(subRev, recoveredObj["subscribedEventsRev"]!!.jsonPrimitive.content)
+        assertEquals(3, subscribedExpandCount.get())
     }
 
     private data class HttpResult(

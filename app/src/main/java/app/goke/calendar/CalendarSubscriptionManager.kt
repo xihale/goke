@@ -38,19 +38,19 @@ data class CalendarSubscriptionsState(
     val isRefreshingAll: Boolean = false,
 ) {
     /** 当前已启用订阅的全部只读叠加日程。 */
-    val enabledOverlayEvents: List<SubscribedEvent>
-        get() =
-            subscriptions
-                .filter { it.enabled }
-                .flatMap { sub ->
-                    eventsBySubscription[sub.id].orEmpty().map { ev ->
-                        SubscribedEvent(
-                            subscriptionId = sub.id,
-                            subscriptionTitle = sub.title,
-                            event = ev.copy(colorIndex = sub.colorIndex),
-                        )
-                    }
+    val enabledOverlayEvents: List<SubscribedEvent> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        subscriptions
+            .filter { it.enabled }
+            .flatMap { sub ->
+                eventsBySubscription[sub.id].orEmpty().map { ev ->
+                    SubscribedEvent(
+                        subscriptionId = sub.id,
+                        subscriptionTitle = sub.title,
+                        event = ev.copy(colorIndex = sub.colorIndex),
+                    )
                 }
+            }
+    }
 
     val hasAutomaticSchedule: Boolean
         get() = subscriptions.any { it.enabled && it.refreshInterval.isAutomatic }
