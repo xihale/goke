@@ -116,6 +116,7 @@ internal object WidgetKit {
     enum class WidgetTarget {
         TODAY,
         SCHEDULE,
+        WEEKLY,
         NEXT,
         TODO,
         PARCEL,
@@ -455,6 +456,7 @@ internal object WidgetKit {
         return buildSet {
             if (hasIds(TodayWidgetProvider::class.java)) add(WidgetTarget.TODAY)
             if (hasIds(ScheduleWidgetProvider::class.java)) add(WidgetTarget.SCHEDULE)
+            if (hasIds(WeeklyTimetableWidgetProvider::class.java)) add(WidgetTarget.WEEKLY)
             if (hasIds(NextWidgetProvider::class.java)) add(WidgetTarget.NEXT)
             if (hasIds(TodoWidgetProvider::class.java)) add(WidgetTarget.TODO)
             if (hasIds(ParcelWidgetProvider::class.java)) add(WidgetTarget.PARCEL)
@@ -501,7 +503,7 @@ internal object WidgetKit {
                         addAll(timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)))
                     }
 
-                    WidgetTarget.SCHEDULE in active -> {
+                    WidgetTarget.SCHEDULE in active || WidgetTarget.WEEKLY in active -> {
                         addAll(
                             Agenda
                                 .forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
@@ -585,8 +587,11 @@ internal object WidgetKit {
         feed(now.toLocalDate().toString())
         feed(st.defaultBlockMinutes.toString())
         feed(if (st.showTeacher) "1" else "0")
+        feed(if (st.showWeekend) "1" else "0")
+        feed(if (st.weekStartsMonday) "1" else "0")
         feed(if (st.themeScopeWidgets) "1" else "0")
         feed(st.courseColorMode.name)
+        feed(st.timetableCardStyle.toString())
         if (st.themeScopeWidgets) {
             feed(st.themeSource.name)
             feed(st.seedColor.toString())
@@ -667,6 +672,18 @@ internal object WidgetKit {
         val showTeacherChanged = prevSettings.showTeacher != currSettings.showTeacher
         val themeScopeChanged = prevSettings.themeScopeWidgets != currSettings.themeScopeWidgets
         val courseColorChanged = prevSettings.courseColorMode != currSettings.courseColorMode
+        val weeklyStyleChanged =
+            prevSettings.timetableCardStyle != currSettings.timetableCardStyle ||
+                prevSettings.showWeekend != currSettings.showWeekend ||
+                prevSettings.weekStartsMonday != currSettings.weekStartsMonday ||
+                (
+                    currSettings.themeScopeWidgets &&
+                        (
+                            prevSettings.themeSource != currSettings.themeSource ||
+                                prevSettings.seedColor != currSettings.seedColor ||
+                                prevSettings.paletteStyle != currSettings.paletteStyle
+                        )
+                )
         val deferredExamsChanged =
             prevSettings.deferredExamKeys != currSettings.deferredExamKeys ||
                 prevSettings.dismissedAutoDeferredExamKeys != currSettings.dismissedAutoDeferredExamKeys
@@ -681,6 +698,9 @@ internal object WidgetKit {
         }
         if (courseSliceChanged || courseAppearanceChanged) {
             targets += WidgetTarget.SCHEDULE
+        }
+        if (courseSliceChanged || courseAppearanceChanged || weeklyStyleChanged) {
+            targets += WidgetTarget.WEEKLY
         }
         if (nonParcelTasksChanged || parcelTasksChanged || listsChanged) {
             targets += WidgetTarget.TODO
@@ -722,6 +742,9 @@ internal object WidgetKit {
         }
         if (WidgetTarget.SCHEDULE in plan.targets) {
             ScheduleWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+        }
+        if (WidgetTarget.WEEKLY in plan.targets) {
+            WeeklyTimetableWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
         if (WidgetTarget.NEXT in plan.targets) {
             NextWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)

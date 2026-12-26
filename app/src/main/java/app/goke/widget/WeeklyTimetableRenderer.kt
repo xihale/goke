@@ -1,0 +1,930 @@
+package app.goke.widget
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withClip
+import androidx.core.graphics.withTranslation
+import app.goke.R
+import app.goke.core.jxfw.JxfwSync
+import app.goke.core.model.Semester
+import app.goke.core.model.Snapshot
+import app.goke.core.recurrence.CourseExpander
+import app.goke.core.recurrence.CourseOccurrence
+import app.goke.core.time.SemesterCalendar
+import app.goke.data.Settings
+import app.goke.data.TimetableCardStyle
+import app.goke.data.WallpaperScaleMode
+import app.goke.share.TimetableImage
+import app.goke.ui.formatRooms
+import app.goke.ui.theme.resolveColorScheme
+import app.goke.ui.weekdayShort
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * 将某一周的课程表渲染为适用于 Android 桌面小组件的轻量 Canvas Bitmap：
+ * - 支持 2×2 紧凑色块缩略图（无文字）、中尺寸 5/7 日网格与高尺寸 7 日带节次栏网格；
+ * - 同步应用内自定义课表壁纸（按目标像素直接降采样）、纱幕压暗、卡片不透明度与网格线；
+ * - 严格限制单张 Bitmap 像素面积并采用 RGB_565，确保多尺寸 RemoteViews 远低于 1 MiB Binder 上限。
+ */
+internal object WeeklyTimetableRenderer {
+    internal const val WALLPAPER_FILENAME = "timetable_wallpaper.jpg"
+    internal const val DEFAULT_WIDTH_DP = 320
+    internal const val DEFAULT_HEIGHT_DP = 240
+    internal const val MAX_BITMAP_DIM_PX = 540
+    internal const val MAX_BITMAP_PIXELS = 180_000
+    internal const val HEADER_RESERVE_DP = 38f
+
+    enum class LayoutMode {
+        COMPACT_MINIMAP,
+        MEDIUM_GRID,
+        TALL_GRID,
+    }
+
+    internal data class RenderPalette(
+        val paperBg: Int,
+        val primaryInk: Int,
+        val secondaryInk: Int,
+        val accentBg: Int,
+        val onAccent: Int,
+        val todayColTint: Int,
+        val dividerColor: Int,
+        val gridLineColor: Int,
+        val headerAccent: Int,
+        val dark: Boolean,
+    )
+
+    internal data class BlockPlacement(
+        val occurrence: CourseOccurrence,
+        val colIndex: Int,
+        val startRow: Int,
+        val endRow: Int,
+        val lane: Int,
+        val laneCount: Int,
+        val rect: RectF,
+    )
+
+    internal data class RenderResult(
+        val bitmap: Bitmap,
+        val mode: LayoutMode,
+        val displayedWeek: Int?,
+        val dateRangeText: String?,
+        val visibleDays: List<Int>,
+        val placements: List<BlockPlacement>,
+        val palette: RenderPalette,
+    )
+
+    fun resolveLayoutMode(size: WidgetKit.SizeClass): LayoutMode =
+        when {
+            size.compactWidth || size.compactHeight -> LayoutMode.COMPACT_MINIMAP
+            size.isTall -> LayoutMode.TALL_GRID
+            else -> LayoutMode.MEDIUM_GRID
+        }
+
+    fun resolveVisibleDays(
+        mode: LayoutMode,
+        settings: Settings,
+        weekOccurrences: List<CourseOccurrence>,
+    ): List<Int> {
+        val sevenDays =
+            if (settings.weekStartsMonday) {
+                listOf(1, 2, 3, 4, 5, 6, 7)
+            } else {
+                listOf(7, 1, 2, 3, 4, 5, 6)
+            }
+        val fiveDays = listOf(1, 2, 3, 4, 5)
+        return when (mode) {
+            LayoutMode.COMPACT_MINIMAP -> {
+                fiveDays
+            }
+
+            LayoutMode.TALL_GRID -> {
+                sevenDays
+            }
+
+            LayoutMode.MEDIUM_GRID -> {
+                val hasWeekendCourses = weekOccurrences.any { it.date.dayOfWeek.value >= 6 }
+                if (settings.showWeekend || hasWeekendCourses) sevenDays else fiveDays
+            }
+        }
+    }
+
+    fun computeBitmapSize(
+        widthDp: Int,
+        heightDp: Int,
+        density: Float,
+    ): Pair<Int, Int> {
+        val safeW = if (widthDp > 0) widthDp else DEFAULT_WIDTH_DP
+        val safeH = if (heightDp > 0) heightDp else DEFAULT_HEIGHT_DP
+        val safeDensity = density.coerceIn(1f, 3f)
+        var w = (safeW * safeDensity).roundToInt().coerceAtLeast(64)
+        var h = (safeH * safeDensity).roundToInt().coerceAtLeast(64)
+
+        val maxSide = maxOf(w, h)
+        if (maxSide > MAX_BITMAP_DIM_PX) {
+            val scale = MAX_BITMAP_DIM_PX.toFloat() / maxSide.toFloat()
+            w = (w * scale).toInt().coerceAtLeast(64)
+            h = (h * scale).toInt().coerceAtLeast(64)
+        }
+        val pixels = w.toLong() * h.toLong()
+        if (pixels > MAX_BITMAP_PIXELS) {
+            val scale = sqrt(MAX_BITMAP_PIXELS.toDouble() / pixels.toDouble())
+            w = (w * scale).toInt().coerceAtLeast(64)
+            h = (h * scale).toInt().coerceAtLeast(64)
+        }
+        return w to h
+    }
+
+    fun resolveDisplayedWeek(
+        semester: Semester,
+        today: LocalDate,
+        weekOffset: Int,
+    ): Int {
+        val cal = SemesterCalendar(semester)
+        val maxWeek = semester.totalWeeks.coerceAtLeast(1)
+        val baseWeek = cal.weekOf(today).coerceIn(1, maxWeek)
+        return (baseWeek + weekOffset).coerceIn(1, maxWeek)
+    }
+
+    fun formatDateRange(
+        semester: Semester,
+        week: Int,
+        weekStartsMonday: Boolean,
+    ): String {
+        val cal = SemesterCalendar(semester)
+        val monday = cal.dateOf(week, 1)
+        val start = if (weekStartsMonday) monday else monday.minusDays(1)
+        val end = start.plusDays(6)
+        return "${start.monthValue}/${start.dayOfMonth} - ${end.monthValue}/${end.dayOfMonth}"
+    }
+
+    internal fun computePlacements(
+        occs: List<CourseOccurrence>,
+        days: List<Int>,
+        rows: List<TimetableImage.PeriodRow>,
+        gridLeft: Float,
+        gridTop: Float,
+        colW: Float,
+        rowH: Float,
+        colGap: Float,
+        insetPx: Float,
+        laneGapPx: Float,
+    ): List<BlockPlacement> {
+        if (occs.isEmpty() || days.isEmpty() || rows.isEmpty()) return emptyList()
+        val dayToCol = days.withIndex().associate { (idx, dow) -> dow to idx }
+
+        fun rowIndexFor(periodIndex: Int): Int {
+            val exact = rows.indexOfFirst { it.index == periodIndex }
+            if (exact >= 0) return exact
+            val firstAfter = rows.indexOfFirst { it.index >= periodIndex }
+            return if (firstAfter >= 0) firstAfter else rows.lastIndex
+        }
+
+        data class IndexedOcc(
+            val occ: CourseOccurrence,
+            val colIndex: Int,
+            val startRow: Int,
+            val endRow: Int,
+        )
+
+        val byCol =
+            occs
+                .mapNotNull { o ->
+                    val colIndex = dayToCol[o.date.dayOfWeek.value] ?: return@mapNotNull null
+                    val startRow = rowIndexFor(o.startPeriod)
+                    val endRow = rowIndexFor(o.endPeriod).coerceAtLeast(startRow)
+                    IndexedOcc(o, colIndex, startRow, endRow)
+                }.groupBy { it.colIndex }
+
+        val placements = mutableListOf<BlockPlacement>()
+        for ((colIndex, colItems) in byCol) {
+            val sorted =
+                colItems.sortedWith(
+                    compareBy<IndexedOcc> { it.startRow }
+                        .thenByDescending { it.endRow }
+                        .thenBy { it.occ.course.name }
+                        .thenBy { it.occ.course.id },
+                )
+            val colLeft = gridLeft + colIndex * (colW + colGap)
+            val usableW = (colW - insetPx * 2f).coerceAtLeast(4f)
+
+            var cluster = mutableListOf<IndexedOcc>()
+            var clusterMaxEnd = -1
+
+            fun flushCluster() {
+                if (cluster.isEmpty()) return
+                val laneEnds = mutableListOf<Int>()
+                val assignedLanes = IntArray(cluster.size)
+                for ((idx, item) in cluster.withIndex()) {
+                    val freeLane = laneEnds.indexOfFirst { it < item.startRow }
+                    if (freeLane >= 0) {
+                        laneEnds[freeLane] = item.endRow
+                        assignedLanes[idx] = freeLane
+                    } else {
+                        assignedLanes[idx] = laneEnds.size
+                        laneEnds += item.endRow
+                    }
+                }
+                val laneCount = laneEnds.size.coerceAtLeast(1)
+                val totalGap = laneGapPx * (laneCount - 1)
+                val laneW = ((usableW - totalGap) / laneCount).coerceAtLeast(3f)
+                for ((idx, item) in cluster.withIndex()) {
+                    val lane = assignedLanes[idx]
+                    val left = colLeft + insetPx + lane * (laneW + laneGapPx)
+                    val top = gridTop + item.startRow * rowH + insetPx
+                    val bottom = (gridTop + (item.endRow + 1) * rowH - insetPx).coerceAtLeast(top + 4f)
+                    placements +=
+                        BlockPlacement(
+                            occurrence = item.occ,
+                            colIndex = colIndex,
+                            startRow = item.startRow,
+                            endRow = item.endRow,
+                            lane = lane,
+                            laneCount = laneCount,
+                            rect = RectF(left, top, left + laneW, bottom),
+                        )
+                }
+                cluster = mutableListOf()
+                clusterMaxEnd = -1
+            }
+
+            for (item in sorted) {
+                if (cluster.isNotEmpty() && item.startRow > clusterMaxEnd) {
+                    flushCluster()
+                }
+                cluster += item
+                clusterMaxEnd = maxOf(clusterMaxEnd, item.endRow)
+            }
+            flushCluster()
+        }
+        return placements
+    }
+
+    fun resolvePalette(
+        ctx: Context,
+        settings: Settings,
+        hasWallpaper: Boolean,
+    ): RenderPalette {
+        val dark = WidgetKit.isSystemDark(ctx)
+        return if (settings.themeScopeWidgets) {
+            val scheme = resolveColorScheme(ctx, settings, dark)
+            val outline = scheme.outlineVariant.toArgb()
+            RenderPalette(
+                paperBg = scheme.surface.toArgb(),
+                primaryInk = scheme.onSurface.toArgb(),
+                secondaryInk = scheme.onSurfaceVariant.toArgb(),
+                accentBg = scheme.primary.toArgb(),
+                onAccent = scheme.onPrimary.toArgb(),
+                todayColTint = ColorUtils.setAlphaComponent(scheme.primaryContainer.toArgb(), if (hasWallpaper) 66 else 54),
+                dividerColor = ColorUtils.setAlphaComponent(outline, 118),
+                gridLineColor = ColorUtils.setAlphaComponent(outline, 72),
+                headerAccent = scheme.primary.toArgb(),
+                dark = dark,
+            )
+        } else {
+            val muted = ctx.getColor(R.color.widget_muted)
+            val accent = ctx.getColor(R.color.widget_accent)
+            RenderPalette(
+                paperBg = ctx.getColor(R.color.widget_bg),
+                primaryInk = ctx.getColor(R.color.widget_text),
+                secondaryInk = muted,
+                accentBg = accent,
+                onAccent = if (dark) ctx.getColor(R.color.widget_bg) else 0xFFFFFFFF.toInt(),
+                todayColTint = ColorUtils.setAlphaComponent(ctx.getColor(R.color.widget_pill_bg), if (hasWallpaper) 76 else 64),
+                dividerColor = ColorUtils.setAlphaComponent(muted, 72),
+                gridLineColor = ColorUtils.setAlphaComponent(muted, 44),
+                headerAccent = accent,
+                dark = dark,
+            )
+        }
+    }
+
+    fun render(
+        ctx: Context,
+        snap: Snapshot?,
+        settings: Settings,
+        size: WidgetKit.SizeClass,
+        now: LocalDateTime = LocalDateTime.now(),
+        weekOffset: Int = 0,
+    ): RenderResult {
+        val mode = resolveLayoutMode(size)
+        val cardStyle = settings.timetableCardStyle.normalized()
+        val (bmpW, bmpH) = computeBitmapSize(size.widthDp, size.heightDp, ctx.resources.displayMetrics.density)
+        val effectiveWDp = (if (size.widthDp > 0) size.widthDp else DEFAULT_WIDTH_DP).toFloat()
+        val effectiveHDp = (if (size.heightDp > 0) size.heightDp else DEFAULT_HEIGHT_DP).toFloat()
+        val pxPerDp = minOf(bmpW / effectiveWDp, bmpH / effectiveHDp).coerceAtLeast(0.6f)
+
+        val wallpaperFile = if (cardStyle.hasWallpaper) File(ctx.filesDir, WALLPAPER_FILENAME) else null
+        val hasWallpaper = wallpaperFile?.exists() == true
+        val palette = resolvePalette(ctx, settings, hasWallpaper)
+
+        val bmp = createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+        val canvas = Canvas(bmp)
+        drawBackground(canvas, bmpW, bmpH, palette, cardStyle, wallpaperFile)
+
+        val live = snap?.live()
+        val sem = live?.currentSemester
+        if (sem == null) {
+            drawEmptyMessage(
+                canvas = canvas,
+                bmpW = bmpW,
+                topY = if (mode == LayoutMode.COMPACT_MINIMAP) 0f else HEADER_RESERVE_DP * pxPerDp,
+                bmpH = bmpH,
+                message = ctx.getString(R.string.widget_weekly_no_semester),
+                palette = palette,
+                pxPerDp = pxPerDp,
+            )
+            return RenderResult(
+                bitmap = bmp,
+                mode = mode,
+                displayedWeek = null,
+                dateRangeText = null,
+                visibleDays = emptyList(),
+                placements = emptyList(),
+                palette = palette,
+            )
+        }
+
+        val today = now.toLocalDate()
+        val displayedWeek = resolveDisplayedWeek(sem, today, weekOffset)
+        val dateRangeText = formatDateRange(sem, displayedWeek, settings.weekStartsMonday)
+        val cal = SemesterCalendar(sem)
+        val weekOccs = CourseExpander.occurrencesInWeek(sem, live.courses, live.exceptions, displayedWeek)
+        val visibleDays = resolveVisibleDays(mode, settings, weekOccs)
+        val visibleDaySet = visibleDays.toSet()
+        val visibleOccs = weekOccs.filter { it.date.dayOfWeek.value in visibleDaySet }
+        val periodRows = TimetableImage.resolvePeriodRows(sem.periods, visibleOccs)
+
+        val padH = (if (mode == LayoutMode.COMPACT_MINIMAP) 8f else 10f) * pxPerDp
+        val padBottom = (if (mode == LayoutMode.COMPACT_MINIMAP) 8f else 8f) * pxPerDp
+        val headerReservePx = if (mode == LayoutMode.COMPACT_MINIMAP) 6f * pxPerDp else HEADER_RESERVE_DP * pxPerDp
+        val railW = if (mode == LayoutMode.TALL_GRID) 18f * pxPerDp else 0f
+        val colGap = (if (mode == LayoutMode.COMPACT_MINIMAP) 4f else 2.5f) * pxPerDp
+        val weekdayHeaderH =
+            when (mode) {
+                LayoutMode.COMPACT_MINIMAP -> 18f * pxPerDp
+                LayoutMode.MEDIUM_GRID -> 20f * pxPerDp
+                LayoutMode.TALL_GRID -> 30f * pxPerDp
+            }
+
+        val gridLeft = padH + railW
+        val gridRight = bmpW - padH
+        val gridWidth = (gridRight - gridLeft).coerceAtLeast(32f)
+        val colCount = visibleDays.size.coerceAtLeast(1)
+        val colW = ((gridWidth - colGap * (colCount - 1)) / colCount).coerceAtLeast(8f)
+
+        val weekdayTop = headerReservePx
+        val dividerY = weekdayTop + weekdayHeaderH
+        val gridTop = dividerY + 4f * pxPerDp
+        val gridBottom = (bmpH - padBottom).coerceAtLeast(gridTop + 24f)
+        val gridHeight = gridBottom - gridTop
+        val rowCount = periodRows.size.coerceAtLeast(1)
+        val rowH = gridHeight / rowCount.toFloat()
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+
+        // 1. Weekday header row
+        drawWeekdayHeader(
+            ctx = ctx,
+            canvas = canvas,
+            paint = paint,
+            tp = textPaint,
+            mode = mode,
+            visibleDays = visibleDays,
+            cal = cal,
+            displayedWeek = displayedWeek,
+            today = today,
+            gridLeft = gridLeft,
+            colW = colW,
+            colGap = colGap,
+            topY = weekdayTop,
+            headerH = weekdayHeaderH,
+            palette = palette,
+            pxPerDp = pxPerDp,
+        )
+
+        // Separator line beneath weekday header
+        paint.style = Paint.Style.FILL
+        paint.color = palette.dividerColor
+        paint.strokeWidth = (0.75f * pxPerDp).coerceAtLeast(1f)
+        canvas.drawLine(padH, dividerY, gridRight, dividerY, paint)
+
+        // 2. Today column subtle highlight & optional column backdrop
+        for ((colIdx, dow) in visibleDays.withIndex()) {
+            val date = cal.dateOf(displayedWeek, dow)
+            if (date == today) {
+                val x = gridLeft + colIdx * (colW + colGap)
+                paint.style = Paint.Style.FILL
+                paint.color = palette.todayColTint
+                val colCorner = 5f * pxPerDp
+                canvas.drawRoundRect(RectF(x, gridTop, x + colW, gridBottom), colCorner, colCorner, paint)
+            }
+        }
+
+        // 3. Period rail (Tall mode) + horizontal dividers / optional per-period gridlines
+        if (mode == LayoutMode.TALL_GRID) {
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.typeface = Typeface.DEFAULT
+            textPaint.textSize = (8.5f * pxPerDp).coerceIn(8f, 15f)
+            textPaint.color = palette.secondaryInk
+            val fm = textPaint.fontMetrics
+            val baselineOffset = -(fm.ascent + fm.descent) / 2f
+            for ((i, pt) in periodRows.withIndex()) {
+                val cy = gridTop + (i + 0.5f) * rowH + baselineOffset
+                canvas.drawText(pt.index.toString(), padH + railW * 0.45f, cy, textPaint)
+            }
+            textPaint.textAlign = Paint.Align.LEFT
+        }
+
+        if (cardStyle.showGridLines && rowCount > 1) {
+            paint.color = palette.gridLineColor
+            paint.strokeWidth = (0.6f * pxPerDp).coerceAtLeast(1f)
+            for (r in 1 until rowCount) {
+                val y = gridTop + r * rowH
+                canvas.drawLine(gridLeft, y, gridRight, y, paint)
+            }
+        }
+
+        // Morning / afternoon / evening dividers (after periods 4 and 8)
+        if (mode != LayoutMode.COMPACT_MINIMAP) {
+            paint.color = palette.dividerColor
+            paint.strokeWidth = (0.85f * pxPerDp).coerceAtLeast(1f)
+            for (splitRow in intArrayOf(4, 8)) {
+                if (splitRow < rowCount) {
+                    val y = gridTop + splitRow * rowH
+                    canvas.drawLine(gridLeft, y, gridRight, y, paint)
+                }
+            }
+        }
+
+        // 4. Course placements
+        val insetPx = (if (mode == LayoutMode.COMPACT_MINIMAP) 0.75f else 1f) * pxPerDp
+        val laneGapPx = (if (mode == LayoutMode.COMPACT_MINIMAP) 1.5f else 1.5f) * pxPerDp
+        val placements =
+            computePlacements(
+                occs = visibleOccs,
+                days = visibleDays,
+                rows = periodRows,
+                gridLeft = gridLeft,
+                gridTop = gridTop,
+                colW = colW,
+                rowH = rowH,
+                colGap = colGap,
+                insetPx = insetPx,
+                laneGapPx = laneGapPx,
+            )
+
+        if (placements.isEmpty()) {
+            drawEmptyMessage(
+                canvas = canvas,
+                bmpW = bmpW,
+                topY = gridTop,
+                bmpH = bmpH,
+                message = ctx.getString(R.string.widget_weekly_empty_week),
+                palette = palette,
+                pxPerDp = pxPerDp,
+            )
+        } else if (mode == LayoutMode.COMPACT_MINIMAP) {
+            drawMinimapBlocks(
+                ctx = ctx,
+                canvas = canvas,
+                paint = paint,
+                placements = placements,
+                settings = settings,
+                cardStyle = cardStyle,
+                now = now,
+                pxPerDp = pxPerDp,
+            )
+        } else {
+            drawGridBlocks(
+                ctx = ctx,
+                canvas = canvas,
+                paint = paint,
+                tp = textPaint,
+                placements = placements,
+                mode = mode,
+                settings = settings,
+                cardStyle = cardStyle,
+                palette = palette,
+                now = now,
+                pxPerDp = pxPerDp,
+            )
+        }
+
+        return RenderResult(
+            bitmap = bmp,
+            mode = mode,
+            displayedWeek = displayedWeek,
+            dateRangeText = dateRangeText,
+            visibleDays = visibleDays,
+            placements = placements,
+            palette = palette,
+        )
+    }
+
+    private fun drawBackground(
+        canvas: Canvas,
+        bmpW: Int,
+        bmpH: Int,
+        palette: RenderPalette,
+        cardStyle: TimetableCardStyle,
+        wallpaperFile: File?,
+    ) {
+        canvas.drawColor(palette.paperBg)
+        if (wallpaperFile == null || !wallpaperFile.exists()) return
+
+        val decoded = decodeDownsampledWallpaper(wallpaperFile, bmpW, bmpH) ?: return
+        try {
+            val matrix = computeWallpaperMatrix(decoded.width, decoded.height, bmpW, bmpH, cardStyle)
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(decoded, matrix, bmpPaint)
+            val scrimAlpha = (cardStyle.wallpaperDim * 255f).roundToInt().coerceIn(0, 255)
+            val scrimPaint = Paint().apply { color = ColorUtils.setAlphaComponent(palette.paperBg, scrimAlpha) }
+            canvas.drawRect(0f, 0f, bmpW.toFloat(), bmpH.toFloat(), scrimPaint)
+        } finally {
+            decoded.recycle()
+        }
+    }
+
+    internal fun computeInSampleSize(
+        srcW: Int,
+        srcH: Int,
+        reqW: Int,
+        reqH: Int,
+    ): Int {
+        var sample = 1
+        var halfW = srcW / 2
+        var halfH = srcH / 2
+        while (halfW >= reqW && halfH >= reqH) {
+            sample *= 2
+            halfW /= 2
+            halfH /= 2
+        }
+        return sample.coerceAtLeast(1)
+    }
+
+    private fun decodeDownsampledWallpaper(
+        file: File,
+        targetW: Int,
+        targetH: Int,
+    ): Bitmap? =
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts =
+                BitmapFactory.Options().apply {
+                    inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH)
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        }.getOrNull()
+
+    private fun computeWallpaperMatrix(
+        srcW: Int,
+        srcH: Int,
+        dstW: Int,
+        dstH: Int,
+        style: TimetableCardStyle,
+    ): Matrix {
+        val m = Matrix()
+        val sw = srcW.toFloat().coerceAtLeast(1f)
+        val sh = srcH.toFloat().coerceAtLeast(1f)
+        val dw = dstW.toFloat()
+        val dh = dstH.toFloat()
+        val baseScaleX: Float
+        val baseScaleY: Float
+        when (style.wallpaperScaleMode) {
+            WallpaperScaleMode.CROP -> {
+                val s = maxOf(dw / sw, dh / sh)
+                baseScaleX = s
+                baseScaleY = s
+            }
+
+            WallpaperScaleMode.FIT -> {
+                val s = minOf(dw / sw, dh / sh)
+                baseScaleX = s
+                baseScaleY = s
+            }
+
+            WallpaperScaleMode.STRETCH -> {
+                baseScaleX = dw / sw
+                baseScaleY = dh / sh
+            }
+        }
+        val userScale = style.wallpaperScale
+        val finalScaleX = baseScaleX * userScale
+        val finalScaleY = baseScaleY * userScale
+        val dx = (dw - sw * finalScaleX) * 0.5f + style.wallpaperOffsetX * dw
+        val dy = (dh - sh * finalScaleY) * 0.5f + style.wallpaperOffsetY * dh
+        m.setScale(finalScaleX, finalScaleY)
+        m.postTranslate(dx, dy)
+        return m
+    }
+
+    private fun drawWeekdayHeader(
+        ctx: Context,
+        canvas: Canvas,
+        paint: Paint,
+        tp: TextPaint,
+        mode: LayoutMode,
+        visibleDays: List<Int>,
+        cal: SemesterCalendar,
+        displayedWeek: Int,
+        today: LocalDate,
+        gridLeft: Float,
+        colW: Float,
+        colGap: Float,
+        topY: Float,
+        headerH: Float,
+        palette: RenderPalette,
+        pxPerDp: Float,
+    ) {
+        tp.textAlign = Paint.Align.CENTER
+        for ((colIdx, dow) in visibleDays.withIndex()) {
+            val date = cal.dateOf(displayedWeek, dow)
+            val isToday = date == today
+            val cx = gridLeft + colIdx * (colW + colGap) + colW * 0.5f
+            val weekdayText = ctx.weekdayShort(dow)
+
+            when (mode) {
+                LayoutMode.TALL_GRID -> {
+                    if (isToday) {
+                        val pillW = minOf(colW * 0.82f, 24f * pxPerDp)
+                        val pillH = headerH - 3f * pxPerDp
+                        val pillRect =
+                            RectF(
+                                cx - pillW * 0.5f,
+                                topY + 1f * pxPerDp,
+                                cx + pillW * 0.5f,
+                                topY + 1f * pxPerDp + pillH,
+                            )
+                        paint.style = Paint.Style.FILL
+                        paint.color = palette.accentBg
+                        canvas.drawRoundRect(pillRect, pillW * 0.5f, pillW * 0.5f, paint)
+                    }
+                    tp.textSize = (9f * pxPerDp).coerceIn(8.5f, 16f)
+                    tp.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    tp.color = if (isToday) palette.onAccent else palette.secondaryInk
+                    canvas.drawText(weekdayText, cx, topY + 11.5f * pxPerDp, tp)
+
+                    tp.textSize = (9f * pxPerDp).coerceIn(8.5f, 16f)
+                    tp.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    tp.color = if (isToday) palette.onAccent else palette.primaryInk
+                    canvas.drawText(date.dayOfMonth.toString(), cx, topY + 23.5f * pxPerDp, tp)
+                }
+
+                LayoutMode.MEDIUM_GRID -> {
+                    val cy = topY + headerH * 0.5f
+                    if (isToday) {
+                        val radius = minOf(colW * 0.36f, 8.5f * pxPerDp)
+                        paint.style = Paint.Style.FILL
+                        paint.color = palette.accentBg
+                        canvas.drawCircle(cx, cy, radius, paint)
+                    }
+                    tp.textSize = (9.5f * pxPerDp).coerceIn(8.5f, 16f)
+                    tp.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    tp.color = if (isToday) palette.onAccent else palette.secondaryInk
+                    val fm = tp.fontMetrics
+                    canvas.drawText(weekdayText, cx, cy - (fm.ascent + fm.descent) * 0.5f, tp)
+                }
+
+                LayoutMode.COMPACT_MINIMAP -> {
+                    val cy = topY + headerH * 0.5f
+                    tp.textSize = (9.5f * pxPerDp).coerceIn(8.5f, 16f)
+                    tp.typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    tp.color = if (isToday) palette.headerAccent else palette.secondaryInk
+                    val fm = tp.fontMetrics
+                    canvas.drawText(weekdayText, cx, cy - (fm.ascent + fm.descent) * 0.5f, tp)
+                }
+            }
+        }
+        tp.textAlign = Paint.Align.LEFT
+    }
+
+    private fun drawMinimapBlocks(
+        ctx: Context,
+        canvas: Canvas,
+        paint: Paint,
+        placements: List<BlockPlacement>,
+        settings: Settings,
+        cardStyle: TimetableCardStyle,
+        now: LocalDateTime,
+        pxPerDp: Float,
+    ) {
+        for (placement in placements) {
+            val occ = placement.occurrence
+            val r = placement.rect
+            val phase = WidgetKit.timePhase(occ.start, occ.end, now)
+            val (bg, fg) = WidgetKit.courseColors(ctx, occ.course.colorIndex, settings)
+            val baseAlpha = if (phase == WidgetKit.TimePhase.FINISHED) 0.48f else 0.92f
+            val alpha = (baseAlpha * cardStyle.cardOpacity * 255f).roundToInt().coerceIn(32, 255)
+            val corner = minOf(r.width() * 0.5f, 6f * pxPerDp)
+
+            paint.style = Paint.Style.FILL
+            paint.color = ColorUtils.setAlphaComponent(bg, alpha)
+            canvas.drawRoundRect(r, corner, corner, paint)
+
+            if (phase == WidgetKit.TimePhase.ONGOING) {
+                val progress = WidgetKit.timeProgress(occ.start, occ.end, now)
+                canvas.withClip(r) {
+                    paint.color = ColorUtils.setAlphaComponent(fg, 58)
+                    drawRect(r.left, r.top, r.right, r.top + r.height() * progress, paint)
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = (1.2f * pxPerDp).coerceAtLeast(1f)
+                paint.color = fg
+                canvas.drawRoundRect(r, corner, corner, paint)
+                paint.style = Paint.Style.FILL
+            }
+        }
+    }
+
+    private fun drawGridBlocks(
+        ctx: Context,
+        canvas: Canvas,
+        paint: Paint,
+        tp: TextPaint,
+        placements: List<BlockPlacement>,
+        mode: LayoutMode,
+        settings: Settings,
+        cardStyle: TimetableCardStyle,
+        palette: RenderPalette,
+        now: LocalDateTime,
+        pxPerDp: Float,
+    ) {
+        val isTall = mode == LayoutMode.TALL_GRID
+        val baseCornerDp = if (cardStyle.isDefault) (if (isTall) 6f else 5f) else (cardStyle.cornerRadiusDp * 0.55f)
+        for (placement in placements) {
+            val occ = placement.occurrence
+            val r = placement.rect
+            val phase = WidgetKit.timePhase(occ.start, occ.end, now)
+            val (rawBg, rawFg) = WidgetKit.courseColors(ctx, occ.course.colorIndex, settings)
+            val isFinished = phase == WidgetKit.TimePhase.FINISHED
+            val isOngoing = phase == WidgetKit.TimePhase.ONGOING
+
+            val bgAlphaFraction = (if (isFinished) 0.55f else 1.0f) * cardStyle.cardOpacity
+            val bgAlpha = (bgAlphaFraction * 255f).roundToInt().coerceIn(36, 255)
+            val fgAlpha = if (isFinished) 178 else 255
+            val bg = ColorUtils.setAlphaComponent(rawBg, bgAlpha)
+            val fg = ColorUtils.setAlphaComponent(rawFg, fgAlpha)
+
+            val corner = minOf(baseCornerDp * pxPerDp, minOf(r.width(), r.height()) * 0.42f)
+            paint.style = Paint.Style.FILL
+            paint.color = bg
+            canvas.drawRoundRect(r, corner, corner, paint)
+
+            if (isOngoing) {
+                val progress = WidgetKit.timeProgress(occ.start, occ.end, now)
+                canvas.withClip(r) {
+                    paint.color = ColorUtils.setAlphaComponent(rawFg, 36)
+                    drawRect(r.left, r.top, r.right, r.top + r.height() * progress, paint)
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = (1.35f * pxPerDp).coerceAtLeast(1.2f)
+                paint.color = palette.accentBg
+                canvas.drawRoundRect(r, corner, corner, paint)
+                paint.style = Paint.Style.FILL
+            } else if (cardStyle.borderWidthDp >= 0.1f) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = (cardStyle.borderWidthDp * 0.7f * pxPerDp).coerceAtLeast(0.75f)
+                paint.color = ColorUtils.setAlphaComponent(rawFg, 96)
+                canvas.drawRoundRect(r, corner, corner, paint)
+                paint.style = Paint.Style.FILL
+            }
+
+            val narrow = placement.laneCount > 1 || r.width() < 34f * pxPerDp
+            val hPad = (if (narrow) 2f else 3.5f) * pxPerDp
+            val vPad = (if (narrow) 2f else 3f) * pxPerDp
+            val innerW = (r.width() - hPad * 2f).toInt().coerceAtLeast(1)
+            val innerH = r.height() - vPad * 2f
+            if (innerH < 9f * pxPerDp || innerW < 8) continue
+
+            var contentTop = r.top + vPad
+            val contentBottom = r.bottom - vPad
+            val roomText = if (cardStyle.showRoom && occ.room.isNotBlank()) ctx.formatRooms(occ.room) else ""
+            val titleText: String
+            val roomLine: String?
+
+            if (occ.course.isExam) {
+                val display = JxfwSync.splitExamDisplay(occ.course.name, ctx.getString(R.string.kind_exam))
+                val pillText = display.badgeShort
+                val badgeH = 10.5f * pxPerDp
+                if (contentTop + badgeH + 8f * pxPerDp <= contentBottom && !narrow) {
+                    tp.textSize = (6.8f * pxPerDp).coerceIn(7f, 12f)
+                    tp.typeface = Typeface.DEFAULT_BOLD
+                    tp.color = fg
+                    val pillW = (tp.measureText(pillText) + 5f * pxPerDp).coerceAtMost(innerW.toFloat())
+                    paint.color = ColorUtils.setAlphaComponent(rawFg, 48)
+                    canvas.drawRoundRect(
+                        RectF(r.left + hPad, contentTop, r.left + hPad + pillW, contentTop + badgeH),
+                        badgeH * 0.5f,
+                        badgeH * 0.5f,
+                        paint,
+                    )
+                    val fm = tp.fontMetrics
+                    val baseline = contentTop + badgeH * 0.5f - (fm.ascent + fm.descent) * 0.5f
+                    canvas.drawText(pillText, r.left + hPad + 2.5f * pxPerDp, baseline, tp)
+                    contentTop += badgeH + 1.5f * pxPerDp
+                    titleText = display.title
+                } else {
+                    titleText = "${display.badgeShort} ${display.title}"
+                }
+                roomLine = roomText.takeIf { it.isNotBlank() }
+            } else {
+                titleText = occ.course.name
+                roomLine = roomText.takeIf { it.isNotBlank() }?.let { "@$it" }
+            }
+
+            val baseTitleSp =
+                when {
+                    narrow -> 7.5f
+                    isTall -> 8.8f
+                    else -> 8.2f
+                } * cardStyle.fontScale
+            tp.color = fg
+            tp.typeface = Typeface.DEFAULT_BOLD
+            tp.textSize = (baseTitleSp * pxPerDp).coerceIn(7.5f, 16f)
+
+            val showRoom = roomLine != null && (contentBottom - contentTop) >= (if (isTall) 24f else 22f) * pxPerDp
+            val roomReserveH = if (showRoom) 11f * pxPerDp else 0f
+            val availForTitle = (contentBottom - contentTop - roomReserveH).coerceAtLeast(tp.textSize)
+            val approxLineH = (tp.textSize * 1.18f).coerceAtLeast(8f)
+            val maxTitleLines = (availForTitle / approxLineH).toInt().coerceIn(1, if (isTall) 3 else 2)
+
+            val titleLayout =
+                StaticLayout.Builder
+                    .obtain(titleText, 0, titleText.length, tp, innerW)
+                    .setEllipsize(TextUtils.TruncateAt.END)
+                    .setMaxLines(maxTitleLines)
+                    .setIncludePad(false)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .build()
+
+            canvas.withClip(r) {
+                withTranslation(r.left + hPad, contentTop) {
+                    titleLayout.draw(this)
+                }
+                val afterTitleY = contentTop + titleLayout.height + 1.5f * pxPerDp
+                val roomToDraw = if (showRoom) roomLine else null
+                if (roomToDraw != null && afterTitleY + 7f * pxPerDp < contentBottom) {
+                    tp.color = ColorUtils.setAlphaComponent(fg, (fgAlpha * 0.80f).roundToInt().coerceIn(64, 255))
+                    tp.typeface = Typeface.DEFAULT
+                    tp.textSize = ((baseTitleSp - 1.0f) * pxPerDp).coerceIn(6.8f, 13.5f)
+                    val roomLineH = (tp.textSize * 1.18f).coerceAtLeast(7f)
+                    val roomMaxLines = ((contentBottom - afterTitleY) / roomLineH).toInt().coerceIn(1, 2)
+                    val roomLayout =
+                        StaticLayout.Builder
+                            .obtain(roomToDraw, 0, roomToDraw.length, tp, innerW)
+                            .setEllipsize(TextUtils.TruncateAt.END)
+                            .setMaxLines(roomMaxLines)
+                            .setIncludePad(false)
+                            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                            .build()
+                    val roomY = maxOf(afterTitleY, contentBottom - roomLayout.height)
+                    withTranslation(r.left + hPad, roomY) {
+                        roomLayout.draw(this)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drawEmptyMessage(
+        canvas: Canvas,
+        bmpW: Int,
+        topY: Float,
+        bmpH: Int,
+        message: String,
+        palette: RenderPalette,
+        pxPerDp: Float,
+    ) {
+        val tp =
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.secondaryInk
+                textSize = (12f * pxPerDp).coerceIn(10f, 20f)
+                typeface = Typeface.DEFAULT
+                textAlign = Paint.Align.CENTER
+            }
+        val cy = topY + (bmpH - topY) * 0.5f
+        val fm = tp.fontMetrics
+        canvas.drawText(message, bmpW * 0.5f, cy - (fm.ascent + fm.descent) * 0.5f, tp)
+    }
+}

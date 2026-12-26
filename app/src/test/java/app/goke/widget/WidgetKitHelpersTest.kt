@@ -246,6 +246,7 @@ class WidgetKitHelpersTest {
             listOf(
                 R.xml.widget_today_info,
                 R.xml.widget_schedule_info,
+                R.xml.widget_weekly_timetable_info,
                 R.xml.widget_parcel_info,
                 R.xml.widget_todo_info,
                 R.xml.widget_next_info,
@@ -434,9 +435,20 @@ class WidgetKitHelpersTest {
                 baseSettings,
             )
         val expectedCourseTargets =
-            setOf(WidgetKit.WidgetTarget.SCHEDULE, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT, WidgetKit.WidgetTarget.EXAM)
+            setOf(
+                WidgetKit.WidgetTarget.SCHEDULE,
+                WidgetKit.WidgetTarget.WEEKLY,
+                WidgetKit.WidgetTarget.TODAY,
+                WidgetKit.WidgetTarget.NEXT,
+                WidgetKit.WidgetTarget.EXAM,
+            )
         val expectedCourseAppearanceOnlyTargets =
-            setOf(WidgetKit.WidgetTarget.SCHEDULE, WidgetKit.WidgetTarget.TODAY, WidgetKit.WidgetTarget.NEXT)
+            setOf(
+                WidgetKit.WidgetTarget.SCHEDULE,
+                WidgetKit.WidgetTarget.WEEKLY,
+                WidgetKit.WidgetTarget.TODAY,
+                WidgetKit.WidgetTarget.NEXT,
+            )
         assertEquals(expectedCourseTargets, coursePlan.targets)
         assertEquals(expectedCourseTargets, semesterPlan.targets)
         assertEquals(expectedCourseTargets, exceptionPlan.targets)

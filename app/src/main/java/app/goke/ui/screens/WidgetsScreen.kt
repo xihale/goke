@@ -57,6 +57,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,6 +78,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
+import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.SmartList
 import app.goke.core.todo.TaskLogic
 import app.goke.data.Settings
@@ -86,6 +88,7 @@ import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.Tag
+import app.goke.ui.components.TimetableWallpaperLayer
 import app.goke.ui.components.mintClickable
 import app.goke.ui.dueLabel
 import app.goke.ui.hm
@@ -94,6 +97,7 @@ import app.goke.ui.monthDayWeekday
 import app.goke.ui.rememberNowGatedState
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
+import app.goke.ui.weekdayShort
 import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
@@ -101,6 +105,8 @@ import app.goke.widget.ParcelWidgetProvider
 import app.goke.widget.ScheduleWidgetProvider
 import app.goke.widget.TodayWidgetProvider
 import app.goke.widget.TodoWidgetProvider
+import app.goke.widget.WeeklyTimetableRenderer
+import app.goke.widget.WeeklyTimetableWidgetProvider
 import app.goke.widget.WidgetKit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -129,6 +135,12 @@ internal enum class WidgetSpec(
         descRes = R.string.widget_schedule_desc,
         sizeLabel = "4×3",
         providerClass = ScheduleWidgetProvider::class.java,
+    ),
+    WEEKLY(
+        labelRes = R.string.widget_weekly_name,
+        descRes = R.string.widget_weekly_desc,
+        sizeLabel = "4×3",
+        providerClass = WeeklyTimetableWidgetProvider::class.java,
     ),
     TODO(
         labelRes = R.string.widget_todo_name,
@@ -546,11 +558,12 @@ private fun WidgetItemBlock(
                     .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onPin),
             shape = MaterialTheme.shapes.large,
             border = border,
-            contentPadding = if (spec == WidgetSpec.NEXT) PaddingValues(0.dp) else PaddingValues(16.dp),
+            contentPadding = if (spec == WidgetSpec.NEXT || spec == WidgetSpec.WEEKLY) PaddingValues(0.dp) else PaddingValues(16.dp),
         ) {
             when (spec) {
                 WidgetSpec.TODAY -> TodayWidgetPreview(snap, st, now)
                 WidgetSpec.SCHEDULE -> ScheduleWidgetPreview(snap, st, now)
+                WidgetSpec.WEEKLY -> WeeklyWidgetPreview(snap, st, now)
                 WidgetSpec.TODO -> TodoWidgetPreview(snap, now)
                 WidgetSpec.PARCEL -> ParcelWidgetPreview(snap, now)
                 WidgetSpec.NEXT -> NextWidgetPreview(snap, st, now)
@@ -1429,6 +1442,215 @@ private fun PreviewParcelRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun WeeklyWidgetPreview(
+    snap: Snapshot,
+    st: Settings,
+    now: LocalDateTime,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val mintColors = MintTheme.colors
+    val cardStyle = st.timetableCardStyle.normalized()
+    val today = now.toLocalDate()
+    val sem = snap.currentSemester
+    val displayedWeek =
+        remember(sem, today) {
+            sem?.let { WeeklyTimetableRenderer.resolveDisplayedWeek(it, today, 0) }
+        }
+    val dateRange =
+        remember(sem, displayedWeek, st.weekStartsMonday) {
+            if (sem != null && displayedWeek != null) {
+                WeeklyTimetableRenderer.formatDateRange(sem, displayedWeek, st.weekStartsMonday)
+            } else {
+                null
+            }
+        }
+    val weekOccs =
+        remember(snap, sem, displayedWeek) {
+            if (sem != null && displayedWeek != null) {
+                CourseExpander.occurrencesInWeek(sem, snap.courses, snap.exceptions, displayedWeek)
+            } else {
+                emptyList()
+            }
+        }
+    val visibleDays =
+        remember(st.showWeekend, st.weekStartsMonday, weekOccs) {
+            WeeklyTimetableRenderer.resolveVisibleDays(
+                WeeklyTimetableRenderer.LayoutMode.MEDIUM_GRID,
+                st,
+                weekOccs,
+            )
+        }
+    val todayDow = today.dayOfWeek.value
+    val byDay = remember(weekOccs) { weekOccs.groupBy { it.date.dayOfWeek.value } }
+    val sample1 = stringResource(R.string.widgets_sample_course_1)
+    val sample1Room = stringResource(R.string.widgets_sample_course_1_room)
+    val sample2 = stringResource(R.string.widgets_sample_course_2)
+    val sample2Room = stringResource(R.string.widgets_sample_course_2_room)
+
+    Box(Modifier.fillMaxWidth().heightIn(min = 168.dp)) {
+        TimetableWallpaperLayer(cardStyle, Modifier.matchParentSize())
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = displayedWeek?.let { stringResource(R.string.week_n, it) } ?: stringResource(R.string.widget_weekly_name),
+                    style = typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (dateRange != null) {
+                    Text(
+                        text = dateRange,
+                        style = typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp).weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier.size(22.dp).clip(CircleShape).background(scheme.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_widget_chevron_left),
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = scheme.onSecondaryContainer,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.size(22.dp).clip(CircleShape).background(scheme.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_widget_chevron_right),
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = scheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                visibleDays.forEach { dow ->
+                    val isToday = dow == todayDow
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isToday) scheme.primary else Color.Transparent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = ctx.weekdayShort(dow),
+                                style = typography.labelSmall,
+                                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isToday) scheme.onPrimary else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().height(98.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                visibleDays.forEachIndexed { colIdx, dow ->
+                    val isToday = dow == todayDow
+                    val dayCourses = byDay[dow].orEmpty().take(2)
+                    Column(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isToday) {
+                                        scheme.primaryContainer.copy(alpha = 0.24f)
+                                    } else {
+                                        scheme.surfaceVariant.copy(alpha = 0.22f)
+                                    },
+                                ).padding(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (weekOccs.isNotEmpty()) {
+                            dayCourses.forEach { occ ->
+                                val bg = mintColors.bg(occ.course.colorIndex).copy(alpha = cardStyle.cardOpacity)
+                                val fg = mintColors.fg(occ.course.colorIndex)
+                                Column(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(bg)
+                                            .padding(horizontal = 3.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = occ.course.name,
+                                        style = typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = fg,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else if (colIdx == 0 || colIdx == 2 || colIdx == 4) {
+                            val useFirst = colIdx != 2
+                            val bg = mintColors.bg(if (useFirst) 1 else 0).copy(alpha = cardStyle.cardOpacity)
+                            val fg = mintColors.fg(if (useFirst) 1 else 0)
+                            if (colIdx == 2) Spacer(Modifier.height(14.dp))
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(bg)
+                                        .padding(horizontal = 3.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = if (useFirst) sample1 else sample2,
+                                    style = typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fg,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (cardStyle.showRoom) {
+                                    Text(
+                                        text = if (useFirst) sample1Room else sample2Room,
+                                        style = typography.labelSmall,
+                                        color = fg.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
