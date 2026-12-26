@@ -1,6 +1,10 @@
 package app.goke.focus
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.focus.FocusPhase
@@ -20,6 +24,62 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/** Schedules and cancels the single Doze-safe Pomodoro completion alarm. */
+interface FocusAlarmScheduler {
+    fun schedule(triggerAtMs: Long)
+
+    fun cancel()
+}
+
+/**
+ * Default [FocusAlarmScheduler] backed by [AlarmManager].
+ * Uses [AlarmManager.setExactAndAllowWhileIdle] when exact alarms are permitted,
+ * falling back to [AlarmManager.setAndAllowWhileIdle] otherwise.
+ */
+class AlarmManagerFocusAlarmScheduler(
+    private val context: Context,
+) : FocusAlarmScheduler {
+    override fun schedule(triggerAtMs: Long) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pi = pendingIntent(create = true) ?: return
+        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+        runCatching {
+            if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            }
+        }.onFailure {
+            runCatching {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            }
+        }
+    }
+
+    override fun cancel() {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pi = pendingIntent(create = false) ?: return
+        runCatching {
+            am.cancel(pi)
+            pi.cancel()
+        }
+    }
+
+    private fun pendingIntent(create: Boolean): PendingIntent? {
+        val flags =
+            PendingIntent.FLAG_IMMUTABLE or
+                if (create) PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_NO_CREATE
+        val intent =
+            Intent(context, FocusTimerFinishReceiver::class.java)
+                .setAction(FocusTimerFinishReceiver.ACTION_FOCUS_FINISHED)
+        return PendingIntent.getBroadcast(context, REQUEST_CODE, intent, flags)
+    }
+
+    companion object {
+        internal const val REQUEST_CODE = 9201
+    }
+}
+
 data class CompletedFocusBanner(
     val taskId: String,
     val taskTitle: String,
@@ -38,20 +98,44 @@ data class FocusTimerUiState(
 
 /**
  * Device-wide single active focus timer manager.
- * Computes elapsed/remaining time strictly from wall-clock timestamps and
- * coordinates the foreground notification service and completion alerts.
+ * Computes elapsed/remaining time strictly from wall-clock timestamps,
+ * gates its 1 Hz UI ticker on foreground visibility, and coordinates the
+ * foreground notification service and Doze-safe Pomodoro completion alarm.
  */
 class FocusTimerManager(
     private val context: Context,
     private val repo: Repository,
     private val scope: CoroutineScope,
+    private val uiActive: StateFlow<Boolean> = MutableStateFlow(true),
+    private val alarmScheduler: FocusAlarmScheduler = AlarmManagerFocusAlarmScheduler(context),
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: IdGenerator = Ids,
+    private val tickIntervalMs: Long = DEFAULT_TICK_INTERVAL_MS,
 ) {
     private val _state = MutableStateFlow(FocusTimerUiState(nowMs = clock()))
     val state: StateFlow<FocusTimerUiState> = _state.asStateFlow()
 
+    private val completionLock = Any()
     private var tickJob: Job? = null
+
+    internal val isTickerActive: Boolean
+        get() = tickJob?.isActive == true
+
+    init {
+        scope.launch {
+            uiActive.collect { active ->
+                if (active) {
+                    refreshNow()
+                    val timer = _state.value.active
+                    if (timer != null && timer.isRunning && !timer.isFinished(clock())) {
+                        ensureTicker()
+                    }
+                } else {
+                    stopTicker()
+                }
+            }
+        }
+    }
 
     val activeTaskId: String?
         get() = _state.value.active?.taskId
@@ -90,7 +174,12 @@ class FocusTimerManager(
                 nowMs = now,
                 completedBanner = null,
             )
-        ensureTicker()
+        syncCompletionAlarm(timer)
+        if (uiActive.value) {
+            ensureTicker()
+        } else {
+            stopTicker()
+        }
         FocusTimerService.startOrUpdate(context)
     }
 
@@ -100,11 +189,11 @@ class FocusTimerManager(
         val now = clock()
         val next = if (active.isRunning) active.pause(now) else active.resume(now)
         _state.value = cur.copy(active = next, nowMs = now)
-        if (next.isRunning) {
+        syncCompletionAlarm(next)
+        if (next.isRunning && uiActive.value) {
             ensureTicker()
         } else {
-            tickJob?.cancel()
-            tickJob = null
+            stopTicker()
         }
         FocusTimerService.startOrUpdate(context)
     }
@@ -139,8 +228,17 @@ class FocusTimerManager(
         val cur = _state.value
         val active = cur.active ?: return null
         val now = clock()
+        val claimed =
+            synchronized(completionLock) {
+                if (_state.value.active != active) {
+                    false
+                } else {
+                    clearActive(banner = null, nowMs = now)
+                    true
+                }
+            }
+        if (!claimed) return null
         val session = active.toFocusSession(nowMs = now, ids = ids, includeCancelled = false)
-        clearActive(banner = null, nowMs = now)
         if (session != null) {
             persistSession(session, cur.taskTitle, now)
         }
@@ -163,18 +261,48 @@ class FocusTimerManager(
         }
     }
 
+    /**
+     * Invoked by [FocusTimerFinishReceiver] when the completion alarm fires.
+     * Completes finished Pomodoro sessions, reschedules on early wakeups, and ignores stale alarms.
+     */
+    suspend fun onFinishAlarm() {
+        val cur = _state.value
+        val active = cur.active ?: return
+        if (!active.isRunning) return
+        val now = clock()
+        if (active.isFinished(now)) {
+            handlePomodoroFinished(cur, active, now)
+        } else {
+            _state.value = cur.copy(nowMs = now)
+            syncCompletionAlarm(active)
+        }
+    }
+
+    private fun syncCompletionAlarm(timer: FocusTimerState?) {
+        val finishAtMs = timer?.expectedFinishAtMs()
+        if (finishAtMs != null) {
+            alarmScheduler.schedule(finishAtMs)
+        } else {
+            alarmScheduler.cancel()
+        }
+    }
+
     private fun ensureTicker() {
-        tickJob?.cancel()
+        stopTicker()
+        if (!uiActive.value) return
+        val active = _state.value.active ?: return
+        if (!active.isRunning) return
         tickJob =
             scope.launch {
                 while (isActive) {
-                    delay(1_000L)
+                    delay(tickIntervalMs)
+                    if (!uiActive.value) break
                     val cur = _state.value
-                    val active = cur.active ?: break
-                    if (!active.isRunning) break
+                    val currentActive = cur.active ?: break
+                    if (!currentActive.isRunning) break
                     val now = clock()
-                    if (active.isFinished(now)) {
-                        handlePomodoroFinished(cur, active, now)
+                    if (currentActive.isFinished(now)) {
+                        handlePomodoroFinished(cur, currentActive, now)
                         break
                     } else {
                         _state.value = cur.copy(nowMs = now)
@@ -183,11 +311,17 @@ class FocusTimerManager(
             }
     }
 
+    private fun stopTicker() {
+        tickJob?.cancel()
+        tickJob = null
+    }
+
     private suspend fun handlePomodoroFinished(
         cur: FocusTimerUiState,
         active: FocusTimerState,
         now: Long,
     ) {
+        if (_state.value.active != active) return
         if (active.phase == FocusPhase.WORK) {
             val session = active.toFocusSession(nowMs = now, ids = ids, includeCancelled = false)
             val banner =
@@ -198,7 +332,16 @@ class FocusTimerManager(
                     breakMinutes = active.breakMinutes,
                     fromBreak = false,
                 )
-            clearActive(banner = banner, nowMs = now)
+            val claimed =
+                synchronized(completionLock) {
+                    if (_state.value.active != active) {
+                        false
+                    } else {
+                        clearActive(banner = banner, nowMs = now)
+                        true
+                    }
+                }
+            if (!claimed) return
             if (session != null) {
                 persistSession(session, cur.taskTitle, now)
             }
@@ -217,7 +360,16 @@ class FocusTimerManager(
                     breakMinutes = active.breakMinutes,
                     fromBreak = true,
                 )
-            clearActive(banner = banner, nowMs = now)
+            val claimed =
+                synchronized(completionLock) {
+                    if (_state.value.active != active) {
+                        false
+                    } else {
+                        clearActive(banner = banner, nowMs = now)
+                        true
+                    }
+                }
+            if (!claimed) return
             Notifications.postFocusCompletedAlert(
                 ctx = context,
                 taskId = active.taskId,
@@ -241,8 +393,8 @@ class FocusTimerManager(
         banner: CompletedFocusBanner?,
         nowMs: Long,
     ) {
-        tickJob?.cancel()
-        tickJob = null
+        stopTicker()
+        alarmScheduler.cancel()
         _state.value =
             FocusTimerUiState(
                 active = null,
@@ -252,5 +404,9 @@ class FocusTimerManager(
                 completedBanner = banner,
             )
         FocusTimerService.stop(context)
+    }
+
+    companion object {
+        private const val DEFAULT_TICK_INTERVAL_MS = 1_000L
     }
 }
