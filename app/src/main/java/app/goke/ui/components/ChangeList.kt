@@ -164,7 +164,7 @@ fun ChangeList(
     val shown = if (expanded) views else views.take(limit)
     Column(modifier.fillMaxWidth().animateContentSize(MintTheme.spec()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEach { ChangeCard(it, snap) }
-        AnimatedVisibility(visible = views.size > limit && !expanded, enter = fadeIn(MintTheme.spec()) + expandVertically(MintTheme.spec()), exit = fadeOut(MintTheme.spec()) + shrinkVertically(MintTheme.spec())) {
+        AnimatedVisibility(visible = views.size > limit && !expanded, enter = fadeIn(MintTheme.effects()) + expandVertically(MintTheme.spec()), exit = fadeOut(MintTheme.effects()) + shrinkVertically(MintTheme.spec())) {
             TextButton(onClick = { expanded = true }) { Text(stringResource(R.string.show_more_changes, views.size - limit)) }
         }
     }

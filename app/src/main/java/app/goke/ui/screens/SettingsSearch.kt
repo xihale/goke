@@ -753,8 +753,8 @@ internal fun SettingsSearchBar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val panelEnter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec())
-    val panelExit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec())
+    val panelEnter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects())
+    val panelExit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects())
 
     AnimatedVisibility(
         visible = visible,

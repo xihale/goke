@@ -915,7 +915,7 @@ fun ColorPicker(
             val sel = i == selected
             val ring by animateColorAsState(
                 if (sel) colors.fg(i) else Color.Transparent,
-                MintTheme.spec(),
+                MintTheme.effects(),
                 label = "color-ring",
             )
             val name = stringResource(R.string.color_n, i + 1)

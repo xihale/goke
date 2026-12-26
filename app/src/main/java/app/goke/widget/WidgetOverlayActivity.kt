@@ -1974,8 +1974,8 @@ private fun OverlayTaskCard(
 
             AnimatedVisibility(
                 visible = listPanel,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
             ) {
                 Column(
                     modifier =
@@ -2132,8 +2132,8 @@ private fun OverlayTaskCard(
                 )
                 AnimatedVisibility(
                     visible = isDirty,
-                    enter = fadeIn(MintTheme.spec()) + expandHorizontally(MintTheme.spec()),
-                    exit = fadeOut(MintTheme.spec()) + shrinkHorizontally(MintTheme.spec()),
+                    enter = fadeIn(MintTheme.fastEffects()) + expandHorizontally(MintTheme.spec()),
+                    exit = fadeOut(MintTheme.fastEffects()) + shrinkHorizontally(MintTheme.spec()),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Spacer(Modifier.width(6.dp))
@@ -2333,8 +2333,8 @@ private fun QuickSnoozePanel(
 
         AnimatedVisibility(
             visible = customOpen,
-            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+            enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.fastEffects()),
+            exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.fastEffects()),
         ) {
             val previewText =
                 if (customValid) {

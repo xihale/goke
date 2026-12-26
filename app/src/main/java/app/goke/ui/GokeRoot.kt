@@ -7,10 +7,8 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -407,8 +405,8 @@ fun GokeRoot(
                 val undoVisible = undoPrompt != null && !nav.composerOpen && !nav.sheetOpen
                 AnimatedVisibility(
                     visible = undoVisible,
-                    enter = fadeIn(MintTheme.spec()) + scaleIn(initialScale = 0.8f, animationSpec = MintTheme.spec()),
-                    exit = fadeOut(MintTheme.spec()) + scaleOut(targetScale = 0.8f, animationSpec = MintTheme.spec()),
+                    enter = fadeIn(MintTheme.effects()) + scaleIn(initialScale = 0.8f, animationSpec = MintTheme.spec()),
+                    exit = fadeOut(MintTheme.effects()) + scaleOut(targetScale = 0.8f, animationSpec = MintTheme.spec()),
                     modifier =
                         Modifier
                             .align(Alignment.BottomStart)
@@ -435,8 +433,8 @@ fun GokeRoot(
                 )
                 AnimatedVisibility(
                     visible = showFocusPill,
-                    enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
-                    exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+                    enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
+                    exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
                     modifier =
                         Modifier
                             .align(Alignment.BottomStart)
@@ -469,8 +467,8 @@ fun GokeRoot(
 
                 AnimatedVisibility(
                     visible = needsTelemetryNotice && !onRoute && !nav.composerOpen && !nav.sheetOpen && undoPrompt == null && activeFocus == null,
-                    enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
-                    exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+                    enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
+                    exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -665,7 +663,7 @@ private class RouteStackMotion(
             if (livePredictiveId != entryId) return@launch
             liveDeltaY.snapTo(0f)
             if (livePredictiveProgress.value > 0f && !reduce) {
-                livePredictiveProgress.animateTo(0f, cancelSpringSpec())
+                livePredictiveProgress.animateTo(0f, MintTheme.pressSpec(reduce, visibilityThreshold = 0.001f))
             } else {
                 livePredictiveProgress.snapTo(0f)
             }
@@ -682,27 +680,13 @@ private class RouteStackMotion(
         scope.launch {
             tabDeltaY.snapTo(0f)
             if (animate && tabBackProgress.value > 0f) {
-                tabBackProgress.animateTo(0f, cancelSpringSpec())
+                tabBackProgress.animateTo(0f, MintTheme.pressSpec(reduceMotion = false, visibilityThreshold = 0.001f))
             } else {
                 tabBackProgress.snapTo(0f)
             }
         }
     }
 }
-
-private fun stackSpringSpec() =
-    spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 750f,
-        visibilityThreshold = 0.0005f,
-    )
-
-private fun cancelSpringSpec() =
-    spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 1400f,
-        visibilityThreshold = 0.001f,
-    )
 
 private enum class LayerRole {
     ACTIVE,
@@ -750,7 +734,7 @@ private fun RouteStackHost(
             motion.livePredictiveProgress.snapTo(0f)
             motion.liveDeltaY.snapTo(0f)
             if (!reduce) {
-                motion.anim.animateTo(1f, stackSpringSpec())
+                motion.anim.animateTo(1f, MintTheme.routeSettleSpec(reduce, visibilityThreshold = 0.0005f))
             } else {
                 motion.anim.snapTo(1f)
             }
@@ -1610,8 +1594,8 @@ private fun Tabs(
         // 仅在快速添加或底部抽屉模态层展开时让位，路由推入/返回时随底层 Tabs 一起平顺视差移动。
         AnimatedVisibility(
             visible = !nav.composerOpen && !nav.sheetOpen,
-            enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
-            exit = fadeOut(MintTheme.spec()) + slideOutVertically(MintTheme.spec()) { it / 2 },
+            enter = fadeIn(MintTheme.effects()) + slideInVertically(MintTheme.spec()) { it / 2 },
+            exit = fadeOut(MintTheme.effects()) + slideOutVertically(MintTheme.spec()) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
         ) {
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {

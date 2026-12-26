@@ -7,7 +7,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -368,7 +367,7 @@ fun WeekRangeTrack(
         } else {
             animatedMinWeek.animateTo(
                 visibleStart.toFloat(),
-                spring(dampingRatio = 0.88f, stiffness = 580f),
+                MintTheme.layoutSettleSpec(reduce),
             )
         }
     }
@@ -616,7 +615,7 @@ fun WeekRangeTrack(
                                             } else {
                                                 activeDragWeekAnim.animateTo(
                                                     finalWeek.toFloat(),
-                                                    spring(dampingRatio = 0.82f, stiffness = 720f),
+                                                    MintTheme.gestureSettleSpec(currentReduce),
                                                 )
                                             }
                                             if (!isDraggingTrack) {
@@ -984,7 +983,7 @@ fun WeekScrubberBar(
             } else {
                 thumbWeekAnim.animateTo(
                     clampedSelected.toFloat(),
-                    spring(dampingRatio = 0.82f, stiffness = 720f),
+                    MintTheme.gestureSettleSpec(reduce),
                 )
             }
         }
@@ -1201,7 +1200,7 @@ fun WeekScrubberBar(
                                             } else {
                                                 edgeOvershootPx.animateTo(
                                                     0f,
-                                                    spring(dampingRatio = 0.72f, stiffness = 620f),
+                                                    MintTheme.liquidGlideSpec(currentReduce),
                                                 )
                                             }
                                         }
@@ -1211,7 +1210,7 @@ fun WeekScrubberBar(
                                             } else {
                                                 thumbWeekAnim.animateTo(
                                                     finalWeek.toFloat(),
-                                                    spring(dampingRatio = 0.82f, stiffness = 720f),
+                                                    MintTheme.gestureSettleSpec(currentReduce),
                                                 )
                                             }
                                         }
