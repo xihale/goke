@@ -1731,7 +1731,8 @@ private class PressScaleNode(
             currentScale = target
             return
         }
-        if (currentValueOf(LocalReduceMotion)) {
+        val reduce = currentValueOf(LocalReduceMotion)
+        if (reduce) {
             if (currentScale != 1f) {
                 currentScale = 1f
                 invalidateDraw()
@@ -1828,6 +1829,7 @@ fun EmptyState(
     onTertiary: (() -> Unit)? = null,
     quaternaryLabel: String? = null,
     onQuaternary: (() -> Unit)? = null,
+    actionModifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
@@ -1843,16 +1845,16 @@ fun EmptyState(
             Spacer(Modifier.height(12.dp))
             if (secondaryLabel != null && onSecondary != null) {
                 // 用 primary 实心按钮：secondaryContainer 在本主题里偏棕，和整体强调色不是一家
-                Button(onClick = onAction) { Text(actionLabel) }
-                TextButton(onClick = onSecondary) { Text(secondaryLabel) }
+                Button(onClick = onAction, modifier = actionModifier.heightIn(min = 48.dp)) { Text(actionLabel) }
+                TextButton(onClick = onSecondary, modifier = Modifier.heightIn(min = 48.dp)) { Text(secondaryLabel) }
                 if (tertiaryLabel != null && onTertiary != null) {
-                    TextButton(onClick = onTertiary) { Text(tertiaryLabel) }
+                    TextButton(onClick = onTertiary, modifier = Modifier.heightIn(min = 48.dp)) { Text(tertiaryLabel) }
                 }
                 if (quaternaryLabel != null && onQuaternary != null) {
-                    TextButton(onClick = onQuaternary) { Text(quaternaryLabel) }
+                    TextButton(onClick = onQuaternary, modifier = Modifier.heightIn(min = 48.dp)) { Text(quaternaryLabel) }
                 }
             } else {
-                TextButton(onClick = onAction) { Text(actionLabel) }
+                TextButton(onClick = onAction, modifier = actionModifier.heightIn(min = 48.dp)) { Text(actionLabel) }
             }
         }
     }
