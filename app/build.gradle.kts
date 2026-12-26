@@ -281,6 +281,8 @@ android {
         checkReleaseBuilds = true
         baseline = file("lint-baseline.xml")
         error += "UseKtx"
+        error += "LocalContextGetResourceValueCall"
+        error += "LocalContextResourcesRead"
     }
     installation {
         installOptions.addAll(listOf("-r", "-d"))

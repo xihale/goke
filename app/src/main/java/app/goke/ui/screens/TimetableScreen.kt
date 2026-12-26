@@ -648,12 +648,12 @@ fun TimetableScreen() {
         val cs =
             ChangeSet(
                 Ids.next(),
-                ctx.getString(R.string.restore_class_desc, item.course.name),
+                resources.getString(R.string.restore_class_desc, item.course.name),
                 Source.MANUAL,
                 System.currentTimeMillis(),
                 listOf(Change.Remove(item.exception)),
             )
-        actions.commit(cs, ctx.getString(R.string.restore_class_toast))
+        actions.commit(cs, resources.getString(R.string.restore_class_toast))
     }
 
     // 抽屉展开时隐藏底栏与撤销条，避免与应用内轻量抽屉重叠
@@ -800,7 +800,7 @@ fun TimetableScreen() {
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
     val fallbackWidth =
         with(density) {
-            val dmWidth = ctx.resources.displayMetrics.widthPixels
+            val dmWidth = resources.displayMetrics.widthPixels
             if (dmWidth > 0) dmWidth.toDp() else screenWidthDp
         }
     var measuredWidthPx by remember { mutableIntStateOf(0) }
@@ -858,7 +858,7 @@ fun TimetableScreen() {
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    ctx.getString(R.string.week_n, p + 1),
+                                    stringResource(R.string.week_n, p + 1),
                                     modifier = Modifier.weight(1f, fill = false),
                                     style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                                     maxLines = 1,
@@ -872,7 +872,7 @@ fun TimetableScreen() {
                                 )
                             }
                             Text(
-                                ctx.getString(R.string.fmt_range_md, cal.weekStart(p + 1).monthValue, cal.weekStart(p + 1).dayOfMonth, cal.weekEnd(p + 1).monthValue, cal.weekEnd(p + 1).dayOfMonth),
+                                stringResource(R.string.fmt_range_md, cal.weekStart(p + 1).monthValue, cal.weekStart(p + 1).dayOfMonth, cal.weekEnd(p + 1).monthValue, cal.weekEnd(p + 1).dayOfMonth),
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1022,7 +1022,7 @@ fun TimetableScreen() {
                         onApply = {
                             app.advanced.apply {
                                 actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(ctx.getString(R.string.applied_toast, it.changes.size))
+                                actions.toast(resources.getString(R.string.applied_toast, it.changes.size))
                             }
                         },
                         onDiscard = {
@@ -1271,10 +1271,10 @@ fun TimetableScreen() {
                                 Edits.save(
                                     snap,
                                     task.copy(blockStart = s, blockMinutes = m, due = end, dueHasTime = true),
-                                    ctx.getString(R.string.edit_task_desc, task.title),
+                                    resources.getString(R.string.edit_task_desc, task.title),
                                     System.currentTimeMillis(),
                                 ),
-                                ctx.getString(R.string.edit_task_desc, task.title),
+                                resources.getString(R.string.edit_task_desc, task.title),
                             )
                         },
                         onMoveCourse = { occ, targetDow, targetStart, targetEnd ->
@@ -1767,6 +1767,7 @@ private fun ParcelDaySheet(
     LaunchedEffect(dayParcels) { if (dayParcels != null) lastPair = dayParcels }
     val active = dayParcels ?: lastPair
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val now = remember { LocalDateTime.now() }
     val liveTasks =
@@ -1814,7 +1815,7 @@ private fun ParcelDaySheet(
                             TaskRow(
                                 task = t,
                                 onToggle = { task, done ->
-                                    toggle(actions, snap, task, done, now, ctx.getString(R.string.done_toast, task.title))
+                                    toggle(actions, snap, task, done, now, resources.getString(R.string.done_toast, task.title))
                                 },
                                 onOpen = onOpenTask,
                                 subtitle = t.due?.let { ctx.dueLabel(it, t.dueHasTime, now.toLocalDate()) },
@@ -2083,6 +2084,7 @@ internal fun WeekGrid(
     onEmptySlotClick: (dow: Int, period: Int) -> Unit = { _, _ -> },
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     LocalRecompositionCounter.current?.invoke("WeekGrid:$week")
     val gridDensity = LocalDensity.current
     val fontScale = gridDensity.fontScale.coerceIn(1f, 1.35f)
@@ -2190,7 +2192,7 @@ internal fun WeekGrid(
                         g.map { i ->
                             if (i < courseCount) {
                                 val o = visibleCells[i].occ
-                                val kindName = ctx.getString(if (o.course.isExam) R.string.kind_exam else R.string.entity_course)
+                                val kindName = resources.getString(if (o.course.isExam) R.string.kind_exam else R.string.entity_course)
                                 SlotEntry(
                                     o.course.name,
                                     "${o.start.hm()}–${o.end.hm()} · $kindName",
@@ -2201,7 +2203,7 @@ internal fun WeekGrid(
                                 )
                             } else {
                                 val b = geoms.second[i - courseCount].first
-                                val kindName = ctx.getString(if (b.task.isExam) R.string.kind_exam else R.string.entity_task)
+                                val kindName = resources.getString(if (b.task.isExam) R.string.kind_exam else R.string.entity_task)
                                 SlotEntry(
                                     b.task.title,
                                     "${b.start.hm()}–${b.start.plusMinutes(b.minutes.toLong()).hm()} · $kindName",
@@ -4775,7 +4777,7 @@ private fun TimetableExportSheet(
     ) {
         if (busy) return
         if (targetSem == null) {
-            actions.toast(ctx.getString(R.string.timetable_export_no_semester))
+            actions.toast(resources.getString(R.string.timetable_export_no_semester))
             return
         }
         scope.launch {

@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -109,6 +110,7 @@ import java.util.Locale
 @Composable
 fun PhysicalTestScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -127,7 +129,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                 .refreshIfSessionActive()
                 .onSuccess { list ->
                     actions.feedback(FeedbackEvent.SUCCESS)
-                    actions.toast(ctx.getString(R.string.tzcs_refreshed_toast, list.size))
+                    actions.toast(resources.getString(R.string.tzcs_refreshed_toast, list.size))
                 }.onFailure { err ->
                     if ((err as? TzcsException)?.kind == TzcsException.Kind.SESSION) {
                         showVerifyDialog = true
@@ -333,7 +335,7 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
             onRefreshed = { count ->
                 showVerifyDialog = false
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(ctx.getString(R.string.tzcs_refreshed_toast, count))
+                actions.toast(resources.getString(R.string.tzcs_refreshed_toast, count))
             },
         )
     }
@@ -356,6 +358,7 @@ private fun TzcsLoginPanel(
     defaultStudentId: String,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -392,7 +395,7 @@ private fun TzcsLoginPanel(
                     .onSuccess { bytes ->
                         captchaBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                         if (captchaBitmap == null) {
-                            captchaError = ctx.getString(R.string.tzcs_campus_net_hint)
+                            captchaError = resources.getString(R.string.tzcs_campus_net_hint)
                         }
                     }.onFailure { err ->
                         val te = err as? TzcsException
@@ -401,7 +404,7 @@ private fun TzcsLoginPanel(
                             captchaError = ErrorMessageMapper.mapMessage(ctx, te, R.string.tzcs_err_unknown)
                             captchaErrorUnexpected = te.kind == TzcsException.Kind.PROTOCOL || te.kind == TzcsException.Kind.OTHER
                         } else {
-                            captchaError = ctx.getString(R.string.tzcs_campus_net_hint)
+                            captchaError = resources.getString(R.string.tzcs_campus_net_hint)
                         }
                     }
                 captchaLoading = false
@@ -537,7 +540,7 @@ private fun TzcsLoginPanel(
                         password = ""
                         vercode = ""
                         actions.feedback(FeedbackEvent.SUCCESS)
-                        actions.toast(ctx.getString(R.string.tzcs_refreshed_toast, list.size))
+                        actions.toast(resources.getString(R.string.tzcs_refreshed_toast, list.size))
                     }.onFailure { err ->
                         val te = err as? TzcsException
                         localError = ErrorMessageMapper.mapMessage(ctx, err, R.string.tzcs_err_unknown)
@@ -903,6 +906,7 @@ private fun TzcsVerifyRefreshDialog(
     onRefreshed: (Int) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
 
@@ -927,7 +931,7 @@ private fun TzcsVerifyRefreshDialog(
                     .onSuccess { bytes ->
                         captchaBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                         if (captchaBitmap == null) {
-                            captchaError = ctx.getString(R.string.tzcs_campus_net_hint)
+                            captchaError = resources.getString(R.string.tzcs_campus_net_hint)
                         }
                     }.onFailure { err ->
                         val te = err as? TzcsException
@@ -935,7 +939,7 @@ private fun TzcsVerifyRefreshDialog(
                             if (te != null && te.kind != TzcsException.Kind.NETWORK) {
                                 ErrorMessageMapper.mapMessage(ctx, te, R.string.tzcs_err_unknown)
                             } else {
-                                ctx.getString(R.string.tzcs_campus_net_hint)
+                                resources.getString(R.string.tzcs_campus_net_hint)
                             }
                     }
                 captchaLoading = false
@@ -1135,7 +1139,7 @@ private fun TzcsCalculatorPanel(
     studentNo: String?,
     modifier: Modifier = Modifier,
 ) {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
 
     var gender by rememberSaveable { mutableStateOf(TzcsGender.MALE) }
@@ -1324,7 +1328,7 @@ private fun TzcsCalculatorPanel(
                         jumpText = pre.standingLongJumpCm?.let(::formatTzcsDecimal).orEmpty()
                         strengthText = pre.strengthCount?.toString().orEmpty()
                         enduranceText = pre.enduranceSec?.let(TzcsCalculator::formatEnduranceSeconds).orEmpty()
-                        actions.toast(ctx.getString(R.string.tzcs_calc_prefill_toast, activeReport.year))
+                        actions.toast(resources.getString(R.string.tzcs_calc_prefill_toast, activeReport.year))
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors =

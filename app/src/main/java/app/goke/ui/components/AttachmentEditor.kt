@@ -76,6 +76,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -113,6 +114,7 @@ fun AttachmentEditor(
     onImageColumnsChange: ((Int) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val images = remember(items) { items.filter { it.mime.startsWith("image/") } }
     val files = remember(items) { items.filterNot { it.mime.startsWith("image/") } }
@@ -150,7 +152,7 @@ fun AttachmentEditor(
                     if (f != null && f.exists()) {
                         viewerIndex = index
                     } else {
-                        actions.toast(ctx.getString(R.string.attachment_missing))
+                        actions.toast(resources.getString(R.string.attachment_missing))
                     }
                 },
                 onRemove = { target ->

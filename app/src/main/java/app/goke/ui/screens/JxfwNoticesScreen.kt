@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +73,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun JxfwNoticesScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val nav = LocalNav.current
@@ -120,7 +122,7 @@ fun JxfwNoticesScreen(onBack: () -> Unit) {
                         )
                     }.isSuccess
                 if (!opened) {
-                    actions.toast(ctx.getString(R.string.jxfw_notices_open_failed))
+                    actions.toast(resources.getString(R.string.jxfw_notices_open_failed))
                 }
             }
         },

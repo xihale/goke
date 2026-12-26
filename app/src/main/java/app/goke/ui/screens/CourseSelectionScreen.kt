@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -142,6 +143,7 @@ private data class XkConfirmRequest(
 @Composable
 fun CourseSelectionScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -215,7 +217,7 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
                         when (res) {
                             is XkActionResult.Success -> {
                                 actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(ctx.getString(R.string.xk_enroll_success, item.displayName))
+                                actions.toast(resources.getString(R.string.xk_enroll_success, item.displayName))
                             }
 
                             is XkActionResult.Failure -> {
@@ -235,7 +237,7 @@ fun CourseSelectionScreen(onBack: () -> Unit) {
                         when (res) {
                             is XkActionResult.Success -> {
                                 actions.feedback(FeedbackEvent.SUCCESS)
-                                actions.toast(ctx.getString(R.string.xk_drop_success, item.displayName))
+                                actions.toast(resources.getString(R.string.xk_drop_success, item.displayName))
                             }
 
                             is XkActionResult.Failure -> {

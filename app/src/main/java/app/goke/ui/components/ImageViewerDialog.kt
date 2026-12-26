@@ -63,6 +63,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -106,6 +107,7 @@ internal fun ImageViewerDialog(
     if (images.isEmpty()) return
 
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val pagerState =
         rememberPagerState(
@@ -301,7 +303,7 @@ internal fun ImageViewerDialog(
                             val ok = Attachments.saveToGallery(ctx, currentImage)
                             saving = false
                             actions.toast(
-                                ctx.getString(
+                                resources.getString(
                                     if (ok) R.string.attachment_saved_gallery else R.string.attachment_save_failed,
                                 ),
                             )

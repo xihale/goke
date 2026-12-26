@@ -292,6 +292,7 @@ internal fun readBytesBounded(
 @Composable
 fun DataScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
@@ -322,7 +323,7 @@ fun DataScreen(onBack: () -> Unit) {
             try {
                 val preview =
                     withContext(Dispatchers.IO) {
-                        val name = readName(ctx, uri).ifBlank { ctx.getString(R.string.restore_json) }
+                        val name = readName(ctx, uri).ifBlank { resources.getString(R.string.restore_json) }
                         val stream = ctx.contentResolver.openInputStream(uri) ?: throw BackupLoadException.IoError()
                         val bundle = stream.use { parseBackupStream(it, MAX_BACKUP_BYTES) }
                         RestorePreview(name, bundle)
@@ -366,7 +367,7 @@ fun DataScreen(onBack: () -> Unit) {
             busy = true
             try {
                 val current = app.repo.snapshot.value
-                val desc = ctx.getString(R.string.restore_merge_op_desc, preview.fileName)
+                val desc = resources.getString(R.string.restore_merge_op_desc, preview.fileName)
                 val cs =
                     withContext(Dispatchers.Default) {
                         buildBackupMergeChangeSet(
@@ -376,11 +377,11 @@ fun DataScreen(onBack: () -> Unit) {
                         )
                     }
                 if (cs.isEmpty) {
-                    actions.toast(ctx.getString(R.string.restore_merge_noop))
+                    actions.toast(resources.getString(R.string.restore_merge_noop))
                 } else {
                     actions.commit(
                         cs,
-                        ctx.getString(R.string.restore_merged_toast, cs.changes.size),
+                        resources.getString(R.string.restore_merged_toast, cs.changes.size),
                         undoable = true,
                     )
                     actions.feedback(FeedbackEvent.SUCCESS)
@@ -389,7 +390,7 @@ fun DataScreen(onBack: () -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                actions.toast(ctx.getString(R.string.restore_failed))
+                actions.toast(resources.getString(R.string.restore_failed))
             } finally {
                 busy = false
             }
@@ -417,13 +418,13 @@ fun DataScreen(onBack: () -> Unit) {
                 localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
                 restorePreview = null
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(ctx.getString(R.string.restored_toast))
+                actions.toast(resources.getString(R.string.restored_toast))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: PreSnapshotFailedException) {
                 snapshotFailedReplace = preview
             } catch (_: Throwable) {
-                actions.toast(ctx.getString(R.string.restore_failed))
+                actions.toast(resources.getString(R.string.restore_failed))
             } finally {
                 busy = false
             }
@@ -447,14 +448,14 @@ fun DataScreen(onBack: () -> Unit) {
                 if (savedFile != null) {
                     localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
                     actions.feedback(FeedbackEvent.SUCCESS)
-                    actions.toast(ctx.getString(R.string.backup_now_saved_toast, savedFile.name))
+                    actions.toast(resources.getString(R.string.backup_now_saved_toast, savedFile.name))
                 } else {
-                    actions.toast(ctx.getString(R.string.backup_now_failed_toast))
+                    actions.toast(resources.getString(R.string.backup_now_failed_toast))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                actions.toast(ctx.getString(R.string.backup_now_failed_toast))
+                actions.toast(resources.getString(R.string.backup_now_failed_toast))
             } finally {
                 busy = false
             }
@@ -572,7 +573,7 @@ fun DataScreen(onBack: () -> Unit) {
                                                     } catch (e: CancellationException) {
                                                         throw e
                                                     } catch (_: Throwable) {
-                                                        actions.toast(ctx.getString(R.string.export_failed))
+                                                        actions.toast(resources.getString(R.string.export_failed))
                                                     } finally {
                                                         busy = false
                                                     }
@@ -612,7 +613,7 @@ fun DataScreen(onBack: () -> Unit) {
                                     try {
                                         val curSnap = app.repo.snapshot.value
                                         if (curSnap.live().currentSemester == null) {
-                                            actions.toast(ctx.getString(R.string.timetable_export_no_semester))
+                                            actions.toast(resources.getString(R.string.timetable_export_no_semester))
                                             return@launch
                                         }
                                         val shareName =
@@ -625,12 +626,12 @@ fun DataScreen(onBack: () -> Unit) {
                                         if (f != null) {
                                             Sharing.share(ctx, f, Sharing.MIME_XLSX)
                                         } else {
-                                            actions.toast(ctx.getString(R.string.timetable_export_no_semester))
+                                            actions.toast(resources.getString(R.string.timetable_export_no_semester))
                                         }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Throwable) {
-                                        actions.toast(ctx.getString(R.string.export_failed))
+                                        actions.toast(resources.getString(R.string.export_failed))
                                     } finally {
                                         busy = false
                                     }
@@ -649,7 +650,7 @@ fun DataScreen(onBack: () -> Unit) {
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Throwable) {
-                                        actions.toast(ctx.getString(R.string.export_failed))
+                                        actions.toast(resources.getString(R.string.export_failed))
                                     } finally {
                                         busy = false
                                     }
@@ -665,16 +666,16 @@ fun DataScreen(onBack: () -> Unit) {
                                         val curSnap = app.repo.snapshot.value
                                         val sem = curSnap.live().currentSemester
                                         if (sem == null) {
-                                            actions.toast(ctx.getString(R.string.timetable_export_no_semester))
+                                            actions.toast(resources.getString(R.string.timetable_export_no_semester))
                                             return@launch
                                         }
                                         val week = SemesterCalendar(sem).currentWeek(LocalDate.now())
                                         val f = withContext(Dispatchers.Default) { Sharing.exportTimetableImage(ctx, curSnap, st, week) }
-                                        if (f != null) Sharing.share(ctx, f, Sharing.MIME_PNG) else actions.toast(ctx.getString(R.string.export_failed))
+                                        if (f != null) Sharing.share(ctx, f, Sharing.MIME_PNG) else actions.toast(resources.getString(R.string.export_failed))
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Throwable) {
-                                        actions.toast(ctx.getString(R.string.export_failed))
+                                        actions.toast(resources.getString(R.string.export_failed))
                                     } finally {
                                         busy = false
                                     }
@@ -692,7 +693,7 @@ fun DataScreen(onBack: () -> Unit) {
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: Throwable) {
-                                        actions.toast(ctx.getString(R.string.export_failed))
+                                        actions.toast(resources.getString(R.string.export_failed))
                                     } finally {
                                         busy = false
                                     }
@@ -764,7 +765,7 @@ fun DataScreen(onBack: () -> Unit) {
                     val deleted = withContext(Dispatchers.IO) { AutoBackup.deleteBackup(target.file) }
                     refreshLocalBackups()
                     actions.toast(
-                        ctx.getString(
+                        resources.getString(
                             if (deleted) R.string.local_backup_deleted_toast else R.string.local_backup_delete_failed_toast,
                         ),
                     )
@@ -1166,8 +1167,8 @@ fun ImportScreen(
                 withContext(Dispatchers.IO) {
                     runCatching {
                         val name = readName(ctx, u)
-                        val tooLargeMsg = ctx.getString(R.string.import_failed)
-                        val unsupportedMsg = ctx.getString(R.string.import_unsupported_format)
+                        val tooLargeMsg = resources.getString(R.string.import_failed)
+                        val unsupportedMsg = resources.getString(R.string.import_unsupported_format)
                         name to
                             ctx.contentResolver.openInputStream(u)!!.use { raw ->
                                 val input = BufferedInputStream(raw)
@@ -1277,7 +1278,7 @@ fun ImportScreen(
                     if (s.kind == ImportState.Kind.BACKUP_JSON && s.backupBundle != null) {
                         val preview =
                             remember(fileName, s.backupBundle) {
-                                RestorePreview(fileName.ifBlank { ctx.getString(R.string.restore_json) }, s.backupBundle)
+                                RestorePreview(fileName.ifBlank { resources.getString(R.string.restore_json) }, s.backupBundle)
                             }
                         var backupBusy by remember(s) { mutableStateOf(false) }
                         var showBackupSheet by remember(s) { mutableStateOf(true) }
@@ -1290,7 +1291,7 @@ fun ImportScreen(
                                 backupBusy = true
                                 try {
                                     val current = app.repo.snapshot.value
-                                    val desc = ctx.getString(R.string.restore_merge_op_desc, target.fileName)
+                                    val desc = resources.getString(R.string.restore_merge_op_desc, target.fileName)
                                     val cs =
                                         withContext(Dispatchers.Default) {
                                             buildBackupMergeChangeSet(
@@ -1300,11 +1301,11 @@ fun ImportScreen(
                                             )
                                         }
                                     if (cs.isEmpty) {
-                                        actions.toast(ctx.getString(R.string.restore_merge_noop))
+                                        actions.toast(resources.getString(R.string.restore_merge_noop))
                                     } else {
                                         actions.commit(
                                             cs,
-                                            ctx.getString(R.string.restore_merged_toast, cs.changes.size),
+                                            resources.getString(R.string.restore_merged_toast, cs.changes.size),
                                             undoable = true,
                                         )
                                         actions.feedback(FeedbackEvent.SUCCESS)
@@ -1314,7 +1315,7 @@ fun ImportScreen(
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Throwable) {
-                                    actions.toast(ctx.getString(R.string.restore_failed))
+                                    actions.toast(resources.getString(R.string.restore_failed))
                                 } finally {
                                     backupBusy = false
                                 }
@@ -1341,14 +1342,14 @@ fun ImportScreen(
                                     app.repo.replaceAll(target.bundle.snapshot, beforeReplace = beforeReplace)
                                     showBackupSheet = false
                                     actions.feedback(FeedbackEvent.SUCCESS)
-                                    actions.toast(ctx.getString(R.string.restored_toast))
+                                    actions.toast(resources.getString(R.string.restored_toast))
                                     onBack()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: PreSnapshotFailedException) {
                                     snapshotFailedReplace = target
                                 } catch (_: Throwable) {
-                                    actions.toast(ctx.getString(R.string.restore_failed))
+                                    actions.toast(resources.getString(R.string.restore_failed))
                                 } finally {
                                     backupBusy = false
                                 }
@@ -1698,7 +1699,7 @@ fun ImportScreen(
                     val newSemId = remember(s) { Ids.next() }
                     val defaultRefName =
                         remember(fileName) {
-                            fileName.substringBeforeLast('.').ifBlank { ctx.getString(R.string.timetable_badge_reference) }
+                            fileName.substringBeforeLast('.').ifBlank { resources.getString(R.string.timetable_badge_reference) }
                         }
                     LaunchedEffect(fileName) {
                         if (referenceName.isBlank()) referenceName = defaultRefName
@@ -1758,7 +1759,7 @@ fun ImportScreen(
                             suggestedPeriods = wuMeta?.suggestedPeriods.orEmpty(),
                         )
                     val effectiveReplaceImported = effectiveMode == ImportTargetMode.EXISTING_SEMESTER && replaceImported
-                    val desc = ctx.getString(R.string.import_op_desc, fileName)
+                    val desc = stringResource(R.string.import_op_desc, fileName)
                     // 计算变更集（预览与最终应用用同一个）；XLSX/WakeUp/ICS 解析放在后台，避免大文件卡主线程
                     var plan by remember { mutableStateOf<PlanResult?>(null) }
                     LaunchedEffect(s, mode, usedSem, snap, desc, effectiveReplaceImported) {
@@ -1770,7 +1771,7 @@ fun ImportScreen(
                                             val r = CourseCsvImporter.import(s.text.orEmpty(), usedSem, now)
                                             val mappedErrors =
                                                 if (r.errors.isNotEmpty()) {
-                                                    listOf(ctx.getString(R.string.import_parse_csv_failed))
+                                                    listOf(resources.getString(R.string.import_parse_csv_failed))
                                                 } else {
                                                     emptyList()
                                                 }
@@ -1793,7 +1794,7 @@ fun ImportScreen(
                                                 }
                                             val mappedErrors =
                                                 if (r.errors.isNotEmpty()) {
-                                                    listOf(ctx.getString(R.string.import_parse_html_failed))
+                                                    listOf(resources.getString(R.string.import_parse_html_failed))
                                                 } else {
                                                     emptyList()
                                                 }
@@ -1823,7 +1824,7 @@ fun ImportScreen(
                                             wakeUpParsed = r.value
                                             val mappedErrors =
                                                 if (r.errors.isNotEmpty()) {
-                                                    listOf(ctx.getString(R.string.import_parse_wakeup_failed))
+                                                    listOf(resources.getString(R.string.import_parse_wakeup_failed))
                                                 } else {
                                                     emptyList()
                                                 }
@@ -1837,7 +1838,7 @@ fun ImportScreen(
                                         }
 
                                         cal == null -> {
-                                            PlanResult(null, emptyList(), listOf(ctx.getString(R.string.import_parse_ics_failed)), emptyList(), 0)
+                                            PlanResult(null, emptyList(), listOf(resources.getString(R.string.import_parse_ics_failed)), emptyList(), 0)
                                         }
 
                                         mode == IcsMode.COURSES -> {

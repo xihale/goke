@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +73,7 @@ import app.goke.ui.theme.MintTheme
 @Composable
 fun McpScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val state by app.mcp.state.collectAsStateWithLifecycle()
@@ -91,7 +93,7 @@ fun McpScreen(onBack: () -> Unit) {
         toastRes: Int,
     ) {
         ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
-        actions.toast(ctx.getString(toastRes))
+        actions.toast(resources.getString(toastRes))
     }
 
     val enableSubtitle =
@@ -291,7 +293,7 @@ fun McpScreen(onBack: () -> Unit) {
             confirm = stringResource(R.string.mcp_regen_token),
             onConfirm = {
                 app.mcp.regenerateToken()
-                actions.toast(ctx.getString(R.string.mcp_token_regenerated))
+                actions.toast(resources.getString(R.string.mcp_token_regenerated))
             },
             onDismiss = { confirmRegen = false },
         )

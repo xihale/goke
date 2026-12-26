@@ -20,7 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import app.goke.GokeApp
 import app.goke.R
@@ -181,7 +181,7 @@ object DebugHooks {
 /** 填入一批真实含量的演示数据：整批一次提交，可在操作记录里一步撤销。 */
 @Composable
 private fun DemoDataSection() {
-    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val app = LocalApp.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -202,7 +202,7 @@ private fun DemoDataSection() {
             val cs = DemoData.build(LocalDateTime.now(), sem.id, replace = true, existing = all)
             app.repo.commit(cs)
             busy = false
-            actions.toast(ctx.getString(R.string.demo_data_done, cs.changes.count { it is Change.Add }))
+            actions.toast(resources.getString(R.string.demo_data_done, cs.changes.count { it is Change.Add }))
         }
     }
 

@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -103,11 +104,12 @@ internal fun RescheduleSheet(
     onDone: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val today = LocalDate.now()
     var pickDate by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
-    val title = if (tasks.size == 1) tasks[0].title else ctx.getString(R.string.todo_selected_count, tasks.size)
+    val title = if (tasks.size == 1) tasks[0].title else stringResource(R.string.todo_selected_count, tasks.size)
 
     fun finish(
         cs: ChangeSet,
@@ -123,14 +125,14 @@ internal fun RescheduleSheet(
     fun moveTo(d: LocalDate?) {
         val desc =
             if (tasks.size > 1) {
-                ctx.getString(R.string.todo_reschedule_bulk_desc, tasks.size)
+                resources.getString(R.string.todo_reschedule_bulk_desc, tasks.size)
             } else {
-                ctx.getString(R.string.todo_reschedule_desc, title)
+                resources.getString(R.string.todo_reschedule_desc, title)
             }
         val nowDt = LocalDateTime.now()
         finish(
             Edits.reschedule(tasks, d, desc, System.currentTimeMillis(), clearTimeIfPast = if (d == today) nowDt else null),
-            ctx.getString(R.string.todo_moved_toast, tasks.size),
+            resources.getString(R.string.todo_moved_toast, tasks.size),
         )
     }
 
@@ -167,13 +169,13 @@ internal fun RescheduleSheet(
             Spacer(Modifier.height(12.dp))
             SheetOption(Icons.Rounded.Block, stringResource(R.string.todo_drop)) {
                 finish(
-                    Edits.dropTasks(tasks, ctx.getString(R.string.todo_drop_desc, title), System.currentTimeMillis()),
-                    ctx.getString(R.string.todo_dropped_toast, tasks.size),
+                    Edits.dropTasks(tasks, resources.getString(R.string.todo_drop_desc, title), System.currentTimeMillis()),
+                    resources.getString(R.string.todo_dropped_toast, tasks.size),
                 )
             }
             SheetOption(Icons.Rounded.Delete, stringResource(R.string.delete), MaterialTheme.colorScheme.error) {
                 val now = System.currentTimeMillis()
-                val desc = ctx.getString(R.string.delete_desc, title)
+                val desc = resources.getString(R.string.delete_desc, title)
                 finish(mergeChangeSets(desc, tasks.map { Edits.delete(snap, it, desc, now) }), desc)
             }
         }
@@ -216,6 +218,7 @@ internal fun MorningSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val actions = LocalActions.current
     val today by rememberTodayGated(nowState)
     var lastTasks by remember { mutableStateOf(tasks) }
@@ -242,9 +245,9 @@ internal fun MorningSheet(
         handledIds = handledIds + pending.map { it.id }
         val desc =
             if (pending.size > 1) {
-                ctx.getString(R.string.todo_reschedule_bulk_desc, pending.size)
+                resources.getString(R.string.todo_reschedule_bulk_desc, pending.size)
             } else {
-                ctx.getString(R.string.todo_reschedule_desc, pending.first().title)
+                resources.getString(R.string.todo_reschedule_desc, pending.first().title)
             }
         val now = nowState.value
         val clearedPastTime =
@@ -255,9 +258,9 @@ internal fun MorningSheet(
         actions.commit(
             Edits.reschedule(pending, d, desc, System.currentTimeMillis(), clearTimeIfPast = if (d == today) now else null),
             if (clearedPastTime) {
-                ctx.getString(R.string.todo_today_untimed_toast)
+                resources.getString(R.string.todo_today_untimed_toast)
             } else {
-                ctx.getString(R.string.todo_moved_to_toast, ctx.dueLabel(d.atStartOfDay(), false, today))
+                resources.getString(R.string.todo_moved_to_toast, ctx.dueLabel(d.atStartOfDay(), false, today))
             },
         )
     }
@@ -268,13 +271,13 @@ internal fun MorningSheet(
         handledIds = handledIds + pending.map { it.id }
         val desc =
             if (pending.size > 1) {
-                ctx.getString(R.string.todo_drop_bulk_desc, pending.size)
+                resources.getString(R.string.todo_drop_bulk_desc, pending.size)
             } else {
-                ctx.getString(R.string.todo_drop_desc, pending.first().title)
+                resources.getString(R.string.todo_drop_desc, pending.first().title)
             }
         actions.commit(
             Edits.dropTasks(pending, desc, System.currentTimeMillis()),
-            ctx.getString(R.string.todo_dropped_toast, pending.size),
+            resources.getString(R.string.todo_dropped_toast, pending.size),
         )
     }
 
