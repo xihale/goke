@@ -199,6 +199,7 @@ val LocalLiquidGlassEnabled = compositionLocalOf { true }
 
 /** 是否在其他页面同步启用自定义背景（磨砂）与组件半透明。 */
 val LocalGlobalWallpaperActive = compositionLocalOf { false }
+val LocalOpaqueColorScheme = compositionLocalOf<ColorScheme?> { null }
 
 /** 其他页面在启用全局磨砂背景时的默认卡片/列表不透明度。 */
 val LocalGlobalWallpaperCardOpacity = compositionLocalOf { 0.32f }
@@ -472,24 +473,18 @@ fun resolveColorScheme(
             }
 
             settings.themeSource == ThemeSource.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (settings.paletteStyle == ThemePaletteStyle.TONAL_SPOT &&
-                    settings.contrastLevel == ThemeContrast.DEFAULT
-                ) {
-                    if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-                } else {
-                    val seedInt =
-                        runCatching {
-                            ContextCompat.getColor(ctx, android.R.color.system_accent1_500)
-                        }.getOrDefault(DefaultBlueSeed.toArgb())
-                    dynamicColorScheme(
-                        seedColor = Color(seedInt),
-                        isDark = dark,
-                        isAmoled = settings.amoledBlack,
-                        style = style,
-                        contrastLevel = contrast.value,
-                        specVersion = spec,
-                    )
-                }
+                val seedInt =
+                    runCatching {
+                        ContextCompat.getColor(ctx, android.R.color.system_accent1_500)
+                    }.getOrDefault(DefaultBlueSeed.toArgb())
+                dynamicColorScheme(
+                    seedColor = Color(seedInt),
+                    isDark = dark,
+                    isAmoled = settings.amoledBlack,
+                    style = style,
+                    contrastLevel = contrast.value,
+                    specVersion = spec,
+                )
             }
 
             settings.themeSource == ThemeSource.CUSTOM -> {
@@ -607,6 +602,7 @@ fun GokeTheme(
         LocalGlobalWallpaperCardOpacity provides cardOpacity,
         LocalForegroundBlurDp provides settings.foregroundBlurDp.coerceIn(0f, 36f),
         LocalThemeScope provides themeScope,
+        LocalOpaqueColorScheme provides baseScheme,
     ) {
         MaterialTheme(colorScheme = scheme, motionScheme = MotionScheme.standard(), shapes = MintShapes, typography = MintTypography) {
             CompositionLocalProvider(LocalIndication provides remember(scheme.primary) { FocusRingIndication(scheme.primary) }) {

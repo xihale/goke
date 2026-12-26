@@ -124,6 +124,7 @@ import app.goke.ui.icons.VisibilityOff
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity
 import app.goke.ui.theme.LocalLiquidGlassEnabled
+import app.goke.ui.theme.LocalOpaqueColorScheme
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.CancellationException
@@ -1158,7 +1159,14 @@ fun MintDialogOverlay(
                         alpha = (p * 1.4f).coerceIn(0f, 1f) * (1f - 0.2f * pred)
                     }.pointerInput(Unit) { detectTapGestures {} },
         ) {
-            content()
+            val opaqueScheme = LocalOpaqueColorScheme.current
+            if (opaqueScheme != null) {
+                CompositionLocalProvider(LocalGlobalWallpaperActive provides false) {
+                    MaterialTheme(colorScheme = opaqueScheme, content = content)
+                }
+            } else {
+                content()
+            }
         }
     }
 }
@@ -1428,14 +1436,19 @@ fun MintSheetOverlay(
         val sheetGlass = LocalLiquidGlassEnabled.current && LocalLiquidGlassBackdrop.current != null
         val globalWallpaper = LocalGlobalWallpaperActive.current
         val scheme = MaterialTheme.colorScheme
+        val opaqueScheme = LocalOpaqueColorScheme.current
         val resolvedSheetColor =
             when {
                 sheetGlass -> {
                     Color.Transparent
                 }
 
+                globalWallpaper && opaqueScheme != null -> {
+                    opaqueScheme.surfaceContainerLow
+                }
+
                 globalWallpaper && containerColor.alpha < 0.99f -> {
-                    lerp(scheme.background, scheme.surfaceContainerHigh.copy(alpha = 1f), 0.35f).copy(alpha = 0.96f)
+                    lerp(scheme.background, scheme.surfaceContainerHigh.copy(alpha = 1f), 0.35f)
                 }
 
                 else -> {
@@ -1456,31 +1469,40 @@ fun MintSheetOverlay(
             tonalElevation = if (sheetGlass) 0.dp else tonalElevation,
             shadowElevation = shadowElevation,
         ) {
-            Column(Modifier.fillMaxWidth()) {
-                if (dragHandle) {
-                    val dragState = rememberDraggableState { applyDragDelta(it) }
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .draggable(
-                                    state = dragState,
-                                    orientation = Orientation.Vertical,
-                                    enabled = canDragDismiss && visible,
-                                    onDragStopped = { finishDrag(it) },
-                                ).padding(top = 12.dp, bottom = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
+            val innerSheet: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth()) {
+                    if (dragHandle) {
+                        val dragState = rememberDraggableState { applyDragDelta(it) }
                         Box(
                             modifier =
                                 Modifier
-                                    .size(width = 36.dp, height = 4.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f)),
-                        )
+                                    .fillMaxWidth()
+                                    .draggable(
+                                        state = dragState,
+                                        orientation = Orientation.Vertical,
+                                        enabled = canDragDismiss && visible,
+                                        onDragStopped = { finishDrag(it) },
+                                    ).padding(top = 12.dp, bottom = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(width = 36.dp, height = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f)),
+                            )
+                        }
                     }
+                    content()
                 }
-                content()
+            }
+            if (opaqueScheme != null && !sheetGlass) {
+                CompositionLocalProvider(LocalGlobalWallpaperActive provides false) {
+                    MaterialTheme(colorScheme = opaqueScheme, content = innerSheet)
+                }
+            } else {
+                innerSheet()
             }
         }
     }
