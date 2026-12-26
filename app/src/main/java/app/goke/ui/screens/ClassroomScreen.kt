@@ -86,6 +86,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -153,6 +154,7 @@ import app.goke.ui.icons.School
 import app.goke.ui.liveSnapshot
 import app.goke.ui.reduceMotion
 import app.goke.ui.rememberTodayGated
+import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
 import app.goke.ui.weekdayShort
 import kotlinx.coroutines.CancellationException
@@ -1121,14 +1123,25 @@ internal fun ClassroomFinderView(
             }
         }
 
-        // Pinned summary & date context row so scrolling never hides which day is displayed
+        // Summary & date context row (non-sticky so it scrolls naturally with the list)
         if (activeBuilding != null && totalRoomsCount > 0) {
             val selectedDate = weekStart.plusDays((selectedDayOfWeek - 1).toLong())
-            stickyHeader(key = "summary-row") {
+            item(key = "summary-row") {
+                val globalWallpaper = LocalGlobalWallpaperActive.current
+                val dark = MintTheme.colors.dark
+                val textShadow =
+                    if (globalWallpaper) {
+                        Shadow(
+                            color = (if (dark) scheme.scrim else scheme.surface).copy(alpha = if (dark) 0.65f else 0.78f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 8f,
+                        )
+                    } else {
+                        null
+                    }
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .background(scheme.background)
                         .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1148,8 +1161,8 @@ internal fun ClassroomFinderView(
                             }
                         Text(
                             summaryText,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = scheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum", shadow = textShadow),
+                            color = if (globalWallpaper && dark) scheme.onSurface.copy(alpha = 0.88f) else scheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1163,7 +1176,7 @@ internal fun ClassroomFinderView(
                             selectedDate.monthValue,
                             selectedDate.dayOfMonth,
                         ),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum", shadow = textShadow),
                         color = scheme.primary,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
