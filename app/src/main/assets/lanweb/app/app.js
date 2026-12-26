@@ -224,6 +224,7 @@
     // In-memory desktop undo stack (session-only)
     undoStack: [],
     undoInFlight: false,
+    confirmDialog: null,
 
     // MCP Hub state
     mcpStatus: null,
@@ -2654,7 +2655,7 @@
     }
   }
 
-  async function pushWireRecords(wireRecords, successToast = '已同步到手机（可撤销）', options = {}) {
+  async function pushWireRecords(wireRecords, successToast = '已同步到手机', options = {}) {
     if (!state.token || wireRecords.length === 0) return false;
     setSyncIndicator('syncing', '正在推送…');
     try {
@@ -2821,13 +2822,29 @@
       const wireRecords = entry.items.map((item) =>
         buildWireRecord(item.typeTag, item.kindName, item.record, item.tombstone ? now : null),
       );
-      const ok = await pushWireRecords(wireRecords, entry.undoMessage, {
-        conflictToast: '手机端已有较新修改，无法撤销，已刷新最新数据',
-        onConflict: () => {
-          conflicted = true;
-        },
-      });
-      if (ok || conflicted) {
+      if (wireRecords.length === 0) {
+        removeEntry();
+        return;
+      }
+      let allOk = true;
+      for (let offset = 0; offset < wireRecords.length; offset += MAX_PUSH_BATCH) {
+        const chunk = wireRecords.slice(offset, offset + MAX_PUSH_BATCH);
+        const isLast = offset + MAX_PUSH_BATCH >= wireRecords.length;
+        const ok = await pushWireRecords(chunk, isLast ? entry.undoMessage : null, {
+          conflictToast: '手机端已有较新修改，无法撤销，已刷新最新数据',
+          onConflict: () => {
+            conflicted = true;
+          },
+        });
+        if (!ok) {
+          allOk = false;
+          if (!conflicted && offset > 0) {
+            entry.items = entry.items.slice(offset);
+          }
+          break;
+        }
+      }
+      if (allOk || conflicted) {
         removeEntry();
       }
     } finally {
@@ -5175,6 +5192,7 @@
     const todayStr = formatDate(now);
     const tomorrowStr = formatDate(addDays(now, 1));
     const wireRecords = [];
+    const undoSnaps = [];
     let clearedPastTime = false;
 
     for (const task of tasks) {
@@ -5196,28 +5214,47 @@
         });
       }
       if (updated) {
+        undoSnaps.push(cloneRecord(task));
         wireRecords.push(buildWireRecord('task', 'Task', updated));
       }
     }
     if (wireRecords.length === 0) return;
-    const n = wireRecords.length;
+    const batch = wireRecords.slice(0, MAX_PUSH_BATCH);
+    const batchSnaps = undoSnaps.slice(0, batch.length);
+    const n = batch.length;
     let msg = '';
+    let undoMsg = '';
     if (action === 'today') {
       msg = clearedPastTime
         ? `已将 ${n} 项移到今天（已过时间已清除）`
         : `已将 ${n} 项逾期任务移到今天`;
+      undoMsg = `已撤销将 ${n} 项逾期任务移到今天`;
     } else if (action === 'tomorrow') {
       msg = `已将 ${n} 项逾期任务移到明天`;
+      undoMsg = `已撤销将 ${n} 项逾期任务移到明天`;
     } else {
       msg = `已将 ${n} 项逾期任务标记为不做了`;
+      undoMsg = `已恢复 ${n} 项逾期任务`;
     }
-    const ok = await pushWireRecords(wireRecords.slice(0, MAX_PUSH_BATCH), msg, {
+    const ok = await pushWireRecords(batch, null, {
       preserveInspector: true,
       preserveTopbar: true,
       preserveQuickAdd: true,
     });
-    if (ok && getOverdueTasks().length === 0) {
-      state.overdueTriageExpanded = false;
+    if (ok) {
+      pushUndoableEntry({
+        message: msg,
+        undoMessage: undoMsg,
+        items: batchSnaps.map((rec, i) => ({
+          typeTag: 'task',
+          kindName: 'Task',
+          record: Object.assign({}, rec, { updatedAt: batch[i].updatedAt, deletedAt: null }),
+          tombstone: false,
+        })),
+      });
+      if (getOverdueTasks().length === 0) {
+        state.overdueTriageExpanded = false;
+      }
     }
   }
 
@@ -5322,13 +5359,23 @@
         el(
           'div',
           { className: 'overdue-triage-footer' },
-          el('span', { className: 'label-md text-muted', text: '移到今天会自动清除已过的具体时间，所有变更可在手机端一键撤销' }),
+          el('span', { className: 'label-md text-muted', text: '移到今天会自动清除已过的具体时间，本页支持撤销（Ctrl+Z），删除项保留在手机回收站' }),
           el('button', {
             type: 'button',
             className: 'btn btn-ghost btn-pill btn-sm',
             dataset: { overdueAction: 'all-drop' },
             text: '全部不做了',
-            onClick: () => triageOverdueTasks(overdue, 'drop'),
+            onClick: () => {
+              const count = overdue.length;
+              openConfirmDialog({
+                title: `确认将 ${count} 项逾期任务全部标记为不做了？`,
+                message: `这 ${count} 项逾期任务将被标记为「不做了」。操作后可在当前电脑端会话中点击撤销或按 Ctrl+Z 恢复。`,
+                confirmLabel: `确认全部不做了 (${count})`,
+                cancelLabel: '取消',
+                danger: true,
+                onConfirm: () => triageOverdueTasks(overdue, 'drop'),
+              });
+            },
           }),
         ),
       );
@@ -5677,9 +5724,11 @@
       if (wireRecords.length > MAX_PUSH_BATCH) {
         toast(`单次最多推送 ${MAX_PUSH_BATCH} 条记录，已自动截断`, true);
       }
+      const pushedWireRecords = wireRecords.slice(0, MAX_PUSH_BATCH);
+      const createdTaskWires = pushedWireRecords.filter((w) => w.kind === 'Task');
       const ok = await pushWireRecords(
-        wireRecords.slice(0, MAX_PUSH_BATCH),
-        `已批量新建 ${items.length} 项任务（手机端可一键撤销）`,
+        pushedWireRecords,
+        null,
         {
           preserveInspector: true,
           preserveTopbar: true,
@@ -5687,6 +5736,18 @@
         },
       );
       if (ok) {
+        if (createdTaskWires.length > 0) {
+          pushUndoableEntry({
+            message: `已批量新建 ${createdTaskWires.length} 项任务`,
+            undoMessage: `已撤销批量新建 ${createdTaskWires.length} 项任务`,
+            items: createdTaskWires.map((w) => ({
+              typeTag: 'task',
+              kindName: 'Task',
+              record: Object.assign({}, cloneRecord(w.data), { updatedAt: w.updatedAt }),
+              tombstone: true,
+            })),
+          });
+        }
         state.quickAdd.text = '';
         state.quickAdd.ignoredTokens = [];
         state.quickAdd.parsed = null;
@@ -6064,67 +6125,94 @@
 
     const now = new Date();
     const wireRecords = [];
+    const undoSnaps = [];
     let msg = '';
+    let undoMsg = '';
 
     if (action === 'reschedule') {
       const todayStr = formatDate(now);
       const clearIfPast = value === todayStr ? now : null;
       for (const task of selectedTasks) {
+        undoSnaps.push(cloneRecord(task));
         wireRecords.push(buildWireRecord('task', 'Task', buildRescheduledTask(task, value, clearIfPast)));
       }
       msg = value ? `已改期 ${selectedTasks.length} 项任务` : `已清除 ${selectedTasks.length} 项任务的日期`;
+      undoMsg = `已撤销 ${selectedTasks.length} 项任务的日期修改`;
     } else if (action === 'list') {
       for (const task of selectedTasks) {
+        undoSnaps.push(cloneRecord(task));
         wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { listId: value || null })));
       }
       const listObj = value ? state.taskLists.get(value) : null;
       msg = listObj
         ? `已将 ${selectedTasks.length} 项移至「${listObj.name}」`
         : `已将 ${selectedTasks.length} 项移出清单`;
+      undoMsg = `已撤销 ${selectedTasks.length} 项任务的清单移动`;
     } else if (action === 'priority') {
       const p = Number(value) || 0;
       for (const task of selectedTasks) {
+        undoSnaps.push(cloneRecord(task));
         wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { priority: p })));
       }
       msg = `已更新 ${selectedTasks.length} 项优先级`;
+      undoMsg = `已撤销 ${selectedTasks.length} 项任务的优先级修改`;
     } else if (action === 'complete') {
       const doneAt = Date.now();
       for (const task of selectedTasks) {
+        undoSnaps.push(cloneRecord(task));
         wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { done: true, dropped: false, doneAt })));
       }
       msg = `已完成 ${selectedTasks.length} 项任务`;
+      undoMsg = `已撤销完成 ${selectedTasks.length} 项任务`;
     } else if (action === 'drop') {
       const doneAt = Date.now();
       for (const task of selectedTasks) {
+        undoSnaps.push(cloneRecord(task));
         wireRecords.push(buildWireRecord('task', 'Task', Object.assign({}, task, { done: true, dropped: true, doneAt })));
       }
       msg = `已将 ${selectedTasks.length} 项标记为不做了`;
+      undoMsg = `已恢复 ${selectedTasks.length} 项任务`;
     } else if (action === 'delete') {
       const deletedAt = Date.now();
       const seen = new Set();
       for (const task of selectedTasks) {
         if (!seen.has(task.id)) {
           seen.add(task.id);
+          undoSnaps.push(cloneRecord(task));
           wireRecords.push(buildWireRecord('task', 'Task', task, deletedAt));
         }
         for (const sub of collectDescendantTasks(task.id)) {
           if (!seen.has(sub.id)) {
             seen.add(sub.id);
+            undoSnaps.push(cloneRecord(sub));
             wireRecords.push(buildWireRecord('task', 'Task', sub, deletedAt));
           }
         }
       }
-      msg = `已删除 ${selectedTasks.length} 项任务（手机端可一键撤销）`;
+      msg = `已删除 ${selectedTasks.length} 项任务（已移至手机回收站）`;
+      undoMsg = `已恢复删除的 ${undoSnaps.length} 项任务`;
     }
 
     if (wireRecords.length === 0) return;
     state.bulkPopover = null;
-    const ok = await pushWireRecords(wireRecords.slice(0, MAX_PUSH_BATCH), msg, {
+    const batch = wireRecords.slice(0, MAX_PUSH_BATCH);
+    const batchSnaps = undoSnaps.slice(0, batch.length);
+    const ok = await pushWireRecords(batch, null, {
       preserveInspector: true,
       preserveTopbar: true,
       preserveQuickAdd: true,
     });
     if (ok) {
+      pushUndoableEntry({
+        message: msg,
+        undoMessage: undoMsg,
+        items: batchSnaps.map((rec, i) => ({
+          typeTag: 'task',
+          kindName: 'Task',
+          record: Object.assign({}, rec, { updatedAt: batch[i].updatedAt, deletedAt: null }),
+          tombstone: false,
+        })),
+      });
       if (action === 'delete' && state.inspector && state.inspector.kind === 'task' && state.selectedTaskIds.has(state.inspector.id)) {
         closeInspector(false, true);
       }
@@ -7002,7 +7090,7 @@
           '退出登录',
         ),
       ),
-      el('p', { className: 'label-md text-muted', text: '电脑端所有修改均作为独立变更集写入手机，可在手机端一键撤销。' }),
+      el('p', { className: 'label-md text-muted', text: '电脑端修改会实时同步到手机；当前电脑端会话支持撤销（Ctrl+Z），已删除项保留在手机回收站。' }),
       el('h3', { className: 'label-lg', text: '外观与快捷键' }),
       renderSegmentedControl({
         ariaLabel: '外观主题',
@@ -7863,6 +7951,124 @@
     isOpen: () => Boolean(state.slotPickerModal),
     getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
   });
+
+  const confirmDialogFocus = createOverlayFocusController({
+    mode: 'modal',
+    getPanel: () => document.getElementById('confirm-dialog-modal'),
+    getBackgroundContainers: () =>
+      [document.getElementById('app-shell'), document.getElementById('gate-view')].filter(Boolean),
+    isOpen: () => Boolean(state.confirmDialog),
+    getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
+  });
+
+  function openConfirmDialog({
+    title,
+    message,
+    confirmLabel = '确认',
+    cancelLabel = '取消',
+    danger = false,
+    onConfirm,
+  }) {
+    confirmDialogFocus.captureTrigger();
+    state.confirmDialog = {
+      title,
+      message,
+      confirmLabel,
+      cancelLabel,
+      danger: Boolean(danger),
+      onConfirm,
+      submitting: false,
+    };
+    renderConfirmDialog();
+    confirmDialogFocus.syncState();
+    confirmDialogFocus.focusInitial();
+  }
+
+  function closeConfirmDialog({ restoreFocus = false } = {}) {
+    const wasOpen = Boolean(state.confirmDialog);
+    if (!wasOpen) return;
+    state.confirmDialog = null;
+    const modal = document.getElementById('confirm-dialog-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+    confirmDialogFocus.syncState();
+    if (restoreFocus) confirmDialogFocus.restoreFocus();
+    else confirmDialogFocus.clearTrigger();
+  }
+
+  function renderConfirmDialog() {
+    const modal = document.getElementById('confirm-dialog-modal');
+    if (!modal) return;
+    if (!state.confirmDialog) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      return;
+    }
+    const { title, message, confirmLabel, cancelLabel, danger, onConfirm, submitting } = state.confirmDialog;
+    const card = el(
+      'div',
+      { className: 'confirm-dialog-card' },
+      el(
+        'div',
+        { className: 'modal-header' },
+        el('h2', { id: 'confirm-dialog-title', className: 'title-md', text: title }),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            'aria-label': '关闭确认框',
+            disabled: submitting,
+            onClick: () => closeConfirmDialog({ restoreFocus: true }),
+          },
+          icon('close', 'ic-18'),
+        ),
+      ),
+      message ? el('p', { className: 'body-md text-muted confirm-dialog-body', text: message }) : null,
+      el(
+        'div',
+        { className: 'confirm-dialog-actions' },
+        el('button', {
+          id: 'confirm-dialog-cancel-btn',
+          type: 'button',
+          className: 'btn btn-soft btn-pill',
+          dataset: { overlayInitial: 'true', confirmAction: 'cancel' },
+          disabled: submitting,
+          text: cancelLabel,
+          onClick: () => closeConfirmDialog({ restoreFocus: true }),
+        }),
+        el('button', {
+          id: 'confirm-dialog-confirm-btn',
+          type: 'button',
+          className: `btn ${danger ? 'btn-danger-solid' : 'btn-primary'} btn-pill`,
+          dataset: { confirmAction: 'confirm' },
+          disabled: submitting,
+          text: submitting ? '处理中…' : confirmLabel,
+          onClick: async () => {
+            if (!state.confirmDialog || state.confirmDialog.submitting) return;
+            state.confirmDialog.submitting = true;
+            renderConfirmDialog();
+            try {
+              if (typeof onConfirm === 'function') {
+                await onConfirm();
+              }
+            } finally {
+              closeConfirmDialog({ restoreFocus: false });
+            }
+          },
+        }),
+      ),
+    );
+    modal.replaceChildren(card);
+    modal.classList.remove('hidden');
+    modal.onclick = (e) => {
+      if (e.target === modal && state.confirmDialog && !state.confirmDialog.submitting) {
+        closeConfirmDialog({ restoreFocus: true });
+      }
+    };
+  }
 
   const cancelledModalFocus = createOverlayFocusController({
     mode: 'modal',
@@ -9176,7 +9382,7 @@
     }
 
     footerEl.appendChild(
-      el('span', { className: 'label-md text-muted gate-hint', text: '桌面端支持撤销（Ctrl+Z），手机端也可一键撤销' }),
+      el('span', { className: 'label-md text-muted gate-hint', text: '当前会话支持撤销（Ctrl+Z），删除项保留在手机回收站' }),
     );
   }
 
@@ -10114,7 +10320,7 @@
     }
 
     footerEl.appendChild(
-      el('span', { className: 'label-md text-muted gate-hint', text: '桌面端支持撤销（Ctrl+Z），手机端也可一键撤销' }),
+      el('span', { className: 'label-md text-muted gate-hint', text: '当前会话支持撤销（Ctrl+Z），删除项保留在手机回收站' }),
     );
   }
 
@@ -10504,7 +10710,7 @@
     }
 
     footerEl.appendChild(
-      el('span', { className: 'label-md text-muted gate-hint', text: '桌面端支持撤销（Ctrl+Z），手机端也可一键撤销' }),
+      el('span', { className: 'label-md text-muted gate-hint', text: '当前会话支持撤销（Ctrl+Z），删除项保留在手机回收站' }),
     );
   }
 
@@ -10683,24 +10889,41 @@
   }
 
   async function toggleTaskDone(task) {
+    const prevSnap = cloneRecord(task);
     const nextDone = task.dropped ? false : !task.done;
     const updated = Object.assign({}, task, {
       done: nextDone,
       dropped: false,
       doneAt: nextDone ? Date.now() : null,
     });
-    const ok = await pushWireRecords([buildWireRecord('task', 'Task', updated)], nextDone ? '已标记完成' : '已恢复未完成', {
+    const wire = buildWireRecord('task', 'Task', updated);
+    const ok = await pushWireRecords([wire], null, {
       preserveInspector: true,
       preserveTopbar: true,
     });
-    if (ok && state.inspector && state.inspector.kind === 'task') {
-      if (task.parentId && task.parentId === state.inspector.id) {
-        refreshInspectorSubtasks();
-      } else if (state.inspector.id === task.id && !isInspectorDirty()) {
-        const fresh = state.tasks.get(task.id);
-        if (fresh) openTaskInspector(fresh, false, { force: true });
+    if (ok) {
+      pushUndoableEntry({
+        message: nextDone ? '已标记完成' : '已恢复未完成',
+        undoMessage: nextDone ? '已撤销完成状态' : '已撤销未完成状态',
+        items: [
+          {
+            typeTag: 'task',
+            kindName: 'Task',
+            record: Object.assign({}, prevSnap, { updatedAt: wire.updatedAt, deletedAt: null }),
+            tombstone: false,
+          },
+        ],
+      });
+      if (state.inspector && state.inspector.kind === 'task') {
+        if (task.parentId && task.parentId === state.inspector.id) {
+          refreshInspectorSubtasks();
+        } else if (state.inspector.id === task.id && !isInspectorDirty()) {
+          const fresh = state.tasks.get(task.id);
+          if (fresh) openTaskInspector(fresh, false, { force: true });
+        }
       }
     }
+    return ok;
   }
 
   /* ==================== Master Render ==================== */
@@ -11786,6 +12009,10 @@
         tag === 'SELECT' ||
         Boolean(target && target.isContentEditable);
       if (e.key === 'Escape') {
+        if (state.confirmDialog) {
+          if (!state.confirmDialog.submitting) closeConfirmDialog({ restoreFocus: true });
+          return;
+        }
         if (state.focusModal) {
           closeFocusModal();
           return;
