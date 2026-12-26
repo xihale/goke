@@ -1,8 +1,6 @@
 package app.goke.core.importer
 
-import app.goke.core.model.Course
 import app.goke.core.model.Semester
-import app.goke.core.model.Source
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 
@@ -112,39 +110,23 @@ object XlsxTimetableImporter {
             merged += cur
         }
 
-        data class Key(
-            val name: String,
-            val room: String,
-            val teacher: String,
-            val dow: Int,
-            val sp: Int,
-            val ep: Int,
-        )
-        val byKey = LinkedHashMap<Key, MutableSet<Int>>()
+        val accumulator = CourseSlotAccumulator()
         for (c in merged.sortedWith(compareBy({ it.week }, { it.dow }, { it.sp }))) {
-            byKey.getOrPut(Key(c.name, c.room, c.teacher, c.dow, c.sp, c.ep)) { linkedSetOf() } += c.week
+            accumulator.add(
+                CourseSlotKey(
+                    name = c.name,
+                    teacher = c.teacher,
+                    room = c.room,
+                    dayOfWeek = c.dow,
+                    startPeriod = c.sp,
+                    endPeriod = c.ep,
+                ),
+                week = c.week,
+            )
         }
-        val colors = Palette.assign(byKey.keys.map { it.name })
-        val courses =
-            byKey.map { (k, w) ->
-                Course(
-                    id = ids.next(),
-                    semesterId = semester.id,
-                    name = k.name,
-                    teacher = k.teacher,
-                    room = k.room,
-                    dayOfWeek = k.dow,
-                    startPeriod = k.sp,
-                    endPeriod = k.ep,
-                    weeks = w.toSortedSet(),
-                    colorIndex = colors[k.name] ?: 0,
-                    source = Source.IMPORT,
-                    updatedAt = now,
-                )
-            }
-        val maxWeek = courses.maxOf { it.weeks.max() }
-        if (maxWeek > semester.totalWeeks) warnings += "weeks_exceed:$maxWeek"
-        return ImportResult(TimetableImport(courses, maxWeek, emptyList()), warnings)
+        val timetable = accumulator.build(semester, now, ids)
+        if (timetable.maxWeek > semester.totalWeeks) warnings += "weeks_exceed:${timetable.maxWeek}"
+        return ImportResult(timetable, warnings)
     }
 
     /** 找到含「周一…周日」的表头行，返回 (星期 → 列) 与表头行号。 */
