@@ -296,3 +296,30 @@ jobs:
           version: "0.17.6"
           src: "scripts"
           args: "format --check"
+
+  ci-status:
+    needs: [changes, static-checks, android-tests, android-build, landing-check, lanweb-tests, python-lint]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Aggregate CI job results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          STATIC_CHECKS_RESULT: ${{ needs.static-checks.result }}
+          ANDROID_TESTS_RESULT: ${{ needs.android-tests.result }}
+          ANDROID_BUILD_RESULT: ${{ needs.android-build.result }}
+          LANDING_CHECK_RESULT: ${{ needs.landing-check.result }}
+          LANWEB_TESTS_RESULT: ${{ needs.lanweb-tests.result }}
+          PYTHON_LINT_RESULT: ${{ needs.python-lint.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=${CHANGES_RESULT} static-checks=${STATIC_CHECKS_RESULT} android-tests=${ANDROID_TESTS_RESULT} android-build=${ANDROID_BUILD_RESULT} landing-check=${LANDING_CHECK_RESULT} lanweb-tests=${LANWEB_TESTS_RESULT} python-lint=${PYTHON_LINT_RESULT}"
+          for result in "$CHANGES_RESULT" "$STATIC_CHECKS_RESULT" "$ANDROID_TESTS_RESULT" "$ANDROID_BUILD_RESULT" "$LANDING_CHECK_RESULT" "$LANWEB_TESTS_RESULT" "$PYTHON_LINT_RESULT"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::One or more required CI jobs did not succeed."
+              exit 1
+            fi
+          done
