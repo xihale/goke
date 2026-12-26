@@ -159,7 +159,7 @@ jobs:
         run: |
           python3 scripts/check_strings.py
           python3 scripts/check_ui_rules.py
-          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDebugUnitTest :app:lintDebug --stacktrace
+          ./gradlew spotlessCheck :core:test :adapters:testDebugUnitTest :app:testDebugUnitTest :adapters:lintDebug :app:lintDebug --stacktrace
 
       - name: Upload test and lint reports on failure
         if: failure()
