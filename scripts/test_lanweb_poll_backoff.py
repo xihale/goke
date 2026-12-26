@@ -179,13 +179,15 @@ class LanWebPollBackoffTest(unittest.TestCase):
             self.server.pull_queries.clear()
             self.server.mcp_queries.clear()
 
-    def _wait_for_count(self, getter, expected: int, timeout_s: float = 3.0) -> None:
-        deadline = datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=timeout_s)
-        while datetime.datetime.now(datetime.UTC) < deadline:
-            if getter() >= expected:
-                return
-            threading.Event().wait(0.02)
-        self.assertGreaterEqual(getter(), expected)
+    def _poll_schedule_count(self, page) -> int:
+        return page.evaluate("() => (window.__pollScheduledDelays || []).length")
+
+    def _wait_for_poll_scheduled(self, page, prev_count: int, expected_delay: int) -> None:
+        page.wait_for_function(
+            "([prev, delay]) => (window.__pollScheduledDelays || []).slice(prev).includes(delay)",
+            arg=[prev_count, expected_delay],
+            timeout=3000,
+        )
 
     def test_passive_sync_and_mcp_polls_back_off_when_idle_and_reset_on_activity(self) -> None:
         context = self.browser.new_context(viewport={"width": 1280, "height": 900})
@@ -195,61 +197,151 @@ class LanWebPollBackoffTest(unittest.TestCase):
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         try:
             page.clock.install()
-            page.goto(self.base_url, wait_until="domcontentloaded")
+            page.add_init_script(
+                """
+                (() => {
+                  const origSetTimeout = window.setTimeout.bind(window);
+                  window.__pollScheduledDelays = [];
+                  window.setTimeout = (fn, delay, ...args) => {
+                    if (typeof delay === 'number' && delay >= 15000) {
+                      window.__pollScheduledDelays.push(delay);
+                    }
+                    return origSetTimeout(fn, delay, ...args);
+                  };
+                })();
+                """
+            )
+            with page.expect_response(lambda r: "/api/v1/sync/pull" in r.url and r.status == 200):
+                page.goto(self.base_url, wait_until="domcontentloaded")
             page.wait_for_selector("#app-shell:not(.hidden)")
-            self._wait_for_count(lambda: len(self.server.pull_queries), 1)
+            page.wait_for_function(
+                "() => document.getElementById('sync-dot')?.classList.contains('status-dot-ok')"
+                " && (window.__pollScheduledDelays || []).includes(25000)",
+                timeout=3000,
+            )
+            self.assertEqual(len(self.server.pull_queries), 1)
             self.assertEqual(self.server.passive_pull_count(), 0)
 
             # Passive sync polls step up: 25s -> 45s -> 75s -> 120s
             page.clock.fast_forward(24_000)
             self.assertEqual(self.server.passive_pull_count(), 0)
-            page.clock.fast_forward(1_500)
-            self._wait_for_count(self.server.passive_pull_count, 1)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/sync/pull" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(1_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 45_000)
+            self.assertEqual(self.server.passive_pull_count(), 1)
 
             page.clock.fast_forward(25_000)
             self.assertEqual(self.server.passive_pull_count(), 1)
-            page.clock.fast_forward(20_500)
-            self._wait_for_count(self.server.passive_pull_count, 2)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/sync/pull" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(20_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 75_000)
+            self.assertEqual(self.server.passive_pull_count(), 2)
 
             page.clock.fast_forward(45_000)
             self.assertEqual(self.server.passive_pull_count(), 2)
-            page.clock.fast_forward(30_500)
-            self._wait_for_count(self.server.passive_pull_count, 3)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/sync/pull" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(30_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 120_000)
+            self.assertEqual(self.server.passive_pull_count(), 3)
 
             page.clock.fast_forward(75_000)
             self.assertEqual(self.server.passive_pull_count(), 3)
-            page.clock.fast_forward(45_500)
-            self._wait_for_count(self.server.passive_pull_count, 4)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/sync/pull" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(45_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 120_000)
+            self.assertEqual(self.server.passive_pull_count(), 4)
 
             # User input resets backoff to base 25s
+            prev_sched = self._poll_schedule_count(page)
             page.locator("#app-shell").dispatch_event("pointerdown")
-            page.clock.fast_forward(25_500)
-            self._wait_for_count(self.server.passive_pull_count, 5)
+            self._wait_for_poll_scheduled(page, prev_sched, 25_000)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/sync/pull" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(25_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 45_000)
+            self.assertEqual(self.server.passive_pull_count(), 5)
 
             # Active sync request resets backoff to base 25s
-            page.locator("#sync-status-btn").click()
-            page.clock.fast_forward(25_500)
-            self._wait_for_count(self.server.passive_pull_count, 6)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: (
+                    "/api/v1/sync/pull" in r.url and "passive=1" not in r.url and r.status == 200
+                )
+            ):
+                page.locator("#sync-status-btn").click()
+            self._wait_for_poll_scheduled(page, prev_sched, 25_000)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/sync/pull" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(25_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 45_000)
+            self.assertEqual(self.server.passive_pull_count(), 6)
 
             # Switch to MCP view -> passive MCP polls step up: 15s -> 30s
-            page.locator('#nav-list .nav-item[data-view="mcp"]').click()
-            self._wait_for_count(lambda: len(self.server.mcp_queries), 1)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: (
+                    "/api/v1/mcp/status" in r.url and "passive=1" not in r.url and r.status == 200
+                )
+            ):
+                page.locator('#nav-list .nav-item[data-view="mcp"]').click()
+            self._wait_for_poll_scheduled(page, prev_sched, 15_000)
+            self.assertEqual(len(self.server.mcp_queries), 1)
             self.assertEqual(self.server.passive_mcp_count(), 0)
 
             page.clock.fast_forward(14_000)
             self.assertEqual(self.server.passive_mcp_count(), 0)
-            page.clock.fast_forward(1_500)
-            self._wait_for_count(self.server.passive_mcp_count, 1)
-
-            page.clock.fast_forward(15_000)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/mcp/status" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(1_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 30_000)
             self.assertEqual(self.server.passive_mcp_count(), 1)
-            page.clock.fast_forward(15_500)
-            self._wait_for_count(self.server.passive_mcp_count, 2)
+
+            # Advancing 15s triggers the background 25s sync poll at t=+25s; wait for it to finish
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/sync/pull" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(15_000)
+            self._wait_for_poll_scheduled(page, prev_sched, 45_000)
+            self.assertEqual(self.server.passive_mcp_count(), 1)
+
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/mcp/status" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(15_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 60_000)
+            self.assertEqual(self.server.passive_mcp_count(), 2)
 
             # Window focus resets MCP backoff back to base 15s
+            prev_sched = self._poll_schedule_count(page)
             page.evaluate("() => window.dispatchEvent(new Event('focus'))")
-            page.clock.fast_forward(15_500)
-            self._wait_for_count(self.server.passive_mcp_count, 3)
+            self._wait_for_poll_scheduled(page, prev_sched, 15_000)
+            prev_sched = self._poll_schedule_count(page)
+            with page.expect_response(
+                lambda r: "/api/v1/mcp/status" in r.url and "passive=1" in r.url and r.status == 200
+            ):
+                page.clock.fast_forward(15_500)
+            self._wait_for_poll_scheduled(page, prev_sched, 30_000)
+            self.assertEqual(self.server.passive_mcp_count(), 3)
 
             self.assertEqual(errors, [])
         finally:
