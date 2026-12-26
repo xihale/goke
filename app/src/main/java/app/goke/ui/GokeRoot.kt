@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -428,11 +429,15 @@ fun GokeRoot(
 
                 // 专注返回胶囊：有进行中/已暂停专注且不在 FocusTimerScreen 时常驻，避让底栏、MintFab 与 UndoButton。
                 val showFocusPill = ready && activeFocus != null && !isOnFocusTimer && !nav.composerOpen && !nav.sheetOpen
-                val focusPillBottom by animateDpAsState(
-                    targetValue = (if (!onRoute) NavClearance else 16.dp) + if (undoVisible) 64.dp else 0.dp,
-                    animationSpec = MintTheme.spec(),
-                    label = "focus-pill-bottom",
-                )
+                val focusPillAnchorBottom = 16.dp
+                val focusPillExtraLiftState =
+                    animateDpAsState(
+                        targetValue =
+                            (if (!onRoute) NavClearance - focusPillAnchorBottom else 0.dp) +
+                                if (undoVisible) 64.dp else 0.dp,
+                        animationSpec = MintTheme.spec(),
+                        label = "focus-pill-lift",
+                    )
                 AnimatedVisibility(
                     visible = showFocusPill,
                     enter = fadeIn(MintTheme.spec()) + slideInVertically(MintTheme.spec()) { it / 2 },
@@ -443,8 +448,8 @@ fun GokeRoot(
                             .zIndex(3.2f)
                             .imePadding()
                             .navigationBarsPadding()
-                            .padding(start = 16.dp, end = if (!onRoute) 88.dp else 16.dp)
-                            .padding(bottom = focusPillBottom),
+                            .padding(start = 16.dp, end = if (!onRoute) 88.dp else 16.dp, bottom = focusPillAnchorBottom)
+                            .graphicsLayer { translationY = -focusPillExtraLiftState.value.toPx() },
                 ) {
                     val active = activeFocus
                     if (active != null) {
@@ -1566,6 +1571,13 @@ private fun Tabs(
                         val blockedState = remember(tab) { mutableStateOf(!isTabActive) }
                         blockedState.value = !isTabActive
 
+                        val tabAlphaState =
+                            animateFloatAsState(
+                                targetValue = if (isCurrentTab) 1f else 0f,
+                                animationSpec = MintTheme.effects(),
+                                label = "tab-alpha-${tab.name}",
+                            )
+
                         // 结构性隔离非活跃 Tab 的返回事件分发：隐藏态或被二级页覆盖时，
                         // 即使 Tab 内部页面漏检 LocalTabVisible 也绝不可能截获系统返回。
                         val tabNavEventOwner =
@@ -1579,7 +1591,7 @@ private fun Tabs(
                             Modifier
                                 .zIndex(if (isCurrentTab) 1f else 0f)
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = if (isCurrentTab) 1f else 0f }
+                                .graphicsLayer { alpha = tabAlphaState.value }
                                 .tabSemantics(visibleState)
                                 .blockPointer(blockedState),
                         ) {

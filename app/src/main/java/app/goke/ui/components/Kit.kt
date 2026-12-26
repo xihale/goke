@@ -2,7 +2,11 @@ package app.goke.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -138,6 +142,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import app.goke.R
@@ -2059,4 +2064,46 @@ fun MintErrorBanner(
             }
         }
     }
+}
+
+/**
+ * 面板、视图模式与空状态之间的统一淡入淡出切换原语：
+ * - 入场使用 [MintTheme.effects]（临界阻尼无过冲），退场使用 [MintTheme.fastEffects] 避免叠影拖尾；
+ * - 可选 [animateSize] 启用 [SizeTransform]（使用 [MintTheme.spec]）平滑过渡高度变化；
+ * - [LocalReduceMotion] 开启时退化为无过渡立即切换（`snap()`）。
+ */
+@Composable
+fun <T> MintContentSwap(
+    targetState: T,
+    modifier: Modifier = Modifier,
+    animateSize: Boolean = false,
+    contentAlignment: Alignment = Alignment.TopStart,
+    label: String = "mint-content-swap",
+    contentKey: (targetState: T) -> Any? = { it },
+    content: @Composable AnimatedContentScope.(T) -> Unit,
+) {
+    val reduce = LocalReduceMotion.current
+    val enterSpec = MintTheme.effects<Float>()
+    val exitSpec = MintTheme.fastEffects<Float>()
+    val sizeSpec = MintTheme.spec<IntSize>()
+    AnimatedContent(
+        targetState = targetState,
+        modifier = modifier,
+        transitionSpec = {
+            if (reduce) {
+                (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            } else {
+                val transition = fadeIn(enterSpec) togetherWith fadeOut(exitSpec)
+                if (animateSize) {
+                    transition.using(SizeTransform(clip = true) { _, _ -> sizeSpec })
+                } else {
+                    transition.using(null)
+                }
+            }
+        },
+        contentAlignment = contentAlignment,
+        label = label,
+        contentKey = contentKey,
+        content = content,
+    )
 }

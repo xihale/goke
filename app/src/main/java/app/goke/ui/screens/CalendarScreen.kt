@@ -110,6 +110,7 @@ import app.goke.ui.components.DatePickerDlg
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.EventDetailSheet
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintFab
 import app.goke.ui.components.NavClearance
 import app.goke.ui.components.NavListInset
@@ -288,65 +289,13 @@ fun CalendarScreen() {
     val isTimelineMode = mode == CalMode.DAY || mode == CalMode.THREE_DAY
 
     Box(Modifier.fillMaxSize()) {
-        if (isTimelineMode) {
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                CalendarHeaderRow(
-                    mode = mode,
-                    anchor = anchor,
-                    first = first,
-                    pager = pager,
-                    periodStart = periodStartFn,
-                    onOpenPicker = { showPicker = true },
-                    onOpenSync = { nav.push(Route.CalendarSync) },
-                    onSelectMode = { mode = it },
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                CalendarTimelineView(
-                    pager = pager,
-                    dayCount = if (mode == CalMode.THREE_DAY) 3 else 1,
-                    periodStart = periodStartFn,
-                    selectedDateState = selectedDateState,
-                    today = today,
-                    nowState = nowState,
-                    snap = snap,
-                    subscribedEvents = subscribedEvents,
-                    defaultBlockMinutes = settings.defaultBlockMinutes,
-                    actions = actions,
-                    nav = nav,
-                    reduce = reduce,
-                    drawerExpanded = timelineDrawerExpanded,
-                    onDrawerExpandedChange = { timelineDrawerExpanded = it },
-                    onSelectDate = onDateClick,
-                    onGotoToday = onGotoToday,
-                    onOpenCourse = onOpenCourse,
-                    onOpenEvent = onOpenEvent,
-                    onTapEmptySlot = { date, startMinute, durationMinutes ->
-                        val clamped = startMinute.coerceIn(0, 23 * 60 + 59)
-                        timelineDrawerExpanded = false
-                        quickAddInitialWhen =
-                            WhenPick(
-                                date = date,
-                                start = LocalTime.of(clamped / 60, clamped % 60),
-                                minutes = durationMinutes,
-                            )
-                        quickAddOpen = true
-                    },
-                    onQuickAdd = {
-                        timelineDrawerExpanded = false
-                        quickAddInitialWhen = null
-                        quickAddOpen = true
-                    },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().statusBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = NavListInset),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item(key = "header") {
+        MintContentSwap(
+            targetState = isTimelineMode,
+            modifier = Modifier.fillMaxSize(),
+            label = "calendar-mode-swap",
+        ) { timelineMode ->
+            if (timelineMode) {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
                     CalendarHeaderRow(
                         mode = mode,
                         anchor = anchor,
@@ -356,42 +305,100 @@ fun CalendarScreen() {
                         onOpenPicker = { showPicker = true },
                         onOpenSync = { nav.push(Route.CalendarSync) },
                         onSelectMode = { mode = it },
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                }
-                item(key = "grid") {
-                    CalendarGrid(
+                    CalendarTimelineView(
                         pager = pager,
-                        mode = mode,
-                        anchor = anchor,
-                        first = first,
-                        today = today,
-                        snap = snap,
-                        subscribedEvents = subscribedEvents,
-                        defaultBlockMinutes = settings.defaultBlockMinutes,
-                        gridCache = gridCache,
-                        selectedDateState = selectedDateState,
-                        onDateClick = onDateClick,
-                        onDatePreview = onDatePreview,
-                        previewLabel = previewLabel,
-                        reduce = reduce,
-                    )
-                }
-                item(key = "agenda") {
-                    DayAgendaSection(
+                        dayCount = if (mode == CalMode.THREE_DAY) 3 else 1,
+                        periodStart = periodStartFn,
                         selectedDateState = selectedDateState,
                         today = today,
-                        gridCache = gridCache,
-                        snap = snap,
-                        subscribedEvents = subscribedEvents,
-                        defaultBlockMinutes = settings.defaultBlockMinutes,
-                        showTeacher = settings.showTeacher,
                         nowState = nowState,
+                        snap = snap,
+                        subscribedEvents = subscribedEvents,
+                        defaultBlockMinutes = settings.defaultBlockMinutes,
                         actions = actions,
                         nav = nav,
+                        reduce = reduce,
+                        drawerExpanded = timelineDrawerExpanded,
+                        onDrawerExpandedChange = { timelineDrawerExpanded = it },
+                        onSelectDate = onDateClick,
                         onGotoToday = onGotoToday,
                         onOpenCourse = onOpenCourse,
                         onOpenEvent = onOpenEvent,
+                        onTapEmptySlot = { date, startMinute, durationMinutes ->
+                            val clamped = startMinute.coerceIn(0, 23 * 60 + 59)
+                            timelineDrawerExpanded = false
+                            quickAddInitialWhen =
+                                WhenPick(
+                                    date = date,
+                                    start = LocalTime.of(clamped / 60, clamped % 60),
+                                    minutes = durationMinutes,
+                                )
+                            quickAddOpen = true
+                        },
+                        onQuickAdd = {
+                            timelineDrawerExpanded = false
+                            quickAddInitialWhen = null
+                            quickAddOpen = true
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = NavListInset),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "header") {
+                        CalendarHeaderRow(
+                            mode = mode,
+                            anchor = anchor,
+                            first = first,
+                            pager = pager,
+                            periodStart = periodStartFn,
+                            onOpenPicker = { showPicker = true },
+                            onOpenSync = { nav.push(Route.CalendarSync) },
+                            onSelectMode = { mode = it },
+                        )
+                    }
+                    item(key = "grid") {
+                        CalendarGrid(
+                            pager = pager,
+                            mode = mode,
+                            anchor = anchor,
+                            first = first,
+                            today = today,
+                            snap = snap,
+                            subscribedEvents = subscribedEvents,
+                            defaultBlockMinutes = settings.defaultBlockMinutes,
+                            gridCache = gridCache,
+                            selectedDateState = selectedDateState,
+                            onDateClick = onDateClick,
+                            onDatePreview = onDatePreview,
+                            previewLabel = previewLabel,
+                            reduce = reduce,
+                        )
+                    }
+                    item(key = "agenda") {
+                        DayAgendaSection(
+                            selectedDateState = selectedDateState,
+                            today = today,
+                            gridCache = gridCache,
+                            snap = snap,
+                            subscribedEvents = subscribedEvents,
+                            defaultBlockMinutes = settings.defaultBlockMinutes,
+                            showTeacher = settings.showTeacher,
+                            nowState = nowState,
+                            actions = actions,
+                            nav = nav,
+                            onGotoToday = onGotoToday,
+                            onOpenCourse = onOpenCourse,
+                            onOpenEvent = onOpenEvent,
+                        )
+                    }
                 }
             }
         }
