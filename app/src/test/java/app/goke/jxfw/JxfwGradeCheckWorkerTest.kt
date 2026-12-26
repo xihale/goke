@@ -1,15 +1,32 @@
 package app.goke.jxfw
 
+import android.appwidget.AppWidgetManager
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
 import app.goke.GokeApp
+import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.campus.JxfwAdapter
+import app.goke.core.jxfw.JxfwGrade
+import app.goke.core.model.Event
+import app.goke.core.model.EventKind
+import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
+import app.goke.data.Settings
+import app.goke.widget.ExamWidgetProvider
+import app.goke.widget.WidgetKit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -17,7 +34,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -95,4 +114,108 @@ class JxfwGradeCheckWorkerTest {
         val infos = workManager.getWorkInfosForUniqueWork(JxfwGradeCheckWorker.WORK_NAME).get()
         assertTrue(infos.all { it.state == WorkInfo.State.CANCELLED })
     }
+
+    @Test
+    fun doWorkRefreshesExamWidgetAndHidesAutoDeferredExamWhenGradesUpdate(): Unit =
+        runBlocking {
+            app.repo.load()
+            val today = LocalDate.now()
+            val pastExam =
+                Event(
+                    id = "e-past",
+                    title = "期末考试：数据结构",
+                    start = today.minusDays(10).atTime(9, 0),
+                    end = today.minusDays(10).atTime(11, 0),
+                    kind = EventKind.EXAM,
+                    source = Source.IMPORT,
+                )
+            val upcomingDeferredExam =
+                Event(
+                    id = "e-upcoming-1",
+                    title = "期末考试：高等数学",
+                    start = today.plusDays(3).atTime(9, 0),
+                    end = today.plusDays(3).atTime(11, 0),
+                    kind = EventKind.EXAM,
+                    source = Source.IMPORT,
+                )
+            val upcomingNextExam =
+                Event(
+                    id = "e-upcoming-2",
+                    title = "期末考试：大学物理",
+                    start = today.plusDays(5).atTime(14, 0),
+                    end = today.plusDays(5).atTime(16, 0),
+                    kind = EventKind.EXAM,
+                    source = Source.IMPORT,
+                )
+            val snap = Snapshot(events = listOf(pastExam, upcomingDeferredExam, upcomingNextExam))
+            val snapField =
+                app.repo.javaClass
+                    .getDeclaredField("_snapshot")
+                    .apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            (snapField.get(app.repo) as MutableStateFlow<Snapshot>).value = snap
+
+            val mgr = AppWidgetManager.getInstance(app)
+            val shadowMgr = shadowOf(mgr)
+            val widgetId = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+            mgr.updateAppWidget(
+                widgetId,
+                ExamWidgetProvider.build(app, snap, Settings(), size = WidgetKit.sizeClassFor(320, 180)),
+            )
+            assertEquals(
+                "高等数学",
+                shadowMgr
+                    .getViewFor(widgetId)
+                    .findViewById<TextView>(R.id.exam_title)
+                    ?.text
+                    ?.toString(),
+            )
+
+            val term =
+                if (today.monthValue in 2..7) {
+                    "${today.year - 1}02"
+                } else if (today.monthValue == 1) {
+                    "${today.year - 1}01"
+                } else {
+                    "${today.year}01"
+                }
+            val updatedGrades =
+                listOf(
+                    JxfwGrade(term = term, name = "高等数学", status = "缓考"),
+                )
+
+            val field = GokeApp::class.java.getDeclaredField("jxfw").apply { isAccessible = true }
+            val original = field.get(app) as JxfwAdapter
+            val stateFlow = MutableStateFlow(JxfwState(username = "student", autoGradeCheck = true))
+            val gradesFlow = MutableStateFlow(JxfwGradesState(grades = emptyList(), fetchedAt = null))
+            val fake =
+                object : JxfwAdapter by original {
+                    override val isSupported: Boolean = true
+                    override val state: StateFlow<JxfwState> = stateFlow
+                    override val gradesState: StateFlow<JxfwGradesState> = gradesFlow
+
+                    override fun hydrate() = Unit
+
+                    override fun hydrateGrades() = Unit
+
+                    override suspend fun refreshGrades(termCode: String): Result<List<JxfwGrade>> {
+                        gradesFlow.value = JxfwGradesState(grades = updatedGrades, fetchedAt = System.currentTimeMillis())
+                        return Result.success(updatedGrades)
+                    }
+                }
+            field.set(app, fake)
+            try {
+                val worker = TestListenableWorkerBuilder<JxfwGradeCheckWorker>(app).build()
+                assertEquals(ListenableWorker.Result.success(), worker.doWork())
+
+                val refreshedView = shadowMgr.getViewFor(widgetId)
+                assertEquals(
+                    "Refreshed ExamWidgetProvider must hide the newly auto-deferred exam",
+                    "大学物理",
+                    refreshedView.findViewById<TextView>(R.id.exam_title)?.text?.toString(),
+                )
+            } finally {
+                field.set(app, original)
+            }
+        }
 }
