@@ -186,10 +186,10 @@ class ReminderScheduler(
                     .toInstant()
                     .toEpochMilli()
             runCatching {
-                if (canExact) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-                } else {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                when {
+                    r.digest -> am.setWindow(AlarmManager.RTC_WAKEUP, at, DIGEST_ALARM_WINDOW_MILLIS, pi)
+                    canExact -> am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                    else -> am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
                 }
             }
         }
@@ -387,6 +387,9 @@ class ReminderScheduler(
 
         /** 自检测试提醒的请求码，须落在 0 until MAX 之外，免得被重新调度时取消。 */
         const val TEST_ID = 9001
+
+        /** 每日摘要闹钟窗口：允许系统在 15 分钟内合批触发并遵守 Doze 模式。 */
+        internal const val DIGEST_ALARM_WINDOW_MILLIS = 15L * 60L * 1000L
         private const val EXAM_PERSISTENT_MAX_MINUTES = 120
         private val ALL_DAY_REMIND_AT = LocalTime.of(9, 0)
         internal const val SIG_PREFS_NAME = "goke_reminder_schedule_sig"
@@ -413,7 +416,7 @@ class ReminderScheduler(
                 md.update(0x1F)
             }
 
-            feed("v1")
+            feed("v2")
             feed(schedule.bootCount.toString())
             feed(schedule.zoneId)
             feed(if (schedule.canExact) "1" else "0")
