@@ -631,8 +631,8 @@ private fun DayAgendaSection(
             }
             AnimatedVisibility(
                 visible = selected != today,
-                enter = fadeIn(MintTheme.spec()),
-                exit = fadeOut(MintTheme.spec()),
+                enter = fadeIn(MintTheme.effects()),
+                exit = fadeOut(MintTheme.effects()),
             ) {
                 Box(
                     Modifier

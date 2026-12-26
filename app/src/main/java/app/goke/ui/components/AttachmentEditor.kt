@@ -10,11 +10,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -355,18 +353,13 @@ private fun ImageAttachmentGrid(
 
         val totalHeightDp by animateDpAsState(
             targetValue = with(density) { rowYs.second.toDp() },
-            animationSpec =
-                if (reduce) {
-                    snap()
-                } else {
-                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                },
+            animationSpec = MintTheme.layoutSettle(),
             label = "attachment-grid-height",
         )
 
         val guideAlpha by animateFloatAsState(
             targetValue = if (isResizing) 1f else 0f,
-            animationSpec = MintTheme.spec(),
+            animationSpec = MintTheme.effects(),
             label = "attachment-guide-alpha",
         )
         val primaryColor = MaterialTheme.colorScheme.primary
@@ -491,17 +484,12 @@ private fun ImageAttachmentGrid(
                         slotX
                     }
 
-                val posSpec =
-                    if (reduce) {
-                        snap<Float>()
-                    } else {
-                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                    }
+                val posSpec = MintTheme.layoutSettleSpec<Float>(reduce)
                 val sizeSpec =
-                    if (isActive || reduce) {
+                    if (isActive) {
                         snap<Float>()
                     } else {
-                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                        MintTheme.layoutSettleSpec<Float>(reduce)
                     }
 
                 val animX by animateFloatAsState(targetX, posSpec, label = "tile-x-$index")
@@ -510,7 +498,7 @@ private fun ImageAttachmentGrid(
                 val animH by animateFloatAsState(targetH, sizeSpec, label = "tile-h-$index")
                 val tileAlpha by animateFloatAsState(
                     targetValue = if (isResizing && !isActive) 0.78f else 1f,
-                    animationSpec = MintTheme.spec(),
+                    animationSpec = MintTheme.effects(),
                     label = "tile-alpha-$index",
                 )
                 val activeLift by animateFloatAsState(

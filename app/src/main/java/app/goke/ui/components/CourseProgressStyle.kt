@@ -48,7 +48,7 @@ fun rememberCourseProgressFg(
         } else {
             activeFg
         }
-    val animated by animateColorAsState(target, MintTheme.press(), label = "course-fg")
+    val animated by animateColorAsState(target, MintTheme.fastEffects(), label = "course-fg")
     return animated
 }
 
@@ -79,7 +79,7 @@ fun Modifier.courseProgressBackground(
             TimePhase.ONGOING -> progress.coerceIn(0f, 1f)
         }
     val animatedProgress = animateFloatAsState(visualTarget, MintTheme.spec(), label = "course-progress")
-    val finishedAlpha = animateFloatAsState(if (phase == TimePhase.FINISHED) 0.72f else 1f, MintTheme.press(), label = "course-finished-alpha")
+    val finishedAlpha = animateFloatAsState(if (phase == TimePhase.FINISHED) 0.72f else 1f, MintTheme.fastEffects(), label = "course-finished-alpha")
 
     return drawBehind {
         val p = animatedProgress.value.coerceIn(0f, 1f)

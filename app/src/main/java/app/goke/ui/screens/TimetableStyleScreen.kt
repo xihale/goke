@@ -470,8 +470,8 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
 
                             AnimatedVisibility(
                                 visible = panelExpanded,
-                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                             ) {
                                 Column(
                                     Modifier
@@ -803,8 +803,8 @@ private fun BackgroundTabContent(
 
     AnimatedVisibility(
         visible = draftStyle.hasWallpaper,
-        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
     ) {
         StudioSliderRow(
             label = stringResource(R.string.timetable_wallpaper_dim),

@@ -416,8 +416,8 @@ fun SingleCourseEditScreen(
                     val nameOrColorChanged = name.trim() != target.name || color != target.colorIndex
                     AnimatedVisibility(
                         visible = otherSlotsCount > 0 && nameOrColorChanged,
-                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                        enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                        exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                     ) {
                         SwitchRow(
                             title = stringResource(R.string.course_edit_sync_other_slots, otherSlotsCount),
@@ -492,8 +492,8 @@ fun SingleCourseEditScreen(
             // ── 内联周次选择（仅在覆盖全部同类周次或单周课程时展示，避免与单周切分冲突） ──
             AnimatedVisibility(
                 visible = canEditWeeks,
-                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                 modifier =
                     Modifier.onGloballyPositioned { coords ->
                         weekPickerOffsetY = coords.positionInParent().y.toInt()

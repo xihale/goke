@@ -522,8 +522,8 @@ fun DataScreen(onBack: () -> Unit) {
                                 }
                                 AnimatedVisibility(
                                     visible = st.autoBackup,
-                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.spec()),
-                                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.spec()),
+                                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                                 ) {
                                     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                                         Text(stringResource(R.string.backup_keep), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
