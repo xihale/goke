@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,10 +29,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,11 +61,16 @@ import app.goke.core.subscription.UrlValidationResult
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
+import app.goke.ui.components.EmptyState
+import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.MintBottomSheet
+import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintCheck
+import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.icons.Event
 import app.goke.ui.icons.Sync
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.launch
@@ -87,74 +92,57 @@ internal fun CalendarSubscriptionSection() {
     var showAddSheet by remember { mutableStateOf(false) }
     var editingSub by remember { mutableStateOf<CalendarSubscription?>(null) }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = stringResource(R.string.cal_sub_section),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = { showAddSheet = true },
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier.heightIn(min = 36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.cal_sub_add_url),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.subscriptions.isEmpty()) {
+            ExpressiveGroup(title = stringResource(R.string.cal_sub_section)) {
+                item {
+                    EmptyState(
+                        title = stringResource(R.string.cal_sub_empty_title),
+                        hint = stringResource(R.string.cal_sub_empty_desc),
+                        icon = Icons.Rounded.Event,
+                        actionLabel = stringResource(R.string.cal_sub_add_url),
+                        onAction = { showAddSheet = true },
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
-        }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SectionLabel(
+                    text = stringResource(R.string.cal_sub_section),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { showAddSheet = true },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.cal_sub_add_url),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            tonalElevation = 1.dp,
-        ) {
-            Column(Modifier.fillMaxWidth()) {
-                if (state.subscriptions.isEmpty()) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.cal_sub_empty_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.cal_sub_empty_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    state.subscriptions.forEachIndexed { index, sub ->
-                        if (index > 0) {
-                            Spacer(Modifier.height(2.dp))
-                        }
+            ExpressiveGroup {
+                state.subscriptions.forEach { sub ->
+                    item {
                         SubscriptionFeedRow(
                             sub = sub,
                             isRefreshing = sub.id in state.refreshingIds,
@@ -172,61 +160,60 @@ internal fun CalendarSubscriptionSection() {
                         )
                     }
                 }
-
-                Spacer(Modifier.height(4.dp))
-
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    val hasEnabled = state.subscriptions.any { it.enabled }
-                    FilledTonalButton(
-                        enabled = !state.isRefreshingAll && hasEnabled,
-                        onClick = {
-                            scope.launch {
-                                val res = app.calendarSubscriptions.refreshAll(dueOnly = false)
-                                actions.feedback(FeedbackEvent.SUCCESS)
-                                val msg =
-                                    if (res.failedCount > 0) {
-                                        resources.getString(R.string.cal_sub_refreshed_with_err_toast, res.refreshedCount, res.failedCount)
-                                    } else {
-                                        resources.getString(R.string.cal_sub_refreshed_toast, res.refreshedCount, res.notModifiedCount)
-                                    }
-                                actions.toast(msg)
-                            }
-                        },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.heightIn(min = 36.dp),
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        if (state.isRefreshingAll) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                        val hasEnabled = state.subscriptions.any { it.enabled }
+                        FilledTonalButton(
+                            enabled = !state.isRefreshingAll && hasEnabled,
+                            onClick = {
+                                scope.launch {
+                                    val res = app.calendarSubscriptions.refreshAll(dueOnly = false)
+                                    actions.feedback(FeedbackEvent.SUCCESS)
+                                    val msg =
+                                        if (res.failedCount > 0) {
+                                            resources.getString(R.string.cal_sub_refreshed_with_err_toast, res.refreshedCount, res.failedCount)
+                                        } else {
+                                            resources.getString(R.string.cal_sub_refreshed_toast, res.refreshedCount, res.notModifiedCount)
+                                        }
+                                    actions.toast(msg)
+                                }
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            if (state.isRefreshingAll) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Sync,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.cal_sub_refresh_feeds),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.cal_sub_refresh_feeds),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = stringResource(R.string.cal_sub_readonly_overlay),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
                             maxLines = 1,
-                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.cal_sub_readonly_overlay),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }
@@ -326,8 +313,8 @@ private fun SubscriptionFeedRow(
                 TextButton(
                     enabled = !isRefreshing,
                     onClick = onRetry,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.error_banner_retry), style = MaterialTheme.typography.labelMedium)
                 }
@@ -336,6 +323,7 @@ private fun SubscriptionFeedRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SubscriptionEditorSheet(
     initial: CalendarSubscription?,
@@ -396,13 +384,13 @@ private fun SubscriptionEditorSheet(
             )
 
             if (isHttpUrl) {
-                Surface(
+                MintCard(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    contentPadding = PaddingValues(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
@@ -413,12 +401,13 @@ private fun SubscriptionEditorSheet(
                         Row(
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .mintClickable(role = Role.Checkbox) {
                                     allowInsecureHttp = !allowInsecureHttp
                                     validationError = null
                                 },
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             MintCheck(
                                 checked = allowInsecureHttp,
@@ -453,33 +442,42 @@ private fun SubscriptionEditorSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     for (idx in 0 until Palette.SIZE) {
                         val selected = idx == colorIndex
                         Box(
                             Modifier
-                                .size(32.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(colors.fg(idx))
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                    } else {
-                                        Modifier
-                                    },
-                                ).mintClickable(role = Role.RadioButton) { colorIndex = idx },
+                                .mintClickable(role = Role.RadioButton) { colorIndex = idx },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.fg(idx))
+                                    .then(
+                                        if (selected) {
+                                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     }

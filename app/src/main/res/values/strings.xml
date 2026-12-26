@@ -2745,6 +2745,7 @@
     <string name="faq_category_all">全部</string>
     <string name="faq_empty_title">未找到匹配的常见问题</string>
     <string name="faq_empty_desc">换个关键词试试，或运行校园网连通性自检</string>
+    <string name="faq_clear_filter">清除筛选</string>
     <string name="faq_portal_check_shortcut">前往校园网连通性自检</string>
     <string name="faq_portal_check_shortcut_desc">实时检测统一认证与教务系统 DNS 和 HTTPS 连通状态</string>
     <string name="faq_view_all">查看全部常见问题</string>
