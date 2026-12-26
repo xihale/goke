@@ -88,6 +88,7 @@ import app.goke.ui.LocalApp
 import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.InlineTabStrip
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.SwitchRow
@@ -473,56 +474,62 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                                 enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
                                 exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
                             ) {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    when (selectedTab) {
-                                        0 -> {
-                                            BackgroundTabContent(
-                                                draftStyle = draftStyle,
-                                                onDraftChange = { draftStyle = it },
-                                                onCommit = ::persistStyle,
-                                                onPickWallpaper = {
-                                                    wallpaperPicker.launch(
-                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                                    )
-                                                },
-                                                onAdjustWallpaper = {
-                                                    adjustDraft = draftStyle
-                                                    adjustingWallpaper = true
-                                                },
-                                                onRemoveWallpaper = { showRemoveWallpaperConfirm = true },
-                                            )
-                                        }
+                                MintContentSwap(
+                                    targetState = selectedTab,
+                                    animateSize = true,
+                                    label = "timetable-style-tab",
+                                ) { activeTab ->
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        when (activeTab) {
+                                            0 -> {
+                                                BackgroundTabContent(
+                                                    draftStyle = draftStyle,
+                                                    onDraftChange = { draftStyle = it },
+                                                    onCommit = ::persistStyle,
+                                                    onPickWallpaper = {
+                                                        wallpaperPicker.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                        )
+                                                    },
+                                                    onAdjustWallpaper = {
+                                                        adjustDraft = draftStyle
+                                                        adjustingWallpaper = true
+                                                    },
+                                                    onRemoveWallpaper = { showRemoveWallpaperConfirm = true },
+                                                )
+                                            }
 
-                                        1 -> {
-                                            CardTabContent(
-                                                draftStyle = draftStyle,
-                                                onDraftChange = { draftStyle = it },
-                                                onCommit = ::persistStyle,
-                                            )
-                                        }
+                                            1 -> {
+                                                CardTabContent(
+                                                    draftStyle = draftStyle,
+                                                    onDraftChange = { draftStyle = it },
+                                                    onCommit = ::persistStyle,
+                                                )
+                                            }
 
-                                        2 -> {
-                                            LayoutTabContent(
-                                                draftStyle = draftStyle,
-                                                onDraftChange = { draftStyle = it },
-                                                onCommit = ::persistStyle,
-                                            )
-                                        }
+                                            2 -> {
+                                                LayoutTabContent(
+                                                    draftStyle = draftStyle,
+                                                    onDraftChange = { draftStyle = it },
+                                                    onCommit = ::persistStyle,
+                                                )
+                                            }
 
-                                        else -> {
-                                            DisplayTabContent(
-                                                draftStyle = draftStyle,
-                                                showTeacher = st.showTeacher,
-                                                onCommitStyle = ::persistStyle,
-                                                onToggleTeacher = { enabled ->
-                                                    app.settings.update { it.copy(showTeacher = enabled) }
-                                                },
-                                            )
+                                            else -> {
+                                                DisplayTabContent(
+                                                    draftStyle = draftStyle,
+                                                    showTeacher = st.showTeacher,
+                                                    onCommitStyle = ::persistStyle,
+                                                    onToggleTeacher = { enabled ->
+                                                        app.settings.update { it.copy(showTeacher = enabled) }
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }

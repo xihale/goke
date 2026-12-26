@@ -91,6 +91,7 @@ import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
+import app.goke.ui.components.MintContentSwap
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
@@ -105,6 +106,12 @@ import kotlinx.coroutines.launch
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
+
+private enum class TzcsPanel {
+    CALCULATOR,
+    LOGIN,
+    SCORES,
+}
 
 /** 「体测成绩」：直连广工体质测试平台（`tzcs.gdut.edu.cn`），本地只读缓存各学年明细与总分。 */
 @Composable
@@ -165,160 +172,179 @@ fun PhysicalTestScreen(onBack: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
 
-            if (mode == TzcsScreenMode.CALCULATOR) {
-                TzcsCalculatorPanel(
-                    activeReport = if (tzcsState.loggedIn) prefillReport else null,
-                    allReports = if (tzcsState.loggedIn) reports else emptyList(),
-                    studentNo = tzcsState.username,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-            } else if (!tzcsState.loggedIn) {
-                Column(Modifier.weight(1f).fillMaxWidth()) {
-                    if (!app.tzcs.isSupported) {
-                        MintCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(
-                                stringResource(R.string.adapter_unavailable_banner),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    TzcsLoginPanel(
-                        state = tzcsState,
-                        defaultStudentId = jxfwState.username.orEmpty(),
-                    )
+            val activePanel =
+                when {
+                    mode == TzcsScreenMode.CALCULATOR -> TzcsPanel.CALCULATOR
+                    !tzcsState.loggedIn -> TzcsPanel.LOGIN
+                    else -> TzcsPanel.SCORES
                 }
-            } else {
-                val historySummary =
-                    remember(reports) {
-                        TzcsParse.summarizeReports(reports)
-                    }
-                val graduationEstimate =
-                    remember(reports, tzcsState.username) {
-                        TzcsGraduationEstimator.estimate(
-                            TzcsGraduationEstimator.scoresFromReports(reports, tzcsState.username),
+
+            MintContentSwap(
+                targetState = activePanel,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                label = "tzcs-panel",
+            ) { panel ->
+                when (panel) {
+                    TzcsPanel.CALCULATOR -> {
+                        TzcsCalculatorPanel(
+                            activeReport = if (tzcsState.loggedIn) prefillReport else null,
+                            allReports = if (tzcsState.loggedIn) reports else emptyList(),
+                            studentNo = tzcsState.username,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item(key = "summary") {
-                        TzcsSummaryCard(
-                            report = activeReport,
-                            historySummary = if (showAllYears) historySummary else null,
-                            state = tzcsState,
-                            onRefresh = onRefresh,
-                        )
-                    }
-
-                    if (graduationEstimate.recordedCount > 0) {
-                        item(key = "graduation-summary") {
-                            TzcsGraduationBanner(
-                                estimate = graduationEstimate,
-                                onOpenCalculator = { mode = TzcsScreenMode.CALCULATOR },
-                            )
-                        }
-                    }
-
-                    if (tzcsState.lastError != null) {
-                        item(key = "error") {
-                            TzcsErrorBanner(
-                                message = tzcsState.lastError!!,
-                                isNetworkError = tzcsState.lastErrorKind == TzcsException.Kind.NETWORK,
-                                allowCopy =
-                                    tzcsState.lastErrorKind == TzcsException.Kind.PROTOCOL ||
-                                        tzcsState.lastErrorKind == TzcsException.Kind.OTHER,
-                                errorKind = tzcsState.lastErrorKind,
-                                onRetry = onRefresh,
-                                retryEnabled = !tzcsState.busy,
-                            )
-                        }
-                    }
-
-                    if (reports.size > 1) {
-                        item(key = "years") {
-                            val yearOptions =
-                                listOf(ALL_YEARS_FILTER to stringResource(R.string.tzcs_all_years)) +
-                                    reports.map { it.year to stringResource(R.string.tzcs_year_chip, it.year) }
-                            InlineTabStrip(
-                                options = yearOptions,
-                                selected = if (showAllYears) ALL_YEARS_FILTER else (activeReport?.year ?: ALL_YEARS_FILTER),
-                                onSelect = { selectedYear = it },
-                                modifier = Modifier.padding(top = 2.dp),
-                                contentPadding = PaddingValues(0.dp),
-                            )
-                        }
-                    }
-
-                    if (showAllYears) {
-                        item(key = "history-header") {
-                            SectionLabel(
-                                stringResource(R.string.tzcs_history_section, reports.size),
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
-                        item(key = "history-group") {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                reports.forEachIndexed { index, report ->
-                                    ExpressiveGroupItem(index = index, count = reports.size) {
-                                        TzcsYearHistoryRow(
-                                            report = report,
-                                            onClick = { selectedYear = report.year },
-                                        )
-                                    }
+                    TzcsPanel.LOGIN -> {
+                        Column(Modifier.fillMaxSize()) {
+                            if (!app.tzcs.isSupported) {
+                                MintCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text(
+                                        stringResource(R.string.adapter_unavailable_banner),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
+                            TzcsLoginPanel(
+                                state = tzcsState,
+                                defaultStudentId = jxfwState.username.orEmpty(),
+                            )
                         }
-                    } else {
-                        val items = activeReport?.items.orEmpty()
-                        if (items.isEmpty()) {
-                            item(key = "empty") {
-                                EmptyState(
-                                    title = stringResource(R.string.tzcs_empty_title),
-                                    icon = Icons.Rounded.FitnessCenter,
-                                    actionLabel = if (tzcsState.busy) null else stringResource(R.string.tzcs_refresh),
-                                    onAction = if (tzcsState.busy) null else onRefresh,
-                                    modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
+                    }
+
+                    TzcsPanel.SCORES -> {
+                        val historySummary =
+                            remember(reports) {
+                                TzcsParse.summarizeReports(reports)
+                            }
+                        val graduationEstimate =
+                            remember(reports, tzcsState.username) {
+                                TzcsGraduationEstimator.estimate(
+                                    TzcsGraduationEstimator.scoresFromReports(reports, tzcsState.username),
                                 )
                             }
-                        } else {
-                            item(key = "list-header") {
-                                SectionLabel(
-                                    stringResource(R.string.tzcs_items_section, items.size),
-                                    modifier = Modifier.padding(top = 2.dp),
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item(key = "summary") {
+                                TzcsSummaryCard(
+                                    report = activeReport,
+                                    historySummary = if (showAllYears) historySummary else null,
+                                    state = tzcsState,
+                                    onRefresh = onRefresh,
                                 )
                             }
-                            item(key = "items-group") {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    items.forEachIndexed { index, item ->
-                                        ExpressiveGroupItem(index = index, count = items.size) {
-                                            TzcsItemRow(item)
+
+                            if (graduationEstimate.recordedCount > 0) {
+                                item(key = "graduation-summary") {
+                                    TzcsGraduationBanner(
+                                        estimate = graduationEstimate,
+                                        onOpenCalculator = { mode = TzcsScreenMode.CALCULATOR },
+                                    )
+                                }
+                            }
+
+                            if (tzcsState.lastError != null) {
+                                item(key = "error") {
+                                    TzcsErrorBanner(
+                                        message = tzcsState.lastError!!,
+                                        isNetworkError = tzcsState.lastErrorKind == TzcsException.Kind.NETWORK,
+                                        allowCopy =
+                                            tzcsState.lastErrorKind == TzcsException.Kind.PROTOCOL ||
+                                                tzcsState.lastErrorKind == TzcsException.Kind.OTHER,
+                                        errorKind = tzcsState.lastErrorKind,
+                                        onRetry = onRefresh,
+                                        retryEnabled = !tzcsState.busy,
+                                    )
+                                }
+                            }
+
+                            if (reports.size > 1) {
+                                item(key = "years") {
+                                    val yearOptions =
+                                        listOf(ALL_YEARS_FILTER to stringResource(R.string.tzcs_all_years)) +
+                                            reports.map { it.year to stringResource(R.string.tzcs_year_chip, it.year) }
+                                    InlineTabStrip(
+                                        options = yearOptions,
+                                        selected = if (showAllYears) ALL_YEARS_FILTER else (activeReport?.year ?: ALL_YEARS_FILTER),
+                                        onSelect = { selectedYear = it },
+                                        modifier = Modifier.padding(top = 2.dp),
+                                        contentPadding = PaddingValues(0.dp),
+                                    )
+                                }
+                            }
+
+                            if (showAllYears) {
+                                item(key = "history-header") {
+                                    SectionLabel(
+                                        stringResource(R.string.tzcs_history_section, reports.size),
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                                item(key = "history-group") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        reports.forEachIndexed { index, report ->
+                                            ExpressiveGroupItem(index = index, count = reports.size) {
+                                                TzcsYearHistoryRow(
+                                                    report = report,
+                                                    onClick = { selectedYear = report.year },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                val items = activeReport?.items.orEmpty()
+                                if (items.isEmpty()) {
+                                    item(key = "empty") {
+                                        EmptyState(
+                                            title = stringResource(R.string.tzcs_empty_title),
+                                            icon = Icons.Rounded.FitnessCenter,
+                                            actionLabel = if (tzcsState.busy) null else stringResource(R.string.tzcs_refresh),
+                                            onAction = if (tzcsState.busy) null else onRefresh,
+                                            modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
+                                        )
+                                    }
+                                } else {
+                                    item(key = "list-header") {
+                                        SectionLabel(
+                                            stringResource(R.string.tzcs_items_section, items.size),
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                    }
+                                    item(key = "items-group") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            items.forEachIndexed { index, item ->
+                                                ExpressiveGroupItem(index = index, count = items.size) {
+                                                    TzcsItemRow(item)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
 
-                    item(key = "account-footer") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                stringResource(R.string.tzcs_bound_id, tzcsState.username.orEmpty()),
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(
-                                onClick = { showLogoutDialog = true },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(stringResource(R.string.tzcs_logout), color = MaterialTheme.colorScheme.error)
+                            item(key = "account-footer") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.tzcs_bound_id, tzcsState.username.orEmpty()),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = { showLogoutDialog = true },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text(stringResource(R.string.tzcs_logout), color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
                             }
                         }
                     }
