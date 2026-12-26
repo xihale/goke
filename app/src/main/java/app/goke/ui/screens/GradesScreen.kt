@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,7 +51,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.jxfw.GpaScale
@@ -70,7 +68,6 @@ import app.goke.ui.LocalNav
 import app.goke.ui.OnJxfwAuthReturn
 import app.goke.ui.Route
 import app.goke.ui.components.EmptyState
-import app.goke.ui.components.ErrorMessageMapper
 import app.goke.ui.components.ExpressiveGroup
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.InlineTabItem

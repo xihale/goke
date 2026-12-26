@@ -92,7 +92,6 @@ import app.goke.ui.components.ExpressiveGroupItem
 import app.goke.ui.components.ExpressiveHeroCard
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintBottomSheet
-import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel

@@ -18,11 +18,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,7 +46,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
@@ -56,7 +53,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -96,7 +92,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -117,7 +112,6 @@ import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.CourseColorMode
 import app.goke.data.DarkMode
 import app.goke.data.DownloadError
-import app.goke.data.FeedbackResult
 import app.goke.data.InstallLaunchResult
 import app.goke.data.ReleaseInfo
 import app.goke.data.Telemetry
@@ -146,7 +140,6 @@ import app.goke.ui.components.FlatOptionGroup
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.LiquidGlassStyle
 import app.goke.ui.components.MintAlertDialog
-import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.MinutesDialSheet
 import app.goke.ui.components.NavListInset
@@ -171,7 +164,6 @@ import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
-import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping

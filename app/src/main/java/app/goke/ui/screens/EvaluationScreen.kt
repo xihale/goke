@@ -62,7 +62,6 @@ import app.goke.core.jxfw.EvalPreset
 import app.goke.core.jxfw.EvalSubmission
 import app.goke.core.jxfw.JxfwParse
 import app.goke.jxfw.JxfwEvaluationState
-import app.goke.jxfw.JxfwException
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp

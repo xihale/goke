@@ -4,7 +4,6 @@ import app.goke.core.model.PeriodTime
 import app.goke.core.model.Semester
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 

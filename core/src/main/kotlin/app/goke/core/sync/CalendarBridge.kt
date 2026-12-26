@@ -13,7 +13,6 @@ import app.goke.core.recurrence.CourseExpander
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import kotlinx.serialization.Serializable
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime

@@ -20,7 +20,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,14 +31,12 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -81,7 +78,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -102,7 +98,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -114,7 +109,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -143,7 +137,6 @@ import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.WeekSets
 import app.goke.core.todo.QuickAdd
 import app.goke.core.todo.QuickAddConfig
-import app.goke.core.todo.QuickBatchItem
 import app.goke.core.todo.QuickTokenKind
 import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoWidgetRange
@@ -159,7 +152,6 @@ import app.goke.notify.SnoozePlan
 import app.goke.notify.SnoozePlanner
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
-import app.goke.ui.components.ConfirmDialog
 import app.goke.ui.components.CourseNoteBox
 import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.MintCheck
@@ -202,7 +194,6 @@ import app.goke.ui.screens.rememberQuickAddTokenHighlight
 import app.goke.ui.screens.remindSummaryLabel
 import app.goke.ui.screens.rewriteQuickField
 import app.goke.ui.screens.toTaskSchedule
-import app.goke.ui.screens.tokenRanges
 import app.goke.ui.theme.GokeTheme
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
