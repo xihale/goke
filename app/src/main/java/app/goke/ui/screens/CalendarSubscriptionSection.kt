@@ -63,6 +63,7 @@ import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCheck
+import app.goke.ui.components.MintErrorBanner
 import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
@@ -396,23 +397,13 @@ private fun SubscriptionEditorSheet(
             )
 
             if (isHttpUrl) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.cal_sub_http_warning),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                MintErrorBanner(
+                    message = stringResource(R.string.cal_sub_http_warning),
+                    trailingAction = {
                         Row(
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .mintClickable(role = Role.Checkbox) {
                                     allowInsecureHttp = !allowInsecureHttp
                                     validationError = null
@@ -434,8 +425,8 @@ private fun SubscriptionEditorSheet(
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                         }
-                    }
-                }
+                    },
+                )
             }
 
             TonalField(
