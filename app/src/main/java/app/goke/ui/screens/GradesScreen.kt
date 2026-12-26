@@ -164,10 +164,17 @@ fun GradesScreen(onBack: () -> Unit) {
                 lastErrorKind = localError?.first,
             )
         }
+    val onRetryError: () -> Unit = {
+        if (lastFailedTranscript) {
+            onTranscriptLookup()
+        } else {
+            onRefresh()
+        }
+    }
     val captchaRecovery =
         rememberJxfwCaptchaRecovery(
             username = jxfwState.username.orEmpty(),
-            onRetry = onRefresh,
+            onRetry = onRetryError,
         )
 
     OnJxfwAuthReturn(nav = nav) {
@@ -192,13 +199,7 @@ fun GradesScreen(onBack: () -> Unit) {
         },
         onRefresh = onRefresh,
         onTranscriptLookup = onTranscriptLookup,
-        onRetryError = {
-            if (lastFailedTranscript) {
-                onTranscriptLookup()
-            } else {
-                onRefresh()
-            }
-        },
+        onRetryError = onRetryError,
         onOpenEval = { grade -> nav.push(Route.Evaluation(courseName = grade.name)) },
         onStartCaptcha = captchaRecovery::start,
         onPortalSelfCheck = {
