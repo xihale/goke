@@ -751,6 +751,8 @@ fun RemindersScreen(onBack: () -> Unit) {
                 }
             }
             val snap = liveSnapshot()
+            val subState by app.calendarSubscriptions.state.collectAsStateWithLifecycle()
+            val subscribedEvents = remember(subState) { subState.enabledOverlayEvents }
             ExpressiveGroup(title = stringResource(R.string.reminders_section_digest)) {
                 item {
                     Column {
@@ -810,65 +812,22 @@ fun RemindersScreen(onBack: () -> Unit) {
                                         app.settings.update { it.copy(eveningDigestHour = time.hour, eveningDigestMinute = time.minute) }
                                     }
                                 }
-                                val previewBody =
-                                    remember(snap, st.defaultBlockMinutes) {
+                                val livePreviewBody =
+                                    remember(snap, subscribedEvents, st.defaultBlockMinutes) {
                                         val tomorrow = LocalDate.now().plusDays(1)
-                                        val items = Agenda.forDay(snap, tomorrow, st.defaultBlockMinutes)
-                                        ReminderScheduler.formatDigestSummary(ctx, items, isEvening = true)
-                                    } ?: stringResource(R.string.digest_evening_preview_sample)
-                                Column(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.digest_preview_label),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.outline,
-                                    )
-                                    Surface(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                                    shape = RoundedCornerShape(12.dp),
-                                                ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.digest_evening_title),
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                )
-                                                Text(
-                                                    text = eveningTimeLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.outline,
-                                                )
-                                            }
-                                            Text(
-                                                text = previewBody,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        val items =
+                                            Agenda.forDay(
+                                                snap,
+                                                tomorrow,
+                                                st.defaultBlockMinutes,
+                                                subscribedEvents = subscribedEvents,
                                             )
-                                        }
+                                        ReminderScheduler.formatDigestSummary(ctx, items, isEvening = true)
                                     }
-                                }
+                                EveningDigestPreviewCard(
+                                    livePreviewBody = livePreviewBody,
+                                    eveningTimeLabel = eveningTimeLabel,
+                                )
                             }
                         }
                     }
@@ -1031,6 +990,91 @@ fun RemindersScreen(onBack: () -> Unit) {
                     }
                     bangDlg = false
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EveningDigestPreviewCard(
+    livePreviewBody: String?,
+    eveningTimeLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val isLive = livePreviewBody != null
+    val bodyText = livePreviewBody ?: stringResource(R.string.digest_evening_preview_sample)
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (!isLive) {
+            Text(
+                text = stringResource(R.string.digest_evening_preview_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text =
+                stringResource(
+                    if (isLive) R.string.digest_preview_live_label else R.string.digest_preview_sample_label,
+                ),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+        Surface(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(12.dp),
+                    ),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.digest_evening_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (!isLive) {
+                            Tag(
+                                text = stringResource(R.string.digest_preview_sample_badge),
+                                bg = MaterialTheme.colorScheme.secondaryContainer,
+                                fg = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                    Text(
+                        text = eveningTimeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+                Text(
+                    text = bodyText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
