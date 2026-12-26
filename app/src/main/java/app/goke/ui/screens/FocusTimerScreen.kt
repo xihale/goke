@@ -28,7 +28,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -78,6 +77,7 @@ import app.goke.ui.LocalNav
 import app.goke.ui.Route
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintScreen
+import app.goke.ui.components.SegmentedPill
 import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.History
@@ -348,23 +348,16 @@ fun FocusTimerScreen(
                 }
 
                 // Mode switcher (disabled while this task's timer is running)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilterChip(
-                        selected = displayMode == FocusMode.POMODORO,
-                        enabled = !isSameTaskActive,
-                        onClick = { selectedMode = FocusMode.POMODORO },
-                        label = { Text(stringResource(R.string.focus_mode_pomodoro)) },
-                    )
-                    FilterChip(
-                        selected = displayMode == FocusMode.STOPWATCH,
-                        enabled = !isSameTaskActive,
-                        onClick = { selectedMode = FocusMode.STOPWATCH },
-                        label = { Text(stringResource(R.string.focus_mode_stopwatch)) },
-                    )
-                }
+                SegmentedPill(
+                    options =
+                        listOf(
+                            FocusMode.POMODORO to stringResource(R.string.focus_mode_pomodoro),
+                            FocusMode.STOPWATCH to stringResource(R.string.focus_mode_stopwatch),
+                        ),
+                    selected = displayMode,
+                    onSelect = { selectedMode = it },
+                    enabled = !isSameTaskActive,
+                )
 
                 // Circular timer readout
                 Box(
@@ -430,29 +423,21 @@ fun FocusTimerScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (preset in WORK_PRESETS) {
-                                FilterChip(
-                                    selected = workMinutes == preset,
-                                    onClick = { workMinutes = preset },
-                                    label = { Text(stringResource(R.string.focus_minutes_short, preset)) },
-                                )
-                            }
-                        }
+                        SegmentedPill(
+                            options = WORK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) },
+                            selected = workMinutes,
+                            onSelect = { workMinutes = it },
+                        )
                         Text(
                             text = stringResource(R.string.focus_break_minutes),
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (preset in BREAK_PRESETS) {
-                                FilterChip(
-                                    selected = breakMinutes == preset,
-                                    onClick = { breakMinutes = preset },
-                                    label = { Text(stringResource(R.string.focus_minutes_short, preset)) },
-                                )
-                            }
-                        }
+                        SegmentedPill(
+                            options = BREAK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) },
+                            selected = breakMinutes,
+                            onSelect = { breakMinutes = it },
+                        )
                     }
                 }
 

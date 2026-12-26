@@ -242,6 +242,11 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 re.compile(r"(?<![.\w])DropdownMenu\s*\("),
                 "禁止直接使用原始 DropdownMenu，工具栏高频档位请改用 HoldDragMenu（溢出菜单需用 // ui-lint-ok: 显式豁免）",
             ),
+            (
+                "no-raw-chip",
+                re.compile(r"(?<![.\w])(FilterChip|AssistChip|InputChip|SuggestionChip)\s*\("),
+                "禁止直接使用原始 Material 3 Chip，请改用 InlineTabStrip / SegmentedPill / FlatOptionGroup（确需豁免请加 // ui-lint-ok:）",
+            ),
         )
         for i, line in enumerate(lines, 1):
             stripped = line.lstrip()
