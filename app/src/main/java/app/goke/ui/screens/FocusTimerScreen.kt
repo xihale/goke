@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -557,17 +558,6 @@ private fun FocusTimerClockReadout(
     val scheme = MaterialTheme.colorScheme
     val nowMsState = nowMsFlow.collectAsStateWithLifecycle()
     val trackColor = scheme.surfaceContainerHighest
-    val progress =
-        if (isSameTaskActive && active != null) {
-            active.progress(nowMsState.value)
-        } else {
-            0f
-        }
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = MintTheme.spec(),
-        label = "focus-progress",
-    )
     val ringColor by animateColorAsState(
         targetValue =
             if (isSameTaskActive && active?.phase == FocusPhase.BREAK) {
@@ -590,23 +580,13 @@ private fun FocusTimerClockReadout(
         modifier = Modifier.size(236.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize().padding(10.dp)) {
-            val stroke = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(
-                color = trackColor,
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                style = stroke,
-            )
-            drawArc(
-                color = ringColor,
-                startAngle = -90f,
-                sweepAngle = 360f * animatedProgress,
-                useCenter = false,
-                style = stroke,
-            )
-        }
+        FocusTimerProgressRing(
+            active = active,
+            isSameTaskActive = isSameTaskActive,
+            trackColor = trackColor,
+            ringColor = ringColor,
+            nowMsProvider = { nowMsState.value },
+        )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             FocusTimerClockText(
                 active = active,
@@ -635,6 +615,44 @@ private fun FocusTimerClockReadout(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FocusTimerProgressRing(
+    active: FocusTimerState?,
+    isSameTaskActive: Boolean,
+    trackColor: Color,
+    ringColor: Color,
+    nowMsProvider: () -> Long,
+) {
+    val progress =
+        if (isSameTaskActive && active != null) {
+            active.progress(nowMsProvider())
+        } else {
+            0f
+        }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = MintTheme.spec(),
+        label = "focus-progress",
+    )
+    Canvas(Modifier.fillMaxSize().padding(10.dp)) {
+        val stroke = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
+        drawArc(
+            color = trackColor,
+            startAngle = -90f,
+            sweepAngle = 360f,
+            useCenter = false,
+            style = stroke,
+        )
+        drawArc(
+            color = ringColor,
+            startAngle = -90f,
+            sweepAngle = 360f * animatedProgress,
+            useCenter = false,
+            style = stroke,
+        )
     }
 }
 
