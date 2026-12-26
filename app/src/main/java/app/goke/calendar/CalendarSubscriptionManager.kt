@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -52,8 +51,15 @@ data class CalendarSubscriptionsState(
             }
     }
 
+    val minimumAutomaticIntervalHours: Int?
+        get() =
+            subscriptions
+                .asSequence()
+                .filter { it.enabled && it.refreshInterval.isAutomatic }
+                .minOfOrNull { it.refreshInterval.hours }
+
     val hasAutomaticSchedule: Boolean
-        get() = subscriptions.any { it.enabled && it.refreshInterval.isAutomatic }
+        get() = minimumAutomaticIntervalHours != null
 }
 
 data class SubscriptionRefreshSummary(
@@ -71,15 +77,16 @@ data class SubscriptionRefreshSummary(
 class CalendarSubscriptionManager(
     private val context: Context?,
     private val store: CalendarSubscriptionStore,
-    private val scope: CoroutineScope,
+    @Suppress("UNUSED_PARAMETER")
+    scope: CoroutineScope,
     private val client: IcsFeedClient = HttpIcsFeedClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zoneProvider: () -> ZoneId = ZoneId::systemDefault,
     private val ids: IdGenerator = Ids,
-    private val onScheduleChanged: (Boolean) -> Unit = { enabled ->
-        context?.let { PeriodicSync.followSubscriptions(it, enabled) }
+    private val onScheduleChanged: (Int?) -> Unit = { intervalHours ->
+        context?.let { PeriodicSync.followSubscriptions(it, intervalHours) }
     },
     private val maxConcurrentRefreshes: Int = DEFAULT_MAX_CONCURRENT_REFRESHES,
 ) {
@@ -89,14 +96,6 @@ class CalendarSubscriptionManager(
 
     @Volatile
     private var loaded = false
-
-    private var lastNotifiedAutomaticSchedule: Boolean? = null
-
-    init {
-        scope.launch(ioDispatcher) {
-            ensureLoaded()
-        }
-    }
 
     suspend fun ensureLoaded() {
         if (loaded) return
@@ -109,7 +108,7 @@ class CalendarSubscriptionManager(
                     eventsBySubscription = payload.eventsBySubscription,
                 )
             loaded = true
-            notifyScheduleIfChangedLocked(_state.value.hasAutomaticSchedule)
+            onScheduleChanged(_state.value.minimumAutomaticIntervalHours)
         }
     }
 
@@ -238,12 +237,19 @@ class CalendarSubscriptionManager(
         return refreshOneInternal(id, adoptFeedTitleIfEmpty = false)
     }
 
-    suspend fun refreshAll(dueOnly: Boolean = false): SubscriptionRefreshSummary {
+    suspend fun refreshAll(
+        dueOnly: Boolean = false,
+        retryFailed: Boolean = false,
+    ): SubscriptionRefreshSummary {
         ensureLoaded()
         val now = clock()
         val targets =
             _state.value.subscriptions.filter { sub ->
-                if (dueOnly) sub.isDue(now) else sub.enabled
+                if (dueOnly) {
+                    sub.isDue(now) || (retryFailed && sub.enabled && sub.refreshInterval.isAutomatic && sub.lastError != null)
+                } else {
+                    sub.enabled
+                }
             }
         if (targets.isEmpty()) return SubscriptionRefreshSummary(0, 0, 0)
         _state.update { it.copy(isRefreshingAll = true) }
@@ -505,6 +511,7 @@ class CalendarSubscriptionManager(
         subscriptions: List<CalendarSubscription>,
         eventsBySubscription: Map<String, List<Event>>,
     ) {
+        val previousInterval = _state.value.minimumAutomaticIntervalHours
         val next =
             _state.value.copy(
                 subscriptions = subscriptions,
@@ -519,13 +526,10 @@ class CalendarSubscriptionManager(
                 ),
             )
         }
-        notifyScheduleIfChangedLocked(next.hasAutomaticSchedule)
-    }
-
-    private fun notifyScheduleIfChangedLocked(hasAutomaticSchedule: Boolean) {
-        if (lastNotifiedAutomaticSchedule == hasAutomaticSchedule) return
-        lastNotifiedAutomaticSchedule = hasAutomaticSchedule
-        onScheduleChanged(hasAutomaticSchedule)
+        val nextInterval = next.minimumAutomaticIntervalHours
+        if (nextInterval != previousInterval) {
+            onScheduleChanged(nextInterval)
+        }
     }
 
     private fun validationMessage(reason: UrlInvalidReason): String =

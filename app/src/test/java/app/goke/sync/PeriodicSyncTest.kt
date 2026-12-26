@@ -1,11 +1,14 @@
 package app.goke.sync
 
 import android.Manifest
+import android.content.Context
 import android.provider.CalendarContract
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ListenableWorker
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -13,12 +16,18 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.workDataOf
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
+import app.goke.calendar.CalendarSubscriptionManager
+import app.goke.calendar.CalendarSubscriptionStore
 import app.goke.calendar.CalendarSyncPrefs
 import app.goke.calendar.CalendarSyncStore
 import app.goke.calendar.FakeCalendarProvider
+import app.goke.calendar.IcsFeedClient
+import app.goke.calendar.IcsFetchErrorCode
+import app.goke.calendar.IcsFetchResult
 import app.goke.calendar.SystemCalendarSync
 import app.goke.core.change.Edits
 import app.goke.core.model.Task
+import app.goke.core.subscription.SubscriptionRefreshInterval
 import app.goke.core.util.Ids
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,9 +44,13 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.File
+import java.nio.file.Files
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(RobolectricTestRunner::class)
@@ -267,6 +280,202 @@ class PeriodicSyncTest {
             } finally {
                 calSyncField.set(app, originalCalendarSync)
                 testScope.cancel()
+            }
+        }
+
+    @Test
+    fun followSubscriptionsSchedulesAdaptiveFlexIntervalsAndCancelsWhenNull() {
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().remove(PeriodicSync.KEY_SUB_SYNC_INTERVAL_HOURS).commit()
+
+        assertTrue(PeriodicSync.followSubscriptions(app, 6))
+        val info6 = workManager.getWorkInfosForUniqueWork(PeriodicSync.SUB_WORK_NAME).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, info6.state)
+        assertEquals(NetworkType.CONNECTED, info6.constraints.requiredNetworkType)
+        assertTrue(info6.constraints.requiresBatteryNotLow())
+        assertEquals(TimeUnit.HOURS.toMillis(6), info6.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(1), info6.periodicityInfo!!.flexIntervalMillis)
+
+        assertTrue(PeriodicSync.followSubscriptions(app, 12))
+        val info12 = workManager.getWorkInfosForUniqueWork(PeriodicSync.SUB_WORK_NAME).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, info12.state)
+        assertEquals(TimeUnit.HOURS.toMillis(12), info12.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(3), info12.periodicityInfo!!.flexIntervalMillis)
+
+        assertTrue(PeriodicSync.followSubscriptions(app, 24))
+        val info24 = workManager.getWorkInfosForUniqueWork(PeriodicSync.SUB_WORK_NAME).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, info24.state)
+        assertEquals(TimeUnit.HOURS.toMillis(24), info24.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(6), info24.periodicityInfo!!.flexIntervalMillis)
+
+        assertTrue(PeriodicSync.followSubscriptions(app, null))
+        val cancelled = workManager.getWorkInfosForUniqueWork(PeriodicSync.SUB_WORK_NAME).get()
+        assertTrue(cancelled.all { it.state == WorkInfo.State.CANCELLED })
+    }
+
+    @Test
+    fun followSubscriptionsMigratesLegacyWorkOnceAndSkipsIdempotentUpdates() {
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().remove(PeriodicSync.KEY_SUB_SYNC_INTERVAL_HOURS).commit()
+
+        val legacyReq =
+            PeriodicWorkRequestBuilder<CalendarSubscriptionWorker>(6, TimeUnit.HOURS)
+                .setConstraints(
+                    Constraints
+                        .Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .setRequiresBatteryNotLow(true)
+                        .build(),
+                ).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .build()
+        workManager
+            .enqueueUniquePeriodicWork(PeriodicSync.SUB_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, legacyReq)
+            .result
+            .get()
+        val before = workManager.getWorkInfosForUniqueWork(PeriodicSync.SUB_WORK_NAME).get().single()
+        assertEquals(TimeUnit.HOURS.toMillis(6), before.periodicityInfo!!.flexIntervalMillis)
+
+        // First call migrates legacy 6h no-flex work to 6h with 1h flex and persists preference
+        assertTrue(PeriodicSync.followSubscriptions(app, 6))
+        val after = workManager.getWorkInfosForUniqueWork(PeriodicSync.SUB_WORK_NAME).get().single()
+        assertEquals(before.id, after.id)
+        assertEquals(TimeUnit.HOURS.toMillis(6), after.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(1), after.periodicityInfo!!.flexIntervalMillis)
+        assertEquals(6, sp.getInt(PeriodicSync.KEY_SUB_SYNC_INTERVAL_HOURS, -1))
+
+        // Repeat call with same interval is suppressed
+        assertFalse(PeriodicSync.followSubscriptions(app, 6))
+
+        // Cancelling persists disabled sentinel and suppresses repeat cancellations
+        assertTrue(PeriodicSync.followSubscriptions(app, null))
+        assertEquals(0, sp.getInt(PeriodicSync.KEY_SUB_SYNC_INTERVAL_HOURS, -1))
+        assertFalse(PeriodicSync.followSubscriptions(app, null))
+    }
+
+    @Test
+    fun calendarSubscriptionWorkerRetriesFailedFeedsAndBoundsAttempts(): Unit =
+        runBlocking {
+            val tempDir = Files.createTempDirectory("goke-sub-worker-test").toFile()
+            val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val nowMs = AtomicLong(1_760_000_000_000L)
+            val fetchCalls = AtomicInteger(0)
+            var fetchResultProvider: () -> IcsFetchResult = {
+                IcsFetchResult.Error(IcsFetchErrorCode.HTTP_STATUS, "503")
+            }
+            val fakeClient =
+                object : IcsFeedClient {
+                    override fun fetch(
+                        url: String,
+                        etag: String?,
+                        lastModified: String?,
+                        allowInsecureHttp: Boolean,
+                    ): IcsFetchResult {
+                        fetchCalls.incrementAndGet()
+                        return fetchResultProvider()
+                    }
+                }
+            val sampleIcs =
+                """
+                BEGIN:VCALENDAR
+                VERSION:2.0
+                PRODID:-//Goke Test//EN
+                BEGIN:VEVENT
+                UID:retry-1@test
+                SUMMARY:Retry Test
+                DTSTART;VALUE=DATE:20261001
+                DTEND;VALUE=DATE:20261002
+                END:VEVENT
+                END:VCALENDAR
+                """.trimIndent()
+
+            val originalSubscriptions = app.calendarSubscriptions
+            try {
+                val manager =
+                    CalendarSubscriptionManager(
+                        context = null,
+                        store = CalendarSubscriptionStore(File(tempDir, "calendar_subscriptions.json")),
+                        scope = testScope,
+                        client = fakeClient,
+                        ioDispatcher = Dispatchers.Unconfined,
+                        clock = { nowMs.get() },
+                        zoneProvider = { ZoneId.of("Asia/Shanghai") },
+                        onScheduleChanged = {},
+                    )
+                app.calendarSubscriptions = manager
+
+                manager
+                    .addSubscription(
+                        rawUrl = "https://calendar.example.edu/holidays.ics",
+                        title = "Holidays",
+                        colorIndex = 0,
+                        refreshInterval = SubscriptionRefreshInterval.HOURS_12,
+                        allowInsecureHttp = false,
+                    ).getOrThrow()
+                fetchCalls.set(0)
+
+                // Make feed due for attempt 0
+                nowMs.addAndGet(TimeUnit.HOURS.toMillis(12))
+                val attempt0 =
+                    TestListenableWorkerBuilder<CalendarSubscriptionWorker>(app)
+                        .setRunAttemptCount(0)
+                        .build()
+                assertEquals(ListenableWorker.Result.retry(), attempt0.doWork())
+                assertEquals(1, fetchCalls.get())
+
+                // 15 minutes later (not due yet, but lastError != null): attempt 1 retries failed feed
+                nowMs.addAndGet(TimeUnit.MINUTES.toMillis(15))
+                val attempt1 =
+                    TestListenableWorkerBuilder<CalendarSubscriptionWorker>(app)
+                        .setRunAttemptCount(1)
+                        .build()
+                assertEquals(ListenableWorker.Result.retry(), attempt1.doWork())
+                assertEquals(2, fetchCalls.get())
+
+                val attempt2 =
+                    TestListenableWorkerBuilder<CalendarSubscriptionWorker>(app)
+                        .setRunAttemptCount(2)
+                        .build()
+                assertEquals(ListenableWorker.Result.retry(), attempt2.doWork())
+                assertEquals(3, fetchCalls.get())
+
+                // Attempt 3 hits MAX_RETRY_ATTEMPTS bound -> returns success instead of retrying forever
+                val attempt3 =
+                    TestListenableWorkerBuilder<CalendarSubscriptionWorker>(app)
+                        .setRunAttemptCount(3)
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), attempt3.doWork())
+                assertEquals(4, fetchCalls.get())
+
+                // Exceptions also retry while runAttemptCount < 3 and stop at 3
+                fetchResultProvider = { throw IllegalStateException("boom") }
+                val errAttempt0 =
+                    TestListenableWorkerBuilder<CalendarSubscriptionWorker>(app)
+                        .setRunAttemptCount(1)
+                        .build()
+                assertEquals(ListenableWorker.Result.retry(), errAttempt0.doWork())
+                val errAttempt3 =
+                    TestListenableWorkerBuilder<CalendarSubscriptionWorker>(app)
+                        .setRunAttemptCount(3)
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), errAttempt3.doWork())
+
+                // When feed recovers on a retry attempt, worker returns success and clears lastError
+                fetchResultProvider = { IcsFetchResult.Success(sampleIcs, etag = "\"v2\"", lastModified = null) }
+                val recovered =
+                    TestListenableWorkerBuilder<CalendarSubscriptionWorker>(app)
+                        .setRunAttemptCount(1)
+                        .build()
+                assertEquals(ListenableWorker.Result.success(), recovered.doWork())
+                assertEquals(
+                    null,
+                    manager.state.value.subscriptions
+                        .single()
+                        .lastError,
+                )
+            } finally {
+                app.calendarSubscriptions = originalSubscriptions
+                testScope.cancel()
+                tempDir.deleteRecursively()
             }
         }
 }
