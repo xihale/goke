@@ -1,0 +1,258 @@
+package app.goke.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import app.goke.SmokeTestApp
+import app.goke.data.DarkMode
+import app.goke.data.Settings
+import app.goke.data.ThemeSource
+import app.goke.ui.theme.GokeTheme
+import app.goke.ui.theme.LocalReduceMotion
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = SmokeTestApp::class)
+class ReducedMotionComponentsTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val lightSettings =
+        Settings(
+            themeSource = ThemeSource.CUSTOM,
+            seedColor = 0xFF2B6CB0.toInt(),
+            darkMode = DarkMode.LIGHT,
+        )
+
+    @Test
+    fun pressScaleNodeKeepsFullScaleWhenReduceMotionEnabled() {
+        val source = MutableInteractionSource()
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(
+                        modifier = Modifier.size(120.dp).background(Color.White).testTag("container"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(100.dp)
+                                    .mintPressScale(source = source, pressedScale = 0.5f)
+                                    .background(Color.Red)
+                                    .testTag("target"),
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        runBlocking { source.emit(PressInteraction.Press(Offset.Zero)) }
+        rule.mainClock.advanceTimeBy(200)
+        rule.waitForIdle()
+
+        val bitmap = rule.onNodeWithTag("target").captureToImage().asAndroidBitmap()
+        // At scale 1f, corners remain red; if scaled to 0.5f, corners would show the white backdrop.
+        assertEquals(Color.Red.toArgb(), bitmap.getPixel(4, 4))
+    }
+
+    @Test
+    fun pressScaleNodeScalesOnPressWhenReduceMotionDisabled() {
+        val source = MutableInteractionSource()
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides false) {
+                    Box(
+                        modifier = Modifier.size(120.dp).background(Color.White).testTag("container"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(100.dp)
+                                    .mintPressScale(source = source, pressedScale = 0.5f)
+                                    .background(Color.Red)
+                                    .testTag("target"),
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        runBlocking { source.emit(PressInteraction.Press(Offset.Zero)) }
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+
+        val bitmap = rule.onNodeWithTag("target").captureToImage().asAndroidBitmap()
+        // At scale 0.5f centered inside 100dp, corner (4, 4) shows white while center remains red.
+        assertEquals(Color.White.toArgb(), bitmap.getPixel(4, 4))
+        assertEquals(Color.Red.toArgb(), bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+    }
+
+    @Test
+    fun mintBottomSheetConfirmDismissReboundSnapsWhenReduceMotionEnabled() {
+        var confirmCalls = 0
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(Modifier.fillMaxSize()) {
+                        MintSheetOverlay(
+                            visible = true,
+                            onDismissRequest = {},
+                            needsConfirmOnDismiss = true,
+                            onDismissConfirmRequest = { confirmCalls++ },
+                            dragHandle = true,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .testTag("sheet-body"),
+                            ) {
+                                Text("Editor Sheet")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        val restingTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+
+        // Drag down past the 96dp dismiss threshold via nested scroll.
+        rule.onNodeWithTag("sheet-body").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 450f))
+            up()
+        }
+        // Advance a single frame (no spring duration): reduced motion must snap back immediately.
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        assertTrue("Expected confirm callback to be invoked", confirmCalls >= 1)
+        val afterTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+        assertTrue(
+            "Expected sheet to snap back to restingTop=$restingTop without animation, but got $afterTop",
+            abs(afterTop - restingTop) < 1f,
+        )
+    }
+
+    @Test
+    fun mintBottomSheetConfirmDismissReboundAnimatesWhenReduceMotionDisabled() {
+        var confirmCalls = 0
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            GokeTheme(settings = lightSettings) {
+                CompositionLocalProvider(LocalReduceMotion provides false) {
+                    Box(Modifier.fillMaxSize()) {
+                        MintSheetOverlay(
+                            visible = true,
+                            onDismissRequest = {},
+                            needsConfirmOnDismiss = true,
+                            onDismissConfirmRequest = { confirmCalls++ },
+                            dragHandle = true,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .testTag("sheet-body"),
+                            ) {
+                                Text("Editor Sheet")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+
+        val restingTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+
+        rule.onNodeWithTag("sheet-body").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 450f))
+            up()
+        }
+        // Advance just 16ms: with reduced motion off, spring rebound is still in progress.
+        rule.mainClock.advanceTimeBy(16)
+        rule.waitForIdle()
+
+        assertTrue("Expected confirm callback to be invoked", confirmCalls >= 1)
+        val midAnimTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+        assertTrue(
+            "Expected sheet rebound to still be animating at 16ms (restingTop=$restingTop, midAnimTop=$midAnimTop)",
+            midAnimTop > restingTop + 5f,
+        )
+
+        // Advance enough time for spring rebound to settle.
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        val settledTop =
+            rule
+                .onNodeWithTag("sheet-body")
+                .getUnclippedBoundsInRoot()
+                .top.value
+        assertTrue(
+            "Expected sheet to settle at restingTop=$restingTop, but got $settledTop",
+            abs(settledTop - restingTop) < 1f,
+        )
+    }
+}

@@ -300,6 +300,41 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                     )
                 )
 
+    # 11. no-bare-animated-visibility & no-bare-vertical-transition
+    for _name, start, call in iter_calls(text, ("AnimatedVisibility",)):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        code_call = re.sub(r"//[^\n]*", "", call)
+        has_enter = bool(re.search(r"\benter\s*=", code_call))
+        has_exit = bool(re.search(r"\bexit\s*=", code_call))
+        if (not has_enter or not has_exit) and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-bare-animated-visibility",
+                    rel,
+                    call_start_line,
+                    "AnimatedVisibility 必须显式指定 enter 与 exit（配合 MintTheme.spec() 等动效令牌以遵循系统减弱动态效果；确需豁免请加 // ui-lint-ok:）",
+                )
+            )
+
+    for name, start, call in iter_calls(text, ("expandVertically", "shrinkVertically")):
+        call_start_line = text[:start].count("\n") + 1
+        stripped = lines[call_start_line - 1].lstrip()
+        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("import "):
+            continue
+        inner = re.sub(r"//[^\n]*", "", call[call.index("(") + 1 : -1]).strip()
+        if inner == "" and not has_opt_out(lines, call_start_line, KT_OPT_OUT):
+            violations.append(
+                (
+                    "no-bare-vertical-transition",
+                    rel,
+                    call_start_line,
+                    f"{name}() 禁止空参调用，请传入 MintTheme.spec() 等动效令牌以遵循系统减弱动态效果（确需豁免请加 // ui-lint-ok:）",
+                )
+            )
+
 
 class _WidgetXmlHandler(xml.sax.handler.ContentHandler):
     def __init__(

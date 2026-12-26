@@ -121,8 +121,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -1661,7 +1663,8 @@ private class PressScaleNode(
     private var pressedScale: Float,
     private var enabled: Boolean,
 ) : Modifier.Node(),
-    DrawModifierNode {
+    DrawModifierNode,
+    CompositionLocalConsumerModifierNode {
     private var currentScale: Float = 1f
     private var collectJob: Job? = null
     private var animJob: Job? = null
@@ -1737,8 +1740,16 @@ private class PressScaleNode(
 
     private fun animateToScale(target: Float) {
         animJob?.cancel()
+        animJob = null
         if (!isAttached) {
             currentScale = target
+            return
+        }
+        if (currentValueOf(LocalReduceMotion)) {
+            if (currentScale != 1f) {
+                currentScale = 1f
+                invalidateDraw()
+            }
             return
         }
         val anim = animatable ?: Animatable(currentScale).also { animatable = it }
