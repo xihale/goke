@@ -95,6 +95,7 @@ import app.goke.DeepLink
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.core.focus.FocusPhase
+import app.goke.core.focus.FocusTimerState
 import app.goke.core.model.FocusMode
 import app.goke.data.CURRENT_TELEMETRY_NOTICE_VERSION
 import app.goke.data.ReleaseInfo
@@ -171,6 +172,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -191,6 +193,7 @@ fun GokeRoot(
     nav: Nav = rememberNav(initialTab),
     onIncomingHandled: () -> Unit,
 ) {
+    LocalRecompositionCounter.current?.invoke("GokeRoot")
     val scope = rememberCoroutineScope()
     val currentView by rememberUpdatedState(LocalView.current)
     val actions = remember { Actions(app, scope, nav) { currentView } }
@@ -448,17 +451,10 @@ fun GokeRoot(
                 ) {
                     val active = activeFocus
                     if (active != null) {
-                        val displayMs =
-                            if (active.mode == FocusMode.POMODORO) {
-                                active.remainingMs(timerState.nowMs)
-                            } else {
-                                active.elapsedMs(timerState.nowMs)
-                            }
                         FocusReturnPill(
+                            active = active,
                             taskTitle = timerState.taskTitle.ifBlank { stringResource(R.string.focus_title) },
-                            timeText = formatTimerClock(displayMs),
-                            isRunning = active.isRunning,
-                            isBreak = active.phase == FocusPhase.BREAK,
+                            nowMsFlow = app.focusTimer.nowMs,
                             onOpenTimer = { nav.push(Route.FocusTimer(active.taskId)) },
                             onTogglePauseResume = { app.focusTimer.togglePauseResume() },
                         )
@@ -1317,13 +1313,23 @@ private const val UNDO_MS = 4500
 
 @Composable
 private fun FocusReturnPill(
+    active: FocusTimerState,
     taskTitle: String,
-    timeText: String,
-    isRunning: Boolean,
-    isBreak: Boolean,
+    nowMsFlow: StateFlow<Long>,
     onOpenTimer: () -> Unit,
     onTogglePauseResume: () -> Unit,
 ) {
+    LocalRecompositionCounter.current?.invoke("FocusReturnPill")
+    val nowMs by nowMsFlow.collectAsStateWithLifecycle()
+    val displayMs =
+        if (active.mode == FocusMode.POMODORO) {
+            active.remainingMs(nowMs)
+        } else {
+            active.elapsedMs(nowMs)
+        }
+    val timeText = formatTimerClock(displayMs)
+    val isRunning = active.isRunning
+    val isBreak = active.phase == FocusPhase.BREAK
     val scheme = MaterialTheme.colorScheme
     val accent = if (isBreak) scheme.tertiary else scheme.primary
     val openDesc = stringResource(R.string.focus_return_pill_cd, taskTitle, timeText)

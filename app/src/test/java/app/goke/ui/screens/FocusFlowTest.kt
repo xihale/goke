@@ -33,6 +33,7 @@ import app.goke.ui.GokeRoot
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
+import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.Nav
 import app.goke.ui.Route
 import app.goke.ui.Tab
@@ -108,6 +109,16 @@ class FocusFlowTest {
         flow.value = cur.copy(active = active.copy(startedAtMs = active.startedAtMs - deltaMs))
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun setFocusTimerNowMs(nowMs: Long) {
+        val field =
+            app.focusTimer.javaClass
+                .getDeclaredField("_nowMs")
+                .apply { isAccessible = true }
+        val flow = field.get(app.focusTimer) as MutableStateFlow<Long>
+        flow.value = nowMs
+    }
+
     @Test
     fun rootFocusPillAppearsOutsideFocusTimerTogglesPauseNavigatesAndClears() {
         val today = LocalDate.now()
@@ -179,6 +190,161 @@ class FocusFlowTest {
         rule.runOnIdle { app.focusTimer.cancelActive() }
         rule.waitForIdle()
         rule.onAllNodesWithTag("focus_return_pill").assertCountEquals(0)
+    }
+
+    @Test
+    fun gokeRootDoesNotRecomposeOnFocusTimerNowMsTicks() {
+        val today = LocalDate.now()
+        val task = Task(id = "t-root-recomp", title = "操作系统复习", due = today.atStartOfDay(), dueHasTime = false)
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                telemetryNoticeVersion = CURRENT_TELEMETRY_NOTICE_VERSION,
+            )
+        }
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+        val startedAtMs = requireNotNull(app.focusTimer.state.value.active).startedAtMs
+        setFocusTimerNowMs(startedAtMs)
+
+        val counts = mutableMapOf<String, Int>()
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODAY)
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(
+                    LocalRecompositionCounter provides { key ->
+                        counts[key] = (counts[key] ?: 0) + 1
+                    },
+                ) {
+                    GokeRoot(
+                        app = app,
+                        incoming = null,
+                        initialTab = Tab.TODAY,
+                        nav = nav,
+                        onIncomingHandled = {},
+                    )
+                }
+            }
+        }
+        rule.waitUntil(5_000) { app.repo.ready.value }
+        rule.mainClock.advanceTimeBy(1_000L)
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("focus_return_pill").assertIsDisplayed()
+        rule.onNodeWithText("25:00").assertIsDisplayed()
+        val rootBaseline = counts["GokeRoot"] ?: 0
+        val pillBaseline = counts["FocusReturnPill"] ?: 0
+        assertTrue("GokeRoot should have composed initially", rootBaseline > 0)
+        assertTrue("FocusReturnPill should have composed initially", pillBaseline > 0)
+
+        val expectedClocks = listOf("24:59", "24:58", "24:57")
+        expectedClocks.forEachIndexed { idx, expectedText ->
+            rule.runOnIdle { setFocusTimerNowMs(startedAtMs + (idx + 1) * 1_000L) }
+            rule.waitForIdle()
+            rule.onNodeWithText(expectedText).assertIsDisplayed()
+        }
+
+        assertEquals(
+            "GokeRoot must not recompose across focus timer nowMs ticks",
+            rootBaseline,
+            counts["GokeRoot"] ?: 0,
+        )
+        assertTrue(
+            "FocusReturnPill should recompose on nowMs ticks",
+            (counts["FocusReturnPill"] ?: 0) >= pillBaseline + expectedClocks.size,
+        )
+    }
+
+    @Test
+    fun focusTimerScreenNonClockSectionsDoNotRecomposeOnNowMsTicks() {
+        val task = Task(id = "t-screen-recomp", title = "计算机网络实验")
+        seedTasksAndClearSessions(listOf(task))
+        app.focusTimer.start(
+            taskId = task.id,
+            taskTitle = task.title,
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+        val startedAtMs = requireNotNull(app.focusTimer.state.value.active).startedAtMs
+        setFocusTimerNowMs(startedAtMs)
+
+        val counts = mutableMapOf<String, Int>()
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(
+                    LocalApp provides app,
+                    LocalActions provides actions,
+                    LocalNav provides nav,
+                    LocalRecompositionCounter provides { key ->
+                        counts[key] = (counts[key] ?: 0) + 1
+                    },
+                ) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("25:00").assertIsDisplayed()
+        val screenBaseline = counts["FocusTimerScreen"] ?: 0
+        val readoutBaseline = counts["FocusTimerClockReadout"] ?: 0
+        val textBaseline = counts["FocusTimerClockText"] ?: 0
+        assertTrue("FocusTimerScreen should have composed initially", screenBaseline > 0)
+        assertTrue("FocusTimerClockReadout should have composed initially", readoutBaseline > 0)
+        assertTrue("FocusTimerClockText should have composed initially", textBaseline > 0)
+
+        val expectedClocks = listOf("24:59", "24:58", "24:57")
+        expectedClocks.forEachIndexed { idx, expectedText ->
+            rule.runOnIdle { setFocusTimerNowMs(startedAtMs + (idx + 1) * 1_000L) }
+            rule.waitForIdle()
+            rule.onNodeWithText(expectedText).assertIsDisplayed()
+        }
+
+        assertEquals(
+            "FocusTimerScreen root must not recompose across nowMs ticks",
+            screenBaseline,
+            counts["FocusTimerScreen"] ?: 0,
+        )
+        assertEquals(
+            "FocusTimerClockReadout container must not recompose across nowMs ticks",
+            readoutBaseline,
+            counts["FocusTimerClockReadout"] ?: 0,
+        )
+        assertTrue(
+            "FocusTimerClockText should recompose on each nowMs tick",
+            (counts["FocusTimerClockText"] ?: 0) >= textBaseline + expectedClocks.size,
+        )
+
+        // Open cancel confirmation dialog and verify ticks update dialog without recomposing FocusTimerScreen
+        rule.onNodeWithTag("focus_cancel_btn").performClick()
+        rule.waitForIdle()
+        val screenWithDialog = counts["FocusTimerScreen"] ?: 0
+        val dialogBaseline = counts["FocusCancelConfirmDialog"] ?: 0
+        assertTrue("FocusCancelConfirmDialog should have composed when open", dialogBaseline > 0)
+
+        rule.runOnIdle { setFocusTimerNowMs(startedAtMs + 4_000L) }
+        rule.waitForIdle()
+        assertEquals(
+            "FocusTimerScreen must not recompose when cancel dialog ticks",
+            screenWithDialog,
+            counts["FocusTimerScreen"] ?: 0,
+        )
+        assertTrue(
+            "FocusCancelConfirmDialog should recompose on nowMs tick",
+            (counts["FocusCancelConfirmDialog"] ?: 0) > dialogBaseline,
+        )
     }
 
     @Test
