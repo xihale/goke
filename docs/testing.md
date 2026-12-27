@@ -3,19 +3,32 @@
 ## 常用开发命令
 
 ```bash
-./gradlew :core:test :script:test          # 纯 JVM 单元测试（JUnit 5，:core:test 默认排除 @Tag("benchmark")）
-./gradlew :core:benchmarkTest              # :core 纯 JVM 微基准测试（显式运行 @Tag("benchmark")，不纳入 CI 门禁）
-./gradlew :app:testDebugUnitTest           # Robolectric 渲染冒烟 + 截图输出 app/build/shots/
-./gradlew :app:assembleDebug               # Debug APK（包名 app.goke.debug）
-./gradlew spotlessCheck                    # ktlint 格式检查（spotlessApply 自动修复）
-python3 scripts/check_strings.py --unused  # 检查缺失与未使用的 strings.xml 资源
+./gradlew :core:test                                       # 纯 JVM 单元测试（JUnit 5，默认排除 @Tag("benchmark")）
+./gradlew :core:benchmarkTest                              # :core 纯 JVM 微基准测试（显式运行 @Tag("benchmark")，不纳入 CI 门禁）
+./gradlew :app:testDebugUnitTest                           # Robolectric 渲染冒烟 + 截图输出 app/build/shots/
+./gradlew :app:lintDebug                                   # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
+./gradlew :app:assembleDebug                               # Debug APK（包名 app.goke.debug）
+./gradlew :benchmark:compileBenchmarkKotlin                # 编译 Macrobenchmark 模块源码
+./gradlew spotlessCheck                                    # ktlint 格式检查（spotlessApply 自动修复）
+```
+
+## 静态规范、脚本单测与本地钩子
+
+```bash
+python3 scripts/check_adapters_ref.py                      # 校验 .adapters-ref（与 CI static-checks 门禁一致）
+python3 scripts/check_strings.py --unused                  # 检查 main / debug 缺失与未使用的 strings.xml 资源
+python3 scripts/check_ui_rules.py                          # Compose / 小组件 UI 规范检查
+python3 -m unittest discover -s scripts -p "test_check_*.py" -v  # 校验脚本单测
+python3 -m unittest discover -s scripts/mcp/goke-errors -v # Python MCP 脚本单测
+ruff check scripts/                                        # Python 脚本 Lint（与 CI python-lint 门禁一致）
+ruff format --check scripts/                               # Python 脚本格式检查
+pre-commit install                                         # 安装本地 pre-commit 钩子
+pre-commit run --all-files                                 # 手动运行全部 pre-commit 检查
 ```
 
 ## 端到端测试脚本
 
 ```bash
-bash scripts/sync-e2e.sh                   # Go 同步服务端到端测试（含双模拟设备对齐）
-bash scripts/web-e2e.sh                    # 启动临时服务端并运行 Web / MCP 端到端测试（需 Go 与 Node ≥ 20）
 # LAN Web Playwright 端到端测试（需先安装 Python playwright 与 Chromium：python3 -m pip install playwright && python3 -m playwright install chromium）
 python3 -m unittest discover -s scripts -p "test_lanweb_*.py" -v
 ```
