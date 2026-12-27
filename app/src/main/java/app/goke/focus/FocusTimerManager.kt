@@ -17,6 +17,7 @@ import app.goke.data.Repository
 import app.goke.notify.Notifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -119,6 +120,7 @@ class FocusTimerManager(
     val nowMs: StateFlow<Long> = _nowMs.asStateFlow()
 
     private val completionLock = Any()
+    private var completingTimer: FocusTimerState? = null
     private var tickJob: Job? = null
 
     internal val isTickerActive: Boolean
@@ -237,21 +239,37 @@ class FocusTimerManager(
         val cur = _state.value
         val active = cur.active ?: return null
         val now = clock()
+        val currentJob = currentCoroutineContext()[Job]
         val claimed =
             synchronized(completionLock) {
-                if (_state.value.active != active) {
+                if (_state.value.active != active || completingTimer == active) {
                     false
                 } else {
-                    clearActive(banner = null, nowMs = now, stopService = stopService)
+                    completingTimer = active
+                    stopTicker(exceptCurrent = currentJob)
+                    alarmScheduler.cancel()
                     true
                 }
             }
         if (!claimed) return null
-        val session = active.toFocusSession(nowMs = now, ids = ids, includeCancelled = false)
-        if (session != null) {
-            persistSession(session, cur.taskTitle, now)
+        return try {
+            val session = active.toFocusSession(nowMs = now, ids = ids, includeCancelled = false)
+            if (session != null) {
+                persistSession(session, cur.taskTitle, now)
+            }
+            synchronized(completionLock) {
+                if (_state.value.active == active) {
+                    clearActive(banner = null, nowMs = now, stopService = stopService)
+                }
+            }
+            session
+        } finally {
+            synchronized(completionLock) {
+                if (completingTimer == active) {
+                    completingTimer = null
+                }
+            }
         }
-        return session
     }
 
     fun cancelActive() {
@@ -371,9 +389,12 @@ class FocusTimerManager(
             }
     }
 
-    private fun stopTicker() {
-        tickJob?.cancel()
+    private fun stopTicker(exceptCurrent: Job? = null) {
+        val job = tickJob
         tickJob = null
+        if (job != null && job !== exceptCurrent) {
+            job.cancel()
+        }
     }
 
     private suspend fun handlePomodoroFinished(
@@ -381,61 +402,71 @@ class FocusTimerManager(
         active: FocusTimerState,
         now: Long,
     ) {
-        if (_state.value.active != active) return
-        if (active.phase == FocusPhase.WORK) {
-            val session = active.toFocusSession(nowMs = now, ids = ids, includeCancelled = false)
-            val banner =
-                CompletedFocusBanner(
-                    taskId = active.taskId,
-                    taskTitle = cur.taskTitle,
-                    focusedMinutes = session?.focusedMinutes ?: active.workMinutes,
-                    breakMinutes = active.breakMinutes,
-                    fromBreak = false,
-                )
-            val claimed =
-                synchronized(completionLock) {
-                    if (_state.value.active != active) {
-                        false
-                    } else {
-                        clearActive(banner = banner, nowMs = now)
-                        true
-                    }
+        val currentJob = currentCoroutineContext()[Job]
+        val claimed =
+            synchronized(completionLock) {
+                if (_state.value.active != active || completingTimer == active) {
+                    false
+                } else {
+                    completingTimer = active
+                    stopTicker(exceptCurrent = currentJob)
+                    alarmScheduler.cancel()
+                    true
                 }
-            if (!claimed) return
-            if (session != null) {
-                persistSession(session, cur.taskTitle, now)
             }
-            Notifications.postFocusCompletedAlert(
-                ctx = context,
-                taskId = active.taskId,
-                title = context.getString(R.string.focus_completed_title),
-                body = context.getString(R.string.focus_completed_body, cur.taskTitle, banner.focusedMinutes),
-            )
-        } else {
-            val banner =
-                CompletedFocusBanner(
-                    taskId = active.taskId,
-                    taskTitle = cur.taskTitle,
-                    focusedMinutes = 0,
-                    breakMinutes = active.breakMinutes,
-                    fromBreak = true,
-                )
-            val claimed =
+        if (!claimed) return
+        try {
+            if (active.phase == FocusPhase.WORK) {
+                val session = active.toFocusSession(nowMs = now, ids = ids, includeCancelled = false)
+                val banner =
+                    CompletedFocusBanner(
+                        taskId = active.taskId,
+                        taskTitle = cur.taskTitle,
+                        focusedMinutes = session?.focusedMinutes ?: active.workMinutes,
+                        breakMinutes = active.breakMinutes,
+                        fromBreak = false,
+                    )
+                if (session != null) {
+                    persistSession(session, cur.taskTitle, now)
+                }
                 synchronized(completionLock) {
-                    if (_state.value.active != active) {
-                        false
-                    } else {
+                    if (_state.value.active == active) {
                         clearActive(banner = banner, nowMs = now)
-                        true
                     }
                 }
-            if (!claimed) return
-            Notifications.postFocusCompletedAlert(
-                ctx = context,
-                taskId = active.taskId,
-                title = context.getString(R.string.focus_break_completed_title),
-                body = context.getString(R.string.focus_break_completed_body),
-            )
+                Notifications.postFocusCompletedAlert(
+                    ctx = context,
+                    taskId = active.taskId,
+                    title = context.getString(R.string.focus_completed_title),
+                    body = context.getString(R.string.focus_completed_body, cur.taskTitle, banner.focusedMinutes),
+                )
+            } else {
+                val banner =
+                    CompletedFocusBanner(
+                        taskId = active.taskId,
+                        taskTitle = cur.taskTitle,
+                        focusedMinutes = 0,
+                        breakMinutes = active.breakMinutes,
+                        fromBreak = true,
+                    )
+                synchronized(completionLock) {
+                    if (_state.value.active == active) {
+                        clearActive(banner = banner, nowMs = now)
+                    }
+                }
+                Notifications.postFocusCompletedAlert(
+                    ctx = context,
+                    taskId = active.taskId,
+                    title = context.getString(R.string.focus_break_completed_title),
+                    body = context.getString(R.string.focus_break_completed_body),
+                )
+            }
+        } finally {
+            synchronized(completionLock) {
+                if (completingTimer == active) {
+                    completingTimer = null
+                }
+            }
         }
     }
 

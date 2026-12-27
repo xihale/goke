@@ -45,6 +45,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -747,8 +748,8 @@ class WebDavRepositorySyncTest {
                     iterations = 10_000,
                 )
             var currentEtag = "\"etag-1\""
-            val recordedRequests = mutableListOf<WebDavHttpRequest>()
-            var downloadedBytes = 0L
+            val recordedRequests = CopyOnWriteArrayList<WebDavHttpRequest>()
+            val downloadedBytes = AtomicLong(0L)
 
             val transport =
                 object : WebDavTransport {
@@ -763,7 +764,7 @@ class WebDavRepositorySyncTest {
                                 if (request.headers["If-None-Match"] == currentEtag) {
                                     WebDavHttpResponse(304, mapOf("ETag" to currentEtag))
                                 } else {
-                                    downloadedBytes += remoteBytes.size
+                                    downloadedBytes.addAndGet(remoteBytes.size.toLong())
                                     WebDavHttpResponse(200, mapOf("ETag" to currentEtag), remoteBytes)
                                 }
                             }
@@ -814,13 +815,13 @@ class WebDavRepositorySyncTest {
 
                 // 2. Idle sync -> sends If-None-Match, gets 304, skips PROPFIND and decryption
                 recordedRequests.clear()
-                downloadedBytes = 0L
+                downloadedBytes.set(0L)
                 val idleRes = mgr.syncNow()
                 assertTrue(idleRes.isSuccess)
                 assertEquals(1, recordedRequests.size)
                 assertEquals("GET", recordedRequests.single().method)
                 assertEquals("\"etag-1\"", recordedRequests.single().headers["If-None-Match"])
-                assertEquals(0L, downloadedBytes)
+                assertEquals(0L, downloadedBytes.get())
                 assertEquals("\"etag-1\"", mgr.state.value.prefs.lastEtag)
 
                 // 3. Offline/background local edit -> hash changes -> omits If-None-Match and pushes edit
