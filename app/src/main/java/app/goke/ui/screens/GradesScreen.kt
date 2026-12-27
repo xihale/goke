@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -1037,9 +1036,8 @@ private fun HypotheticalGradeRow(
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Tag(
                     text = stringResource(R.string.grades_sim_planned_est_score, item.score),
-                    bg = scheme.surfaceContainerLowest,
-                    fg = scheme.primary,
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                    bg = scheme.primaryContainer,
+                    fg = scheme.onPrimaryContainer,
                     tabularNums = true,
                 )
                 scaledGpa?.let { gpa ->

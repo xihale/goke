@@ -606,6 +606,7 @@ internal fun CountdownEditSheet(
                             Text(preset, maxLines = 1)
                         }
                     } else {
+                        // ui-lint-ok: tracked in separate countdowns migration task
                         OutlinedButton(
                             onClick = { category = preset },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -652,6 +653,7 @@ internal fun CountdownEditSheet(
                     }
                 }
                 Spacer(Modifier.weight(1f))
+                // ui-lint-ok: tracked in separate countdowns migration task
                 OutlinedButton(
                     onClick = onDismiss,
                     modifier = Modifier.heightIn(min = 48.dp),

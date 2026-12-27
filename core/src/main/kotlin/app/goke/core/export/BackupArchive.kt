@@ -49,19 +49,26 @@ object BackupArchive {
             bytes[2] == 0x03.toByte() &&
             bytes[3] == 0x04.toByte()
 
-    /** 快速检查 ZIP 字节流中是否包含根目录 `backup.json` 条目（最多检查 [MAX_ENTRIES] 个条目）。 */
-    fun containsBackupJson(bytes: ByteArray): Boolean {
+    /** 快速检查 ZIP 字节流中是否包含根目录 `backup.json` 条目（最多检查 [MAX_ENTRIES] 个条目，解压总字节不超过 [maxTotalBytes]）。 */
+    @JvmOverloads
+    fun containsBackupJson(
+        bytes: ByteArray,
+        maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+    ): Boolean {
         if (!isZipHeader(bytes)) return false
         return runCatching {
             var entryCount = 0
+            var totalBytes = 0L
             ZipInputStream(bytes.inputStream()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     entryCount++
                     if (entryCount > MAX_ENTRIES) break
-                    val isMatch = !entry.isDirectory && entry.name == BACKUP_JSON_ENTRY
+                    if (!entry.isDirectory && entry.name == BACKUP_JSON_ENTRY) {
+                        return@use true
+                    }
+                    totalBytes += drainBounded(zip, maxTotalBytes - totalBytes)
                     zip.closeEntry()
-                    if (isMatch) return@use true
                 }
                 false
             }
@@ -115,11 +122,11 @@ object BackupArchive {
                     )
                 }
                 val name = entry.name
-                if (entry.isDirectory) {
-                    zip.closeEntry()
-                    continue
-                }
                 when {
+                    entry.isDirectory -> {
+                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes)
+                    }
+
                     name == BACKUP_JSON_ENTRY -> {
                         val bytes =
                             readBounded(
@@ -146,7 +153,13 @@ object BackupArchive {
                             if (bytes.isNotEmpty()) {
                                 rawAttachments[fileName] = bytes
                             }
+                        } else {
+                            totalBytes += drainBounded(zip, maxTotalBytes - totalBytes)
                         }
+                    }
+
+                    else -> {
+                        totalBytes += drainBounded(zip, maxTotalBytes - totalBytes)
                     }
                 }
                 zip.closeEntry()
@@ -161,6 +174,27 @@ object BackupArchive {
                 isSafeAttachmentFileName(fileName) && fileName in referenced
             }
         return BackupArchiveContent(bundle = bundle, attachments = filteredAttachments)
+    }
+
+    private fun drainBounded(
+        stream: InputStream,
+        remainingTotalBytes: Long,
+    ): Long {
+        val limit = remainingTotalBytes.coerceAtLeast(0L)
+        val buf = ByteArray(8192)
+        var readTotal = 0L
+        while (true) {
+            val n = stream.read(buf)
+            if (n <= 0) break
+            readTotal += n
+            if (readTotal > limit) {
+                throw BackupArchiveLimitException(
+                    "Backup archive exceeds total size limit (${BackupArchiveLimitException.LimitKind.TOTAL_BYTES})",
+                    BackupArchiveLimitException.LimitKind.TOTAL_BYTES,
+                )
+            }
+        }
+        return readTotal
     }
 
     private fun readBounded(

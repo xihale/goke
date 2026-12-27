@@ -7,24 +7,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,24 +24,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.todo.TodoWidgetRange
 import app.goke.data.DarkMode
 import app.goke.gokeApp
+import app.goke.ui.components.ExpressiveGroup
+import app.goke.ui.components.FlatOptionRow
 import app.goke.ui.components.MintScreen
-import app.goke.ui.components.SectionLabel
-import app.goke.ui.components.mintClickable
 import app.goke.ui.theme.GokeTheme
 import android.graphics.Color as AndroidColor
 
@@ -111,7 +95,7 @@ class TodoWidgetConfigActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TodoWidgetConfigScreen(
+internal fun TodoWidgetConfigScreen(
     initialRange: TodoWidgetRange,
     onBack: () -> Unit,
     onSave: (TodoWidgetRange) -> Unit,
@@ -128,18 +112,18 @@ private fun TodoWidgetConfigScreen(
                     .padding(horizontal = 16.dp)
                     .navigationBarsPadding(),
         ) {
-            SectionLabel(
-                text = stringResource(R.string.widget_todo_config_range_label),
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ExpressiveGroup(
+                title = stringResource(R.string.widget_todo_config_range_label),
+            ) {
                 TodoWidgetRange.entries.forEach { range ->
-                    RangeOptionRow(
-                        title = stringResource(TodoWidgetProvider.rangeLabelRes(range)),
-                        subtitle = stringResource(rangeDescRes(range)),
-                        isSelected = selected == range,
-                        onClick = { selected = range },
-                    )
+                    item {
+                        FlatOptionRow(
+                            label = stringResource(TodoWidgetProvider.rangeLabelRes(range)),
+                            detail = stringResource(rangeDescRes(range)),
+                            selected = selected == range,
+                            onClick = { selected = range },
+                        )
+                    }
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -155,77 +139,6 @@ private fun TodoWidgetConfigScreen(
                 Text(
                     text = stringResource(R.string.save),
                     style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RangeOptionRow(
-    title: String,
-    subtitle: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    val containerColor =
-        if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.background
-        }
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .background(containerColor)
-                .semantics { selected = isSelected }
-                .mintClickable(role = Role.RadioButton, onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                color =
-                    if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (isSelected) {
-            Box(
-                modifier =
-                    Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(16.dp),
                 )
             }
         }

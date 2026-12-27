@@ -525,6 +525,7 @@ private fun WidgetItemBlock(
         }
     val name = stringResource(spec.labelRes)
     val a11yAdd = stringResource(R.string.widgets_add_to_home_a11y, name)
+    // ui-lint-ok: desktop widget preview frame
     val border = BorderStroke(0.75.dp, scheme.outlineVariant.copy(alpha = 0.8f))
 
     Column(Modifier.fillMaxWidth()) {
