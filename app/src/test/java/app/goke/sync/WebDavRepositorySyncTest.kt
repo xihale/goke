@@ -18,8 +18,16 @@ import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.Attachment
+import app.goke.core.model.Course
+import app.goke.core.model.CourseException
+import app.goke.core.model.Event
+import app.goke.core.model.ExceptionType
+import app.goke.core.model.FocusSession
+import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
 import app.goke.core.sync.SyncCrypto
 import app.goke.core.sync.SyncCryptoErrorCode
 import app.goke.core.sync.SyncCryptoException
@@ -29,6 +37,7 @@ import app.goke.core.sync.WebDavException
 import app.goke.core.sync.WebDavHttpRequest
 import app.goke.core.sync.WebDavHttpResponse
 import app.goke.core.sync.WebDavTransport
+import app.goke.core.util.MintJson
 import app.goke.data.Attachments
 import app.goke.data.MintDb
 import app.goke.data.Repository
@@ -50,6 +59,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.security.MessageDigest
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -721,11 +733,13 @@ class WebDavRepositorySyncTest {
                     enabled = true,
                 )
 
-                // First sync writes initial remote backup
+                // First sync dispatches initial remote backup asynchronously
                 val first = mgr.syncNow()
                 assertTrue(first.isSuccess)
-                assertTrue(first.getOrThrow().remoteBackupCreated)
+                assertFalse(first.getOrThrow().remoteBackupCreated)
+                mgr.awaitPendingRemoteBackup()
                 assertEquals(1, backupPutCount.get())
+                assertEquals(nowMs.get(), mgr.state.value.prefs.lastRemoteBackupAt)
 
                 // Consecutive periodic wakes with local edits at +6h and +18h do NOT write remote backups
                 nowMs.addAndGet(TimeUnit.HOURS.toMillis(6))
@@ -740,6 +754,7 @@ class WebDavRepositorySyncTest {
                 val second = mgr.syncNow()
                 assertTrue(second.isSuccess)
                 assertFalse(second.getOrThrow().remoteBackupCreated)
+                mgr.awaitPendingRemoteBackup()
                 assertEquals(1, backupPutCount.get())
 
                 nowMs.addAndGet(TimeUnit.HOURS.toMillis(12))
@@ -754,9 +769,10 @@ class WebDavRepositorySyncTest {
                 val third = mgr.syncNow()
                 assertTrue(third.isSuccess)
                 assertFalse(third.getOrThrow().remoteBackupCreated)
+                mgr.awaitPendingRemoteBackup()
                 assertEquals(1, backupPutCount.get())
 
-                // Wake at +24h writes the next remote backup
+                // Wake at +24h dispatches the next remote backup asynchronously
                 nowMs.addAndGet(TimeUnit.HOURS.toMillis(6))
                 repo.commit(
                     ChangeSet(
@@ -768,8 +784,10 @@ class WebDavRepositorySyncTest {
                 )
                 val fourth = mgr.syncNow()
                 assertTrue(fourth.isSuccess)
-                assertTrue(fourth.getOrThrow().remoteBackupCreated)
+                assertFalse(fourth.getOrThrow().remoteBackupCreated)
+                mgr.awaitPendingRemoteBackup()
                 assertEquals(2, backupPutCount.get())
+                assertEquals(nowMs.get(), mgr.state.value.prefs.lastRemoteBackupAt)
             } finally {
                 scope.cancel()
                 db.close()
@@ -1761,6 +1779,370 @@ class WebDavRepositorySyncTest {
                 Attachments.delete(app, Attachment("Board.jpg", "image/jpeg", restoredFileName))
                 scope.cancel()
                 db.close()
+            }
+        }
+
+    @Test
+    fun streamingSnapshotHashMatchesStringEncodedSha256AcrossAllCollections() {
+        val sem1 = Semester(id = "sem-a", name = "Fall", week1Monday = LocalDate.of(2026, 8, 31), updatedAt = 100L)
+        val sem2 = Semester(id = "sem-b", name = "Spring", week1Monday = LocalDate.of(2027, 2, 22), updatedAt = 200L)
+        val course1 =
+            Course(
+                id = "c-a",
+                semesterId = "sem-a",
+                name = "Algorithms",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1, 2),
+                updatedAt = 300L,
+            )
+        val course2 =
+            Course(
+                id = "c-b",
+                semesterId = "sem-b",
+                name = "Networks",
+                dayOfWeek = 3,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = setOf(3, 4),
+                updatedAt = 400L,
+            )
+        val ex1 = CourseException(id = "ex-a", courseId = "c-a", week = 1, type = ExceptionType.CANCEL, updatedAt = 500L)
+        val ex2 = CourseException(id = "ex-b", courseId = "c-b", week = 2, type = ExceptionType.CANCEL, updatedAt = 600L)
+        val ev1 =
+            Event(
+                id = "ev-a",
+                title = "Lab 1",
+                start = LocalDateTime.of(2026, 9, 10, 9, 0),
+                end = LocalDateTime.of(2026, 9, 10, 10, 0),
+                updatedAt = 700L,
+            )
+        val ev2 =
+            Event(
+                id = "ev-b",
+                title = "Lab 2",
+                start = LocalDateTime.of(2026, 9, 11, 9, 0),
+                end = LocalDateTime.of(2026, 9, 11, 10, 0),
+                updatedAt = 800L,
+            )
+        val task1 = Task(id = "t-a", title = "Read Ch 1", updatedAt = 900L)
+        val task2 = Task(id = "t-b", title = "Read Ch 2", updatedAt = 1000L)
+        val list1 = TaskList(id = "l-a", name = "Inbox", updatedAt = 1100L)
+        val list2 = TaskList(id = "l-b", name = "Exams", updatedAt = 1200L)
+        val focus1 = FocusSession(id = "f-a", taskId = "t-a", startedAt = 1000L, endedAt = 2500L, focusedMinutes = 25, updatedAt = 1300L)
+        val focus2 = FocusSession(id = "f-b", taskId = "t-b", startedAt = 3000L, endedAt = 4500L, focusedMinutes = 25, updatedAt = 1400L)
+        val tpl1 = TaskTemplate(id = "tpl-a", name = "Review", title = "Weekly Review", updatedAt = 1500L)
+        val tpl2 = TaskTemplate(id = "tpl-b", name = "Lab", title = "Lab Report", updatedAt = 1600L)
+
+        val unsorted =
+            Snapshot(
+                semesters = listOf(sem2, sem1),
+                courses = listOf(course2, course1),
+                exceptions = listOf(ex2, ex1),
+                events = listOf(ev2, ev1),
+                tasks = listOf(task2, task1),
+                lists = listOf(list2, list1),
+                focusSessions = listOf(focus2, focus1),
+                taskTemplates = listOf(tpl2, tpl1),
+            )
+        val canonical =
+            Snapshot(
+                semesters = listOf(sem1, sem2),
+                courses = listOf(course1, course2),
+                exceptions = listOf(ex1, ex2),
+                events = listOf(ev1, ev2),
+                tasks = listOf(task1, task2),
+                lists = listOf(list1, list2),
+                focusSessions = listOf(focus1, focus2),
+                taskTemplates = listOf(tpl1, tpl2),
+            )
+
+        val expectedBytes = MintJson.encodeToString(Snapshot.serializer(), canonical).toByteArray(Charsets.UTF_8)
+        val expectedHex =
+            MessageDigest
+                .getInstance("SHA-256")
+                .digest(expectedBytes)
+                .joinToString("") { "%02x".format(it) }
+
+        assertEquals(expectedHex, WebDavSyncManager.snapshotHash(unsorted))
+        assertEquals(expectedHex, WebDavSyncManager.snapshotHash(canonical))
+    }
+
+    @Test
+    fun repeatedIdleSyncsAndRestoreAvoidRedundantSnapshotHashing() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-hash-cache-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 5000L })
+            repo.load()
+            repo.commit(
+                ChangeSet(
+                    id = "op-hc-1",
+                    description = "seed",
+                    changes = listOf(Change.Add(Task(id = "t-hc-1", title = "Initial", updatedAt = 5000L))),
+                    createdAt = 5000L,
+                ),
+            )
+
+            var remoteBytes =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 5000L, snapshot = repo.snapshot.value),
+                    passphrase = null,
+                )
+            var currentEtag = "\"etag-hc-1\""
+            val backupFileName = "backup-20260905-100000.json"
+            val restoreSnapshot = Snapshot(tasks = listOf(Task(id = "t-hc-restored", title = "Restored", updatedAt = 9000L)))
+            val backupBytes = SyncCrypto.encodeBundle(ExportBundle(exportedAt = 9000L, snapshot = restoreSnapshot), passphrase = null)
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when {
+                            request.method == "GET" && request.url.endsWith("/backups/$backupFileName") -> {
+                                WebDavHttpResponse(200, emptyMap(), backupBytes)
+                            }
+
+                            request.method == "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            request.method == "GET" -> {
+                                if (request.headers["If-None-Match"] == currentEtag) {
+                                    WebDavHttpResponse(304, mapOf("ETag" to currentEtag))
+                                } else {
+                                    WebDavHttpResponse(200, mapOf("ETag" to currentEtag), remoteBytes)
+                                }
+                            }
+
+                            request.method == "PUT" -> {
+                                if (!request.url.contains("/backups/")) {
+                                    remoteBytes = request.body ?: ByteArray(0)
+                                    currentEtag = if (currentEtag == "\"etag-hc-1\"") "\"etag-hc-2\"" else "\"etag-hc-3\""
+                                }
+                                WebDavHttpResponse(204, mapOf("ETag" to currentEtag))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 7000L }),
+                        clock = { 7000L },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+
+                // Initial sync skips pre-sync hash (no saved ETag/hash) and computes post-sync hash once
+                assertTrue(mgr.syncNow().isSuccess)
+                mgr.awaitPendingRemoteBackup()
+                assertEquals(1, mgr.snapshotHashComputationCount())
+
+                // Repeated idle 304 syncs hit the reference cache and perform 0 additional hashes
+                repeat(3) {
+                    assertTrue(mgr.syncNow().isSuccess)
+                }
+                assertEquals(1, mgr.snapshotHashComputationCount())
+
+                // Local edit changes Snapshot reference -> hashes once before sync and reuses for post-sync
+                repo.commit(
+                    ChangeSet(
+                        id = "op-hc-2",
+                        description = "edit",
+                        changes = listOf(Change.Add(Task(id = "t-hc-2", title = "Edited", updatedAt = 8000L))),
+                        createdAt = 8000L,
+                    ),
+                )
+                assertTrue(mgr.syncNow().isSuccess)
+                mgr.awaitPendingRemoteBackup()
+                assertEquals(2, mgr.snapshotHashComputationCount())
+
+                // Subsequent idle sync reuses cached hash (0 additional hashes)
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals(2, mgr.snapshotHashComputationCount())
+
+                // restoreRemoteBackup primes the reference cache so the following idle sync performs 0 hashes
+                assertTrue(mgr.restoreRemoteBackup(backupFileName).isSuccess)
+                assertEquals(3, mgr.snapshotHashComputationCount())
+                assertTrue(mgr.syncNow().isSuccess)
+                assertEquals(3, mgr.snapshotHashComputationCount())
+            } finally {
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun syncNowCompletesBeforeAsyncRollingBackupFinishesAndDisconnectPreventsStaleTimestamp() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-async-backup-${UUID.randomUUID()}.db")
+            val nowMs = AtomicLong(20_000_000L)
+            val repo = Repository(db = db, clock = { nowMs.get() })
+            repo.load()
+            repo.commit(
+                ChangeSet(
+                    id = "op-ab-1",
+                    description = "add",
+                    changes = listOf(Change.Add(Task(id = "t-ab-1", title = "Async Backup", updatedAt = nowMs.get()))),
+                    createdAt = nowMs.get(),
+                ),
+            )
+
+            val backupStarted = CountDownLatch(1)
+            val allowBackupFinish = CountDownLatch(1)
+            val syncRequests = CopyOnWriteArrayList<WebDavHttpRequest>()
+            val backupRequests = CopyOnWriteArrayList<WebDavHttpRequest>()
+            var remoteBytes: ByteArray? = null
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            backupRequests += request
+                            if (request.method == "PUT") {
+                                backupStarted.countDown()
+                                allowBackupFinish.await(5, TimeUnit.SECONDS)
+                            }
+                            return when (request.method) {
+                                "PUT" -> WebDavHttpResponse(201)
+                                "PROPFIND" -> WebDavHttpResponse(207, body = "<d:multistatus/>".toByteArray(Charsets.UTF_8))
+                                else -> WebDavHttpResponse(200)
+                            }
+                        }
+                        syncRequests += request
+                        return when (request.method) {
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            "GET" -> {
+                                val bytes = remoteBytes
+                                if (bytes == null) {
+                                    WebDavHttpResponse(404)
+                                } else {
+                                    WebDavHttpResponse(200, mapOf("ETag" to "\"e1\""), bytes)
+                                }
+                            }
+
+                            "PUT" -> {
+                                remoteBytes = request.body ?: ByteArray(0)
+                                WebDavHttpResponse(204, mapOf("ETag" to "\"e2\""))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                    }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { nowMs.get() }),
+                        clock = { nowMs.get() },
+                    )
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+
+                // syncNow returns before background backup completes and releases syncing state
+                val res = mgr.syncNow()
+                assertTrue(res.isSuccess)
+                assertFalse(mgr.state.value.syncing)
+                assertEquals(listOf("PROPFIND", "GET", "PUT"), syncRequests.map { it.method })
+                assertNull(mgr.state.value.prefs.lastRemoteBackupAt)
+                assertTrue("Expected async backup PUT to start in background", backupStarted.await(5, TimeUnit.SECONDS))
+
+                // Once backup finishes, lastRemoteBackupAt is persisted
+                allowBackupFinish.countDown()
+                mgr.awaitPendingRemoteBackup()
+                assertEquals(nowMs.get(), mgr.state.value.prefs.lastRemoteBackupAt)
+                assertEquals(nowMs.get(), store.load().lastRemoteBackupAt)
+                assertEquals(listOf("PUT", "PROPFIND"), backupRequests.map { it.method })
+            } finally {
+                allowBackupFinish.countDown()
+                scope.cancel()
+                db.close()
+            }
+
+            // Verify disconnect mid-flight cancels backup and never persists a stale lastRemoteBackupAt
+            val db2 = MintDb(app, name = "webdav-async-backup-dc-${UUID.randomUUID()}.db")
+            val repo2 = Repository(db = db2, clock = { nowMs.get() })
+            repo2.load()
+            repo2.commit(
+                ChangeSet(
+                    id = "op-ab-2",
+                    description = "add",
+                    changes = listOf(Change.Add(Task(id = "t-ab-2", title = "Disconnect Test", updatedAt = nowMs.get()))),
+                    createdAt = nowMs.get(),
+                ),
+            )
+            val backupStarted2 = CountDownLatch(1)
+            val allowBackupFinish2 = CountDownLatch(1)
+            val transport2 =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/backups/")) {
+                            if (request.method == "PUT") {
+                                backupStarted2.countDown()
+                                allowBackupFinish2.await(5, TimeUnit.SECONDS)
+                            }
+                            return WebDavHttpResponse(201)
+                        }
+                        return when (request.method) {
+                            "PROPFIND" -> WebDavHttpResponse(207)
+                            "GET" -> WebDavHttpResponse(404)
+                            "PUT" -> WebDavHttpResponse(204, mapOf("ETag" to "\"e-dc\""))
+                            else -> WebDavHttpResponse(200)
+                        }
+                    }
+                }
+            val store2 = WebDavSyncStore(app)
+            store2.clear()
+            val scope2 = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr2 =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo2,
+                        store = store2,
+                        vault = MemoryWebDavVault(),
+                        scope = scope2,
+                        client = WebDavClient(transport = transport2, clock = { nowMs.get() }),
+                        clock = { nowMs.get() },
+                    )
+                mgr2.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+                assertTrue(mgr2.syncNow().isSuccess)
+                assertTrue(backupStarted2.await(5, TimeUnit.SECONDS))
+                mgr2.disconnect()
+                allowBackupFinish2.countDown()
+                mgr2.awaitPendingRemoteBackup()
+                assertNull(mgr2.state.value.prefs.lastRemoteBackupAt)
+                assertNull(store2.load().lastRemoteBackupAt)
+            } finally {
+                allowBackupFinish2.countDown()
+                scope2.cancel()
+                db2.close()
             }
         }
 }

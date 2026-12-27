@@ -473,6 +473,7 @@ class WebDavClient(
         shouldWriteRemoteBackup: Boolean = false,
         maxConflictRetries: Int = MAX_CONFLICT_RETRIES,
         lastEtag: String? = null,
+        onUploadedPayload: ((ByteArray, Long) -> Unit)? = null,
     ): WebDavSyncOutcome {
         val folderUrl = resolveFolderUrl(config)
         val normalizedLastEtag = lastEtag?.trim()?.takeIf { it.isNotEmpty() }
@@ -602,6 +603,8 @@ class WebDavClient(
             if (mergeResult.toApplyLocally.isNotEmpty() || mergeResult.discardPristineLocal) {
                 onApplyRemote(mergeResult)
             }
+
+            onUploadedPayload?.invoke(encodedPayload, now)
 
             val backupCreated =
                 if (shouldWriteRemoteBackup && config.remoteBackupKeep > 0) {
@@ -1045,25 +1048,38 @@ class WebDavClient(
 
     private fun encodePathSegment(segment: String): String = URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
+    fun writeRollingBackup(
+        config: WebDavConfig,
+        encodedPayload: ByteArray,
+        nowMillis: Long = clock(),
+    ) {
+        if (config.remoteBackupKeep <= 0) return
+        val folderUrl = resolveFolderUrl(config)
+        writeRollingBackup(config, folderUrl, encodedPayload, nowMillis)
+    }
+
     private fun writeRollingBackup(
         config: WebDavConfig,
         folderUrl: String,
         encodedPayload: ByteArray,
         nowMillis: Long,
     ) {
+        if (config.remoteBackupKeep <= 0) return
         val backupsUrl = "${folderUrl}$BACKUPS_DIR_NAME/"
-        ensureCollection(config, backupsUrl)
         val stamp = BACKUP_STAMP_FMT.format(Instant.ofEpochMilli(nowMillis).atOffset(ZoneOffset.UTC))
         val fileName = "backup-$stamp.json"
-        val putResp =
-            transport.execute(
-                WebDavHttpRequest(
-                    method = "PUT",
-                    url = "$backupsUrl$fileName",
-                    headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
-                    body = encodedPayload,
-                ),
+        val putRequest =
+            WebDavHttpRequest(
+                method = "PUT",
+                url = "$backupsUrl$fileName",
+                headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                body = encodedPayload,
             )
+        var putResp = transport.execute(putRequest)
+        if (putResp.statusCode == 404 || putResp.statusCode == 409) {
+            ensureCollection(config, backupsUrl)
+            putResp = transport.execute(putRequest)
+        }
         checkWriteStatus(putResp)
 
         val existing = runCatching { listRemoteBackups(config) }.getOrDefault(emptyList())

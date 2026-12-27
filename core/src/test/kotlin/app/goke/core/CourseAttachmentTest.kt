@@ -20,6 +20,7 @@ import app.goke.core.sync.WebDavTransport
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.Test
@@ -393,5 +394,65 @@ class CourseAttachmentTest {
                 )
             }
         assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, totalErr.limitKind)
+    }
+
+    private fun writeCompressedBackupZip(
+        prefixEntries: List<Pair<String, Int>>,
+        bundle: ExportBundle,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            zos.setLevel(Deflater.BEST_COMPRESSION)
+            val chunk = ByteArray(64 * 1024)
+            for ((name, size) in prefixEntries) {
+                zos.putNextEntry(ZipEntry(name))
+                var remaining = size
+                while (remaining > 0) {
+                    val toWrite = minOf(remaining, chunk.size)
+                    zos.write(chunk, 0, toWrite)
+                    remaining -= toWrite
+                }
+                zos.closeEntry()
+            }
+            zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+            zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+            zos.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `BackupArchive enforces total byte budget on skipped, unsafe attachment, and directory entries`() {
+        val bundle = ExportBundle(exportedAt = 999L, snapshot = Snapshot(courses = listOf(sampleCourse())))
+        val budget = 1L * 1024L * 1024L
+        val oversized = 2 * 1024 * 1024
+
+        for (entryName in listOf("ignored.bin", "attachments/../evil.bin", "dir/")) {
+            val zipBytes = writeCompressedBackupZip(listOf(entryName to oversized), bundle)
+            val err =
+                assertFailsWith<BackupArchiveLimitException>("Expected TOTAL_BYTES limit for $entryName") {
+                    BackupArchive.readZip(
+                        input = ByteArrayInputStream(zipBytes),
+                        maxJsonBytes = 1024 * 1024,
+                        maxAttachmentBytes = 1024 * 1024L,
+                        maxTotalBytes = budget,
+                    )
+                }
+            assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, err.limitKind, "Entry: $entryName")
+            assertFalse(
+                BackupArchive.containsBackupJson(zipBytes, maxTotalBytes = budget),
+                "containsBackupJson should stop and return false for oversized $entryName",
+            )
+        }
+
+        // Valid archive with small directory and skipped entries under budget still succeeds
+        val validWithSkipped =
+            writeCompressedBackupZip(
+                prefixEntries = listOf("dir/" to 0, "ignored.bin" to 128, "attachments/../ignored.bin" to 64),
+                bundle = bundle,
+            )
+        assertTrue(BackupArchive.containsBackupJson(validWithSkipped, maxTotalBytes = budget))
+        val parsed = BackupArchive.readZip(ByteArrayInputStream(validWithSkipped), maxTotalBytes = budget)
+        assertEquals(1, parsed.bundle.snapshot.courses.size)
     }
 }

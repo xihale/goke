@@ -1199,4 +1199,170 @@ class WebDavSyncCoreTest {
             )
             assertTrue(parMs < seqMs, "Expected maxConcurrency=4 (${parMs}ms) to be faster than maxConcurrency=1 (${seqMs}ms)")
         }
+
+    @Test
+    fun `writeRollingBackup skips PROPFIND when backups folder exists and prunes stale backups`() {
+        val seen = mutableListOf<Triple<String, String, String?>>()
+        val existingBackupsXml =
+            """
+            <d:multistatus xmlns:d="DAV:">
+              <d:response><d:href>/goke-sync/backups/backup-20260905-100000.json</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/backup-20260904-100000.json</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/backup-20260903-100000.json</d:href></d:response>
+            </d:multistatus>
+            """.trimIndent()
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    seen += Triple(request.method, request.url, request.headers["Depth"])
+                    return when {
+                        request.method == "PUT" -> {
+                            WebDavHttpResponse(201)
+                        }
+
+                        request.method == "PROPFIND" && request.headers["Depth"] == "1" -> {
+                            WebDavHttpResponse(207, body = existingBackupsXml.toByteArray(Charsets.UTF_8))
+                        }
+
+                        request.method == "DELETE" -> {
+                            WebDavHttpResponse(204)
+                        }
+
+                        else -> {
+                            WebDavHttpResponse(200)
+                        }
+                    }
+                }
+            }
+        val client = WebDavClient(transport = transport)
+        val config = WebDavConfig("https://dav.example.com", "u", "p", remoteBackupKeep = 2)
+        val payload = """{"ok":true}""".toByteArray(Charsets.UTF_8)
+
+        client.writeRollingBackup(config, payload, nowMillis = 1_788_602_400_000L)
+
+        assertEquals(
+            listOf(
+                Triple("PUT", "https://dav.example.com/goke-sync/backups/backup-20260905-100000.json", null),
+                Triple("PROPFIND", "https://dav.example.com/goke-sync/backups/", "1"),
+                Triple("DELETE", "https://dav.example.com/goke-sync/backups/backup-20260903-100000.json", null),
+            ),
+            seen,
+        )
+    }
+
+    @Test
+    fun `writeRollingBackup creates backups collection on 404 or 409 and prunes stale backups`() {
+        val existingBackupsXml =
+            """
+            <d:multistatus xmlns:d="DAV:">
+              <d:response><d:href>/goke-sync/backups/backup-20260905-100000.json</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/backup-20260904-100000.json</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/backup-20260903-100000.json</d:href></d:response>
+            </d:multistatus>
+            """.trimIndent()
+
+        for (missingStatus in listOf(404, 409)) {
+            val seen = mutableListOf<Triple<String, String, String?>>()
+            var putAttempts = 0
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        seen += Triple(request.method, request.url, request.headers["Depth"])
+                        return when {
+                            request.method == "PUT" -> {
+                                putAttempts++
+                                if (putAttempts == 1) WebDavHttpResponse(missingStatus) else WebDavHttpResponse(201)
+                            }
+
+                            request.method == "PROPFIND" && request.headers["Depth"] == "0" -> {
+                                WebDavHttpResponse(404)
+                            }
+
+                            request.method == "MKCOL" -> {
+                                WebDavHttpResponse(201)
+                            }
+
+                            request.method == "PROPFIND" && request.headers["Depth"] == "1" -> {
+                                WebDavHttpResponse(207, body = existingBackupsXml.toByteArray(Charsets.UTF_8))
+                            }
+
+                            request.method == "DELETE" -> {
+                                WebDavHttpResponse(204)
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                    }
+                }
+            val client = WebDavClient(transport = transport)
+            val config = WebDavConfig("https://dav.example.com", "u", "p", remoteBackupKeep = 2)
+            client.writeRollingBackup(config, """{"ok":true}""".toByteArray(Charsets.UTF_8), nowMillis = 1_788_602_400_000L)
+
+            assertEquals(
+                listOf(
+                    Triple("PUT", "https://dav.example.com/goke-sync/backups/backup-20260905-100000.json", null),
+                    Triple("PROPFIND", "https://dav.example.com/goke-sync/backups/", "0"),
+                    Triple("MKCOL", "https://dav.example.com/goke-sync/backups/", null),
+                    Triple("PUT", "https://dav.example.com/goke-sync/backups/backup-20260905-100000.json", null),
+                    Triple("PROPFIND", "https://dav.example.com/goke-sync/backups/", "1"),
+                    Triple("DELETE", "https://dav.example.com/goke-sync/backups/backup-20260903-100000.json", null),
+                ),
+                seen,
+            )
+        }
+    }
+
+    @Test
+    fun `sync invokes onUploadedPayload after main PUT succeeds without inline backup`() {
+        var putBody: ByteArray? = null
+        val seenMethods = mutableListOf<String>()
+        val transport =
+            object : WebDavTransport {
+                override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                    seenMethods += request.method
+                    return when (request.method) {
+                        "PROPFIND" -> {
+                            WebDavHttpResponse(207)
+                        }
+
+                        "GET" -> {
+                            WebDavHttpResponse(404)
+                        }
+
+                        "PUT" -> {
+                            putBody = request.body
+                            WebDavHttpResponse(201, mapOf("ETag" to "\"v1\""))
+                        }
+
+                        else -> {
+                            WebDavHttpResponse(200)
+                        }
+                    }
+                }
+            }
+        val client = WebDavClient(transport = transport, clock = { 12_345L })
+        val config = WebDavConfig("https://dav.example.com", "u", "p", remoteBackupKeep = 3)
+        var capturedPayload: ByteArray? = null
+        var capturedTime: Long? = null
+
+        val outcome =
+            client.sync(
+                config = config,
+                localProvider = { sampleBundle().snapshot to emptyList() },
+                onApplyRemote = {},
+                shouldWriteRemoteBackup = false,
+                onUploadedPayload = { bytes, ts ->
+                    capturedPayload = bytes
+                    capturedTime = ts
+                },
+            )
+
+        assertFalse(outcome.remoteBackupCreated)
+        assertEquals(listOf("PROPFIND", "GET", "PUT"), seenMethods)
+        assertNotNull(capturedPayload)
+        assertArrayEquals(putBody, capturedPayload)
+        assertEquals(12_345L, capturedTime)
+    }
 }

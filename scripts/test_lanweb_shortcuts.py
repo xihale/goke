@@ -1275,7 +1275,9 @@ class LanWebUndoToastRetryTest(unittest.TestCase):
             self._wait_for_push_count(page, 1)
             page.keyboard.press("Escape")
             page.locator("#inspector").wait_for(state="hidden")
-            page.wait_for_selector('.course-block.is-cancelled[data-cancelled-course-id="course-2"]')
+            page.wait_for_selector(
+                '.course-block.is-cancelled[data-cancelled-course-id="course-2"]'
+            )
 
             initial_week = page.locator("#topbar-left .week-label").inner_text().strip()
 

@@ -107,6 +107,7 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -139,6 +140,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
@@ -152,6 +154,7 @@ import app.goke.ui.icons.WbSunny
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.LocalGlobalWallpaperCardOpacity
 import app.goke.ui.theme.LocalLiquidGlassEnabled
+import app.goke.ui.theme.LocalOpaqueColorScheme
 import app.goke.ui.theme.LocalReduceMotion
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.Job
@@ -260,7 +263,6 @@ fun MintEditorScreen(
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf(false) }
-    val noFocusPopup = rememberNoFocusPopup()
 
     fun requestBack() {
         when {
@@ -301,9 +303,10 @@ fun MintEditorScreen(
                     IconButton(onClick = { pageMenu = true }) {
                         Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
                     }
-                    val menuColor = (app.goke.ui.theme.LocalOpaqueColorScheme.current ?: MaterialTheme.colorScheme).surfaceContainer
-                    // ui-lint-ok: 详情编辑页溢出菜单（保存为模板 / 复制 / 删除）
-                    DropdownMenu(pageMenu, { pageMenu = false }, containerColor = menuColor, properties = noFocusPopup) {
+                    MintOverflowMenu(
+                        expanded = pageMenu,
+                        onDismissRequest = { pageMenu = false },
+                    ) {
                         menuItems?.invoke(this) { pageMenu = false }
                         if (onDelete != null) {
                             DropdownMenuItem(
@@ -652,12 +655,25 @@ fun Tag(
     bg: Color,
     fg: Color,
     modifier: Modifier = Modifier,
+    border: BorderStroke? = null,
+    tabularNums: Boolean = false,
 ) {
+    val textStyle =
+        if (tabularNums) {
+            MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+        } else {
+            MaterialTheme.typography.labelMedium
+        }
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
             text,
-            modifier = Modifier.clip(CircleShape).background(bg).padding(horizontal = 10.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelMedium,
+            modifier =
+                Modifier
+                    .clip(CircleShape)
+                    .background(bg)
+                    .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            style = textStyle,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1811,6 +1827,33 @@ fun Modifier.mintClickable(
  */
 @Composable
 fun rememberNoFocusPopup(): PopupProperties = remember { PopupProperties(focusable = false) }
+
+/**
+ * 溢出菜单（顶栏 / 行内「更多」）：统一解析 [LocalOpaqueColorScheme] 的不透明 `surfaceContainer`、
+ * `24.dp`（[MaterialTheme.shapes.large]）圆角与 [rememberNoFocusPopup]，确保全局壁纸或液态玻璃下菜单始终清晰可读且不抢占输入法焦点。
+ */
+@Composable
+fun MintOverflowMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    offset: DpOffset = DpOffset(0.dp, 0.dp),
+    shape: Shape = MaterialTheme.shapes.large,
+    containerColor: Color = (LocalOpaqueColorScheme.current ?: MaterialTheme.colorScheme).surfaceContainer,
+    properties: PopupProperties = rememberNoFocusPopup(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        offset = offset,
+        properties = properties,
+        shape = shape,
+        containerColor = containerColor,
+        content = content,
+    )
+}
 
 /** 一次可撤销操作：条还在时持有对应变更集和当时的说明。 */
 data class UndoPrompt(
