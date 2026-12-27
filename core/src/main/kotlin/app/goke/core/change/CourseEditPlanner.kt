@@ -44,6 +44,8 @@ data class SingleCoursePatch(
     val syncNameColorToOtherSlots: Boolean = false,
     /** 可选的自定义周次集合；仅在作用域覆盖全部同类周次（[CourseEditScope.ALL_SIMILAR] 或单周课程）时生效。 */
     val weeks: Set<Int>? = null,
+    /** 可选的自定义不透明 ARGB 课程色；为 null 时清除自定义色并回退预设色板。 */
+    val customColor: Int? = null,
 )
 
 /** 单课编辑表单在指定作用范围下的初始时段与教室。 */
@@ -71,6 +73,7 @@ object CourseEditPlanner {
         val startPeriod: Int,
         val endPeriod: Int,
         val colorIndex: Int,
+        val customColor: Int?,
         val kind: EventKind,
         val remindMinutesList: List<Int>,
         val remindPersistent: Boolean,
@@ -88,6 +91,7 @@ object CourseEditPlanner {
             startPeriod = startPeriod,
             endPeriod = endPeriod,
             colorIndex = colorIndex,
+            customColor = Course.normalizeCustomColor(customColor),
             kind = kind,
             remindMinutesList = effectiveRemindMinutes,
             remindPersistent = remindPersistent,
@@ -390,6 +394,7 @@ object CourseEditPlanner {
         }
 
         // 2. 构造编辑后的课程记录
+        val normalizedCustomColor = Course.normalizeCustomColor(patch.customColor)
         val editedBase = if (reuseTarget) target else null
         val candidate =
             if (editedBase != null) {
@@ -403,6 +408,7 @@ object CourseEditPlanner {
                         endPeriod = patch.endPeriod,
                         weeks = targetWeeks,
                         colorIndex = patch.colorIndex,
+                        customColor = normalizedCustomColor,
                         remindMinutes = normalizedRemind.firstOrNull(),
                         remindMinutesList = normalizedRemind,
                         note = cleanNote,
@@ -427,6 +433,7 @@ object CourseEditPlanner {
                     endPeriod = patch.endPeriod,
                     weeks = targetWeeks,
                     colorIndex = patch.colorIndex,
+                    customColor = normalizedCustomColor,
                     remindMinutes = normalizedRemind.firstOrNull(),
                     remindMinutesList = normalizedRemind,
                     note = cleanNote,
@@ -449,6 +456,7 @@ object CourseEditPlanner {
                     current.copy(
                         name = cleanName,
                         colorIndex = patch.colorIndex,
+                        customColor = normalizedCustomColor,
                         userModified =
                             current.userModified ||
                                 (current.source == Source.IMPORT && current.name != cleanName),

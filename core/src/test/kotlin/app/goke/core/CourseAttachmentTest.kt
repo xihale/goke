@@ -1,6 +1,7 @@
 package app.goke.core
 
 import app.goke.core.export.BackupArchive
+import app.goke.core.export.BackupArchiveLimitException
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.Attachment
 import app.goke.core.model.AttachmentRefs
@@ -315,5 +316,80 @@ class CourseAttachmentTest {
             BackupArchive.readZip(ByteArrayInputStream(oversizedZip.toByteArray()), maxAttachmentBytes = 16L)
         }
         assertEquals(MAX_ATTACHMENT_BYTES, 20L * 1024L * 1024L)
+    }
+
+    @Test
+    fun `BackupArchive throws BackupArchiveLimitException for entry count and size overflows and detects backup json`() {
+        val att = Attachment(name = "slides.pdf", mime = "application/pdf", file = "slides-1.pdf")
+        val bundle = ExportBundle(exportedAt = 999L, snapshot = Snapshot(courses = listOf(sampleCourse(attachments = listOf(att)))))
+        val validZip = BackupArchive.writeZip(bundle, readAttachment = { "hello".encodeToByteArray() })
+        assertTrue(BackupArchive.containsBackupJson(validZip))
+
+        // Non-backup ZIP (e.g. XLSX) returns false for containsBackupJson
+        val xlsxZip = ByteArrayOutputStream()
+        ZipOutputStream(xlsxZip).use { zos ->
+            zos.putNextEntry(ZipEntry("xl/workbook.xml"))
+            zos.write("<workbook/>".encodeToByteArray())
+            zos.closeEntry()
+        }
+        assertFalse(BackupArchive.containsBackupJson(xlsxZip.toByteArray()))
+
+        // Entry count overflow throws BackupArchiveLimitException(ENTRIES)
+        val tooManyEntriesZip = ByteArrayOutputStream()
+        ZipOutputStream(tooManyEntriesZip).use { zos ->
+            zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+            zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+            zos.closeEntry()
+            repeat(BackupArchive.MAX_ENTRIES) { idx ->
+                zos.putNextEntry(ZipEntry("extra-$idx.txt"))
+                zos.write("x".encodeToByteArray())
+                zos.closeEntry()
+            }
+        }
+        val entriesErr =
+            assertFailsWith<BackupArchiveLimitException> {
+                BackupArchive.readZip(ByteArrayInputStream(tooManyEntriesZip.toByteArray()))
+            }
+        assertEquals(BackupArchiveLimitException.LimitKind.ENTRIES, entriesErr.limitKind)
+
+        // Attachment entry size overflow throws BackupArchiveLimitException(ATTACHMENT_BYTES)
+        val oversizedAttZip = ByteArrayOutputStream()
+        ZipOutputStream(oversizedAttZip).use { zos ->
+            zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+            zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("attachments/slides-1.pdf"))
+            zos.write(ByteArray(32))
+            zos.closeEntry()
+        }
+        val attErr =
+            assertFailsWith<BackupArchiveLimitException> {
+                BackupArchive.readZip(ByteArrayInputStream(oversizedAttZip.toByteArray()), maxAttachmentBytes = 16L)
+            }
+        assertEquals(BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES, attErr.limitKind)
+
+        // JSON entry size overflow throws BackupArchiveLimitException(JSON_BYTES)
+        val jsonErr =
+            assertFailsWith<BackupArchiveLimitException> {
+                BackupArchive.readZip(ByteArrayInputStream(validZip), maxJsonBytes = 8)
+            }
+        assertEquals(BackupArchiveLimitException.LimitKind.JSON_BYTES, jsonErr.limitKind)
+
+        // Total byte budget overflow throws BackupArchiveLimitException(TOTAL_BYTES)
+        val totalErr =
+            assertFailsWith<BackupArchiveLimitException> {
+                BackupArchive.readZip(
+                    ByteArrayInputStream(oversizedAttZip.toByteArray()),
+                    maxJsonBytes = 4096,
+                    maxAttachmentBytes = 4096L,
+                    maxTotalBytes =
+                        bundle
+                            .toJson(pretty = false)
+                            .encodeToByteArray()
+                            .size
+                            .toLong() + 8L,
+                )
+            }
+        assertEquals(BackupArchiveLimitException.LimitKind.TOTAL_BYTES, totalErr.limitKind)
     }
 }

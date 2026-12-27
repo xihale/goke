@@ -50,6 +50,7 @@ import app.goke.data.ThemeSource
 import app.goke.data.TimetableCardStyle
 import app.goke.data.UpdateChecker
 import app.goke.debug.DebugHooks
+import app.goke.focus.FocusAmbientAudioController
 import app.goke.focus.FocusTimerManager
 import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.hotwater.HotWaterShowerRecord
@@ -111,6 +112,8 @@ open class GokeApp : Application() {
     lateinit var lanWeb: LanWebManager
         private set
     lateinit var focusTimer: FocusTimerManager
+        private set
+    lateinit var focusAmbientAudio: FocusAmbientAudioController
         private set
     lateinit var calendarSync: SystemCalendarSync
         private set
@@ -212,7 +215,28 @@ open class GokeApp : Application() {
                 shiftCourseTitle = { getString(R.string.shift_course_name) },
                 subscribedEventsProvider = { calendarSubscriptions.enabledOverlayEvents() },
             )
-        focusTimer = FocusTimerManager(context = this, repo = repo, scope = scope, uiActive = uiActive)
+        focusAmbientAudio =
+            FocusAmbientAudioController(
+                context = this,
+                scope = scope,
+                initialConfig = settings.value.focusAmbientConfig,
+            )
+        focusTimer =
+            FocusTimerManager(
+                context = this,
+                repo = repo,
+                scope = scope,
+                uiActive = uiActive,
+                ambientAudio = focusAmbientAudio,
+            )
+        scope.launch {
+            settings.flow
+                .map { it.focusAmbientConfig }
+                .distinctUntilChanged()
+                .collect { config ->
+                    focusAmbientAudio.updateConfig(config)
+                }
+        }
         workStudySync =
             WorkStudySyncManager(
                 workStudy = workStudy,

@@ -15,6 +15,7 @@ import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import app.goke.data.Repository
 import app.goke.notify.Notifications
+import app.goke.widget.FocusWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -112,6 +113,7 @@ class FocusTimerManager(
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: IdGenerator = Ids,
     private val tickIntervalMs: Long = DEFAULT_TICK_INTERVAL_MS,
+    private val ambientAudio: FocusAmbientAudio = NoOpFocusAmbientAudio,
 ) {
     private val _state = MutableStateFlow(FocusTimerUiState())
     val state: StateFlow<FocusTimerUiState> = _state.asStateFlow()
@@ -189,7 +191,9 @@ class FocusTimerManager(
         } else {
             stopTicker()
         }
+        syncAmbientAudio(timer)
         FocusTimerService.startOrUpdate(context)
+        refreshFocusWidgets()
     }
 
     fun togglePauseResume() {
@@ -206,7 +210,9 @@ class FocusTimerManager(
         } else {
             stopTicker()
         }
+        syncAmbientAudio(next)
         FocusTimerService.startOrUpdate(context)
+        refreshFocusWidgets()
     }
 
     fun startBreakFromBanner() {
@@ -319,9 +325,11 @@ class FocusTimerManager(
         } else {
             stopTicker()
         }
+        syncAmbientAudio(active)
         if (allowStartForegroundService) {
             FocusTimerService.startOrUpdate(context)
         }
+        refreshFocusWidgets()
     }
 
     /** Refreshes wall-clock state (e.g. when returning from background/screen lock). */
@@ -415,6 +423,8 @@ class FocusTimerManager(
                 }
             }
         if (!claimed) return
+        // Stop ambient audio before posting the completion alert so the chime plays clearly.
+        syncAmbientAudio(null)
         try {
             if (active.phase == FocusPhase.WORK) {
                 val session = active.toFocusSession(nowMs = now, ids = ids, includeCancelled = false)
@@ -488,6 +498,7 @@ class FocusTimerManager(
         stopTicker()
         alarmScheduler.cancel()
         store.clear()
+        syncAmbientAudio(null)
         _nowMs.value = nowMs
         _state.value =
             FocusTimerUiState(
@@ -499,6 +510,15 @@ class FocusTimerManager(
         if (stopService) {
             FocusTimerService.stop(context)
         }
+        refreshFocusWidgets()
+    }
+
+    private fun refreshFocusWidgets() {
+        runCatching { FocusWidgetProvider.refreshAll(context) }
+    }
+
+    private fun syncAmbientAudio(active: FocusTimerState?) {
+        runCatching { ambientAudio.syncTimerState(active) }
     }
 
     companion object {

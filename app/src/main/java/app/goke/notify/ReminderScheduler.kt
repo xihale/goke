@@ -719,6 +719,7 @@ class ReminderScheduler(
                         }
 
                         is TaskItem -> {
+                            if (item.projected) continue
                             val t = item.task
                             val isExam = t.isExam
                             val isImportant = t.isImportant
@@ -739,6 +740,7 @@ class ReminderScheduler(
                         }
 
                         is BlockItem -> {
+                            if (item.projected) continue
                             val t = item.task
                             val isExam = t.isExam
                             val isImportant = t.isImportant
@@ -962,7 +964,7 @@ class ReminderScheduler(
                             }
 
                             is BlockItem -> {
-                                if (!item.task.done && !item.task.dropped && item.task.isExam && item.end.isAfter(item.start) && item.end.isAfter(now)) {
+                                if (!item.projected && !item.task.done && !item.task.dropped && item.task.isExam && item.end.isAfter(item.start) && item.end.isAfter(now)) {
                                     MuteSlot(item.start, item.end, silent = true)
                                 } else {
                                     null

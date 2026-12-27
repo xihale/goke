@@ -91,6 +91,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         val name: String,
         val room: String,
         val colorIndex: Int,
+        val customColor: Int? = null,
         val phase: WidgetKit.TimePhase,
         val progress: Float,
     )
@@ -168,6 +169,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                         name = o.course.name,
                         room = roomText,
                         colorIndex = o.course.colorIndex,
+                        customColor = o.course.customColor,
                         phase = WidgetKit.timePhase(o.start, o.end, now),
                         progress = WidgetKit.timeProgress(o.start, o.end, now),
                     )
@@ -224,7 +226,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(R.id.sched_mini_body, View.VISIBLE)
             views.setViewVisibility(R.id.sched_mini_bar, if (size.compactWidth) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.sched_mini_time_col, if (size.compactWidth) View.GONE else View.VISIBLE)
-            views.setInt(R.id.sched_mini_bar, "setColorFilter", WidgetKit.courseFg(ctx, first.colorIndex))
+            views.setInt(R.id.sched_mini_bar, "setColorFilter", WidgetKit.courseFg(ctx, first.colorIndex, first.customColor))
             if (!size.compactWidth) {
                 views.setTextViewText(R.id.sched_mini_start, first.startTime)
                 views.setTextViewText(R.id.sched_mini_end, first.endTime)

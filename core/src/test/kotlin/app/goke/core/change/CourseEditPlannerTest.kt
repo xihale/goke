@@ -63,6 +63,7 @@ class CourseEditPlannerTest {
         note: String = c.note,
         syncOther: Boolean = false,
         weeks: Set<Int>? = null,
+        customColor: Int? = c.customColor,
     ) = SingleCoursePatch(
         name = name,
         teacher = teacher,
@@ -79,6 +80,7 @@ class CourseEditPlannerTest {
         endTime = c.endTime,
         syncNameColorToOtherSlots = syncOther,
         weeks = weeks,
+        customColor = customColor,
     )
 
     @Test
@@ -481,5 +483,45 @@ class CourseEditPlannerTest {
         assertEquals(5, split.startPeriod)
         assertEquals(6, split.endPeriod)
         assertEquals("教6-601", split.room)
+    }
+
+    @Test
+    fun customColorSyncsToOtherSlotsMasksAlphaAndPreventsMergingDifferentColors() {
+        val mon = baseCourse(id = "c-mon", dow = 1, sp = 1, ep = 2, weeks = setOf(1, 2, 3, 4))
+        val wed = baseCourse(id = "c-wed", dow = 3, sp = 3, ep = 4, weeks = setOf(1, 2, 3, 4))
+        val snap = Snapshot(semesters = listOf(sem), courses = listOf(mon, wed))
+
+        // Sync customColor (with translucent alpha) to other slots
+        val syncChanges =
+            CourseEditPlanner.planSave(
+                snap = snap,
+                targetId = mon.id,
+                focusWeek = 2,
+                scope = CourseEditScope.ALL_SIMILAR,
+                patch = patchOf(mon, syncOther = true, customColor = 0x33E55353),
+                ids = seqIds("cc"),
+            )
+        val afterSync = snap.apply(ChangeSet("cs-sync", changes = syncChanges), 1000L)
+        val liveSync = afterSync.courses.filter { it.deletedAt == null }.associateBy { it.id }
+        assertEquals(0xFFE55353.toInt(), liveSync.getValue(mon.id).customColor)
+        assertEquals(0xFFE55353.toInt(), liveSync.getValue(wed.id).customColor)
+
+        // Editing THIS_WEEK with a different customColor splits without coalescing back into mon
+        val splitChanges =
+            CourseEditPlanner.planSave(
+                snap = afterSync,
+                targetId = mon.id,
+                focusWeek = 2,
+                scope = CourseEditScope.THIS_WEEK,
+                patch = patchOf(liveSync.getValue(mon.id), customColor = 0xFF1E9B9B.toInt()),
+                ids = seqIds("cc2"),
+            )
+        val afterSplit = afterSync.apply(ChangeSet("cs-split", changes = splitChanges), 2000L)
+        val monGroup = afterSplit.courses.filter { it.deletedAt == null && it.dayOfWeek == 1 }
+        assertEquals(2, monGroup.size)
+        val splitWeek2 = monGroup.single { it.weeks == setOf(2) }
+        val remainMon = monGroup.single { it.id == mon.id }
+        assertEquals(0xFF1E9B9B.toInt(), splitWeek2.customColor)
+        assertEquals(0xFFE55353.toInt(), remainMon.customColor)
     }
 }

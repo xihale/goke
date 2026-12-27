@@ -290,6 +290,7 @@ internal object WidgetKit {
         TODO,
         PARCEL,
         EXAM,
+        FOCUS,
     }
 
     data class WidgetRefreshPlan(
@@ -632,6 +633,7 @@ internal object WidgetKit {
             if (hasIds(TodoWidgetProvider::class.java)) add(WidgetTarget.TODO)
             if (hasIds(ParcelWidgetProvider::class.java)) add(WidgetTarget.PARCEL)
             if (hasIds(ExamWidgetProvider::class.java)) add(WidgetTarget.EXAM)
+            if (hasIds(FocusWidgetProvider::class.java)) add(WidgetTarget.FOCUS)
         }
     }
 
@@ -707,6 +709,7 @@ internal object WidgetKit {
                             recordBoundary(item.end, agendaTimedTargets)
                         }
                     }
+
                     is BlockItem -> {
                         if (!item.task.done) {
                             recordBoundary(item.start, agendaTimedTargets)
@@ -842,6 +845,8 @@ internal object WidgetKit {
         for (item in snap.lists) feed(item.toString())
         feed(snap.tasks.size.toString())
         for (item in snap.tasks) feed(item.toString())
+        feed(snap.focusSessions.size.toString())
+        for (item in snap.focusSessions) feed(item.toString())
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
@@ -904,6 +909,8 @@ internal object WidgetKit {
         val eventsChanged = prevSnap.events !== currSnap.events && prevSnap.events != currSnap.events
         val listsChanged = prevSnap.lists !== currSnap.lists && prevSnap.lists != currSnap.lists
         val tasksRefChanged = prevSnap.tasks !== currSnap.tasks && prevSnap.tasks != currSnap.tasks
+        val focusSessionsChanged =
+            prevSnap.focusSessions !== currSnap.focusSessions && prevSnap.focusSessions != currSnap.focusSessions
         val parcelTasksChanged =
             tasksRefChanged && prevSnap.tasks.filter(::isParcel) != currSnap.tasks.filter(::isParcel)
         val nonParcelTasksChanged =
@@ -912,19 +919,19 @@ internal object WidgetKit {
         val defaultBlockChanged = prevSettings.defaultBlockMinutes != currSettings.defaultBlockMinutes
         val showTeacherChanged = prevSettings.showTeacher != currSettings.showTeacher
         val themeScopeChanged = prevSettings.themeScopeWidgets != currSettings.themeScopeWidgets
+        val widgetThemePaletteChanged =
+            currSettings.themeScopeWidgets &&
+                (
+                    prevSettings.themeSource != currSettings.themeSource ||
+                        prevSettings.seedColor != currSettings.seedColor ||
+                        prevSettings.paletteStyle != currSettings.paletteStyle
+                )
         val courseColorChanged = prevSettings.courseColorMode != currSettings.courseColorMode
         val weeklyStyleChanged =
             prevSettings.timetableCardStyle != currSettings.timetableCardStyle ||
                 prevSettings.showWeekend != currSettings.showWeekend ||
                 prevSettings.weekStartsMonday != currSettings.weekStartsMonday ||
-                (
-                    currSettings.themeScopeWidgets &&
-                        (
-                            prevSettings.themeSource != currSettings.themeSource ||
-                                prevSettings.seedColor != currSettings.seedColor ||
-                                prevSettings.paletteStyle != currSettings.paletteStyle
-                        )
-                )
+                widgetThemePaletteChanged
         val deferredExamsChanged =
             prevSettings.deferredExamKeys != currSettings.deferredExamKeys ||
                 prevSettings.dismissedAutoDeferredExamKeys != currSettings.dismissedAutoDeferredExamKeys
@@ -952,6 +959,9 @@ internal object WidgetKit {
         }
         if (courseSliceChanged || eventsChanged || nonParcelTasksChanged || deferredExamsChanged || themeScopeChanged || gradesChanged) {
             targets += WidgetTarget.EXAM
+        }
+        if (focusSessionsChanged || themeScopeChanged || widgetThemePaletteChanged) {
+            targets += WidgetTarget.FOCUS
         }
 
         val rescheduleTick =
@@ -1001,6 +1011,9 @@ internal object WidgetKit {
         }
         if (WidgetTarget.EXAM in plan.targets) {
             ExamWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+        }
+        if (WidgetTarget.FOCUS in plan.targets) {
+            FocusWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
         if (plan.rescheduleTick) {
             syncTickAlarm(ctx, snap, st, now, grades = grades)
@@ -1053,6 +1066,7 @@ internal object WidgetKit {
         ctx: Context,
         colorIndex: Int,
         settings: Settings = (ctx.applicationContext as? GokeApp)?.settings?.value ?: Settings(),
+        customColor: Int? = null,
     ): Pair<Int, Int> {
         val dark = isSystemDark(ctx)
         val effectiveMode = if (settings.themeScopeWidgets) settings.courseColorMode else CourseColorMode.PLANT_CLASSIC
@@ -1063,13 +1077,14 @@ internal object WidgetKit {
                 resolveColorScheme(ctx, settings, dark, preferSystemDynamic = true)
             }
         val palette = mintColors(dark, scheme, effectiveMode)
-        return palette.bg(colorIndex).toArgb() to palette.fg(colorIndex).toArgb()
+        return palette.resolveBg(colorIndex, customColor).toArgb() to palette.resolveFg(colorIndex, customColor).toArgb()
     }
 
     fun courseFg(
         ctx: Context,
         colorIndex: Int,
-    ): Int = courseColors(ctx, colorIndex).second
+        customColor: Int? = null,
+    ): Int = courseColors(ctx, colorIndex, customColor = customColor).second
 
     /** 彩底上的副文：与 web `.item-meta`（opacity .8）/ App `fg.copy(alpha = .8f)` 同一档。 */
     fun softFg(color: Int): Int = ColorUtils.setAlphaComponent(color, 204)

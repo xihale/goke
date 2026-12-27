@@ -1,0 +1,297 @@
+package app.goke.focus
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import androidx.test.core.app.ApplicationProvider
+import app.goke.SmokeTestApp
+import app.goke.core.focus.FocusPhase
+import app.goke.core.focus.FocusTimerState
+import app.goke.core.model.FocusMode
+import app.goke.data.SettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.random.Random
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = SmokeTestApp::class, sdk = [35])
+class FocusAmbientAudioControllerTest {
+    private val app: SmokeTestApp get() = ApplicationProvider.getApplicationContext()
+    private val scopes = mutableListOf<CoroutineScope>()
+
+    private class FakeAudioOutput : AmbientAudioOutput {
+        val playCount = AtomicInteger(0)
+        val writeCalls = AtomicInteger(0)
+        val nonZeroSamples = AtomicLong(0)
+        val releaseCount = AtomicInteger(0)
+
+        override fun play() {
+            playCount.incrementAndGet()
+        }
+
+        override fun write(
+            buffer: ShortArray,
+            offset: Int,
+            size: Int,
+        ): Int {
+            writeCalls.incrementAndGet()
+            var nonZero = 0L
+            for (i in offset until (offset + size)) {
+                if (buffer[i] != 0.toShort()) nonZero++
+            }
+            nonZeroSamples.addAndGet(nonZero)
+            // Yield slightly to simulate blocking AudioTrack buffer cadence
+            Thread.sleep(2L)
+            return size
+        }
+
+        override fun stopAndRelease() {
+            releaseCount.incrementAndGet()
+        }
+    }
+
+    @After
+    fun tearDown() {
+        scopes.forEach { it.cancel() }
+        scopes.clear()
+        app.focusTimer.cancelActive()
+    }
+
+    private fun newScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+
+    private fun waitUntil(
+        timeoutMs: Long = 2_000L,
+        predicate: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!predicate() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+        }
+    }
+
+    @Test
+    fun shouldPlayAmbientPolicyCoversAllTimerAndConfigStates() {
+        val workRunning =
+            FocusTimerState(
+                taskId = "t1",
+                mode = FocusMode.POMODORO,
+                phase = FocusPhase.WORK,
+                startedAtMs = 1_000L,
+            )
+        val workPaused = workRunning.pause(2_000L)
+        val breakRunning = workRunning.copy(phase = FocusPhase.BREAK)
+
+        val rainMuteBreak = FocusAmbientConfig(FocusAmbientSound.SOFT_RAIN, 0.7f, muteOnBreak = true)
+        val rainKeepBreak = FocusAmbientConfig(FocusAmbientSound.SOFT_RAIN, 0.7f, muteOnBreak = false)
+        val offConfig = FocusAmbientConfig(FocusAmbientSound.OFF, 0.7f, muteOnBreak = true)
+
+        assertFalse(shouldPlayAmbient(null, rainMuteBreak))
+        assertFalse(shouldPlayAmbient(workRunning, offConfig))
+        assertTrue(shouldPlayAmbient(workRunning, rainMuteBreak))
+        assertFalse(shouldPlayAmbient(workPaused, rainMuteBreak))
+        assertFalse(shouldPlayAmbient(breakRunning, rainMuteBreak))
+        assertTrue(shouldPlayAmbient(breakRunning, rainKeepBreak))
+    }
+
+    @Test
+    fun settingsStorePersistsAmbientSoundVolumeAndMuteOnBreak() {
+        val sp = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        sp.edit().clear().commit()
+
+        val store1 = SettingsStore(app)
+        assertEquals(FocusAmbientSound.OFF, store1.value.focusAmbientSound)
+        assertEquals(FocusAmbientConfig.DEFAULT_VOLUME, store1.value.focusAmbientVolume, 1e-4f)
+        assertTrue(store1.value.focusAmbientMuteOnBreak)
+
+        store1.update {
+            it.copy(
+                focusAmbientSound = FocusAmbientSound.SOFT_RAIN,
+                focusAmbientVolume = 0.72f,
+                focusAmbientMuteOnBreak = false,
+            )
+        }
+
+        val store2 = SettingsStore(app)
+        assertEquals(FocusAmbientSound.SOFT_RAIN, store2.value.focusAmbientSound)
+        assertEquals(0.72f, store2.value.focusAmbientVolume, 1e-4f)
+        assertFalse(store2.value.focusAmbientMuteOnBreak)
+        assertEquals(
+            FocusAmbientConfig(FocusAmbientSound.SOFT_RAIN, 0.72f, muteOnBreak = false),
+            store2.value.focusAmbientConfig,
+        )
+
+        // Volume clamping bounds check
+        store2.update { it.copy(focusAmbientVolume = 2.5f) }
+        assertEquals(1f, store2.value.focusAmbientVolume, 1e-4f)
+        store2.update { it.copy(focusAmbientVolume = -0.3f) }
+        assertEquals(0f, store2.value.focusAmbientVolume, 1e-4f)
+    }
+
+    @Test
+    fun timerLifecycleStartsPausesResumesMutesBreakAndStopsAudioCleanly() =
+        runBlocking {
+            val outputs = CopyOnWriteArrayList<FakeAudioOutput>()
+            val controller =
+                FocusAmbientAudioController(
+                    context = app,
+                    scope = newScope(),
+                    initialConfig = FocusAmbientConfig(FocusAmbientSound.SOFT_RAIN, 0.65f, muteOnBreak = true),
+                    dispatcher = Dispatchers.Default,
+                    outputFactory = AmbientAudioOutputFactory { FakeAudioOutput().also { outputs += it } },
+                    synthesizerFactory = { AmbientNoiseSynthesizer(random = Random(123)) },
+                    fadeDurationMs = 20,
+                )
+            val now = AtomicLong(10_000L)
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = MutableStateFlow(false),
+                    alarmScheduler =
+                        object : FocusAlarmScheduler {
+                            override fun schedule(triggerAtMs: Long) = Unit
+
+                            override fun cancel() = Unit
+                        },
+                    clock = now::get,
+                    ambientAudio = controller,
+                )
+
+            // 1. Start work session -> AudioTrack plays and writes non-silent PCM
+            manager.start(
+                taskId = "t-audio",
+                taskTitle = "Study",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+            )
+            waitUntil { outputs.isNotEmpty() && outputs[0].nonZeroSamples.get() > 100L }
+            assertTrue("Ambient audio should be playing while work session runs", controller.isPlaying)
+            assertEquals(1, outputs[0].playCount.get())
+            assertTrue(outputs[0].nonZeroSamples.get() > 100L)
+
+            // 2. Pause -> fades out and releases AudioTrack
+            now.addAndGet(10_000L)
+            manager.togglePauseResume()
+            waitUntil { outputs[0].releaseCount.get() == 1 }
+            assertFalse("Ambient audio must pause when timer pauses", controller.isPlaying)
+            assertEquals(1, outputs[0].releaseCount.get())
+
+            // 3. Resume -> starts a fresh AudioTrack
+            now.addAndGet(5_000L)
+            manager.togglePauseResume()
+            waitUntil { outputs.size >= 2 && outputs[1].nonZeroSamples.get() > 100L }
+            assertTrue("Ambient audio must resume when timer resumes", controller.isPlaying)
+
+            // 4. Cancel -> stops and releases AudioTrack
+            manager.cancelActive()
+            waitUntil { outputs[1].releaseCount.get() == 1 }
+            assertFalse("Ambient audio must stop on cancel", controller.isPlaying)
+
+            // 5. Start BREAK with muteOnBreak = true -> stays silent
+            val countBeforeBreak = outputs.size
+            manager.start(
+                taskId = "t-audio",
+                taskTitle = "Break",
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                breakMinutes = 5,
+                phase = FocusPhase.BREAK,
+            )
+            Thread.sleep(50L)
+            assertFalse("Break phase must stay muted when muteOnBreak is true", controller.isPlaying)
+            assertEquals(countBeforeBreak, outputs.size)
+
+            // 6. Toggle muteOnBreak = false -> starts playing during break
+            controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.WIND, 0.5f, muteOnBreak = false))
+            waitUntil { outputs.size > countBeforeBreak && outputs.last().nonZeroSamples.get() > 50L }
+            assertTrue("Break phase should play when muteOnBreak is disabled", controller.isPlaying)
+
+            // 7. Stop and save -> releases AudioTrack cleanly
+            val breakOutput = outputs.last()
+            manager.stopAndSave()
+            waitUntil { breakOutput.releaseCount.get() == 1 }
+            assertFalse(controller.isPlaying)
+            controller.release()
+        }
+
+    @Test
+    fun audioFocusDuckTransientLossPermanentLossAndBecomingNoisyHandledCleanly() {
+        val outputs = CopyOnWriteArrayList<FakeAudioOutput>()
+        val controller =
+            FocusAmbientAudioController(
+                context = app,
+                scope = newScope(),
+                initialConfig = FocusAmbientConfig(FocusAmbientSound.PINK_NOISE, 0.8f, muteOnBreak = true),
+                dispatcher = Dispatchers.Default,
+                outputFactory = AmbientAudioOutputFactory { FakeAudioOutput().also { outputs += it } },
+                synthesizerFactory = { AmbientNoiseSynthesizer(random = Random(456)) },
+                fadeDurationMs = 20,
+            )
+        val runningTimer =
+            FocusTimerState(
+                taskId = "t-focus-audio",
+                mode = FocusMode.POMODORO,
+                phase = FocusPhase.WORK,
+                startedAtMs = 50_000L,
+            )
+
+        controller.syncTimerState(runningTimer)
+        waitUntil { outputs.isNotEmpty() && outputs[0].writeCalls.get() >= 2 }
+        assertTrue(controller.isPlaying)
+        assertEquals(1f, controller.currentDuckMultiplier, 1e-4f)
+
+        // 1. Ducking on transient duckable focus loss (e.g. notification chime)
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(FocusAmbientAudioController.DUCK_VOLUME_MULTIPLIER, controller.currentDuckMultiplier, 1e-4f)
+        assertTrue("Ducking should keep playback active", controller.isPlaying)
+
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(1f, controller.currentDuckMultiplier, 1e-4f)
+
+        // 2. Transient focus loss (e.g. phone call or ReminderAlertService) pauses and later resumes on GAIN
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        waitUntil { outputs[0].releaseCount.get() == 1 }
+        assertFalse("Transient focus loss must pause playback", controller.isPlaying)
+
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        waitUntil { outputs.size >= 2 && outputs[1].writeCalls.get() >= 2 }
+        assertTrue("AUDIOFOCUS_GAIN after transient loss must resume playback", controller.isPlaying)
+
+        // 3. Becoming noisy (headphones unplugged) pauses cleanly without auto-resuming
+        app.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        controller.onBecomingNoisy()
+        waitUntil { outputs[1].releaseCount.get() == 1 }
+        assertFalse("Becoming noisy must stop ambient playback", controller.isPlaying)
+
+        // User selecting another soundscape clears interruption suppression and resumes
+        controller.updateConfig(FocusAmbientConfig(FocusAmbientSound.BROWN_NOISE, 0.7f, muteOnBreak = true))
+        waitUntil { outputs.size >= 3 && outputs[2].writeCalls.get() >= 2 }
+        assertTrue(controller.isPlaying)
+
+        // 4. Permanent audio focus loss stops playback and stays stopped
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        waitUntil { outputs[2].releaseCount.get() == 1 }
+        assertFalse("Permanent focus loss must stop ambient playback", controller.isPlaying)
+
+        controller.release()
+    }
+}

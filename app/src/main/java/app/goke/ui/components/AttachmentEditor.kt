@@ -2,6 +2,7 @@ package app.goke.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -37,12 +38,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +53,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,12 +87,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.model.Attachment
 import app.goke.data.Attachments
+import app.goke.sync.AttachmentDownloadResult
 import app.goke.ui.Actions
 import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
+import app.goke.ui.icons.Download
 import app.goke.ui.icons.Image
+import app.goke.ui.icons.RestartAlt
 import app.goke.ui.icons.UploadFile
 import app.goke.ui.reduceMotion
 import app.goke.ui.theme.MintTheme
@@ -114,9 +123,21 @@ fun AttachmentEditor(
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
+    val app = LocalApp.current
     val actions = LocalActions.current
+    val scope = rememberCoroutineScope()
+    val attachmentRevision by app.webDavSync.attachmentRevision.collectAsStateWithLifecycle()
+    val downloadStates = remember { mutableStateMapOf<String, TileDownloadState>() }
     val images = remember(items) { items.filter { it.mime.startsWith("image/") } }
     val files = remember(items) { items.filterNot { it.mime.startsWith("image/") } }
+
+    LaunchedEffect(attachmentRevision, items) {
+        val present =
+            withContext(Dispatchers.IO) {
+                items.filter { Attachments.exists(ctx, it.file) }.map { it.file }
+            }
+        present.forEach { downloadStates.remove(it) }
+    }
 
     var localCols by remember { mutableStateOf<Int?>(null) }
     val defaultCols =
@@ -144,14 +165,30 @@ fun AttachmentEditor(
             ImageAttachmentGrid(
                 images = images,
                 cols = activeCols,
+                attachmentRevision = attachmentRevision,
+                downloadStates = downloadStates,
                 onColsChange = updateCols,
                 onOpen = { index ->
                     val target = images.getOrNull(index) ?: return@ImageAttachmentGrid
-                    val f = Attachments.path(ctx, target)
-                    if (f != null && f.exists()) {
-                        viewerIndex = index
-                    } else {
-                        actions.toast(resources.getString(R.string.attachment_missing))
+                    if (downloadStates[target.file] == TileDownloadState.Downloading) return@ImageAttachmentGrid
+                    scope.launch {
+                        val exists = withContext(Dispatchers.IO) { Attachments.exists(ctx, target.file) }
+                        if (exists) {
+                            viewerIndex = index
+                        } else {
+                            downloadStates[target.file] = TileDownloadState.Downloading
+                            when (val result = app.webDavSync.ensureAttachmentDownloaded(target.file)) {
+                                AttachmentDownloadResult.Success -> {
+                                    downloadStates.remove(target.file)
+                                    viewerIndex = index
+                                }
+
+                                else -> {
+                                    downloadStates[target.file] = TileDownloadState.Error
+                                    actions.toast(attachmentDownloadErrorMessage(resources, result))
+                                }
+                            }
+                        }
                     }
                 },
                 onRemove =
@@ -176,9 +213,36 @@ fun AttachmentEditor(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 files.forEach { a ->
+                    val existsLocally by produceState(false, a.file, attachmentRevision) {
+                        value = withContext(Dispatchers.IO) { Attachments.exists(ctx, a.file) }
+                    }
+                    val chipState = downloadStates[a.file] ?: TileDownloadState.Idle
                     AttachmentChip(
                         a = a,
-                        onOpen = { open(ctx, a, actions) },
+                        existsLocally = existsLocally,
+                        downloadState = chipState,
+                        onOpen = {
+                            if (downloadStates[a.file] == TileDownloadState.Downloading) return@AttachmentChip
+                            scope.launch {
+                                val exists = withContext(Dispatchers.IO) { Attachments.exists(ctx, a.file) }
+                                if (exists) {
+                                    open(ctx, a, actions)
+                                } else {
+                                    downloadStates[a.file] = TileDownloadState.Downloading
+                                    when (val result = app.webDavSync.ensureAttachmentDownloaded(a.file)) {
+                                        AttachmentDownloadResult.Success -> {
+                                            downloadStates.remove(a.file)
+                                            open(ctx, a, actions)
+                                        }
+
+                                        else -> {
+                                            downloadStates[a.file] = TileDownloadState.Error
+                                            actions.toast(attachmentDownloadErrorMessage(resources, result))
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         onRemove =
                             if (editable) {
                                 {
@@ -286,6 +350,8 @@ internal fun magneticDisplayWidth(
 private fun ImageAttachmentGrid(
     images: List<Attachment>,
     cols: Int,
+    attachmentRevision: Long,
+    downloadStates: Map<String, TileDownloadState>,
     onColsChange: (Int) -> Unit,
     onOpen: (Int) -> Unit,
     onRemove: ((Attachment) -> Unit)?,
@@ -573,6 +639,9 @@ private fun ImageAttachmentGrid(
                         file = file,
                         name = attachment.name,
                         maxDecodePx = if (displayCols == 1) 1280 else 720,
+                        attachmentRevision = attachmentRevision,
+                        downloadState = downloadStates[attachment.file] ?: TileDownloadState.Idle,
+                        compact = displayCols >= 3,
                         onAspectRatio = { ratio -> aspectRatios[attachment.file] = ratio },
                     )
 
@@ -612,18 +681,61 @@ private fun ImageAttachmentGrid(
     }
 }
 
+private enum class TileDownloadState {
+    Idle,
+    Downloading,
+    Error,
+}
+
+private sealed interface TileDecodeState {
+    data object Loading : TileDecodeState
+
+    data object Missing : TileDecodeState
+
+    data object Failed : TileDecodeState
+
+    data class Ready(
+        val image: DecodedImage,
+    ) : TileDecodeState
+}
+
+internal fun attachmentDownloadErrorMessage(
+    resources: Resources,
+    result: AttachmentDownloadResult,
+): String =
+    when (result) {
+        AttachmentDownloadResult.Success -> ""
+        AttachmentDownloadResult.NotConfigured -> resources.getString(R.string.attachment_download_not_configured)
+        AttachmentDownloadResult.MissingPassphrase -> resources.getString(R.string.attachment_download_passphrase_required)
+        AttachmentDownloadResult.NotFound -> resources.getString(R.string.attachment_download_not_found)
+        is AttachmentDownloadResult.Error -> result.message
+    }
+
 @Composable
 private fun ExpandedImageTile(
     file: File?,
     name: String,
     maxDecodePx: Int,
+    attachmentRevision: Long,
+    downloadState: TileDownloadState,
+    compact: Boolean,
     onAspectRatio: (Float) -> Unit,
 ) {
     val onAspectRatioRef by rememberUpdatedState(onAspectRatio)
-    val decoded by produceState<DecodedImage?>(null, file, maxDecodePx) {
-        val result = if (file != null) withContext(Dispatchers.IO) { decodeImageWithMeta(file, maxDecodePx) } else null
-        if (result != null) onAspectRatioRef(result.aspectRatio)
-        value = result
+    val tileState by produceState<TileDecodeState>(TileDecodeState.Loading, file, maxDecodePx, attachmentRevision) {
+        val next =
+            withContext(Dispatchers.IO) {
+                if (file == null || !file.isFile) {
+                    TileDecodeState.Missing
+                } else {
+                    val result = decodeImageWithMeta(file, maxDecodePx)
+                    if (result != null) TileDecodeState.Ready(result) else TileDecodeState.Failed
+                }
+            }
+        if (next is TileDecodeState.Ready) {
+            onAspectRatioRef(next.image.aspectRatio)
+        }
+        value = next
     }
     Box(
         modifier =
@@ -632,21 +744,86 @@ private fun ExpandedImageTile(
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        val img = decoded
-        if (img != null) {
-            Image(
-                bitmap = img.bitmap,
-                contentDescription = name,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            Icon(
-                Icons.Rounded.Image,
-                contentDescription = name,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier.size(28.dp),
-            )
+        when (val state = tileState) {
+            is TileDecodeState.Ready -> {
+                Image(
+                    bitmap = state.image.bitmap,
+                    contentDescription = name,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+
+            TileDecodeState.Missing -> {
+                when (downloadState) {
+                    TileDownloadState.Downloading -> {
+                        val downloadingDesc = stringResource(R.string.attachment_downloading)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp).semantics { contentDescription = downloadingDesc },
+                            strokeWidth = 2.dp,
+                        )
+                    }
+
+                    TileDownloadState.Error -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.RestartAlt,
+                                contentDescription = stringResource(R.string.attachment_download_retry),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            if (!compact) {
+                                Text(
+                                    text = stringResource(R.string.attachment_download_retry),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    TileDownloadState.Idle -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = stringResource(R.string.attachment_tap_to_download),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            if (!compact) {
+                                Text(
+                                    text = stringResource(R.string.attachment_tap_to_download),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            TileDecodeState.Loading,
+            TileDecodeState.Failed,
+            -> {
+                Icon(
+                    Icons.Rounded.Image,
+                    contentDescription = name,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(28.dp),
+                )
+            }
         }
     }
 }
@@ -694,6 +871,8 @@ fun rememberFileAttachmentPicker(onAdded: (Attachment) -> Unit): () -> Unit {
 @Composable
 private fun AttachmentChip(
     a: Attachment,
+    existsLocally: Boolean,
+    downloadState: TileDownloadState,
     onOpen: () -> Unit,
     onRemove: (() -> Unit)?,
 ) {
@@ -711,7 +890,42 @@ private fun AttachmentChip(
             ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.UploadFile, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            when {
+                downloadState == TileDownloadState.Downloading -> {
+                    val downloadingDesc = stringResource(R.string.attachment_downloading)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp).semantics { contentDescription = downloadingDesc },
+                        strokeWidth = 2.dp,
+                    )
+                }
+
+                !existsLocally && downloadState == TileDownloadState.Error -> {
+                    Icon(
+                        Icons.Rounded.RestartAlt,
+                        contentDescription = stringResource(R.string.attachment_download_retry),
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                !existsLocally -> {
+                    Icon(
+                        Icons.Rounded.Download,
+                        contentDescription = stringResource(R.string.attachment_tap_to_download),
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                else -> {
+                    Icon(
+                        Icons.Rounded.UploadFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Text(
                 a.name,
                 Modifier

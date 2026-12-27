@@ -103,7 +103,14 @@ data class Course(
     @Serializable(with = LocalTimeSerializer::class) val endTime: LocalTime? = null,
     /** 用户主动编辑过教务导入课程/考试的核心字段；为 true 时教务同步不再覆盖或删除此条目。 */
     val userModified: Boolean = false,
+    /** 可选的自定义不透明 ARGB 课程色；为 null 时回退到 [colorIndex] 预设色板。 */
+    val customColor: Int? = null,
 ) : Record {
+    companion object {
+        /** 将任意 ARGB 颜色值归一化为不透明 ARGB（强制 alpha = 0xFF），避免半透明色导致卡片不可见。 */
+        fun normalizeCustomColor(argb: Int?): Int? = argb?.or(0xFF000000.toInt())
+    }
+
     val effectiveRemindMinutes: List<Int>
         get() = Reminders.normalize(remindMinutes, remindMinutesList)
 

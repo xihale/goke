@@ -166,8 +166,8 @@ fun AgendaRow(
                 modifier = modifier,
                 time = o.start.hm(),
                 endTime = o.end.hm(),
-                bg = colors.bg(o.course.colorIndex),
-                fg = colors.fg(o.course.colorIndex),
+                bg = colors.resolveBg(o.course.colorIndex, o.course.customColor),
+                fg = colors.resolveFg(o.course.colorIndex, o.course.customColor),
                 title = examDisplay?.title ?: o.course.name,
                 subtitle = listOf(roomText, if (showTeacher) o.course.teacher else "").filter { it.isNotBlank() }.joinToString(" · "),
                 phase = phase,
@@ -240,12 +240,19 @@ fun AgendaRow(
 
         is TaskItem -> {
             val inGroup = LocalInExpressiveGroup.current
-            val rescheduleAction = if (!item.task.done) onRescheduleTask else null
-            val focusAction = if (!item.task.done) onStartFocusTask else null
+            val projected = item.projected
+            val rescheduleAction = if (!item.task.done && !projected) onRescheduleTask else null
+            val focusAction = if (!item.task.done && !projected) onStartFocusTask else null
+            val toggleAction: (Task, Boolean) -> Unit =
+                if (projected) {
+                    { task, _ -> onOpenTask(task.id) }
+                } else {
+                    onToggleTask
+                }
             val rowContent: @Composable () -> Unit = {
                 TaskRow(
                     item.task,
-                    onToggleTask,
+                    toggleAction,
                     onOpenTask,
                     subtitle = if (item.hasTime) item.due.hm() else null,
                     onReschedule = rescheduleAction,
@@ -269,14 +276,21 @@ fun AgendaRow(
 
         is BlockItem -> {
             val t = item.task
-            val rescheduleAction = if (!t.done) onRescheduleTask else null
-            val focusAction = if (!t.done) onStartFocusTask else null
+            val projected = item.projected
+            val rescheduleAction = if (!t.done && !projected) onRescheduleTask else null
+            val focusAction = if (!t.done && !projected) onStartFocusTask else null
             if (t.parcelCode() != null) {
                 val inGroup = LocalInExpressiveGroup.current
+                val toggleAction: (Task, Boolean) -> Unit =
+                    if (projected) {
+                        { task, _ -> onOpenTask(task.id) }
+                    } else {
+                        onToggleTask
+                    }
                 val rowContent: @Composable () -> Unit = {
                     TaskRow(
                         t,
-                        onToggleTask,
+                        toggleAction,
                         onOpenTask,
                         subtitle = stringResource(R.string.block_subtitle_short, item.start.hm(), item.end.hm()),
                         onReschedule = rescheduleAction,

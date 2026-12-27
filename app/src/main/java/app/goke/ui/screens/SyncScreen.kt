@@ -186,21 +186,24 @@ private fun WebDavSyncSection() {
     val statusText =
         when {
             state.syncing -> stringResource(R.string.webdav_syncing)
-            state.lastError != null -> stringResource(R.string.webdav_status_error)
+            state.attachmentSyncing -> stringResource(R.string.webdav_attachment_syncing)
+            state.lastError != null || state.lastAttachmentSyncError != null -> stringResource(R.string.webdav_status_error)
             state.prefs.enabled && state.prefs.isConfigured -> stringResource(R.string.webdav_status_on)
             state.prefs.isConfigured -> stringResource(R.string.webdav_status_configured)
             else -> stringResource(R.string.webdav_status_off)
         }
     val statusColor =
         when {
-            state.syncing -> MaterialTheme.colorScheme.primary
-            state.lastError != null -> MaterialTheme.colorScheme.error
+            state.syncing || state.attachmentSyncing -> MaterialTheme.colorScheme.primary
+            state.lastError != null || state.lastAttachmentSyncError != null -> MaterialTheme.colorScheme.error
             state.prefs.enabled && state.prefs.isConfigured -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
     val summarySubtitle =
         when {
             state.lastError != null -> state.lastError.orEmpty()
+            state.lastAttachmentSyncError != null -> state.lastAttachmentSyncError.orEmpty()
+            state.attachmentSyncSkippedNoPassphrase -> stringResource(R.string.webdav_attachment_skipped_no_passphrase_short)
             state.prefs.lastSyncAt != null -> stringResource(R.string.webdav_summary_last_sync, syncStamp(state.prefs.lastSyncAt!!))
             state.prefs.isConfigured -> state.prefs.serverUrl.ifBlank { stringResource(R.string.webdav_summary_configured_desc) }
             else -> stringResource(R.string.webdav_summary_unconfigured_desc)
@@ -246,7 +249,7 @@ private fun WebDavSyncSection() {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (state.syncing) {
+                    if (state.syncing || state.attachmentSyncing) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     }
                     Icon(
@@ -415,6 +418,43 @@ private fun WebDavSyncSection() {
                                 },
                             ),
                         )
+                        val attachmentPausedNoPassphrase =
+                            state.attachmentSyncSkippedNoPassphrase ||
+                                (state.prefs.isConfigured && !state.prefs.hasPassphrase && passphrase.isEmpty())
+                        val attachmentStatusValue =
+                            when {
+                                state.attachmentSyncing -> {
+                                    stringResource(R.string.webdav_attachment_syncing)
+                                }
+
+                                attachmentPausedNoPassphrase -> {
+                                    stringResource(R.string.webdav_attachment_paused_no_passphrase)
+                                }
+
+                                state.lastAttachmentSyncSummary != null -> {
+                                    val s = state.lastAttachmentSyncSummary!!
+                                    stringResource(
+                                        R.string.webdav_attachment_sync_stats,
+                                        s.uploaded,
+                                        s.downloaded,
+                                        s.deletedRemote,
+                                    )
+                                }
+
+                                else -> {
+                                    null
+                                }
+                            }
+                        attachmentStatusValue?.let { statusVal ->
+                            InfoLine(stringResource(R.string.webdav_attachment_status), statusVal)
+                        }
+                        if (attachmentPausedNoPassphrase) {
+                            Text(
+                                text = stringResource(R.string.webdav_attachment_no_passphrase_notice),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         state.prefs.lastSyncAt?.let { ts ->
                             InfoLine(stringResource(R.string.sync_last), syncStamp(ts))
                             InfoLine(
@@ -460,6 +500,38 @@ private fun WebDavSyncSection() {
                                 trailingAction = {
                                     CopyErrorButton(
                                         errorSummary = err,
+                                        extraContext = extraContext,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                },
+                            )
+                        }
+
+                        state.lastAttachmentSyncError?.let { attErr ->
+                            val extraContext =
+                                remember(state.prefs.serverUrl, state.prefs.remotePath, state.prefs.hasPassphrase, attErr) {
+                                    buildMap {
+                                        put("source", "WebDavAttachmentSync")
+                                        put("remotePath", state.prefs.remotePath)
+                                        put("encrypted", state.prefs.hasPassphrase.toString())
+                                        put("raw", attErr)
+                                    }
+                                }
+                            MintErrorBanner(
+                                message = stringResource(R.string.webdav_attachment_error_prefix, attErr),
+                                modifier = Modifier.padding(top = 4.dp),
+                                primaryActionLabel = stringResource(R.string.error_banner_retry),
+                                onPrimaryAction = {
+                                    scope.launch {
+                                        app.webDavSync.syncAttachmentsNow(requireEnabled = false).onSuccess {
+                                            actions.feedback(FeedbackEvent.SUCCESS)
+                                        }
+                                    }
+                                },
+                                primaryActionEnabled = !state.attachmentSyncing && !state.syncing,
+                                trailingAction = {
+                                    CopyErrorButton(
+                                        errorSummary = attErr,
                                         extraContext = extraContext,
                                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                     )

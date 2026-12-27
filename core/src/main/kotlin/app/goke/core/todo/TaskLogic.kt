@@ -218,8 +218,9 @@ object TaskLogic {
         now: LocalDateTime,
         ids: IdGenerator = Ids,
     ): Pair<Task, Task?> {
-        val finished = task.copy(done = true, doneAt = nowMillis, updatedAt = nowMillis)
-        val rule: Recurrence = task.repeat ?: return finished to null
+        val rule: Recurrence? = task.repeat
+        val finished = task.copy(done = true, doneAt = nowMillis, repeat = null, updatedAt = nowMillis)
+        if (rule == null) return finished to null
         val anchorDate = (task.due?.toLocalDate() ?: task.blockStart?.toLocalDate() ?: task.startDate ?: now.toLocalDate())
         val nextDate = RecurrenceEngine.next(rule.copy(count = null), anchorDate, maxOf(anchorDate, now.toLocalDate().minusDays(0))) ?: return finished to null
         val shift =
@@ -242,7 +243,7 @@ object TaskLogic {
     fun reopen(
         task: Task,
         nowMillis: Long,
-    ): Task = task.copy(done = false, doneAt = null, dropped = false, updatedAt = nowMillis)
+    ): Task = task.copy(done = false, doneAt = null, dropped = false, repeat = null, updatedAt = nowMillis)
 
     /** 判断任务 [task] 是否关联到课程 [target]（按同 ID 或同学期同名多时段课程归并）。 */
     fun matchesCourse(

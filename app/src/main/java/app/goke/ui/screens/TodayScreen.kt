@@ -971,8 +971,8 @@ private fun itemKey(i: app.goke.core.agenda.AgendaItem): String =
     when (i) {
         is CourseItem -> "c-${i.occ.course.id}-${i.occ.date}-${i.occ.startPeriod}"
         is EventItem -> "e-${i.event.id}-${i.start}"
-        is TaskItem -> "t-${i.task.id}"
-        is BlockItem -> "b-${i.task.id}"
+        is TaskItem -> "t-${i.task.id}-${i.due.toLocalDate()}"
+        is BlockItem -> "b-${i.task.id}-${i.start.toLocalDate()}"
     }
 
 /** 异构行的复用类型：滚动时同类型行直接复用组合，不跨类型重建。 */

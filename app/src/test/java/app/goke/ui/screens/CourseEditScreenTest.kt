@@ -300,4 +300,116 @@ class CourseEditScreenTest {
         rule.onAllNodesWithContentDescription(roomLabel).assertCountEquals(1)
         rule.onNodeWithText("教4-102").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun `custom color picker saves opaque ARGB and tapping preset clears customColor`() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val existingId = Ids.next()
+        val existing =
+            Course(
+                id = existingId,
+                semesterId = "",
+                name = "编译原理",
+                teacher = "赵老师",
+                room = "教1-305",
+                dayOfWeek = 2,
+                startPeriod = 3,
+                endPeriod = 4,
+                weeks = (1..16).toSet(),
+                colorIndex = 1,
+                source = Source.MANUAL,
+            )
+        seedSemester(app, listOf(existing))
+        var backCalled = false
+        val mountKey = androidx.compose.runtime.mutableIntStateOf(0)
+
+        val lightSettings =
+            Settings(
+                themeSource = ThemeSource.CUSTOM,
+                seedColor = 0xFF2B6CB0.toInt(),
+                darkMode = DarkMode.LIGHT,
+            )
+        rule.setContent {
+            androidx.compose.runtime.key(mountKey.intValue) {
+                val nav = rememberNav()
+                val scope = rememberCoroutineScope()
+                val actions = remember { Actions(app, scope, nav) }
+                GokeTheme(settings = lightSettings) {
+                    CompositionLocalProvider(
+                        LocalApp provides app,
+                        LocalActions provides actions,
+                        LocalNav provides nav,
+                    ) {
+                        CourseEditScreen(
+                            id = existingId,
+                            initialDow = 2,
+                            initialPeriod = 3,
+                            initialEndPeriod = 4,
+                            onBack = { backCalled = true },
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val customDesc = app.getString(R.string.course_custom_color)
+        val hexLabel = app.getString(R.string.theme_hex)
+        val okLabel = app.getString(R.string.ok)
+        val preset3Desc = app.getString(R.string.color_n, 3)
+
+        // Open custom color dialog
+        rule.onNodeWithContentDescription(customDesc).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(customDesc).assertIsDisplayed()
+
+        // Enter custom hex color #E55353
+        rule.onNodeWithContentDescription(hexLabel).performScrollTo().performTextReplacement("#E55353")
+        rule.waitForIdle()
+
+        // Capture dialog screenshot to /tmp for PR verification
+        val dialogBmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        File("/tmp/course_custom_color_dialog.png").outputStream().use { dialogBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        // Confirm custom color in dialog
+        rule.onAllNodesWithText(okLabel).onLast().performClick()
+        rule.waitForIdle()
+
+        // Capture course edit screen with custom color selected
+        val editorBmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        File("/tmp/course_edit_custom_color_selected.png").outputStream().use { editorBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        // Save -> persists opaque customColor 0xFFE55353 while preserving colorIndex
+        rule.onNodeWithText(okLabel).assertIsEnabled().performClick()
+        rule.waitUntil(5_000) {
+            backCalled &&
+                app.repo.snapshot.value.courses
+                    .singleOrNull { it.deletedAt == null && it.id == existingId }
+                    ?.customColor == 0xFFE55353.toInt()
+        }
+        val saved =
+            app.repo.snapshot.value.courses
+                .single { it.deletedAt == null && it.id == existingId }
+        assertEquals(0xFFE55353.toInt(), saved.customColor)
+        assertEquals(1, saved.colorIndex)
+
+        // Remount and tap preset 3 -> clears customColor to null and sets colorIndex = 2
+        backCalled = false
+        mountKey.intValue++
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(preset3Desc).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(okLabel).assertIsEnabled().performClick()
+        rule.waitUntil(5_000) {
+            backCalled &&
+                app.repo.snapshot.value.courses
+                    .singleOrNull { it.deletedAt == null && it.id == existingId }
+                    ?.customColor == null
+        }
+        val cleared =
+            app.repo.snapshot.value.courses
+                .single { it.deletedAt == null && it.id == existingId }
+        assertEquals(null, cleared.customColor)
+        assertEquals(2, cleared.colorIndex)
+    }
 }

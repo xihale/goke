@@ -12,6 +12,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import app.goke.GokeApp
+import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
@@ -35,8 +36,11 @@ import app.goke.data.WebDavCredentialVault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -48,6 +52,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -1263,12 +1268,7 @@ class WebDavRepositorySyncTest {
                 assertEquals(1, reEnqueued.size)
                 assertEquals(WorkInfo.State.ENQUEUED, reEnqueued.single().state)
 
-                // 5. On-demand ensureAttachmentDownloaded works immediately without WorkManager gating
-                assertTrue(mgr.ensureAttachmentDownloaded(attFileName))
-                assertTrue(Attachments.exists(app, attFileName))
-                assertTrue(attBytes.contentEquals(Attachments.readBytes(app, attFileName)))
-
-                // 6. disconnect() cancels pending attachment work and clears lastSyncedAttachmentsHash
+                // 5. disconnect() cancels pending attachment work and clears lastSyncedAttachmentsHash
                 mgr.disconnect()
                 assertNull(mgr.state.value.prefs.lastSyncedAttachmentsHash)
                 assertNull(store.load().lastSyncedAttachmentsHash)
@@ -1431,4 +1431,336 @@ class WebDavRepositorySyncTest {
             db.close()
         }
     }
+
+    @Test
+    fun ensureAttachmentDownloadedReturnsTypedResultsAndDeduplicatesConcurrentRequests() =
+        runBlocking {
+            val db = MintDb(app, name = "webdav-ondemand-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 5000L })
+            repo.load()
+
+            val fileName = "lecture-${UUID.randomUUID()}.jpg"
+            val concurrentFileName = "notes-${UUID.randomUUID()}.pdf"
+            val plainBytes = "encrypted-image-bytes".encodeToByteArray()
+            val concurrentPlainBytes = "concurrent-pdf-bytes".encodeToByteArray()
+            val encryptedBlob = SyncCrypto.encodeAttachmentBlob(plainBytes, passphrase = "secret-pass", iterations = 10_000)
+            val concurrentEncryptedBlob =
+                SyncCrypto.encodeAttachmentBlob(concurrentPlainBytes, passphrase = "secret-pass", iterations = 10_000)
+
+            val remoteBlobs = linkedMapOf<String, ByteArray>()
+            var failWithNetworkError = false
+            val getCount = AtomicInteger(0)
+            val concurrentStarted = CountDownLatch(1)
+            val concurrentRelease = CountDownLatch(1)
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.method == "GET") {
+                            getCount.incrementAndGet()
+                            if (failWithNetworkError) {
+                                throw WebDavException(WebDavErrorCode.NETWORK_ERROR, "offline")
+                            }
+                            if (request.url.contains(concurrentFileName)) {
+                                concurrentStarted.countDown()
+                                concurrentRelease.await(5, TimeUnit.SECONDS)
+                            }
+                            val found = remoteBlobs.entries.firstOrNull { request.url.contains(it.key) }?.value
+                            return if (found != null) {
+                                WebDavHttpResponse(200, emptyMap(), found)
+                            } else {
+                                WebDavHttpResponse(404)
+                            }
+                        }
+                        return WebDavHttpResponse(200)
+                    }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 7000L }),
+                        clock = { 7000L },
+                    )
+
+                // 1. Unconfigured WebDAV -> NotConfigured, zero network calls
+                assertEquals(AttachmentDownloadResult.NotConfigured, mgr.ensureAttachmentDownloaded(fileName))
+                assertEquals(0, getCount.get())
+
+                // 2. Configured without passphrase -> MissingPassphrase, zero network calls
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+                assertEquals(AttachmentDownloadResult.MissingPassphrase, mgr.ensureAttachmentDownloaded(fileName))
+                assertTrue(mgr.state.value.attachmentSyncSkippedNoPassphrase)
+                assertEquals(0, getCount.get())
+
+                // 3. Configured with passphrase but missing remotely -> NotFound
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "secret-pass", false, true)
+                assertEquals(AttachmentDownloadResult.NotFound, mgr.ensureAttachmentDownloaded(fileName))
+                assertEquals(1, getCount.get())
+
+                // 4. Network error -> localized Error
+                remoteBlobs[fileName] = encryptedBlob
+                failWithNetworkError = true
+                val netErr = mgr.ensureAttachmentDownloaded(fileName)
+                assertTrue(netErr is AttachmentDownloadResult.Error)
+                assertEquals(app.getString(R.string.webdav_error_network), (netErr as AttachmentDownloadResult.Error).message)
+                failWithNetworkError = false
+
+                // 5. Wrong passphrase -> localized decryption Error
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "wrong-pass", false, true)
+                val cryptoErr = mgr.ensureAttachmentDownloaded(fileName)
+                assertTrue(cryptoErr is AttachmentDownloadResult.Error)
+                assertEquals(
+                    app.getString(R.string.webdav_error_wrong_passphrase),
+                    (cryptoErr as AttachmentDownloadResult.Error).message,
+                )
+
+                // 6. Correct passphrase -> Success, writes decrypted bytes, increments attachmentRevision
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "secret-pass", false, true)
+                val revBefore = mgr.attachmentRevision.value
+                assertEquals(AttachmentDownloadResult.Success, mgr.ensureAttachmentDownloaded(fileName))
+                assertTrue(Attachments.exists(app, fileName))
+                assertArrayEquals(plainBytes, Attachments.readBytes(app, fileName))
+                assertEquals(revBefore + 1L, mgr.attachmentRevision.value)
+
+                // 7. Subsequent call hits local fast-path with zero network requests
+                val callsBeforeFastPath = getCount.get()
+                assertEquals(AttachmentDownloadResult.Success, mgr.ensureAttachmentDownloaded(fileName))
+                assertEquals(callsBeforeFastPath, getCount.get())
+
+                // 8. Concurrent calls for the same fileName share a single GET request
+                remoteBlobs[concurrentFileName] = concurrentEncryptedBlob
+                val callsBeforeConcurrent = getCount.get()
+                val firstCall = async(Dispatchers.IO) { mgr.ensureAttachmentDownloaded(concurrentFileName) }
+                assertTrue(concurrentStarted.await(5, TimeUnit.SECONDS))
+                val secondCall = async(Dispatchers.IO) { mgr.ensureAttachmentDownloaded(concurrentFileName) }
+                concurrentRelease.countDown()
+                val results = awaitAll(firstCall, secondCall)
+                assertEquals(listOf(AttachmentDownloadResult.Success, AttachmentDownloadResult.Success), results)
+                assertEquals(callsBeforeConcurrent + 1, getCount.get())
+                assertArrayEquals(concurrentPlainBytes, Attachments.readBytes(app, concurrentFileName))
+            } finally {
+                Attachments.delete(app, Attachment("img", "image/jpeg", fileName))
+                Attachments.delete(app, Attachment("doc", "application/pdf", concurrentFileName))
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun backgroundAttachmentSyncUpdatesStateForMissingPassphraseErrorsAndSuccess() =
+        runBlocking {
+            val wm = WorkManager.getInstance(app)
+            wm.cancelUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).result.get()
+            wm.pruneWork().result.get()
+
+            val db = MintDb(app, name = "webdav-att-state-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 5000L })
+            repo.load()
+            val attFileName = "handout-${UUID.randomUUID()}.pdf"
+            val plainBytes = "handout-payload".encodeToByteArray()
+            val encryptedBlob = SyncCrypto.encodeAttachmentBlob(plainBytes, passphrase = "sync-secret", iterations = 10_000)
+
+            val task =
+                Task(
+                    id = "t-state-1",
+                    title = "Review Handout",
+                    attachments = listOf(Attachment(name = "Handout.pdf", mime = "application/pdf", file = attFileName)),
+                    updatedAt = 5000L,
+                )
+            repo.commit(ChangeSet(id = "op-state-1", description = "add", changes = listOf(Change.Add(task)), createdAt = 5000L))
+
+            var failAttachments = false
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.url.contains("/attachments/")) {
+                            if (failAttachments) {
+                                throw WebDavException(WebDavErrorCode.NETWORK_ERROR, "offline")
+                            }
+                            return when (request.method) {
+                                "PROPFIND" -> {
+                                    val xml =
+                                        """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/goke-sync/attachments/$attFileName.enc</d:href></d:response></d:multistatus>"""
+                                    WebDavHttpResponse(207, emptyMap(), xml.encodeToByteArray())
+                                }
+
+                                "GET" -> {
+                                    WebDavHttpResponse(200, emptyMap(), encryptedBlob)
+                                }
+
+                                else -> {
+                                    WebDavHttpResponse(200)
+                                }
+                            }
+                        }
+                        return when (request.method) {
+                            "PROPFIND" -> WebDavHttpResponse(207)
+                            "GET" -> WebDavHttpResponse(404)
+                            "PUT" -> WebDavHttpResponse(204, mapOf("ETag" to "\"e1\""))
+                            else -> WebDavHttpResponse(200)
+                        }
+                    }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 7000L }),
+                        clock = { 7000L },
+                    )
+
+                // 1. Empty passphrase -> syncNow marks skipped-no-passphrase and does not enqueue worker
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+                assertTrue(mgr.syncNow().isSuccess)
+                assertTrue(mgr.state.value.attachmentSyncSkippedNoPassphrase)
+                assertTrue(wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).get().isEmpty())
+
+                // 2. Network error during attachment sync records localized error in state
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "sync-secret", false, true)
+                assertFalse(mgr.state.value.attachmentSyncSkippedNoPassphrase)
+                failAttachments = true
+                assertTrue(mgr.syncAttachmentsNow().isFailure)
+                assertFalse(mgr.state.value.attachmentSyncing)
+                assertEquals(app.getString(R.string.webdav_error_network), mgr.state.value.lastAttachmentSyncError)
+
+                // 3. Recovery succeeds, downloads missing file, bumps revision, records summary, clears error
+                failAttachments = false
+                val revBefore = mgr.attachmentRevision.value
+                val res = mgr.syncAttachmentsNow()
+                assertTrue(res.isSuccess)
+                assertFalse(mgr.state.value.attachmentSyncing)
+                assertNull(mgr.state.value.lastAttachmentSyncError)
+                assertEquals(
+                    1,
+                    mgr.state.value.lastAttachmentSyncSummary
+                        ?.downloaded,
+                )
+                assertTrue(mgr.attachmentRevision.value > revBefore)
+                assertArrayEquals(plainBytes, Attachments.readBytes(app, attFileName))
+
+                // 4. disconnect() clears all attachment sync state
+                mgr.disconnect()
+                assertFalse(mgr.state.value.attachmentSyncing)
+                assertFalse(mgr.state.value.attachmentSyncSkippedNoPassphrase)
+                assertNull(mgr.state.value.lastAttachmentSyncSummary)
+                assertNull(mgr.state.value.lastAttachmentSyncError)
+            } finally {
+                Attachments.delete(app, Attachment("Handout.pdf", "application/pdf", attFileName))
+                scope.cancel()
+                db.close()
+            }
+        }
+
+    @Test
+    fun restoreRemoteBackupSchedulesBackgroundAttachmentSyncWhenReferenced() =
+        runBlocking {
+            val wm = WorkManager.getInstance(app)
+            wm.cancelUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).result.get()
+            wm.pruneWork().result.get()
+
+            val db = MintDb(app, name = "webdav-restore-att-${UUID.randomUUID()}.db")
+            val repo = Repository(db = db, clock = { 5000L })
+            repo.load()
+
+            val restoredFileName = "restored-${UUID.randomUUID()}.jpg"
+            val backupFileName = "backup-20260101-120000.json"
+            val restoredSnapshot =
+                Snapshot(
+                    tasks =
+                        listOf(
+                            Task(
+                                id = "t-restored",
+                                title = "Restored Task",
+                                attachments = listOf(Attachment(name = "Board.jpg", mime = "image/jpeg", file = restoredFileName)),
+                                updatedAt = 9000L,
+                            ),
+                        ),
+                )
+            var backupBytes =
+                SyncCrypto.encodeBundle(
+                    ExportBundle(exportedAt = 9000L, snapshot = restoredSnapshot),
+                    passphrase = "restore-secret",
+                    iterations = 10_000,
+                )
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when {
+                            request.method == "GET" && request.url.endsWith("/backups/$backupFileName") -> {
+                                WebDavHttpResponse(200, emptyMap(), backupBytes)
+                            }
+
+                            request.method == "PROPFIND" -> {
+                                WebDavHttpResponse(207)
+                            }
+
+                            request.method == "PUT" -> {
+                                WebDavHttpResponse(204, mapOf("ETag" to "\"e-restored\""))
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                }
+
+            val vault = MemoryWebDavVault()
+            val store = WebDavSyncStore(app)
+            store.clear()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val mgr =
+                    WebDavSyncManager(
+                        context = app,
+                        repo = repo,
+                        store = store,
+                        vault = vault,
+                        scope = scope,
+                        client = WebDavClient(transport = transport, clock = { 9500L }),
+                        clock = { 9500L },
+                    )
+
+                // 1. With passphrase -> restoreRemoteBackup enqueues background attachment sync immediately
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "restore-secret", false, true)
+                assertTrue(mgr.restoreRemoteBackup(backupFileName).isSuccess)
+                assertNotNull(repo.snapshot.value.find("t-restored"))
+                val enqueued = wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).get()
+                assertEquals(1, enqueued.size)
+                assertEquals(WorkInfo.State.ENQUEUED, enqueued.single().state)
+                assertFalse(mgr.state.value.attachmentSyncSkippedNoPassphrase)
+
+                // 2. Without passphrase -> restoreRemoteBackup records skipped-no-passphrase and does not enqueue worker
+                wm.cancelUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).result.get()
+                wm.pruneWork().result.get()
+                backupBytes = SyncCrypto.encodeBundle(ExportBundle(exportedAt = 9000L, snapshot = restoredSnapshot), passphrase = null)
+                mgr.saveConfig("https://dav.example.com", "u", "p", "/goke-sync", "", false, true)
+                assertTrue(mgr.restoreRemoteBackup(backupFileName).isSuccess)
+                assertTrue(mgr.state.value.attachmentSyncSkippedNoPassphrase)
+                assertTrue(wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).get().isEmpty())
+            } finally {
+                Attachments.delete(app, Attachment("Board.jpg", "image/jpeg", restoredFileName))
+                scope.cancel()
+                db.close()
+            }
+        }
 }

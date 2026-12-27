@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +82,8 @@ import app.goke.core.focus.FocusTimerState
 import app.goke.core.model.FocusMode
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.focus.FocusAmbientConfig
+import app.goke.focus.FocusAmbientSound
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -96,16 +99,20 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
+import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.History
 import app.goke.ui.icons.Schedule
+import app.goke.ui.icons.VolumeOff
+import app.goke.ui.icons.VolumeUp
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val WORK_PRESETS = listOf(15, 25, 45, 60)
 private val BREAK_PRESETS = listOf(5, 10, 15)
@@ -125,6 +132,8 @@ fun FocusTimerScreen(
     val scope = rememberCoroutineScope()
     val snap by app.repo.snapshot.collectAsStateWithLifecycle()
     val timerState by app.focusTimer.state.collectAsStateWithLifecycle()
+    val settings by app.settings.flow.collectAsStateWithLifecycle()
+    val ambientConfig = settings.focusAmbientConfig
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Recompute wall-clock time immediately on resume from background or screen lock.
@@ -141,14 +150,22 @@ fun FocusTimerScreen(
 
     var pickedTaskId by rememberSaveable(taskId) { mutableStateOf<String?>(null) }
     var taskPickerOpen by remember { mutableStateOf(false) }
+    var soundPickerOpen by remember { mutableStateOf(false) }
 
     val live = remember(snap) { snap.live() }
     val active = timerState.active
-    val effectiveTaskId = pickedTaskId ?: taskId ?: active?.taskId ?: timerState.completedBanner?.taskId
+    val effectiveTaskId =
+        pickedTaskId
+            ?: taskId?.takeIf { it.isNotBlank() }
+            ?: active?.taskId?.takeIf { it.isNotBlank() }
+            ?: timerState.completedBanner?.taskId?.takeIf { it.isNotBlank() }
     val task = remember(live.tasks, effectiveTaskId) { effectiveTaskId?.let { id -> live.tasks.firstOrNull { it.id == id } } }
     val course = remember(live.courses, task?.courseId) { task?.courseId?.let { cid -> live.courses.firstOrNull { it.id == cid } } }
     val focusedMinutesMap = remember(live.focusSessions) { FocusAnalytics.focusedMinutesByTask(live) }
     val taskFocusedMinutes = task?.let { focusedMinutesMap[it.id] ?: 0 } ?: 0
+    val quickSessionTitle = stringResource(R.string.focus_quick_session_title)
+    val targetTaskId = task?.id ?: ""
+    val targetTaskTitle = task?.title ?: quickSessionTitle
 
     var selectedMode by rememberSaveable { mutableStateOf(FocusMode.POMODORO) }
     var workMinutes by rememberSaveable { mutableIntStateOf(FocusTimerState.DEFAULT_WORK_MINUTES) }
@@ -169,8 +186,8 @@ fun FocusTimerScreen(
         }
     }
 
-    val isSameTaskActive = active != null && task != null && active.taskId == task.id
-    val isOtherTaskActive = active != null && task != null && active.taskId != task.id
+    val isSameTaskActive = active != null && active.taskId == targetTaskId
+    val isOtherTaskActive = active != null && active.taskId != targetTaskId
 
     LaunchedEffect(active?.mode) {
         if (isSameTaskActive && active != null) {
@@ -186,6 +203,17 @@ fun FocusTimerScreen(
         title = stringResource(R.string.focus_title),
         onBack = onBack,
         actions = {
+            IconButton(
+                onClick = { soundPickerOpen = true },
+                modifier = Modifier.testTag("focus_sound_picker_btn"),
+            ) {
+                val soundEnabled = ambientConfig.sound != FocusAmbientSound.OFF
+                Icon(
+                    imageVector = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                    contentDescription = stringResource(R.string.focus_sound_button_cd),
+                    tint = if (soundEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             IconButton(onClick = { nav.push(Route.FocusStats) }) {
                 Icon(Icons.Rounded.History, stringResource(R.string.focus_stats_title))
             }
@@ -202,19 +230,53 @@ fun FocusTimerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (task == null) {
-                EmptyState(
-                    title = stringResource(R.string.focus_no_task_selected),
-                    icon = Icons.Rounded.Schedule,
-                    actionLabel = stringResource(R.string.focus_pick_task),
-                    onAction = { taskPickerOpen = true },
-                    actionModifier = Modifier.testTag("focus_timer_pick_task_btn"),
-                )
-            } else {
-                // Linked task & course header
-                MintCard(
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            // Linked task or quick-focus header
+            MintCard(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (task == null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text =
+                                    if (isSameTaskActive) {
+                                        timerState.taskTitle.ifBlank { quickSessionTitle }
+                                    } else {
+                                        quickSessionTitle
+                                    },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.focus_quick_session_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { taskPickerOpen = true },
+                            modifier = Modifier.testTag("focus_timer_pick_task_btn"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.focus_pick_task),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
                     Column(
                         Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -253,214 +315,214 @@ fun FocusTimerScreen(
                         }
                     }
                 }
+            }
 
-                // Completed banner (offers break + mark task done)
-                val matchingBanner = timerState.completedBanner?.takeIf { it.taskId == task.id }
-                var lastBanner by remember(task.id) { mutableStateOf(matchingBanner) }
-                if (matchingBanner != null) lastBanner = matchingBanner
-                AnimatedVisibility(
-                    visible = matchingBanner != null,
-                    enter = expandVertically(MintTheme.expressivePop()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.effects()),
-                    label = "focus-completed-banner",
-                ) {
-                    val banner = matchingBanner ?: lastBanner ?: return@AnimatedVisibility
-                    ExpressiveHeroCard(
-                        containerColor = scheme.primaryContainer,
-                        contentPadding = PaddingValues(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text =
-                                    stringResource(
-                                        if (banner.fromBreak) R.string.focus_break_completed_title else R.string.focus_completed_title,
-                                    ),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onPrimaryContainer,
-                            )
-                            Text(
-                                text =
-                                    if (banner.fromBreak) {
-                                        stringResource(R.string.focus_break_completed_body)
-                                    } else {
-                                        stringResource(R.string.focus_completed_body, banner.taskTitle, banner.focusedMinutes)
-                                    },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onPrimaryContainer,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (!banner.fromBreak) {
-                                    FilledTonalButton(
-                                        onClick = { app.focusTimer.startBreakFromBanner() },
-                                    ) {
-                                        Text(stringResource(R.string.focus_start_break, banner.breakMinutes))
-                                    }
-                                    if (!task.done) {
-                                        Button(
-                                            onClick = {
-                                                val doneMsg = res.getString(R.string.done_toast, task.title)
-                                                val doneCs =
-                                                    Edits.toggleTask(
-                                                        snap,
-                                                        task,
-                                                        true,
-                                                        System.currentTimeMillis(),
-                                                        LocalDateTime.now(),
-                                                        doneMsg,
-                                                    )
-                                                actions.feedback(FeedbackEvent.TASK_COMPLETE)
-                                                actions.commit(doneCs, doneMsg)
-                                                app.focusTimer.dismissBanner()
-                                            },
-                                        ) {
-                                            Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                                            Spacer(Modifier.size(6.dp))
-                                            Text(stringResource(R.string.focus_mark_task_done))
-                                        }
-                                    }
-                                }
-                                TextButton(onClick = { app.focusTimer.dismissBanner() }) {
-                                    Text(stringResource(R.string.close))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Mode switcher (disabled while this task's timer is running)
-                SegmentedPill(
-                    options =
-                        listOf(
-                            FocusMode.POMODORO to stringResource(R.string.focus_mode_pomodoro),
-                            FocusMode.STOPWATCH to stringResource(R.string.focus_mode_stopwatch),
-                        ),
-                    selected = displayMode,
-                    onSelect = { selectedMode = it },
-                    enabled = !isSameTaskActive,
-                )
-
-                // Circular timer readout
-                FocusTimerClockReadout(
-                    active = active,
-                    isSameTaskActive = isSameTaskActive,
-                    displayMode = displayMode,
-                    workMinutes = workMinutes,
-                    nowMsFlow = app.focusTimer.nowMs,
-                )
-
-                // Duration configuration for Pomodoro when idle
-                AnimatedVisibility(
-                    visible = !isSameTaskActive && displayMode == FocusMode.POMODORO,
-                    enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
-                    exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
-                    label = "focus-pomodoro-presets",
+            // Completed banner (offers break + mark task done when linked)
+            val matchingBanner = timerState.completedBanner?.takeIf { it.taskId == targetTaskId }
+            var lastBanner by remember(targetTaskId) { mutableStateOf(matchingBanner) }
+            if (matchingBanner != null) lastBanner = matchingBanner
+            AnimatedVisibility(
+                visible = matchingBanner != null,
+                enter = expandVertically(MintTheme.expressivePop()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.tuckExit()) + fadeOut(MintTheme.effects()),
+                label = "focus-completed-banner",
+            ) {
+                val banner = matchingBanner ?: lastBanner ?: return@AnimatedVisibility
+                ExpressiveHeroCard(
+                    containerColor = scheme.primaryContainer,
+                    contentPadding = PaddingValues(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.focus_work_minutes),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                        )
-                        SegmentedPill(
-                            options = WORK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) },
-                            selected = workMinutes,
-                            onSelect = { workMinutes = it },
+                            text =
+                                stringResource(
+                                    if (banner.fromBreak) R.string.focus_break_completed_title else R.string.focus_completed_title,
+                                ),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onPrimaryContainer,
                         )
                         Text(
-                            text = stringResource(R.string.focus_break_minutes),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
+                            text =
+                                if (banner.fromBreak) {
+                                    stringResource(R.string.focus_break_completed_body)
+                                } else {
+                                    stringResource(R.string.focus_completed_body, banner.taskTitle, banner.focusedMinutes)
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onPrimaryContainer,
                         )
-                        SegmentedPill(
-                            options = BREAK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) },
-                            selected = breakMinutes,
-                            onSelect = { breakMinutes = it },
-                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (!banner.fromBreak) {
+                                FilledTonalButton(
+                                    onClick = { app.focusTimer.startBreakFromBanner() },
+                                ) {
+                                    Text(stringResource(R.string.focus_start_break, banner.breakMinutes))
+                                }
+                                if (task != null && !task.done) {
+                                    Button(
+                                        onClick = {
+                                            val doneMsg = res.getString(R.string.done_toast, task.title)
+                                            val doneCs =
+                                                Edits.toggleTask(
+                                                    snap,
+                                                    task,
+                                                    true,
+                                                    System.currentTimeMillis(),
+                                                    LocalDateTime.now(),
+                                                    doneMsg,
+                                                )
+                                            actions.feedback(FeedbackEvent.TASK_COMPLETE)
+                                            actions.commit(doneCs, doneMsg)
+                                            app.focusTimer.dismissBanner()
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(stringResource(R.string.focus_mark_task_done))
+                                    }
+                                }
+                            }
+                            TextButton(onClick = { app.focusTimer.dismissBanner() }) {
+                                Text(stringResource(R.string.close))
+                            }
+                        }
                     }
                 }
+            }
 
-                // Action controls
-                var lastRunning by remember(task.id) { mutableStateOf(active?.isRunning ?: true) }
-                if (isSameTaskActive && active != null) lastRunning = active.isRunning
-                val controlsFadeSpec = MintTheme.fastEffects<Float>()
-                val controlsSizeSpec = MintTheme.spec<IntSize>()
-                AnimatedContent(
-                    targetState = isSameTaskActive,
+            // Mode switcher (disabled while this session's timer is running)
+            SegmentedPill(
+                options =
+                    listOf(
+                        FocusMode.POMODORO to stringResource(R.string.focus_mode_pomodoro),
+                        FocusMode.STOPWATCH to stringResource(R.string.focus_mode_stopwatch),
+                    ),
+                selected = displayMode,
+                onSelect = { selectedMode = it },
+                enabled = !isSameTaskActive,
+            )
+
+            // Circular timer readout
+            FocusTimerClockReadout(
+                active = active,
+                isSameTaskActive = isSameTaskActive,
+                displayMode = displayMode,
+                workMinutes = workMinutes,
+                nowMsFlow = app.focusTimer.nowMs,
+            )
+
+            // Duration configuration for Pomodoro when idle
+            AnimatedVisibility(
+                visible = !isSameTaskActive && displayMode == FocusMode.POMODORO,
+                enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),
+                exit = shrinkVertically(MintTheme.spec()) + fadeOut(MintTheme.effects()),
+                label = "focus-pomodoro-presets",
+            ) {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    transitionSpec = {
-                        (fadeIn(controlsFadeSpec) togetherWith fadeOut(controlsFadeSpec)).using(
-                            SizeTransform(clip = false) { _, _ -> controlsSizeSpec },
-                        )
-                    },
-                    label = "focus-action-controls",
-                ) { activeControls ->
-                    if (!activeControls) {
-                        Button(
-                            onClick = {
-                                if (isOtherTaskActive) {
-                                    pendingSwitchTaskId = task.id
-                                } else {
-                                    app.focusTimer.start(
-                                        taskId = task.id,
-                                        taskTitle = task.title,
-                                        courseId = task.courseId,
-                                        courseName = course?.name,
-                                        mode = selectedMode,
-                                        workMinutes = workMinutes,
-                                        breakMinutes = breakMinutes,
-                                    )
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, null)
-                            Spacer(Modifier.size(8.dp))
-                            Text(stringResource(R.string.focus_start))
-                        }
-                    } else {
-                        val running = active?.isRunning ?: lastRunning
-                        Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.focus_work_minutes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    SegmentedPill(
+                        options = WORK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) },
+                        selected = workMinutes,
+                        onSelect = { workMinutes = it },
+                    )
+                    Text(
+                        text = stringResource(R.string.focus_break_minutes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    SegmentedPill(
+                        options = BREAK_PRESETS.map { it to stringResource(R.string.focus_minutes_short, it) },
+                        selected = breakMinutes,
+                        onSelect = { breakMinutes = it },
+                    )
+                }
+            }
+
+            // Action controls
+            var lastRunning by remember(targetTaskId) { mutableStateOf(active?.isRunning ?: true) }
+            if (isSameTaskActive && active != null) lastRunning = active.isRunning
+            val controlsFadeSpec = MintTheme.fastEffects<Float>()
+            val controlsSizeSpec = MintTheme.spec<IntSize>()
+            AnimatedContent(
+                targetState = isSameTaskActive,
+                modifier = Modifier.fillMaxWidth(),
+                transitionSpec = {
+                    (fadeIn(controlsFadeSpec) togetherWith fadeOut(controlsFadeSpec)).using(
+                        SizeTransform(clip = false) { _, _ -> controlsSizeSpec },
+                    )
+                },
+                label = "focus-action-controls",
+            ) { activeControls ->
+                if (!activeControls) {
+                    Button(
+                        onClick = {
+                            if (isOtherTaskActive) {
+                                pendingSwitchTaskId = targetTaskId
+                            } else {
+                                app.focusTimer.start(
+                                    taskId = targetTaskId,
+                                    taskTitle = targetTaskTitle,
+                                    courseId = task?.courseId,
+                                    courseName = course?.name,
+                                    mode = selectedMode,
+                                    workMinutes = workMinutes,
+                                    breakMinutes = breakMinutes,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null)
+                        Spacer(Modifier.size(8.dp))
+                        Text(stringResource(R.string.focus_start))
+                    }
+                } else {
+                    val running = active?.isRunning ?: lastRunning
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            FilledTonalButton(
+                                onClick = { app.focusTimer.togglePauseResume() },
+                                modifier = Modifier.weight(1f).height(50.dp),
                             ) {
-                                FilledTonalButton(
-                                    onClick = { app.focusTimer.togglePauseResume() },
-                                    modifier = Modifier.weight(1f).height(50.dp),
-                                ) {
-                                    Text(stringResource(if (running) R.string.focus_pause else R.string.focus_resume))
-                                }
-                                Button(
-                                    onClick = { handleStopAndSave() },
-                                    modifier = Modifier.weight(1f).height(50.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text(stringResource(R.string.focus_stop_save))
-                                }
+                                Text(stringResource(if (running) R.string.focus_pause else R.string.focus_resume))
                             }
-                            OutlinedButton(
-                                onClick = { confirmCancelOpen = true },
-                                modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
+                            Button(
+                                onClick = { handleStopAndSave() },
+                                modifier = Modifier.weight(1f).height(50.dp),
                             ) {
-                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
                                 Spacer(Modifier.size(6.dp))
-                                Text(stringResource(R.string.focus_cancel))
+                                Text(stringResource(R.string.focus_stop_save))
                             }
+                        }
+                        OutlinedButton(
+                            onClick = { confirmCancelOpen = true },
+                            modifier = Modifier.fillMaxWidth().testTag("focus_cancel_btn"),
+                        ) {
+                            Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(stringResource(R.string.focus_cancel))
                         }
                     }
                 }
@@ -469,23 +531,23 @@ fun FocusTimerScreen(
     }
 
     // Single-active-timer confirmation dialog when switching tasks
-    if (pendingSwitchTaskId != null && task != null && active != null) {
+    if (pendingSwitchTaskId != null && active != null) {
         ConfirmDialog(
             title = stringResource(R.string.focus_switch_task_title),
             text =
                 stringResource(
                     R.string.focus_switch_task_body,
                     timerState.taskTitle.ifBlank { stringResource(R.string.focus_title) },
-                    task.title,
+                    targetTaskTitle,
                 ),
             confirm = stringResource(R.string.focus_switch_task_confirm),
             onConfirm = {
                 scope.launch {
                     app.focusTimer.stopAndSave()
                     app.focusTimer.start(
-                        taskId = task.id,
-                        taskTitle = task.title,
-                        courseId = task.courseId,
+                        taskId = targetTaskId,
+                        taskTitle = targetTaskTitle,
+                        courseId = task?.courseId,
                         courseName = course?.name,
                         mode = selectedMode,
                         workMinutes = workMinutes,
@@ -525,6 +587,22 @@ fun FocusTimerScreen(
             onCreateTask = {
                 taskPickerOpen = false
                 nav.push(Route.TodoEdit())
+            },
+        )
+    }
+
+    if (soundPickerOpen) {
+        FocusAmbientSoundSheet(
+            config = ambientConfig,
+            onDismiss = { soundPickerOpen = false },
+            onSelectSound = { sound ->
+                app.settings.update { it.copy(focusAmbientSound = sound) }
+            },
+            onVolumeChange = { volume ->
+                app.settings.update { it.copy(focusAmbientVolume = volume) }
+            },
+            onMuteOnBreakChange = { muteOnBreak ->
+                app.settings.update { it.copy(focusAmbientMuteOnBreak = muteOnBreak) }
             },
         )
     }
@@ -812,6 +890,152 @@ internal fun FocusTaskPickerSheet(
         }
     }
 }
+
+@Composable
+internal fun FocusAmbientSoundSheet(
+    config: FocusAmbientConfig,
+    onDismiss: () -> Unit,
+    onSelectSound: (FocusAmbientSound) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onMuteOnBreakChange: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val options = FocusAmbientSound.entries
+    val volumePercent = (config.volume * 100f).roundToInt().coerceIn(0, 100)
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.focus_sound_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                options.forEachIndexed { index, sound ->
+                    val selected = config.sound == sound
+                    ExpressiveGroupItem(
+                        index = index,
+                        count = options.size,
+                        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                        modifier =
+                            Modifier
+                                .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
+                                    onSelectSound(sound)
+                                }.testTag("focus_sound_option_${sound.name}"),
+                    ) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(soundLabelRes(sound)),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(soundDescRes(sound)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = scheme.onSecondaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.focus_sound_volume),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.focus_sound_volume_percent, volumePercent),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Slider(
+                    value = config.volume,
+                    onValueChange = onVolumeChange,
+                    valueRange = 0f..1f,
+                    enabled = config.sound != FocusAmbientSound.OFF,
+                    modifier = Modifier.fillMaxWidth().testTag("focus_sound_volume_slider"),
+                )
+            }
+
+            SwitchRow(
+                title = stringResource(R.string.focus_sound_mute_on_break),
+                subtitle = stringResource(R.string.focus_sound_mute_on_break_desc),
+                checked = config.muteOnBreak,
+                enabled = config.sound != FocusAmbientSound.OFF,
+                onChange = onMuteOnBreakChange,
+            )
+        }
+    }
+}
+
+private fun soundLabelRes(sound: FocusAmbientSound): Int =
+    when (sound) {
+        FocusAmbientSound.OFF -> R.string.focus_sound_off
+        FocusAmbientSound.WHITE_NOISE -> R.string.focus_sound_white_noise
+        FocusAmbientSound.PINK_NOISE -> R.string.focus_sound_pink_noise
+        FocusAmbientSound.BROWN_NOISE -> R.string.focus_sound_brown_noise
+        FocusAmbientSound.SOFT_RAIN -> R.string.focus_sound_soft_rain
+        FocusAmbientSound.WIND -> R.string.focus_sound_wind
+    }
+
+private fun soundDescRes(sound: FocusAmbientSound): Int =
+    when (sound) {
+        FocusAmbientSound.OFF -> R.string.focus_sound_off_desc
+        FocusAmbientSound.WHITE_NOISE -> R.string.focus_sound_white_noise_desc
+        FocusAmbientSound.PINK_NOISE -> R.string.focus_sound_pink_noise_desc
+        FocusAmbientSound.BROWN_NOISE -> R.string.focus_sound_brown_noise_desc
+        FocusAmbientSound.SOFT_RAIN -> R.string.focus_sound_soft_rain_desc
+        FocusAmbientSound.WIND -> R.string.focus_sound_wind_desc
+    }
 
 internal fun formatTimerClock(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L) + 999L) / 1_000L
