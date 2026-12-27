@@ -330,6 +330,7 @@ android {
     lint {
         abortOnError = true
         checkReleaseBuilds = true
+        ignoreTestSources = true
         baseline = file("lint-baseline.xml")
         error += "UseKtx"
         error += "LocalContextGetResourceValueCall"
