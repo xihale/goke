@@ -31,6 +31,7 @@ import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import kotlin.math.ceil
 
 enum class LiveClassPhase {
@@ -94,15 +95,26 @@ object LiveClassNotifier {
     internal const val MIN_TIMEOUT_MILLIS = 1_000L
     internal const val PROGRESS_BUCKET_SIZE = 10
     internal const val MIN_PROGRESS_STEP_SECONDS = 5L * 60L
+    private const val PHASE_ALARM_WINDOW_MILLIS = 60_000L
     private const val PROGRESS_ALARM_WINDOW_MILLIS = 60_000L
     private const val REFRESH_BUFFER_MILLIS = 1_000L
     private const val REFRESH_HORIZON_DAYS = 7L
+    private const val NO_ALARM_SCHEDULED = -1L
 
     private val postLock = Any()
     private val receiverLock = Any()
 
+    private data class ScreenRefreshStamp(
+        val minute: LocalDateTime,
+        val zoneId: ZoneId,
+        val interactive: Boolean,
+    )
+
     @Volatile
     private var lastPostedKey: LiveClassPostedKey? = null
+    private var lastScheduledPhaseTriggerAtMillis: Long? = null
+    private var lastScheduledProgressTriggerAtMillis: Long? = null
+    private var lastScreenRefreshStamp: ScreenRefreshStamp? = null
 
     private var screenStateReceiver: BroadcastReceiver? = null
     private var screenStateReceiverCtx: Context? = null
@@ -154,9 +166,39 @@ object LiveClassNotifier {
             zoneId = zoneId,
         )
 
+    internal fun clearScheduledAlarmCache() {
+        synchronized(postLock) {
+            lastScheduledPhaseTriggerAtMillis = null
+            lastScheduledProgressTriggerAtMillis = null
+            lastScreenRefreshStamp = null
+        }
+    }
+
+    internal fun clearFiredAlarmCache(action: String?) {
+        synchronized(postLock) {
+            when (action) {
+                ACTION_REFRESH -> {
+                    lastScheduledPhaseTriggerAtMillis = null
+                }
+
+                ACTION_REFRESH_PROGRESS -> {
+                    lastScheduledProgressTriggerAtMillis = null
+                }
+
+                else -> {
+                    lastScheduledPhaseTriggerAtMillis = null
+                    lastScheduledProgressTriggerAtMillis = null
+                }
+            }
+        }
+    }
+
     internal fun resetPostedStateForTest(ctx: Context? = null) {
         synchronized(postLock) {
             lastPostedKey = null
+            lastScheduledPhaseTriggerAtMillis = null
+            lastScheduledProgressTriggerAtMillis = null
+            lastScreenRefreshStamp = null
         }
         unregisterScreenStateReceiver(ctx)
         clockNow = { LocalDateTime.now() }
@@ -198,9 +240,11 @@ object LiveClassNotifier {
         val todayOcc = todayOccurrences.firstOrNull { it.end.isAfter(now) }
         val occurrences: List<CourseOccurrence>
         val occ: CourseOccurrence
+        val expandedFutureHorizon: Boolean
         if (todayOcc != null) {
             occurrences = todayOccurrences
             occ = todayOcc
+            expandedFutureHorizon = false
         } else {
             val futureOccurrences =
                 CourseExpander.occurrences(
@@ -214,15 +258,41 @@ object LiveClassNotifier {
                 futureOccurrences.firstOrNull { it.end.isAfter(now) }
                     ?: return LiveClassEvaluation(state = null, nextPhaseBoundaryAt = null)
             occurrences = futureOccurrences
+            expandedFutureHorizon = true
         }
 
         val safeLeadMinutes = leadWindowMinutes.coerceAtLeast(1)
         val leadStart = occ.start.minusMinutes(safeLeadMinutes.toLong())
         val nextPhaseBoundaryAt =
             when {
-                now.isBefore(leadStart) -> leadStart
-                now.isBefore(occ.start) -> occ.start
-                else -> occ.end
+                now.isBefore(leadStart) -> {
+                    leadStart
+                }
+
+                now.isBefore(occ.start) -> {
+                    occ.start
+                }
+
+                else -> {
+                    val nextOcc =
+                        occurrences.firstOrNull { it.end.isAfter(occ.end) }
+                            ?: if (!expandedFutureHorizon) {
+                                CourseExpander
+                                    .occurrences(
+                                        semester = sem,
+                                        courses = live.courses,
+                                        exceptions = live.exceptions,
+                                        from = today.plusDays(1),
+                                        to = today.plusDays(REFRESH_HORIZON_DAYS),
+                                    ).firstOrNull { it.end.isAfter(occ.end) }
+                            } else {
+                                null
+                            }
+                    nextOcc?.let { upcoming ->
+                        val nextLeadStart = upcoming.start.minusMinutes(safeLeadMinutes.toLong())
+                        if (nextLeadStart.isAfter(occ.end)) nextLeadStart else occ.end
+                    }
+                }
             }
         val nextProgressStepAt =
             when {
@@ -379,10 +449,11 @@ object LiveClassNotifier {
     }
 
     /**
-     * 计算下一次需要唤醒切换阶段的时间边界（仅限 `leadStart` / `occ.start` / `occ.end`）：
+     * 计算下一次需要切换阶段的时间边界（`leadStart` / `occ.start` / `occ.end` 或下节课 `leadStart`）：
      * - 尚未进入课前窗口：在 `occ.start - leadWindowMinutes` 触发，展示「即将上课」
      * - 即将上课阶段：在 `occ.start` 触发，切换为「上课中」
-     * - 上课中阶段：在 `occ.end` 触发，撤回或切换下一节
+     * - 上课中阶段：若下节课在 `occ.end + leadWindowMinutes` 内开始则在 `occ.end` 切换；
+     *   否则依赖通知 `setTimeoutAfter` 自动撤回，并直接预约下节课的 `leadStart`（视野内无后续课程时返回 null）
      */
     internal fun nextRefreshAt(
         snap: Snapshot,
@@ -392,7 +463,7 @@ object LiveClassNotifier {
 
     /**
      * 根据最新课表快照刷新实时课程通知，并分别预约：
-     * - 阶段边界（`leadStart` / `occ.start` / `occ.end`）的 `RTC_WAKEUP` 闹钟；
+     * - 阶段边界的非唤醒 `RTC` 闹钟；
      * - 亮屏且通知激活时的非唤醒 `RTC` 中间进度刷新闹钟。
      * 挂起并切至 [dispatcher]（默认 [Dispatchers.Default]）执行，避免课程展开与通知/闹钟 Binder 调用阻塞主线程；
      * 当 [enabled] 为 false 或当前无进行中/即将开始的课程时，自动清除已有通知并注销亮屏监听。
@@ -420,7 +491,12 @@ object LiveClassNotifier {
                 val evaluation = evaluate(snap, now)
                 val state = evaluation.state
                 if (state == null) {
-                    dismiss(ctx)
+                    lastPostedKey = null
+                    runCatching { NotificationManagerCompat.from(ctx).cancel(NOTIFY_LIVE_CLASS_ID) }
+                    if (lastScheduledProgressTriggerAtMillis != NO_ALARM_SCHEDULED) {
+                        cancelProgressRefresh(ctx)
+                    }
+                    unregisterScreenStateReceiver(ctx)
                     scheduleRefreshAt(ctx, evaluation.nextPhaseBoundaryAt, zoneId)
                     return@withContext null
                 }
@@ -469,19 +545,26 @@ object LiveClassNotifier {
         zoneId: ZoneId,
     ) {
         if (nextPhaseBoundaryAt == null) {
-            cancelPhaseBoundaryRefresh(ctx)
+            if (lastScheduledPhaseTriggerAtMillis != NO_ALARM_SCHEDULED) {
+                cancelPhaseBoundaryRefresh(ctx)
+            }
             return
         }
         val triggerAtMillis = nextPhaseBoundaryAt.atZone(zoneId).toInstant().toEpochMilli() + REFRESH_BUFFER_MILLIS
+        if (lastScheduledPhaseTriggerAtMillis == triggerAtMillis) return
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = refreshPendingIntent(ctx)
-        runCatching {
-            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
-            if (canExact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
-            }
+        val scheduled =
+            runCatching {
+                val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+                if (canExact) {
+                    am.setExact(AlarmManager.RTC, triggerAtMillis, pi)
+                } else {
+                    am.setWindow(AlarmManager.RTC, triggerAtMillis, PHASE_ALARM_WINDOW_MILLIS, pi)
+                }
+            }.isSuccess
+        if (scheduled) {
+            lastScheduledPhaseTriggerAtMillis = triggerAtMillis
         }
     }
 
@@ -491,30 +574,52 @@ object LiveClassNotifier {
         zoneId: ZoneId,
     ) {
         if (nextProgressStepAt == null || !isInteractive(ctx)) {
-            cancelProgressRefresh(ctx)
+            if (lastScheduledProgressTriggerAtMillis != NO_ALARM_SCHEDULED) {
+                cancelProgressRefresh(ctx)
+            }
             return
         }
         val triggerAtMillis = nextProgressStepAt.atZone(zoneId).toInstant().toEpochMilli() + REFRESH_BUFFER_MILLIS
+        if (lastScheduledProgressTriggerAtMillis == triggerAtMillis) return
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = progressRefreshPendingIntent(ctx)
-        runCatching {
-            am.setWindow(AlarmManager.RTC, triggerAtMillis, PROGRESS_ALARM_WINDOW_MILLIS, pi)
+        val scheduled =
+            runCatching {
+                am.setWindow(AlarmManager.RTC, triggerAtMillis, PROGRESS_ALARM_WINDOW_MILLIS, pi)
+            }.isSuccess
+        if (scheduled) {
+            lastScheduledProgressTriggerAtMillis = triggerAtMillis
         }
     }
 
     internal fun cancelScheduledRefresh(ctx: Context) {
-        cancelPhaseBoundaryRefresh(ctx)
-        cancelProgressRefresh(ctx)
+        synchronized(postLock) {
+            cancelPhaseBoundaryRefresh(ctx)
+            cancelProgressRefresh(ctx)
+            lastScheduledPhaseTriggerAtMillis = null
+            lastScheduledProgressTriggerAtMillis = null
+            lastScreenRefreshStamp = null
+        }
     }
 
     private fun cancelPhaseBoundaryRefresh(ctx: Context) {
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        runCatching { am.cancel(refreshPendingIntent(ctx)) }
+        synchronized(postLock) {
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            if (am != null) {
+                runCatching { am.cancel(refreshPendingIntent(ctx)) }
+            }
+            lastScheduledPhaseTriggerAtMillis = NO_ALARM_SCHEDULED
+        }
     }
 
     internal fun cancelProgressRefresh(ctx: Context) {
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        runCatching { am.cancel(progressRefreshPendingIntent(ctx)) }
+        synchronized(postLock) {
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            if (am != null) {
+                runCatching { am.cancel(progressRefreshPendingIntent(ctx)) }
+            }
+            lastScheduledProgressTriggerAtMillis = NO_ALARM_SCHEDULED
+        }
     }
 
     private fun refreshPendingIntent(ctx: Context): PendingIntent =
@@ -545,12 +650,31 @@ object LiveClassNotifier {
                     ) {
                         when (intent?.action) {
                             Intent.ACTION_SCREEN_OFF -> {
-                                cancelProgressRefresh(context)
+                                synchronized(postLock) {
+                                    lastScreenRefreshStamp = null
+                                    cancelProgressRefresh(context)
+                                }
                             }
 
                             Intent.ACTION_SCREEN_ON,
                             Intent.ACTION_USER_PRESENT,
                             -> {
+                                val stamp =
+                                    ScreenRefreshStamp(
+                                        minute = clockNow().truncatedTo(ChronoUnit.MINUTES),
+                                        zoneId = clockZone(),
+                                        interactive = isInteractive(context),
+                                    )
+                                val shouldSkip =
+                                    synchronized(postLock) {
+                                        if (lastScreenRefreshStamp == stamp) {
+                                            true
+                                        } else {
+                                            lastScreenRefreshStamp = stamp
+                                            false
+                                        }
+                                    }
+                                if (shouldSkip) return
                                 val app = context.applicationContext as? GokeApp ?: return
                                 app.scope.launch {
                                     if (!app.repo.ready.value) {
