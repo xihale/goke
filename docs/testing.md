@@ -6,6 +6,7 @@
 ./gradlew :core:test                                       # 纯 JVM 单元测试（JUnit 5，默认排除 @Tag("benchmark")）
 ./gradlew :core:benchmarkTest                              # :core 纯 JVM 微基准测试（显式运行 @Tag("benchmark")，不纳入 CI 门禁）
 ./gradlew :app:testDebugUnitTest                           # Robolectric 渲染冒烟 + 截图输出 app/build/shots/
+./gradlew :app:testDebugUnitTest --tests app.goke.ui.TimetableTopBarLayoutTest  # 课表顶栏周次、日期与返回本周入口，截图见 app/build/shots/timetable_toolbar_*.png
 ./gradlew :app:lintDebug                                   # Android Lint 静态检查（严格模式，基线见 app/lint-baseline.xml）
 ./gradlew :app:assembleDebug                               # Debug APK（包名 app.goke.debug）
 ./gradlew :benchmark:compileBenchmarkKotlin                # 编译 Macrobenchmark 模块源码

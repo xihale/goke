@@ -398,38 +398,14 @@ internal fun calcTimetableNowBarSpan(
     return startX to endX
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-internal enum class TimetableTopBarLayout {
-    /** 宽屏：标题 + 「回到本周」+ 4 个操作按钮全部平铺。 */
-    EXPANDED,
-
-    /** 常规/较窄屏：保留「新建」+「课表设置」+「更多」菜单，完整显示「回到本周」。 */
-    COMPACT_OVERFLOW,
-
-    /** 窄屏或大字号：保留「新建」+「更多」菜单，紧凑边距与「本周」短胶囊。 */
-    NARROW_OVERFLOW,
-
-    /** 极窄分屏或超大字号：全部操作收进「更多」菜单，优先保证周次与日期完整可读。 */
-    ULTRA_NARROW_OVERFLOW,
-}
-
-internal fun resolveTimetableTopBarLayout(
-    containerWidth: Dp,
-    fontScale: Float,
-): TimetableTopBarLayout {
-    val scale = fontScale.coerceAtLeast(1f)
-    val titleMinWidth = 86.dp * scale + 26.dp
-    val fullBackPillWidth = 52.dp * scale + 24.dp
-    val compactBackPillWidth = 26.dp * scale + 20.dp
-    val expandedNeeded = 24.dp + titleMinWidth + 8.dp + fullBackPillWidth + 192.dp
-    val compactNeeded = 24.dp + titleMinWidth + 8.dp + fullBackPillWidth + 96.dp
-    val narrowNeeded = 16.dp + titleMinWidth + 6.dp + compactBackPillWidth + 96.dp
-    return when {
-        containerWidth >= expandedNeeded -> TimetableTopBarLayout.EXPANDED
-        containerWidth >= compactNeeded -> TimetableTopBarLayout.COMPACT_OVERFLOW
-        containerWidth >= narrowNeeded -> TimetableTopBarLayout.NARROW_OVERFLOW
-        else -> TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW
-    }
+private data class TimetableTopBarLayout(
+    val compact: Boolean,
+    val actionSlots: Int,
+) {
+    val startPadding = if (compact) 12.dp else 16.dp
+    val endPadding = if (compact) 4.dp else 8.dp
+    val gap = if (compact) 6.dp else 8.dp
+    val pillPadding = if (compact) 8.dp else 10.dp
 }
 
 @Composable
@@ -731,13 +707,38 @@ fun TimetableScreen() {
         }
     var measuredWidthPx by remember { mutableIntStateOf(0) }
     val containerWidth = if (measuredWidthPx > 0) with(density) { measuredWidthPx.toDp() } else fallbackWidth
-    val topBarLayout = resolveTimetableTopBarLayout(containerWidth, density.fontScale)
-    val compactHeader =
-        topBarLayout == TimetableTopBarLayout.NARROW_OVERFLOW ||
-            topBarLayout == TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW
     val wallpaperBackdrop = rememberLiquidGlassBackdrop()
     val hasWallpaper = settings.timetableCardStyle.hasWallpaper
     val backToThisWeekDesc = stringResource(R.string.back_to_this_week)
+    val shortBackLabel = stringResource(R.string.bucket_this_week)
+    val weekStyle = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum")
+    val dateStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+    val backStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
+    // 按等宽数字的最长周次、日期范围和返回按钮预留空间，翻周时右侧操作保持原位。
+    val weekSample = stringResource(R.string.week_n, sem.totalWeeks)
+    val dateSample = stringResource(R.string.fmt_range_md, 12, 24, 12, 30)
+    val measurer = rememberTextMeasurer()
+    val topBarLayout =
+        remember(containerWidth, measurer, weekSample, dateSample, weekStyle, dateStyle, backStyle, backToThisWeekDesc, shortBackLabel) {
+            with(density) {
+                val weekWidth = measurer.measure(weekSample, weekStyle).size.width + 2.dp.roundToPx() + 18.dp.roundToPx() + 4.dp.roundToPx()
+                val titleWidth = maxOf(weekWidth, measurer.measure(dateSample, dateStyle).size.width)
+
+                fun layout(compact: Boolean): TimetableTopBarLayout {
+                    val bar = TimetableTopBarLayout(compact, 0)
+                    val label = if (compact) shortBackLabel else backToThisWeekDesc
+                    val pillWidth = measurer.measure(label, backStyle).size.width + 2 * bar.pillPadding.roundToPx()
+                    val available = containerWidth.roundToPx() - bar.startPadding.roundToPx() - bar.endPadding.roundToPx() - bar.gap.roundToPx()
+                    return bar.copy(actionSlots = (available - titleWidth - pillWidth) / 48.dp.roundToPx())
+                }
+                layout(compact = false).takeIf { it.actionSlots >= 4 } ?: layout(compact = true)
+            }
+        }
+    val actionSlots = topBarLayout.actionSlots
+    val canReturn = syncDiff == null && viewedWeek != currentWeek && currentWeek in 1..sem.totalWeeks
+    val returnToWeek: () -> Unit = {
+        scope.launch { if (reduce) pager.scrollToPage(currentWeek - 1) else pager.animateScrollToPage(currentWeek - 1) }
+    }
     Box(Modifier.fillMaxSize()) {
         if (hasWallpaper) {
             Box(Modifier.fillMaxSize().liquidGlassSource(wallpaperBackdrop)) {
@@ -759,17 +760,14 @@ fun TimetableScreen() {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(64.dp)
-                        .padding(
-                            start = if (compactHeader) 12.dp else 16.dp,
-                            end = if (compactHeader) 4.dp else 8.dp,
-                        ),
+                        .heightIn(min = 64.dp)
+                        .padding(start = topBarLayout.startPadding, end = topBarLayout.endPadding),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
                         Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (compactHeader) 6.dp else 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(topBarLayout.gap),
                     ) {
                         val weekChevronRotation by animateFloatAsState(
                             targetValue = if (showWeekPicker) 180f else 0f,
@@ -798,7 +796,7 @@ fun TimetableScreen() {
                                     Text(
                                         stringResource(R.string.week_n, p + 1),
                                         modifier = Modifier.weight(1f, fill = false),
-                                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                        style = weekStyle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -811,7 +809,7 @@ fun TimetableScreen() {
                                 }
                                 Text(
                                     stringResource(R.string.fmt_range_md, cal.weekStart(p + 1).monthValue, cal.weekStart(p + 1).dayOfMonth, cal.weekEnd(p + 1).monthValue, cal.weekEnd(p + 1).dayOfMonth),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    style = dateStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -819,7 +817,7 @@ fun TimetableScreen() {
                             }
                         }
                         AnimatedVisibility(
-                            visible = syncDiff == null && pager.currentPage + 1 != currentWeek && currentWeek in 1..sem.totalWeeks,
+                            visible = canReturn && actionSlots >= 1,
                             enter = fadeIn(MintTheme.effects()) + expandHorizontally(MintTheme.spec()),
                             exit = fadeOut(MintTheme.effects()) + shrinkHorizontally(MintTheme.spec()),
                         ) {
@@ -834,16 +832,14 @@ fun TimetableScreen() {
                                             it.background(MaterialTheme.colorScheme.primaryContainer)
                                         }
                                     }.semantics {
-                                        if (compactHeader) contentDescription = backToThisWeekDesc
-                                    }.mintClickable(pressedScale = 0.96f, role = Role.Button) {
-                                        scope.launch { if (reduce) pager.scrollToPage(currentWeek - 1) else pager.animateScrollToPage(currentWeek - 1) }
-                                    }.padding(horizontal = if (compactHeader) 8.dp else 10.dp, vertical = 6.dp),
+                                        if (topBarLayout.compact) contentDescription = backToThisWeekDesc
+                                    }.mintClickable(pressedScale = 0.96f, role = Role.Button) { returnToWeek() }
+                                    .padding(horizontal = topBarLayout.pillPadding, vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    if (compactHeader) stringResource(R.string.bucket_this_week) else backToThisWeekDesc,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
+                                    if (topBarLayout.compact) shortBackLabel else backToThisWeekDesc,
+                                    style = backStyle,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     softWrap = false,
@@ -861,7 +857,7 @@ fun TimetableScreen() {
                         ) {
                             Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
                         }
-                    } else if (topBarLayout == TimetableTopBarLayout.EXPANDED) {
+                    } else if (actionSlots >= 7) {
                         IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
                         IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
                         IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
@@ -870,11 +866,13 @@ fun TimetableScreen() {
                         IconButton(onClick = { showDayOverrideSheet = true }) { Icon(Icons.Rounded.DateRange, stringResource(R.string.day_override_menu_title)) }
                         IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                     } else {
-                        IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
-                        if (topBarLayout != TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
+                        if (actionSlots >= 2) {
+                            IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
+                        }
+                        if (actionSlots >= 3) {
                             IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                         }
-                        if (topBarLayout == TimetableTopBarLayout.COMPACT_OVERFLOW) {
+                        if (actionSlots >= 4) {
                             IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                         }
                         Box {
@@ -883,6 +881,26 @@ fun TimetableScreen() {
                             }
                             // ui-lint-ok: 顶栏溢出菜单
                             DropdownMenu(showMoreMenu, { showMoreMenu = false }, properties = noFocusPopup) {
+                                if (canReturn && actionSlots < 1) {
+                                    DropdownMenuItem(
+                                        text = { Text(backToThisWeekDesc) },
+                                        leadingIcon = { Icon(Icons.Rounded.CalendarToday, null) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            returnToWeek()
+                                        },
+                                    )
+                                }
+                                if (actionSlots < 2) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.global_search_open)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            nav.openGlobalSearch()
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.timetable_switcher_title)) },
                                     leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
@@ -891,7 +909,7 @@ fun TimetableScreen() {
                                         showSwitcherSheet = true
                                     },
                                 )
-                                if (topBarLayout == TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
+                                if (actionSlots < 3) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.new_course)) },
                                         leadingIcon = { Icon(Icons.Rounded.Add, null) },
@@ -901,7 +919,7 @@ fun TimetableScreen() {
                                         },
                                     )
                                 }
-                                if (topBarLayout != TimetableTopBarLayout.COMPACT_OVERFLOW) {
+                                if (actionSlots < 4) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.timetable_quick_settings)) },
                                         leadingIcon = { Icon(Icons.Rounded.Tune, null) },
