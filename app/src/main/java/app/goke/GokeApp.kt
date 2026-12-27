@@ -283,23 +283,6 @@ open class GokeApp : Application() {
                     }
                 }
             }
-            launch {
-                calendarSync.state
-                    .map { it.prefs.enabled }
-                    .distinctUntilChanged()
-                    .collect {
-                        calendarSync.updateObserving(uiActive.value)
-                        PeriodicSync.followCalendar(this@GokeApp, it)
-                    }
-            }
-            launch {
-                webDavSync.state
-                    .map { it.prefs.enabled && it.prefs.isConfigured }
-                    .distinctUntilChanged()
-                    .collect { enabled ->
-                        PeriodicSync.followWebDav(this@GokeApp, enabled)
-                    }
-            }
             // 本地数据有变化后，稍后触发系统日历对账、WebDAV 防抖同步与勤工俭学本地 → 云端双向同步钩子
             launch {
                 var isInitial = true
@@ -428,6 +411,23 @@ open class GokeApp : Application() {
         repair.hydrate()
         scope.launch { calendarSubscriptions.ensureLoaded() }
         jxfw.ensureAlarm()
+        scope.launch {
+            calendarSync.state
+                .map { it.prefs.enabled }
+                .distinctUntilChanged()
+                .collect {
+                    calendarSync.updateObserving(uiActive.value)
+                    PeriodicSync.followCalendar(this@GokeApp, it)
+                }
+        }
+        scope.launch {
+            webDavSync.state
+                .map { it.prefs.enabled && it.prefs.isConfigured }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    PeriodicSync.followWebDav(this@GokeApp, enabled)
+                }
+        }
         scope.launch {
             hotWater.state
                 .map { it.isBound && it.config.arrearsTodoEnabled }

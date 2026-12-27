@@ -85,10 +85,18 @@ class PeriodicSyncTest {
         val periodicity = periodicWork.periodicityInfo
         assertNotNull(periodicity)
         assertEquals(TimeUnit.HOURS.toMillis(6), periodicity!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(1), periodicity.flexIntervalMillis)
     }
 
     @Test
     fun followCalendarMigratesExisting15MinuteWorkViaUpdate() {
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        sp
+            .edit()
+            .remove(PeriodicSync.KEY_CAL_SYNC_ENABLED)
+            .remove(PeriodicSync.KEY_CAL_SCHEDULE_VERSION)
+            .commit()
+
         val legacyRequest =
             PeriodicWorkRequestBuilder<CalendarSyncWorker>(15, TimeUnit.MINUTES)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
@@ -102,7 +110,7 @@ class PeriodicSyncTest {
         assertEquals(TimeUnit.MINUTES.toMillis(15), before.periodicityInfo!!.repeatIntervalMillis)
         assertFalse(before.constraints.requiresBatteryNotLow())
 
-        PeriodicSync.followCalendar(app, enabled = true)
+        assertTrue(PeriodicSync.followCalendar(app, enabled = true))
 
         val afterInfos = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_WORK_NAME).get()
         assertEquals(1, afterInfos.size)
@@ -110,7 +118,72 @@ class PeriodicSyncTest {
         assertEquals(before.id, after.id)
         assertEquals(WorkInfo.State.ENQUEUED, after.state)
         assertEquals(TimeUnit.HOURS.toMillis(6), after.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(1), after.periodicityInfo!!.flexIntervalMillis)
         assertTrue(after.constraints.requiresBatteryNotLow())
+        assertEquals(PeriodicSync.CAL_SCHEDULE_VERSION, sp.getInt(PeriodicSync.KEY_CAL_SCHEDULE_VERSION, 0))
+    }
+
+    @Test
+    fun followCalendarMigratesLegacyNoFlexWorkOnceAndSkipsIdempotentUpdates() {
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        sp
+            .edit()
+            .remove(PeriodicSync.KEY_CAL_SYNC_ENABLED)
+            .remove(PeriodicSync.KEY_CAL_SCHEDULE_VERSION)
+            .commit()
+
+        val legacyNoFlex =
+            PeriodicWorkRequestBuilder<CalendarSyncWorker>(6, TimeUnit.HOURS)
+                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+                .build()
+        workManager
+            .enqueueUniquePeriodicWork(PeriodicSync.CAL_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, legacyNoFlex)
+            .result
+            .get()
+        val before = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_WORK_NAME).get().single()
+        assertEquals(TimeUnit.HOURS.toMillis(6), before.periodicityInfo!!.flexIntervalMillis)
+
+        // First call migrates legacy 6h no-flex work to 6h/1h flex and persists guard state + version
+        assertTrue(PeriodicSync.followCalendar(app, enabled = true))
+        val migrated = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_WORK_NAME).get().single()
+        assertEquals(before.id, migrated.id)
+        assertEquals(TimeUnit.HOURS.toMillis(6), migrated.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(1), migrated.periodicityInfo!!.flexIntervalMillis)
+        assertTrue(sp.getBoolean(PeriodicSync.KEY_CAL_SYNC_ENABLED, false))
+        assertEquals(PeriodicSync.CAL_SCHEDULE_VERSION, sp.getInt(PeriodicSync.KEY_CAL_SCHEDULE_VERSION, 0))
+
+        // Repeat call with enabled = true skips WorkManager completely
+        val probeReq =
+            PeriodicWorkRequestBuilder<CalendarSyncWorker>(2, TimeUnit.HOURS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+                .build()
+        workManager
+            .enqueueUniquePeriodicWork(PeriodicSync.CAL_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, probeReq)
+            .result
+            .get()
+        assertFalse(PeriodicSync.followCalendar(app, enabled = true))
+        val afterIdempotent = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_WORK_NAME).get().single()
+        assertEquals(TimeUnit.HOURS.toMillis(2), afterIdempotent.periodicityInfo!!.repeatIntervalMillis)
+
+        // If schedule version is stale, enabled = true still migrates via UPDATE
+        sp.edit().putInt(PeriodicSync.KEY_CAL_SCHEDULE_VERSION, 1).commit()
+        assertTrue(PeriodicSync.followCalendar(app, enabled = true))
+        val remigrated = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_WORK_NAME).get().single()
+        assertEquals(TimeUnit.HOURS.toMillis(6), remigrated.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(1), remigrated.periodicityInfo!!.flexIntervalMillis)
+
+        // Toggling off cancels work, persists false, and suppresses repeat cancellations
+        assertTrue(PeriodicSync.followCalendar(app, enabled = false))
+        assertFalse(sp.getBoolean(PeriodicSync.KEY_CAL_SYNC_ENABLED, true))
+        assertTrue(workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_WORK_NAME).get().all { it.state == WorkInfo.State.CANCELLED })
+        assertFalse(PeriodicSync.followCalendar(app, enabled = false))
+
+        // Toggling back on re-enqueues work with 1h flex
+        assertTrue(PeriodicSync.followCalendar(app, enabled = true))
+        val reenabled = workManager.getWorkInfosForUniqueWork(PeriodicSync.CAL_WORK_NAME).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, reenabled.state)
+        assertEquals(TimeUnit.HOURS.toMillis(1), reenabled.periodicityInfo!!.flexIntervalMillis)
     }
 
     @Test

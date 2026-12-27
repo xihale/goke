@@ -1,5 +1,6 @@
 package app.goke.hotwater
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -13,6 +14,7 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import app.goke.GokeApp
 import app.goke.SmokeTestApp
 import app.goke.core.campus.HotWaterAdapter
+import app.goke.sync.PeriodicSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -100,6 +102,41 @@ class HotWaterArrearsWorkerTest {
 
         val infos = workManager.getWorkInfosForUniqueWork(HotWaterArrearsWorker.WORK_NAME).get()
         assertTrue(infos.all { it.state == WorkInfo.State.CANCELLED })
+    }
+
+    @Test
+    fun followSkipsIdempotentCallsAndReactsToTransitions() {
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().remove(HotWaterArrearsWorker.KEY_GUARD_ENABLED).commit()
+
+        assertTrue(HotWaterArrearsWorker.follow(app, enabled = false))
+        assertFalse(sp.getBoolean(HotWaterArrearsWorker.KEY_GUARD_ENABLED, true))
+        assertFalse(HotWaterArrearsWorker.follow(app, enabled = false))
+
+        assertTrue(HotWaterArrearsWorker.follow(app, enabled = true))
+        assertTrue(sp.getBoolean(HotWaterArrearsWorker.KEY_GUARD_ENABLED, false))
+
+        val probeReq =
+            PeriodicWorkRequestBuilder<HotWaterArrearsWorker>(2, TimeUnit.HOURS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .build()
+        workManager
+            .enqueueUniquePeriodicWork(HotWaterArrearsWorker.WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, probeReq)
+            .result
+            .get()
+        assertFalse(HotWaterArrearsWorker.follow(app, enabled = true))
+        val afterIdempotent = workManager.getWorkInfosForUniqueWork(HotWaterArrearsWorker.WORK_NAME).get().single()
+        assertEquals(TimeUnit.HOURS.toMillis(2), afterIdempotent.periodicityInfo!!.repeatIntervalMillis)
+
+        assertTrue(HotWaterArrearsWorker.follow(app, enabled = false))
+        assertTrue(workManager.getWorkInfosForUniqueWork(HotWaterArrearsWorker.WORK_NAME).get().all { it.state == WorkInfo.State.CANCELLED })
+        assertFalse(HotWaterArrearsWorker.follow(app, enabled = false))
+
+        assertTrue(HotWaterArrearsWorker.follow(app, enabled = true))
+        val reenabled = workManager.getWorkInfosForUniqueWork(HotWaterArrearsWorker.WORK_NAME).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, reenabled.state)
+        assertEquals(TimeUnit.HOURS.toMillis(6), reenabled.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(1), reenabled.periodicityInfo!!.flexIntervalMillis)
     }
 
     @Test

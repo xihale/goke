@@ -14,6 +14,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.data.McpTokenVault
 import app.goke.data.Settings
+import app.goke.hotwater.HotWaterArrearsWorker
 import app.goke.lanweb.LanWebManager
 import app.goke.mcp.LocalMcpManager
 import app.goke.mcp.McpStore
@@ -154,6 +155,41 @@ class ColdStartGuardTest {
 
         // Subsequent call to cancelLegacyCloudSync is guarded by the persisted flag
         assertFalse(PeriodicSync.cancelLegacyCloudSync(app))
+    }
+
+    @Test
+    fun backgroundColdStartDefersSyncCollectorsUntilForeground() {
+        assertFalse(app.uiActive.value)
+        Thread.sleep(150)
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        assertFalse(
+            "Background cold start must not run calendar WorkManager reconciliation",
+            sp.contains(PeriodicSync.KEY_CAL_SYNC_ENABLED),
+        )
+        assertFalse(
+            "Background cold start must not run WebDAV WorkManager reconciliation",
+            sp.contains(PeriodicSync.KEY_WEBDAV_SYNC_ENABLED),
+        )
+        assertFalse(
+            "Background cold start must not run hot-water WorkManager reconciliation",
+            sp.contains(HotWaterArrearsWorker.KEY_GUARD_ENABLED),
+        )
+
+        // Entering foreground starts deferred collectors and persists initial guard states once
+        app.uiActive.value = true
+        waitUntil {
+            sp.contains(PeriodicSync.KEY_CAL_SYNC_ENABLED) &&
+                sp.contains(PeriodicSync.KEY_WEBDAV_SYNC_ENABLED) &&
+                sp.contains(HotWaterArrearsWorker.KEY_GUARD_ENABLED)
+        }
+        assertFalse(sp.getBoolean(PeriodicSync.KEY_CAL_SYNC_ENABLED, true))
+        assertFalse(sp.getBoolean(PeriodicSync.KEY_WEBDAV_SYNC_ENABLED, true))
+        assertFalse(sp.getBoolean(HotWaterArrearsWorker.KEY_GUARD_ENABLED, true))
+
+        // Repeat calls with unchanged disabled state skip WorkManager
+        assertFalse(PeriodicSync.followCalendar(app, enabled = false))
+        assertFalse(PeriodicSync.followWebDav(app, enabled = false))
+        assertFalse(HotWaterArrearsWorker.follow(app, enabled = false))
     }
 
     @Test

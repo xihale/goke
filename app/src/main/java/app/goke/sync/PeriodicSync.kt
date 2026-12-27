@@ -38,6 +38,10 @@ object PeriodicSync {
     internal const val KEY_SUB_SYNC_INTERVAL_HOURS = "sub_sync_interval_hours"
     private const val SUB_SYNC_INTERVAL_UNSET = -1
     private const val SUB_SYNC_INTERVAL_DISABLED = 0
+    internal const val KEY_CAL_SYNC_ENABLED = "cal_periodic_sync_enabled"
+    internal const val KEY_CAL_SCHEDULE_VERSION = "cal_periodic_schedule_version"
+    internal const val CAL_SCHEDULE_VERSION = 2
+    internal const val KEY_WEBDAV_SYNC_ENABLED = "webdav_periodic_sync_enabled"
     internal const val KEY_WEBDAV_SCHEDULE_VERSION = "webdav_periodic_schedule_version"
     internal const val WEBDAV_SCHEDULE_VERSION = 2
 
@@ -79,24 +83,39 @@ object PeriodicSync {
         return true
     }
 
-    /** 跟随系统日历同步开关排 / 撤后台对账任务（内容触发器 + 6 小时兜底周期任务）。 */
+    /** 跟随系统日历同步开关排 / 撤后台对账任务（内容触发器 + 6 小时兜底周期任务与 1 小时 flex 窗口），并通过偏好守卫跳过幂等重写。 */
     fun followCalendar(
         context: Context,
         enabled: Boolean,
-    ) {
+    ): Boolean {
+        val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        val hasPersisted = sp.contains(KEY_CAL_SYNC_ENABLED)
+        val persistedEnabled = sp.getBoolean(KEY_CAL_SYNC_ENABLED, false)
+        val needsMigration = sp.getInt(KEY_CAL_SCHEDULE_VERSION, 0) < CAL_SCHEDULE_VERSION
+        if (hasPersisted && persistedEnabled == enabled && (!enabled || !needsMigration)) {
+            return false
+        }
         val wm = WorkManager.getInstance(context)
         if (enabled) {
             val req =
-                PeriodicWorkRequestBuilder<CalendarSyncWorker>(6, TimeUnit.HOURS)
+                PeriodicWorkRequestBuilder<CalendarSyncWorker>(6, TimeUnit.HOURS, 1, TimeUnit.HOURS)
                     .setConstraints(fallbackConstraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
                     .build()
             wm.enqueueUniquePeriodicWork(CAL_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
             scheduleContentTrigger(context, ExistingWorkPolicy.KEEP)
+            sp.edit {
+                putBoolean(KEY_CAL_SYNC_ENABLED, true)
+                if (needsMigration) {
+                    putInt(KEY_CAL_SCHEDULE_VERSION, CAL_SCHEDULE_VERSION)
+                }
+            }
         } else {
             wm.cancelUniqueWork(CAL_WORK_NAME)
             wm.cancelUniqueWork(CAL_CONTENT_WORK_NAME)
+            sp.edit { putBoolean(KEY_CAL_SYNC_ENABLED, false) }
         }
+        return true
     }
 
     internal fun scheduleContentTrigger(
@@ -142,15 +161,20 @@ object PeriodicSync {
         return true
     }
 
-    /** 跟随 WebDAV 自动同步开关排 / 撤后台周期同步任务（联网 + 非低电量约束，6 小时周期 + 1 小时 flex 窗口）。 */
+    /** 跟随 WebDAV 自动同步开关排 / 撤后台周期同步任务（联网 + 非低电量约束，6 小时周期 + 1 小时 flex 窗口），并通过偏好守卫跳过幂等重写。 */
     fun followWebDav(
         context: Context,
         enabled: Boolean,
-    ) {
+    ): Boolean {
+        val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        val hasPersisted = sp.contains(KEY_WEBDAV_SYNC_ENABLED)
+        val persistedEnabled = sp.getBoolean(KEY_WEBDAV_SYNC_ENABLED, false)
+        val needsMigration = sp.getInt(KEY_WEBDAV_SCHEDULE_VERSION, 0) < WEBDAV_SCHEDULE_VERSION
+        if (hasPersisted && persistedEnabled == enabled && (!enabled || !needsMigration)) {
+            return false
+        }
         val wm = WorkManager.getInstance(context)
         if (enabled) {
-            val sp = context.getSharedPreferences(GUARD_PREFS_NAME, Context.MODE_PRIVATE)
-            val needsMigration = sp.getInt(KEY_WEBDAV_SCHEDULE_VERSION, 0) < WEBDAV_SCHEDULE_VERSION
             val policy =
                 if (needsMigration) {
                     ExistingPeriodicWorkPolicy.UPDATE
@@ -163,12 +187,17 @@ object PeriodicSync {
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                     .build()
             wm.enqueueUniquePeriodicWork(WEBDAV_WORK_NAME, policy, req)
-            if (needsMigration) {
-                sp.edit { putInt(KEY_WEBDAV_SCHEDULE_VERSION, WEBDAV_SCHEDULE_VERSION) }
+            sp.edit {
+                putBoolean(KEY_WEBDAV_SYNC_ENABLED, true)
+                if (needsMigration) {
+                    putInt(KEY_WEBDAV_SCHEDULE_VERSION, WEBDAV_SCHEDULE_VERSION)
+                }
             }
         } else {
             wm.cancelUniqueWork(WEBDAV_WORK_NAME)
+            sp.edit { putBoolean(KEY_WEBDAV_SYNC_ENABLED, false) }
         }
+        return true
     }
 }
 
