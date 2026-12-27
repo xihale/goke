@@ -226,9 +226,14 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                         f"禁止非零 shadowElevation = {shadow_match.group(1)}.dp（仅 FloatingNavBar / MintFab 允许 3.dp 轻阴影）",
                     )
                 )
-    # 8. Primitive guardrails outside ui/components/
-    in_components = "components" in path.relative_to(UI_DIR).parts
-    if not in_components:
+    # 8. Primitive guardrails outside canonical primitive files (FormKit.kt, Kit.kt)
+    rel_parts = path.relative_to(UI_DIR).parts
+    in_canonical_primitives = (
+        len(rel_parts) >= 2
+        and rel_parts[0] == "components"
+        and path.name in ("FormKit.kt", "Kit.kt")
+    )
+    if not in_canonical_primitives:
         primitive_rules = (
             (
                 "no-raw-m3-input",
@@ -254,6 +259,11 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                 "no-raw-chip",
                 re.compile(r"(?<![.\w])(FilterChip|AssistChip|InputChip|SuggestionChip)\s*\("),
                 "禁止直接使用原始 Material 3 Chip，请改用 InlineTabStrip / SegmentedPill / FlatOptionGroup（确需豁免请加 // ui-lint-ok:）",
+            ),
+            (
+                "no-raw-alert-dialog",
+                re.compile(r"(?<![.\w])(AlertDialog|BasicAlertDialog|Dialog)\s*\("),
+                "禁止直接使用原始 Material 3 AlertDialog / Dialog，请改用 ConfirmDialog / MintAlertDialog（确需豁免请加 // ui-lint-ok:）",
             ),
         )
         for i, line in enumerate(lines, 1):

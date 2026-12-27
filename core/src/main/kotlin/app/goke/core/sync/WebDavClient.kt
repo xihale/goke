@@ -520,47 +520,6 @@ class WebDavClient(
         return extractRemoteAttachmentNames(xml)
     }
 
-    fun uploadAttachment(
-        config: WebDavConfig,
-        fileName: String,
-        plainBytes: ByteArray,
-    ) {
-        require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
-        val passphrase =
-            config.passphrase?.takeIf { it.isNotEmpty() }
-                ?: throw WebDavException(
-                    WebDavErrorCode.CRYPTO_ERROR,
-                    "Passphrase is required to upload encrypted attachments",
-                )
-        if (plainBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
-            throw WebDavException(
-                WebDavErrorCode.NETWORK_ERROR,
-                "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
-            )
-        }
-        val folderUrl = resolveFolderUrl(config)
-        val attachmentsUrl = "${folderUrl}$ATTACHMENTS_DIR_NAME/"
-        ensureCollection(config, folderUrl)
-        ensureCollection(config, attachmentsUrl)
-        val encryptedPayload =
-            try {
-                SyncCrypto.encodeAttachmentBlob(plainBytes, passphrase)
-            } catch (e: SyncCryptoException) {
-                throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
-            }
-        val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
-        val putResp =
-            transport.execute(
-                WebDavHttpRequest(
-                    method = "PUT",
-                    url = "$attachmentsUrl$encodedName",
-                    headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
-                    body = encryptedPayload,
-                ),
-            )
-        checkWriteStatus(putResp)
-    }
-
     fun downloadAttachment(
         config: WebDavConfig,
         fileName: String,

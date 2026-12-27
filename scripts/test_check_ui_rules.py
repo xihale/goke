@@ -140,6 +140,139 @@ class CheckUiRulesReducedMotionTest(unittest.TestCase):
         )
         self.assertEqual(violations, [])
 
+    def _check_snippet_at(self, content: str, rel_subpath: str) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            target_path = ui_dir / rel_subpath
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(target_path, violations)
+            return violations
+
+    def test_flags_raw_dialogs_outside_components(self) -> None:
+        violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                AlertDialog(onDismissRequest = {}, confirmButton = {})
+                BasicAlertDialog(onDismissRequest = {}) {}
+                Dialog(onDismissRequest = {}) {}
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-raw-alert-dialog"), 3)
+
+    def test_allows_mint_dialogs_and_opt_out_and_components(self) -> None:
+        screen_violations = self._check_snippet(
+            """
+            @Composable
+            fun Demo() {
+                ConfirmDialog(title = "t", text = "b", confirm = "ok", onConfirm = {}, onDismiss = {})
+                MintAlertDialog(onDismissRequest = {}, confirmButton = {})
+                // ui-lint-ok: test exemption
+                AlertDialog(onDismissRequest = {}, confirmButton = {})
+            }
+            """
+        )
+        self.assertEqual(screen_violations, [])
+
+        component_violations = self._check_snippet_at(
+            """
+            @Composable
+            fun CustomDialog() {
+                Dialog(onDismissRequest = {}) {}
+            }
+            """,
+            "components/Kit.kt",
+        )
+        self.assertEqual(component_violations, [])
+
+        feature_component_violations = self._check_snippet_at(
+            """
+            @Composable
+            fun CustomViewer() {
+                Dialog(onDismissRequest = {}) {}
+            }
+            """,
+            "components/ImageViewerDialog.kt",
+        )
+        self.assertEqual([v[0] for v in feature_component_violations], ["no-raw-alert-dialog"])
+
+
+class CheckUiRulesComponentPrimitivesTest(unittest.TestCase):
+    def _check_component(self, content: str, filename: str) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            comp_path = ui_dir / "components" / filename
+            comp_path.parent.mkdir(parents=True, exist_ok=True)
+            comp_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(comp_path, violations)
+            return violations
+
+    def test_flags_raw_outlined_text_field_in_feature_component(self) -> None:
+        violations = self._check_component(
+            """
+            @Composable
+            fun FeedbackBottomSheet() {
+                OutlinedTextField(value = "", onValueChange = {})
+            }
+            """,
+            filename="FeedbackBottomSheet.kt",
+        )
+        rules = [v[0] for v in violations]
+        self.assertIn("no-raw-m3-input", rules)
+
+    def test_exempts_canonical_primitive_files(self) -> None:
+        formkit_violations = self._check_component(
+            """
+            @Composable
+            fun TonalField() {
+                BasicTextField(value = "", onValueChange = {})
+            }
+            """,
+            filename="FormKit.kt",
+        )
+        self.assertEqual(formkit_violations, [])
+
+        kit_violations = self._check_component(
+            """
+            @Composable
+            fun MintScreen() {
+                DropdownMenu(expanded = false, onDismissRequest = {}) {}
+            }
+            """,
+            filename="Kit.kt",
+        )
+        self.assertEqual(kit_violations, [])
+
+    def test_supports_opt_out_in_feature_component(self) -> None:
+        violations = self._check_component(
+            """
+            @Composable
+            fun OverflowMenu() {
+                // ui-lint-ok: legitimate overflow menu
+                DropdownMenu(expanded = false, onDismissRequest = {}) {}
+            }
+            """,
+            filename="CourseSheet.kt",
+        )
+        self.assertEqual(violations, [])
+
 
 if __name__ == "__main__":
     unittest.main()

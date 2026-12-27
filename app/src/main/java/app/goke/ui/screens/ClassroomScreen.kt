@@ -89,11 +89,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -2236,11 +2236,11 @@ private fun ClassroomRoomScheduleView(
 
     val resources = LocalResources.current
     val density = LocalDensity.current
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
     val fallbackWidth =
         with(density) {
-            val dmWidth = resources.displayMetrics.widthPixels
-            if (dmWidth > 0) dmWidth.toDp() else screenWidthDp
+            val widthPx = if (windowWidthPx > 0) windowWidthPx else resources.displayMetrics.widthPixels
+            widthPx.coerceAtLeast(0).toDp()
         }
     var measuredWidthPx by remember { mutableIntStateOf(0) }
     val gridWidth = if (measuredWidthPx > 0) with(density) { measuredWidthPx.toDp() } else fallbackWidth

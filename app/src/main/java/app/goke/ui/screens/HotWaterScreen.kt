@@ -655,6 +655,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                     onClick = {
                         confirmUnbind = false
                         app.hotWater.unbind()
+                        app.hotWaterBillsCache.clear()
                     },
                 ) {
                     Text(

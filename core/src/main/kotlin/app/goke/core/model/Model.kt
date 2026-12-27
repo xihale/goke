@@ -226,10 +226,7 @@ data class Attachment(
     val mime: String,
     /** 私有 attachments 目录下的文件名（不含路径）；换设备同步时文件本体不会跟过来。 */
     val file: String,
-) {
-    val hasSafeFileName: Boolean
-        get() = isSafeAttachmentFileName(file)
-}
+)
 
 @Serializable
 @SerialName("task")

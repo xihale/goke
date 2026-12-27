@@ -13,6 +13,10 @@ import org.robolectric.annotation.Config
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.net.ssl.SSLHandshakeException
 
 @RunWith(RobolectricTestRunner::class)
@@ -119,5 +123,32 @@ class PortalReachabilityCheckerTest {
         assertFalse(summary.contains("eyJhbGciOiJIUzI1NiJ9"))
         assertFalse(summary.contains("/data/user/0/app.goke"))
         assertFalse(summary.contains("JxfwClient.kt:42"))
+    }
+
+    @Test
+    fun diagnosticSummaryFormatsCheckedAtTimestampWithAsciiDigits() {
+        val checkedAtMs = 1_700_000_000_000L
+        val expectedCheckedAt =
+            DateTimeFormatter
+                .ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .format(Instant.ofEpochMilli(checkedAtMs).atZone(ZoneId.systemDefault()))
+        val snapshot = PortalCheckSnapshot(checkedAtMs = checkedAtMs)
+
+        val previousLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            val summary = PortalDiagnosticsFormatter.formatSummary(snapshot = snapshot, networkSummary = "WIFI")
+            assertTrue(summary.contains("CheckedAt: $expectedCheckedAt"))
+            assertTrue(Regex("""CheckedAt: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}""").containsMatchIn(summary))
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
+
+        val uncheckedSummary =
+            PortalDiagnosticsFormatter.formatSummary(
+                snapshot = PortalCheckSnapshot(checkedAtMs = null),
+                networkSummary = "WIFI",
+            )
+        assertTrue(uncheckedSummary.contains("CheckedAt: not_checked"))
     }
 }

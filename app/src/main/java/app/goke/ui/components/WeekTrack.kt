@@ -458,6 +458,60 @@ fun WeekRangeTrack(
                                 var totalDx = 0f
                                 var totalDy = 0f
 
+                                fun applyDragPosition(
+                                    x: Float,
+                                    forceEmit: Boolean,
+                                ) {
+                                    val rawWeek =
+                                        WeekTrackMath.xToWeekFloat(
+                                            x,
+                                            trackStartX,
+                                            trackEndX,
+                                            minW,
+                                            maxW,
+                                        )
+                                    val detented =
+                                        WeekTrackMath.applyMagneticDetent(
+                                            rawWeek,
+                                            minW,
+                                            maxW,
+                                            strength = 0.35f,
+                                        )
+                                    scope.launch {
+                                        activeDragWeekAnim.snapTo(detented)
+                                    }
+                                    val curWeek = rawWeek.roundToInt().coerceIn(minW, maxW)
+                                    val weekChanged = curWeek != lastDragWeek
+                                    if (weekChanged) {
+                                        lastDragWeek = curWeek
+                                        currentHaptic.performHapticFeedback(
+                                            HapticFeedbackType.TextHandleMove,
+                                        )
+                                    }
+                                    if (forceEmit || weekChanged) {
+                                        activeHoveredWeek = curWeek
+                                        val endpoint = dragEndpoint
+                                        if (endpoint != null) {
+                                            lastGrabbedHandle = curWeek to endpoint.second
+                                        }
+                                        val updated =
+                                            endpoint?.let { (seg, draggingStart) ->
+                                                WeekTrackMath.adjustSegmentEndpoint(
+                                                    baseWeeks,
+                                                    seg,
+                                                    draggingStart,
+                                                    curWeek,
+                                                )
+                                            } ?: WeekTrackMath.applyDragRange(
+                                                baseWeeks,
+                                                startWeek,
+                                                curWeek,
+                                                dragAdding,
+                                            )
+                                        currentOnChange(updated)
+                                    }
+                                }
+
                                 try {
                                     while (true) {
                                         val event = awaitPointerEvent()
@@ -498,27 +552,9 @@ fun WeekRangeTrack(
                                                         val containing = segs.firstOrNull { startWeek in it }
                                                         containing == null || containing.first == containing.last
                                                     }
-                                                val rawWeek =
-                                                    WeekTrackMath.xToWeekFloat(
-                                                        change.position.x,
-                                                        trackStartX,
-                                                        trackEndX,
-                                                        minW,
-                                                        maxW,
-                                                    )
-                                                val detented =
-                                                    WeekTrackMath.applyMagneticDetent(
-                                                        rawWeek,
-                                                        minW,
-                                                        maxW,
-                                                        strength = 0.35f,
-                                                    )
-                                                val curWeek = rawWeek.roundToInt().coerceIn(minW, maxW)
-                                                activeHoveredWeek = curWeek
                                                 activeDragIsEndpoint = dragEndpoint != null
                                                 activeDragIsStart = dragEndpoint?.second == true
                                                 if (dragEndpoint != null) {
-                                                    lastGrabbedHandle = curWeek to dragEndpoint.second
                                                     scope.launch {
                                                         if (currentReduce) {
                                                             handleGrabProgress.snapTo(1f)
@@ -528,81 +564,17 @@ fun WeekRangeTrack(
                                                     }
                                                 }
                                                 scope.launch {
-                                                    activeDragWeekAnim.snapTo(detented)
-                                                }
-                                                scope.launch {
                                                     if (currentReduce) {
                                                         dragBubbleProgress.snapTo(1f)
                                                     } else {
                                                         dragBubbleProgress.animateTo(1f, currentPopSpec)
                                                     }
                                                 }
-                                                if (curWeek != lastDragWeek) {
-                                                    lastDragWeek = curWeek
-                                                    currentHaptic.performHapticFeedback(
-                                                        HapticFeedbackType.TextHandleMove,
-                                                    )
-                                                }
-                                                val updated =
-                                                    dragEndpoint?.let { (seg, draggingStart) ->
-                                                        WeekTrackMath.adjustSegmentEndpoint(
-                                                            baseWeeks,
-                                                            seg,
-                                                            draggingStart,
-                                                            curWeek,
-                                                        )
-                                                    } ?: WeekTrackMath.applyDragRange(
-                                                        baseWeeks,
-                                                        startWeek,
-                                                        curWeek,
-                                                        dragAdding,
-                                                    )
-                                                currentOnChange(updated)
+                                                applyDragPosition(change.position.x, forceEmit = true)
                                             }
                                         } else {
                                             change.consume()
-                                            val rawWeek =
-                                                WeekTrackMath.xToWeekFloat(
-                                                    change.position.x,
-                                                    trackStartX,
-                                                    trackEndX,
-                                                    minW,
-                                                    maxW,
-                                                )
-                                            val detented =
-                                                WeekTrackMath.applyMagneticDetent(
-                                                    rawWeek,
-                                                    minW,
-                                                    maxW,
-                                                    strength = 0.35f,
-                                                )
-                                            scope.launch {
-                                                activeDragWeekAnim.snapTo(detented)
-                                            }
-                                            val curWeek = rawWeek.roundToInt().coerceIn(minW, maxW)
-                                            if (curWeek != lastDragWeek) {
-                                                lastDragWeek = curWeek
-                                                activeHoveredWeek = curWeek
-                                                if (dragEndpoint != null) {
-                                                    lastGrabbedHandle = curWeek to dragEndpoint.second
-                                                }
-                                                currentHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                val updated =
-                                                    dragEndpoint?.let { (seg, draggingStart) ->
-                                                        WeekTrackMath.adjustSegmentEndpoint(
-                                                            baseWeeks,
-                                                            seg,
-                                                            draggingStart,
-                                                            curWeek,
-                                                        )
-                                                    } ?: WeekTrackMath.applyDragRange(
-                                                        baseWeeks,
-                                                        startWeek,
-                                                        curWeek,
-                                                        dragAdding,
-                                                    )
-                                                currentOnChange(updated)
-                                            }
+                                            applyDragPosition(change.position.x, forceEmit = false)
                                         }
                                     }
                                 } finally {
@@ -1112,6 +1084,37 @@ fun WeekScrubberBar(
                                 var totalDx = 0f
                                 var totalDy = 0f
 
+                                fun applyScrubPosition(
+                                    x: Float,
+                                    forceEmit: Boolean,
+                                ) {
+                                    val rawWeek =
+                                        WeekTrackMath.xToWeekFloat(x, trackStartX, trackEndX, 1, maxW)
+                                    val detented = WeekTrackMath.applyMagneticDetent(rawWeek, 1, maxW)
+                                    val overshoot =
+                                        WeekTrackMath.rubberBandOffset(
+                                            x,
+                                            trackStartX,
+                                            trackEndX,
+                                            maxOvershootPx,
+                                        )
+                                    scope.launch {
+                                        thumbWeekAnim.snapTo(detented)
+                                        edgeOvershootPx.snapTo(overshoot)
+                                    }
+                                    val curWeek = rawWeek.roundToInt().coerceIn(1, maxW)
+                                    val weekChanged = curWeek != lastDragWeek
+                                    if (weekChanged) {
+                                        lastDragWeek = curWeek
+                                        currentHaptic.performHapticFeedback(
+                                            HapticFeedbackType.TextHandleMove,
+                                        )
+                                    }
+                                    if (forceEmit || weekChanged) {
+                                        currentOnSelect(curWeek)
+                                    }
+                                }
+
                                 try {
                                     while (true) {
                                         val event = awaitPointerEvent()
@@ -1141,53 +1144,11 @@ fun WeekScrubberBar(
                                                         scrubActiveAnim.animateTo(1f, currentPopSpec)
                                                     }
                                                 }
-                                                val x = change.position.x
-                                                val rawWeek =
-                                                    WeekTrackMath.xToWeekFloat(x, trackStartX, trackEndX, 1, maxW)
-                                                val detented = WeekTrackMath.applyMagneticDetent(rawWeek, 1, maxW)
-                                                val overshoot =
-                                                    WeekTrackMath.rubberBandOffset(
-                                                        x,
-                                                        trackStartX,
-                                                        trackEndX,
-                                                        maxOvershootPx,
-                                                    )
-                                                scope.launch {
-                                                    thumbWeekAnim.snapTo(detented)
-                                                    edgeOvershootPx.snapTo(overshoot)
-                                                }
-                                                val curWeek = rawWeek.roundToInt().coerceIn(1, maxW)
-                                                if (curWeek != lastDragWeek) {
-                                                    lastDragWeek = curWeek
-                                                    currentHaptic.performHapticFeedback(
-                                                        HapticFeedbackType.TextHandleMove,
-                                                    )
-                                                }
-                                                currentOnSelect(curWeek)
+                                                applyScrubPosition(change.position.x, forceEmit = true)
                                             }
                                         } else {
                                             change.consume()
-                                            val x = change.position.x
-                                            val rawWeek =
-                                                WeekTrackMath.xToWeekFloat(x, trackStartX, trackEndX, 1, maxW)
-                                            val detented = WeekTrackMath.applyMagneticDetent(rawWeek, 1, maxW)
-                                            val overshoot =
-                                                WeekTrackMath.rubberBandOffset(
-                                                    x,
-                                                    trackStartX,
-                                                    trackEndX,
-                                                    maxOvershootPx,
-                                                )
-                                            scope.launch {
-                                                thumbWeekAnim.snapTo(detented)
-                                                edgeOvershootPx.snapTo(overshoot)
-                                            }
-                                            val curWeek = rawWeek.roundToInt().coerceIn(1, maxW)
-                                            if (curWeek != lastDragWeek) {
-                                                lastDragWeek = curWeek
-                                                currentHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                currentOnSelect(curWeek)
-                                            }
+                                            applyScrubPosition(change.position.x, forceEmit = false)
                                         }
                                     }
                                 } finally {

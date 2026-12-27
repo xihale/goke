@@ -109,17 +109,6 @@ object TimetableImage {
         return rows
     }
 
-    private fun rowIndexFor(
-        rows: List<PeriodRow>,
-        periodIndex: Int,
-    ): Int {
-        if (rows.isEmpty()) return 0
-        val exact = rows.indexOfFirst { it.index == periodIndex }
-        if (exact >= 0) return exact
-        val firstAtOrAfter = rows.indexOfFirst { it.index >= periodIndex }
-        return if (firstAtOrAfter >= 0) firstAtOrAfter else rows.lastIndex
-    }
-
     internal fun computeLayout(
         occs: List<CourseOccurrence>,
         days: List<Int>,
@@ -127,152 +116,97 @@ object TimetableImage {
         colW: Float,
         gridTop: Float,
     ): List<CardPlacement> {
-        if (occs.isEmpty() || days.isEmpty() || rows.isEmpty()) return emptyList()
-        val dayToCol = days.withIndex().associate { (idx, dow) -> dow to idx }
-
-        data class IndexedOcc(
-            val occ: CourseOccurrence,
-            val colIndex: Int,
-            val startRow: Int,
-            val endRow: Int,
-        )
-
-        val byCol =
-            occs
-                .mapNotNull { o ->
-                    val colIndex = dayToCol[o.date.dayOfWeek.value] ?: return@mapNotNull null
-                    val startRow = rowIndexFor(rows, o.startPeriod)
-                    val endRow = rowIndexFor(rows, o.endPeriod).coerceAtLeast(startRow)
-                    IndexedOcc(o, colIndex, startRow, endRow)
-                }.groupBy { it.colIndex }
+        val clusters = TimetableLaneLayout.computeClusters(occs, days, rows)
+        if (clusters.isEmpty()) return emptyList()
 
         val placements = mutableListOf<CardPlacement>()
         val usableW = (colW - CARD_INSET_PX * 2).coerceAtLeast(16f)
 
-        for ((colIndex, colItems) in byCol) {
-            val sorted =
-                colItems.sortedWith(
-                    compareBy<IndexedOcc> { it.startRow }
-                        .thenByDescending { it.endRow }
-                        .thenBy { it.occ.course.name }
-                        .thenBy { it.occ.course.id },
-                )
-            val colLeft = LEFT + colIndex * colW
-
-            var cluster = mutableListOf<IndexedOcc>()
-            var clusterMaxEnd = -1
-
-            fun flushCluster() {
-                if (cluster.isEmpty()) return
-                if (cluster.size == 1) {
-                    val item = cluster[0]
-                    val top = gridTop + item.startRow * ROW + CARD_INSET_PX
-                    val bottom = gridTop + (item.endRow + 1) * ROW - CARD_INSET_PX
-                    placements +=
-                        CardPlacement(
-                            occurrence = item.occ,
-                            colIndex = colIndex,
-                            startRow = item.startRow,
-                            endRow = item.endRow,
-                            rect = RectF(colLeft + CARD_INSET_PX, top, colLeft + colW - CARD_INSET_PX, bottom),
-                            lane = 0,
-                            lanes = 1,
-                            stacked = false,
-                            hiddenCount = 0,
-                            peeks = emptyList(),
-                        )
-                } else {
-                    // 贪心分配泳道：同一簇内不重叠的课程可复用同一泳道，最大化每道可用宽度
-                    val laneEnds = mutableListOf<Int>()
-                    val assignedLanes = IntArray(cluster.size)
-                    for ((idx, item) in cluster.withIndex()) {
-                        val freeLane = laneEnds.indexOfFirst { it < item.startRow }
-                        if (freeLane >= 0) {
-                            laneEnds[freeLane] = item.endRow
-                            assignedLanes[idx] = freeLane
-                        } else {
-                            assignedLanes[idx] = laneEnds.size
-                            laneEnds += item.endRow
-                        }
-                    }
-                    val laneCount = laneEnds.size.coerceAtLeast(1)
-                    val laneW = (usableW - LANE_GAP_PX * (laneCount - 1)) / laneCount
-                    if (laneW >= MIN_LANE_WIDTH_PX) {
-                        for ((idx, item) in cluster.withIndex()) {
-                            val lane = assignedLanes[idx]
-                            val left = colLeft + CARD_INSET_PX + lane * (laneW + LANE_GAP_PX)
-                            val top = gridTop + item.startRow * ROW + CARD_INSET_PX
-                            val bottom = gridTop + (item.endRow + 1) * ROW - CARD_INSET_PX
-                            placements +=
-                                CardPlacement(
-                                    occurrence = item.occ,
-                                    colIndex = colIndex,
-                                    startRow = item.startRow,
-                                    endRow = item.endRow,
-                                    rect = RectF(left, top, left + laneW, bottom),
-                                    lane = lane,
-                                    lanes = laneCount,
-                                    stacked = false,
-                                    hiddenCount = 0,
-                                    peeks = emptyList(),
-                                )
-                        }
-                    } else {
-                        // 列太窄无法并排：展示正面锚卡 + 右下错位背面卡层 + 显式冲突计数徽标
-                        val front = cluster[0]
-                        val backItems = cluster.drop(1)
-                        val peekCount = minOf(backItems.size, MAX_STACK_PEEKS)
-                        val frontReserveX = STACK_PEEK_DX * peekCount
-                        val frontReserveY = STACK_PEEK_DY * peekCount
-                        val frontTop = gridTop + front.startRow * ROW + CARD_INSET_PX
-                        val frontBottom = (gridTop + (front.endRow + 1) * ROW - CARD_INSET_PX - frontReserveY).coerceAtLeast(frontTop + 32f)
-                        val frontLeft = colLeft + CARD_INSET_PX
-                        val frontRight = (colLeft + colW - CARD_INSET_PX - frontReserveX).coerceAtLeast(frontLeft + 24f)
-                        val peeks =
-                            (peekCount downTo 1).map { depth ->
-                                val back = backItems[depth - 1]
-                                val backTop = gridTop + back.startRow * ROW + CARD_INSET_PX + STACK_PEEK_DY * depth
-                                val backBottom =
-                                    (gridTop + (back.endRow + 1) * ROW - CARD_INSET_PX)
-                                        .coerceAtLeast(backTop + 24f)
-                                StackPeekRect(
-                                    rect =
-                                        RectF(
-                                            frontLeft + STACK_PEEK_DX * depth,
-                                            backTop,
-                                            frontRight + STACK_PEEK_DX * depth,
-                                            backBottom,
-                                        ),
-                                    colorIndex = back.occ.course.colorIndex,
-                                )
-                            }
+        for (cluster in clusters) {
+            val colLeft = LEFT + cluster.colIndex * colW
+            if (cluster.items.size == 1) {
+                val item = cluster.items[0]
+                val top = gridTop + item.startRow * ROW + CARD_INSET_PX
+                val bottom = gridTop + (item.endRow + 1) * ROW - CARD_INSET_PX
+                placements +=
+                    CardPlacement(
+                        occurrence = item.occurrence,
+                        colIndex = item.colIndex,
+                        startRow = item.startRow,
+                        endRow = item.endRow,
+                        rect = RectF(colLeft + CARD_INSET_PX, top, colLeft + colW - CARD_INSET_PX, bottom),
+                        lane = 0,
+                        lanes = 1,
+                        stacked = false,
+                        hiddenCount = 0,
+                        peeks = emptyList(),
+                    )
+            } else {
+                val laneCount = cluster.laneCount
+                val laneW = (usableW - LANE_GAP_PX * (laneCount - 1)) / laneCount
+                if (laneW >= MIN_LANE_WIDTH_PX) {
+                    for (item in cluster.items) {
+                        val left = colLeft + CARD_INSET_PX + item.lane * (laneW + LANE_GAP_PX)
+                        val top = gridTop + item.startRow * ROW + CARD_INSET_PX
+                        val bottom = gridTop + (item.endRow + 1) * ROW - CARD_INSET_PX
                         placements +=
                             CardPlacement(
-                                occurrence = front.occ,
-                                colIndex = colIndex,
-                                startRow = front.startRow,
-                                endRow = front.endRow,
-                                rect = RectF(frontLeft, frontTop, frontRight, frontBottom),
-                                lane = 0,
-                                lanes = 1,
-                                stacked = true,
-                                hiddenCount = backItems.size,
-                                peeks = peeks,
+                                occurrence = item.occurrence,
+                                colIndex = item.colIndex,
+                                startRow = item.startRow,
+                                endRow = item.endRow,
+                                rect = RectF(left, top, left + laneW, bottom),
+                                lane = item.lane,
+                                lanes = laneCount,
+                                stacked = false,
+                                hiddenCount = 0,
+                                peeks = emptyList(),
                             )
                     }
+                } else {
+                    // 列太窄无法并排：展示正面锚卡 + 右下错位背面卡层 + 显式冲突计数徽标
+                    val front = cluster.items[0]
+                    val backItems = cluster.items.drop(1)
+                    val peekCount = minOf(backItems.size, MAX_STACK_PEEKS)
+                    val frontReserveX = STACK_PEEK_DX * peekCount
+                    val frontReserveY = STACK_PEEK_DY * peekCount
+                    val frontTop = gridTop + front.startRow * ROW + CARD_INSET_PX
+                    val frontBottom = (gridTop + (front.endRow + 1) * ROW - CARD_INSET_PX - frontReserveY).coerceAtLeast(frontTop + 32f)
+                    val frontLeft = colLeft + CARD_INSET_PX
+                    val frontRight = (colLeft + colW - CARD_INSET_PX - frontReserveX).coerceAtLeast(frontLeft + 24f)
+                    val peeks =
+                        (peekCount downTo 1).map { depth ->
+                            val back = backItems[depth - 1]
+                            val backTop = gridTop + back.startRow * ROW + CARD_INSET_PX + STACK_PEEK_DY * depth
+                            val backBottom =
+                                (gridTop + (back.endRow + 1) * ROW - CARD_INSET_PX)
+                                    .coerceAtLeast(backTop + 24f)
+                            StackPeekRect(
+                                rect =
+                                    RectF(
+                                        frontLeft + STACK_PEEK_DX * depth,
+                                        backTop,
+                                        frontRight + STACK_PEEK_DX * depth,
+                                        backBottom,
+                                    ),
+                                colorIndex = back.occurrence.course.colorIndex,
+                            )
+                        }
+                    placements +=
+                        CardPlacement(
+                            occurrence = front.occurrence,
+                            colIndex = front.colIndex,
+                            startRow = front.startRow,
+                            endRow = front.endRow,
+                            rect = RectF(frontLeft, frontTop, frontRight, frontBottom),
+                            lane = 0,
+                            lanes = 1,
+                            stacked = true,
+                            hiddenCount = backItems.size,
+                            peeks = peeks,
+                        )
                 }
-                cluster = mutableListOf()
-                clusterMaxEnd = -1
             }
-
-            for (item in sorted) {
-                if (cluster.isNotEmpty() && item.startRow > clusterMaxEnd) {
-                    flushCluster()
-                }
-                cluster += item
-                clusterMaxEnd = maxOf(clusterMaxEnd, item.endRow)
-            }
-            flushCluster()
         }
         return placements
     }

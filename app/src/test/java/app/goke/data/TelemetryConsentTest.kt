@@ -12,6 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.net.UnknownHostException
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -158,5 +159,20 @@ class TelemetryConsentTest {
         assertEquals(2, fakeSink.optInCount)
         Telemetry.screen("todo")
         assertEquals(listOf("timetable", "todo"), fakeSink.screens)
+    }
+
+    @Test
+    fun `exceptionStep formats breadcrumb timestamp with ASCII HH mm ss digits`() {
+        val previousLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            Telemetry.exceptionStep("Sync", "refreshed")
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
+
+        val breadcrumbs = Telemetry.recentBreadcrumbs()
+        assertEquals(1, breadcrumbs.size)
+        assertTrue(Regex("""^\d{2}:\d{2}:\d{2} \[Sync\] refreshed$""").matches(breadcrumbs.single()))
     }
 }

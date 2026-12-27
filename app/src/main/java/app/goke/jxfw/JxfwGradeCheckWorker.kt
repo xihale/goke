@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import app.goke.core.jxfw.JxfwGradeCheck
 import app.goke.gokeApp
 import app.goke.notify.Notifications
+import app.goke.widget.WidgetKit
 import kotlinx.coroutines.flow.first
 import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
@@ -72,6 +73,15 @@ class JxfwGradeCheckWorker(
         }
 
         val afterGrades = res.getOrThrow()
+        if (afterGrades != beforeGrades) {
+            WidgetKit.applyRefreshPlan(
+                ctx = applicationContext,
+                plan = WidgetKit.WidgetRefreshPlan(targets = setOf(WidgetKit.WidgetTarget.EXAM), rescheduleTick = true),
+                snap = snap,
+                st = settings,
+                grades = afterGrades,
+            )
+        }
         val newlyReleased = JxfwGradeCheck.diffNewlyReleasedGrades(beforeGrades, afterGrades, hadBaseline)
         if (newlyReleased.isNotEmpty()) {
             Notifications.postNewGrades(applicationContext, newlyReleased)
