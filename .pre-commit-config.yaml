@@ -21,14 +21,21 @@ repos:
         name: check Android string resources
         entry: python3 scripts/check_strings.py
         language: system
-        files: ^app/src/main/.*\.(kt|xml)$
+        files: ^(app/src/(main|debug)/.*\.(kt|xml)|scripts/check_strings\.py)$
         pass_filenames: false
 
       - id: check-ui-rules
         name: check Android UI rules
         entry: python3 scripts/check_ui_rules.py
         language: system
-        files: ^app/src/main/(java/.*\.kt|res/(layout|values)/.*\.xml)$
+        files: ^(app/src/main/(java/.*\.kt|res/(layout|values)/.*\.xml)|scripts/check_ui_rules\.py)$
+        pass_filenames: false
+
+      - id: test-check-scripts
+        name: run check script unit tests
+        entry: python3 -m unittest discover -s scripts -p "test_check_*.py" -v
+        language: system
+        files: ^scripts/(check_|test_check_).*\.py$
         pass_filenames: false
 
       - id: validate-altstore
