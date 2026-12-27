@@ -187,13 +187,24 @@ class CheckUiRulesReducedMotionTest(unittest.TestCase):
         component_violations = self._check_snippet_at(
             """
             @Composable
+            fun CustomDialog() {
+                Dialog(onDismissRequest = {}) {}
+            }
+            """,
+            "components/Kit.kt",
+        )
+        self.assertEqual(component_violations, [])
+
+        feature_component_violations = self._check_snippet_at(
+            """
+            @Composable
             fun CustomViewer() {
                 Dialog(onDismissRequest = {}) {}
             }
             """,
             "components/ImageViewerDialog.kt",
         )
-        self.assertEqual(component_violations, [])
+        self.assertEqual([v[0] for v in feature_component_violations], ["no-raw-alert-dialog"])
 
 
 class CheckUiRulesComponentPrimitivesTest(unittest.TestCase):

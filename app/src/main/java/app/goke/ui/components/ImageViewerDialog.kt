@@ -125,7 +125,7 @@ internal fun ImageViewerDialog(
     val dragDismissY = remember { Animatable(0f) }
     val predictiveProgress = remember { Animatable(0f) }
 
-    Dialog(
+    Dialog( // ui-lint-ok: full-screen edge-to-edge lightbox viewer with predictive back and pinch-to-zoom
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
