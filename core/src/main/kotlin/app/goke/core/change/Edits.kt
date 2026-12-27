@@ -8,6 +8,7 @@ import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
 import app.goke.core.model.TaskTemplate
+import app.goke.core.todo.MatrixQuadrant
 import app.goke.core.todo.TaskLogic
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
@@ -125,6 +126,28 @@ object Edits {
         now: Long,
         ids: IdGenerator = Ids,
     ): ChangeSet = updateTasks(tasks.filter { !it.done }, description, now, ids) { it.copy(done = true, dropped = true, doneAt = now) }
+
+    /** 将任务移动到艾森豪威尔四象限的目标象限（自动调整 priority / important / due，保留考试标记）。 */
+    fun moveToQuadrant(
+        task: Task,
+        target: MatrixQuadrant,
+        currentDue: LocalDateTime?,
+        nowDt: LocalDateTime,
+        now: Long,
+        description: String,
+        ids: IdGenerator = Ids,
+        urgencyWindowDays: Int = TaskLogic.DEFAULT_URGENCY_WINDOW_DAYS,
+    ): ChangeSet =
+        updateTasks(listOf(task), description, now, ids) { t ->
+            TaskLogic.movedToQuadrant(
+                task = t,
+                target = target,
+                currentDue = currentDue,
+                now = nowDt,
+                nowMillis = now,
+                urgencyWindowDays = urgencyWindowDays,
+            )
+        }
 
     /** 变成另一条任务的子任务（只允许一层，且被拖的任务不能自带子任务）。条件不满足返回空变更集。 */
     fun makeSubtask(

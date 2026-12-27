@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ButtonDefaults
@@ -76,11 +77,14 @@ import app.goke.core.model.TaskList
 import app.goke.core.model.TaskTemplate
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.Bucket
+import app.goke.core.todo.MatrixQuadrant
 import app.goke.core.todo.TaskLogic
 import app.goke.core.todo.TodoSearch
+import app.goke.data.TodoViewMode
 import app.goke.ui.EmptyPoetry
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
+import app.goke.ui.LocalApp
 import app.goke.ui.LocalNav
 import app.goke.ui.LocalRecompositionCounter
 import app.goke.ui.LocalTabVisible
@@ -100,6 +104,7 @@ import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.ExpandMore
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
+import app.goke.ui.icons.GridView
 import app.goke.ui.icons.History
 import app.goke.ui.icons.LocalOffer
 import app.goke.ui.icons.OpenInFull
@@ -128,12 +133,14 @@ fun TodoScreen() {
     LocalRecompositionCounter.current?.invoke("TodoScreen")
     val ctx = LocalContext.current
     val resources = LocalResources.current
+    val gokeApp = LocalApp.current
     val nav = LocalNav.current
     val actions = LocalActions.current
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val snap = liveSnapshot()
     val settings = settingsState()
+    val viewMode = settings.todoViewMode
     val nowState = rememberNowGatedState()
     val today by rememberTodayGated(nowState)
 
@@ -147,6 +154,7 @@ fun TodoScreen() {
     var collapsedCsv by rememberSaveable { mutableStateOf("LATER,DONE") }
     var expandedCsv by rememberSaveable { mutableStateOf("") }
     var addTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var addQuadrant by rememberSaveable { mutableStateOf<String?>(null) }
     var focusSignal by rememberSaveable { mutableIntStateOf(0) }
     var quickAddOpen by rememberSaveable { mutableStateOf(false) }
     var rescheduleFor by remember { mutableStateOf<List<String>?>(null) }
@@ -238,7 +246,23 @@ fun TodoScreen() {
                 }
             }
         }
-    val needTaskLookup = selecting || rescheduleFor != null
+    val matrixSections =
+        remember(snap, filtered, today, timelineEpoch, todoIndex, viewMode) {
+            if (viewMode != TodoViewMode.MATRIX) {
+                emptyList()
+            } else {
+                val n = nowState.peek()
+                TaskLogic.eisenhowerMatrix(filtered, n) {
+                    if (it.id in todoIndex.due) {
+                        todoIndex.due[it.id]
+                    } else {
+                        val courseIndex = if (it.dueBeforeNextClass && it.courseId != null) snap.courseOccurrenceIndex else null
+                        TaskLogic.effectiveDue(it, courseIndex, n)
+                    }
+                }
+            }
+        }
+    val needTaskLookup = selecting || rescheduleFor != null || viewMode == TodoViewMode.MATRIX
     val taskById =
         remember(snap, needTaskLookup) {
             if (needTaskLookup) snap.tasks.associateBy { it.id } else emptyMap()
@@ -474,13 +498,65 @@ fun TodoScreen() {
             {
                 focusManager.clearFocus()
                 addTarget = null
+                addQuadrant = null
                 quickAddOpen = true
+            }
+        }
+    val onAddInQuadrant: (MatrixQuadrant) -> Unit =
+        remember(focusManager) {
+            { q ->
+                focusManager.clearFocus()
+                addTarget = null
+                addQuadrant = q.name
+                quickAddOpen = true
+                focusSignal++
+            }
+        }
+    val onMoveTaskToQuadrant: (Task, MatrixQuadrant) -> Unit =
+        remember(actions, nowState, todoIndex) {
+            { task, target ->
+                val n = nowState.value
+                val ms = System.currentTimeMillis()
+                val labelRes =
+                    when (target) {
+                        MatrixQuadrant.Q1 -> R.string.matrix_q1_title
+                        MatrixQuadrant.Q2 -> R.string.matrix_q2_title
+                        MatrixQuadrant.Q3 -> R.string.matrix_q3_title
+                        MatrixQuadrant.Q4 -> R.string.matrix_q4_title
+                    }
+                val qLabel = resources.getString(labelRes)
+                val curDue = todoIndex.due[task.id] ?: task.due
+                val cs =
+                    Edits.moveToQuadrant(
+                        task = task,
+                        target = target,
+                        currentDue = curDue,
+                        nowDt = n,
+                        now = ms,
+                        description = resources.getString(R.string.matrix_move_desc, qLabel, task.title),
+                    )
+                if (cs.changes.isNotEmpty()) {
+                    actions.feedback(FeedbackEvent.SOFT_TICK)
+                    actions.commit(cs, resources.getString(R.string.matrix_moved_toast, qLabel), undoable = true)
+                }
+            }
+        }
+    val onToggleViewMode: () -> Unit =
+        remember(gokeApp, viewMode) {
+            {
+                val next = if (viewMode == TodoViewMode.LIST) TodoViewMode.MATRIX else TodoViewMode.LIST
+                if (next == TodoViewMode.MATRIX && selecting) exitSelect()
+                gokeApp.settings.update { it.copy(todoViewMode = next) }
             }
         }
     val onDismissQuickAdd: () -> Unit = remember { { quickAddOpen = false } }
     val defaultAddBucket =
         remember(addTarget) {
             addTarget?.let { runCatching { Bucket.valueOf(it) }.getOrNull() }
+        }
+    val defaultAddQuadrant =
+        remember(addQuadrant) {
+            addQuadrant?.let { runCatching { MatrixQuadrant.valueOf(it) }.getOrNull() }
         }
     val selectedList =
         remember(todoIndex.listById, listFilter) {
@@ -540,19 +616,21 @@ fun TodoScreen() {
     val selectedTasks = if (selecting) selected.mapNotNull { taskById[it] } else emptyList()
 
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
-        LazyColumn(
-            state = listState,
-            // 列表铺满整屏：底部留白放进行内边距，行可以滚到岛下面，滚到底再让出底栏和批量条
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = listContentPadding,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            item(key = "top", contentType = "header_top") {
+        if (viewMode == TodoViewMode.MATRIX) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = 16.dp, end = 16.dp, bottom = NavClearance + navBottomPadding + 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 TodoTopBar(
-                    selecting = selecting,
-                    selectedCount = if (selecting) selected.size else 0,
+                    selecting = false,
+                    selectedCount = 0,
                     searching = searching,
                     priorityFilter = priorityFilter,
+                    viewMode = viewMode,
+                    onToggleViewMode = onToggleViewMode,
                     onSelectAll = onSelectAll,
                     onExitSelect = onExitSelect,
                     onToggleSearch = onToggleSearch,
@@ -566,8 +644,6 @@ fun TodoScreen() {
                         templateSheetOpen = true
                     },
                 )
-            }
-            item(key = "filters", contentType = "filters") {
                 TodoFilterBar(
                     searching = searching,
                     queryText = queryText,
@@ -591,137 +667,204 @@ fun TodoScreen() {
                     onDeleteList = { l -> deletingList = l },
                     onManageList = { l -> managingList = l },
                 )
+                TodoMatrixGrid(
+                    sections = matrixSections,
+                    dueByTaskId = todoIndex.due,
+                    taskById = taskById,
+                    now = nowState.peek(),
+                    onToggleTask = onToggleTask,
+                    onTaskClick = onTaskClick,
+                    onAddInQuadrant = onAddInQuadrant,
+                    onMoveTaskToQuadrant = onMoveTaskToQuadrant,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
             }
-            if (sections.isEmpty()) {
-                // 有搜索词或清单/标签/优先级筛选时是「没匹配到」，否则是真空白；有筛选时优先给「清除筛选」与新建两条出路
-                val hasNonSearchFilter = listFilter != null || tagFilter != null || priorityFilter != 0
-                val hasActiveFilter = searchActive || hasNonSearchFilter
-                // 搜索词本身能命中任务、只是被清单/标签/优先级筛选挡住时，只清除非搜索筛选并保留搜索词；
-                // 搜索词本身无命中时直接清空全部筛选并退出搜索。
-                val clearNonSearchFiltersOnly = searchActive && hasNonSearchFilter && queryMatchesAnyTask
-                val emptyPrimaryAction =
-                    when {
-                        clearNonSearchFiltersOnly -> onClearNonSearchFilters
-                        hasActiveFilter -> onClearFilters
-                        else -> onOpenQuickAddDefault
-                    }
-                item(key = "empty", contentType = "empty") {
-                    EmptyState(
-                        if (hasActiveFilter) {
-                            stringResource(R.string.todo_search_empty)
-                        } else {
-                            EmptyPoetry.rememberPoem(EmptyPoetry.Kind.TODO_ALL)
+        } else {
+            LazyColumn(
+                state = listState,
+                // 列表铺满整屏：底部留白放进行内边距，行可以滚到岛下面，滚到底再让出底栏和批量条
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = listContentPadding,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                item(key = "top", contentType = "header_top") {
+                    TodoTopBar(
+                        selecting = selecting,
+                        selectedCount = if (selecting) selected.size else 0,
+                        searching = searching,
+                        priorityFilter = priorityFilter,
+                        viewMode = viewMode,
+                        onToggleViewMode = onToggleViewMode,
+                        onSelectAll = onSelectAll,
+                        onExitSelect = onExitSelect,
+                        onToggleSearch = onToggleSearch,
+                        onPickPriorityFilter = onPickPriorityFilter,
+                        onPriorityMenuOpenChange = onPriorityMenuOpenChange,
+                        onEnterSelect = onEnterSelect,
+                        onOpenFocusStats = { nav.push(Route.FocusStats) },
+                        onOpenGlobalSearch = { nav.openGlobalSearch() },
+                        onOpenTemplates = {
+                            quickAddOpen = false
+                            templateSheetOpen = true
                         },
-                        hint = null,
-                        actionLabel = stringResource(if (hasActiveFilter) R.string.todo_clear_filter else R.string.shortcut_add_task),
-                        onAction = emptyPrimaryAction,
-                        secondaryLabel = if (hasActiveFilter) stringResource(R.string.shortcut_add_task) else null,
-                        onSecondary = if (hasActiveFilter) onOpenQuickAddDefault else null,
                     )
                 }
-            }
-            sections.forEachIndexed { secIdx, sec ->
-                val b = sec.bucket
-                val isCollapsed = !searchActive && b.name in collapsed
-                item(key = "h-${b.name}", contentType = "section_header") {
-                    SectionHeader(
-                        bucket = b,
-                        count = sec.tasks.size,
-                        collapsed = isCollapsed,
-                        onToggle = sectionToggleCallbacks.getValue(b),
-                        onAdd =
-                            if (b in dropBuckets && !selecting) {
-                                sectionAddCallbacks[b]
-                            } else {
-                                null
-                            },
-                        modifier = Modifier.padding(top = if (secIdx == 0) 4.dp else 14.dp, bottom = 2.dp),
-                        // 逾期的批量整理挂在分区标题上，不再单独占一张红色提醒卡
-                        action =
-                            if (b == Bucket.OVERDUE && sec.tasks.size >= 2 && !selecting) {
-                                overdueTidyAction
-                            } else {
-                                null
-                            },
+                item(key = "filters", contentType = "filters") {
+                    TodoFilterBar(
+                        searching = searching,
+                        queryText = queryText,
+                        selectedList = selectedList,
+                        listFilter = listFilter,
+                        listMenu = listMenu,
+                        lists = if (listMenu) snap.lists else emptyList(),
+                        tagFilter = tagFilter,
+                        tagMenu = tagMenu,
+                        workspaceTags = workspaceTags,
+                        searchFocus = searchFocus,
+                        onQueryChange = onQueryChange,
+                        onClearQuery = onClearQuery,
+                        onSearchSubmit = onSearchSubmit,
+                        onToggleListMenu = onToggleListMenu,
+                        onPickListFilter = onPickListFilter,
+                        onToggleTagMenu = onToggleTagMenu,
+                        onPickTagFilter = onPickTagFilter,
+                        onCreateList = { creatingList = true },
+                        onRenameList = { l -> renamingList = l },
+                        onDeleteList = { l -> deletingList = l },
+                        onManageList = { l -> managingList = l },
                     )
                 }
-                if (!isCollapsed) {
-                    val isDoneTruncated = b == Bucket.DONE && sec.tasks.size > 100
-                    val tasksToShow = if (isDoneTruncated) sec.tasks.take(100) else sec.tasks
-                    val groupCount = tasksToShow.size
-                    tasksToShow.forEachIndexed { taskIdx, t ->
-                        val subs = todoIndex.subtasksByParent[t.id].orEmpty()
-                        val open = t.id in expanded && (subs.isNotEmpty() || !t.done)
-                        item(key = t.id, contentType = "todo_row") {
-                            val isSelected = t.id in selected
-                            val isExpanded = open
-                            val itemShape = expressiveItemShape(taskIdx, groupCount)
-                            val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            val model =
-                                remember(t, todoIndex.due[t.id], todoIndex.progress[t.id], todoIndex.listById[t.listId], today, timelineEpoch) {
-                                    buildTodoRowModel(
-                                        task = t,
-                                        snap = snap,
-                                        now = nowState.peek(),
-                                        index = todoIndex,
-                                        expanded = false,
-                                        selected = false,
-                                        context = ctx,
-                                    )
-                                }
-                            ExpressiveGroupItem(
-                                index = taskIdx,
-                                count = groupCount,
-                                color = cardColor,
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    TodoRow(
-                                        model = model,
-                                        expanded = isExpanded,
-                                        selected = isSelected,
-                                        swipeEnabled = !selecting,
-                                        selectMode = selecting,
-                                        swapSwipe = settings.swapSwipe,
-                                        onToggle = onToggleTask,
-                                        onClick = onTaskClick,
-                                        onLongClick = onTaskLongClick,
-                                        onSwipeLeft = onTaskSwipeLeft,
-                                        onToggleExpand = onToggleExpand,
-                                        onAddSubtask = onAddSubtaskFor,
-                                        onStartFocus = { nav.push(Route.FocusTimer(it.id)) },
-                                        shape = itemShape,
-                                        containerColor = cardColor,
-                                    )
-                                    if (open) {
-                                        subs.forEach { s ->
-                                            SubRow(
-                                                sub = s,
+                if (sections.isEmpty()) {
+                    // 有搜索词或清单/标签/优先级筛选时是「没匹配到」，否则是真空白；有筛选时优先给「清除筛选」与新建两条出路
+                    val hasNonSearchFilter = listFilter != null || tagFilter != null || priorityFilter != 0
+                    val hasActiveFilter = searchActive || hasNonSearchFilter
+                    // 搜索词本身能命中任务、只是被清单/标签/优先级筛选挡住时，只清除非搜索筛选并保留搜索词；
+                    // 搜索词本身无命中时直接清空全部筛选并退出搜索。
+                    val clearNonSearchFiltersOnly = searchActive && hasNonSearchFilter && queryMatchesAnyTask
+                    val emptyPrimaryAction =
+                        when {
+                            clearNonSearchFiltersOnly -> onClearNonSearchFilters
+                            hasActiveFilter -> onClearFilters
+                            else -> onOpenQuickAddDefault
+                        }
+                    item(key = "empty", contentType = "empty") {
+                        EmptyState(
+                            if (hasActiveFilter) {
+                                stringResource(R.string.todo_search_empty)
+                            } else {
+                                EmptyPoetry.rememberPoem(EmptyPoetry.Kind.TODO_ALL)
+                            },
+                            hint = null,
+                            actionLabel = stringResource(if (hasActiveFilter) R.string.todo_clear_filter else R.string.shortcut_add_task),
+                            onAction = emptyPrimaryAction,
+                            secondaryLabel = if (hasActiveFilter) stringResource(R.string.shortcut_add_task) else null,
+                            onSecondary = if (hasActiveFilter) onOpenQuickAddDefault else null,
+                        )
+                    }
+                }
+                sections.forEachIndexed { secIdx, sec ->
+                    val b = sec.bucket
+                    val isCollapsed = !searchActive && b.name in collapsed
+                    item(key = "h-${b.name}", contentType = "section_header") {
+                        SectionHeader(
+                            bucket = b,
+                            count = sec.tasks.size,
+                            collapsed = isCollapsed,
+                            onToggle = sectionToggleCallbacks.getValue(b),
+                            onAdd =
+                                if (b in dropBuckets && !selecting) {
+                                    sectionAddCallbacks[b]
+                                } else {
+                                    null
+                                },
+                            modifier = Modifier.padding(top = if (secIdx == 0) 4.dp else 14.dp, bottom = 2.dp),
+                            // 逾期的批量整理挂在分区标题上，不再单独占一张红色提醒卡
+                            action =
+                                if (b == Bucket.OVERDUE && sec.tasks.size >= 2 && !selecting) {
+                                    overdueTidyAction
+                                } else {
+                                    null
+                                },
+                        )
+                    }
+                    if (!isCollapsed) {
+                        val isDoneTruncated = b == Bucket.DONE && sec.tasks.size > 100
+                        val tasksToShow = if (isDoneTruncated) sec.tasks.take(100) else sec.tasks
+                        val groupCount = tasksToShow.size
+                        tasksToShow.forEachIndexed { taskIdx, t ->
+                            val subs = todoIndex.subtasksByParent[t.id].orEmpty()
+                            val open = t.id in expanded && (subs.isNotEmpty() || !t.done)
+                            item(key = t.id, contentType = "todo_row") {
+                                val isSelected = t.id in selected
+                                val isExpanded = open
+                                val itemShape = expressiveItemShape(taskIdx, groupCount)
+                                val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                val model =
+                                    remember(t, todoIndex.due[t.id], todoIndex.progress[t.id], todoIndex.listById[t.listId], today, timelineEpoch) {
+                                        buildTodoRowModel(
+                                            task = t,
+                                            snap = snap,
+                                            now = nowState.peek(),
+                                            index = todoIndex,
+                                            expanded = false,
+                                            selected = false,
+                                            context = ctx,
+                                        )
+                                    }
+                                ExpressiveGroupItem(
+                                    index = taskIdx,
+                                    count = groupCount,
+                                    color = cardColor,
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        TodoRow(
+                                            model = model,
+                                            expanded = isExpanded,
+                                            selected = isSelected,
+                                            swipeEnabled = !selecting,
+                                            selectMode = selecting,
+                                            swapSwipe = settings.swapSwipe,
+                                            onToggle = onToggleTask,
+                                            onClick = onTaskClick,
+                                            onLongClick = onTaskLongClick,
+                                            onSwipeLeft = onTaskSwipeLeft,
+                                            onToggleExpand = onToggleExpand,
+                                            onAddSubtask = onAddSubtaskFor,
+                                            onStartFocus = { nav.push(Route.FocusTimer(it.id)) },
+                                            shape = itemShape,
+                                            containerColor = cardColor,
+                                        )
+                                        if (open) {
+                                            subs.forEach { s ->
+                                                SubRow(
+                                                    sub = s,
+                                                    snap = snap,
+                                                    nowState = nowState,
+                                                )
+                                            }
+                                            InlineSubAdd(
+                                                parent = t,
                                                 snap = snap,
-                                                nowState = nowState,
+                                                autoFocus = focusSubAddFor == t.id,
+                                                onAutoFocusHandled = {
+                                                    if (focusSubAddFor == t.id) focusSubAddFor = null
+                                                },
                                             )
                                         }
-                                        InlineSubAdd(
-                                            parent = t,
-                                            snap = snap,
-                                            autoFocus = focusSubAddFor == t.id,
-                                            onAutoFocusHandled = {
-                                                if (focusSubAddFor == t.id) focusSubAddFor = null
-                                            },
-                                        )
                                     }
                                 }
                             }
                         }
-                    }
-                    if (isDoneTruncated) {
-                        item(key = "done-truncated", contentType = "done_truncated") {
-                            Text(
-                                text = stringResource(R.string.todo_done_truncated, 100, sec.tasks.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
+                        if (isDoneTruncated) {
+                            item(key = "done-truncated", contentType = "done_truncated") {
+                                Text(
+                                    text = stringResource(R.string.todo_done_truncated, 100, sec.tasks.size),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -734,13 +877,14 @@ fun TodoScreen() {
             nowState = nowState,
             listFilter = listFilter,
             defaultBucket = defaultAddBucket,
+            defaultQuadrant = defaultAddQuadrant,
             focusSignal = focusSignal,
             visible = quickAddVisible,
             onDismiss = onDismissQuickAdd,
             modifier = Modifier.align(Alignment.TopCenter).fillMaxSize(),
         )
         MintFab(
-            visible = !selecting && !searching && !quickAddOpen,
+            visible = viewMode == TodoViewMode.LIST && !selecting && !searching && !quickAddOpen,
             onClick = onOpenQuickAddDefault,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = NavClearance + navBottomPadding),
             description = stringResource(R.string.add),
@@ -977,6 +1121,8 @@ private fun TodoTopBar(
     selectedCount: Int,
     searching: Boolean,
     priorityFilter: Int,
+    viewMode: TodoViewMode,
+    onToggleViewMode: () -> Unit,
     onSelectAll: () -> Unit,
     onExitSelect: () -> Unit,
     onToggleSearch: () -> Unit,
@@ -1058,6 +1204,16 @@ private fun TodoTopBar(
                     )
                 }
             }
+            IconButton(onClick = onToggleViewMode) {
+                Icon(
+                    imageVector = if (viewMode == TodoViewMode.LIST) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.List,
+                    contentDescription =
+                        stringResource(
+                            if (viewMode == TodoViewMode.LIST) R.string.todo_switch_to_matrix else R.string.todo_switch_to_list,
+                        ),
+                    tint = if (viewMode == TodoViewMode.MATRIX) scheme.primary else LocalContentColor.current,
+                )
+            }
             IconButton(onClick = onOpenTemplates) {
                 Icon(Icons.Rounded.Widgets, stringResource(R.string.template_manage_title))
             }
@@ -1070,7 +1226,9 @@ private fun TodoTopBar(
             IconButton(onClick = onToggleSearch) {
                 Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, stringResource(if (searching) R.string.cancel else R.string.todo_search))
             }
-            IconButton(onClick = onEnterSelect) { Icon(Icons.Rounded.Checklist, stringResource(R.string.todo_multi_select)) }
+            if (viewMode == TodoViewMode.LIST) {
+                IconButton(onClick = onEnterSelect) { Icon(Icons.Rounded.Checklist, stringResource(R.string.todo_multi_select)) }
+            }
         }
     }
 }

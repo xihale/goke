@@ -97,6 +97,7 @@ import app.goke.core.model.Task
 import app.goke.core.model.TaskList
 import app.goke.core.model.TaskTemplate
 import app.goke.core.todo.Bucket
+import app.goke.core.todo.MatrixQuadrant
 import app.goke.core.todo.QuickAdd
 import app.goke.core.todo.QuickAddConfig
 import app.goke.core.todo.QuickAddResult
@@ -195,6 +196,7 @@ internal fun QuickAddSheet(
     anchorDate: LocalDate? = null,
     initialWhen: WhenPick? = null,
     acceptShare: Boolean = true,
+    defaultQuadrant: MatrixQuadrant? = null,
 ) {
     val nav = LocalNav.current
     val settings = settingsState()
@@ -221,7 +223,7 @@ internal fun QuickAddSheet(
             val desc = if (placed.size == 1) resources.getString(R.string.add_task_desc, first.title) else resources.getString(R.string.todo_batch_desc, placed.size)
             val msg = if (placed.size == 1) resources.getString(R.string.task_added_toast, first.title) else resources.getString(R.string.todo_batch_toast, placed.size)
             actions.feedback(FeedbackEvent.SUCCESS)
-            actions.commit(buildQuickTasks(snap, placed, listFilter, defaultBucket, nowState.value, desc), msg, undoable = placed.size > 1)
+            actions.commit(buildQuickTasks(snap, placed, listFilter, defaultBucket, nowState.value, desc, defaultQuadrant = defaultQuadrant), msg, undoable = placed.size > 1)
             batch = null
         }
     }
@@ -330,7 +332,7 @@ internal fun QuickAddSheet(
         val ov = draft.toQuickOverride()
         val effectiveDefaultListId = if (clearedDefaultList) null else (selectedListIdOverride ?: listFilter)
         actions.feedback(FeedbackEvent.SUCCESS)
-        actions.commit(buildQuickTasks(snap, placed, effectiveDefaultListId, defaultBucket, now, desc, ov), msg, undoable = placed.size > 1)
+        actions.commit(buildQuickTasks(snap, placed, effectiveDefaultListId, defaultBucket, now, desc, ov, defaultQuadrant = defaultQuadrant), msg, undoable = placed.size > 1)
     }
 
     fun clearDraft() {
@@ -1855,6 +1857,7 @@ internal fun buildQuickTasks(
     desc: String,
     override: QuickOverride? = null,
     note: String = "",
+    defaultQuadrant: MatrixQuadrant? = null,
 ): ChangeSet {
     val changes = mutableListOf<Change>()
     val newLists = mutableMapOf<String, TaskList>()
@@ -1916,6 +1919,26 @@ internal fun buildQuickTasks(
         val remindPersistent =
             (if (ov?.remindList?.isNotEmpty() == true) ov.persistent else p.remindPersistent) &&
                 remindList.isNotEmpty()
+        var resolvedPriority = p.priority
+        var resolvedImportant = false
+        if (parentIdx == null && defaultQuadrant != null) {
+            resolvedImportant = defaultQuadrant == MatrixQuadrant.Q1 || defaultQuadrant == MatrixQuadrant.Q2
+            if (resolvedPriority == 0) {
+                resolvedPriority =
+                    when (defaultQuadrant) {
+                        MatrixQuadrant.Q1 -> 3
+                        MatrixQuadrant.Q2 -> 2
+                        MatrixQuadrant.Q3 -> 1
+                        MatrixQuadrant.Q4 -> 0
+                    }
+            }
+            if (course == null && due == null && start == null && wp == null &&
+                (defaultQuadrant == MatrixQuadrant.Q1 || defaultQuadrant == MatrixQuadrant.Q3)
+            ) {
+                due = LocalDateTime.of(today, LocalTime.of(23, 59))
+                dueHasTime = false
+            }
+        }
         changes +=
             Change.Add(
                 Task(
@@ -1924,7 +1947,7 @@ internal fun buildQuickTasks(
                     note = if (i == 0 && parentIdx == null) note else "",
                     listId = listId,
                     tags = p.tags,
-                    priority = p.priority,
+                    priority = resolvedPriority,
                     due = if (course != null) null else due,
                     dueHasTime = if (course != null) false else dueHasTime,
                     startDate = start,
@@ -1939,6 +1962,7 @@ internal fun buildQuickTasks(
                     remindMinutesList = remindList,
                     remindPersistent = remindPersistent,
                     repeat = ov?.repeat ?: p.repeat,
+                    important = resolvedImportant,
                 ),
             )
     }

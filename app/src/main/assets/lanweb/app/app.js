@@ -15,6 +15,7 @@
     shortcutsEnabled: 'goke_lan_shortcuts',
     wage: 'goke_ws_wage',
     onePeriodOneHour: 'goke_ws_1p1h',
+    taskViewMode: 'goke_lan_task_view_mode',
   };
 
   function readLocalStorage(key, fallback = null) {
@@ -192,6 +193,9 @@
     taskFilter: 'all', // all | today | parcel | exam | dropped | done
     taskListFilter: '', // '' | taskList.id
     taskSearch: '',
+    taskViewMode: readLocalStorage(STORAGE.taskViewMode, 'list') === 'matrix' ? 'matrix' : 'list', // list | matrix
+    matrixAddingQuadrant: null, // null | 'Q1' | 'Q2' | 'Q3' | 'Q4'
+    matrixOpenMoveMenuTaskId: null,
     workStudyMonth: currentYearMonth(),
     hourlyWage: savedHourlyWage !== null ? savedHourlyWage : 25,
     onePeriodOneHour: savedOnePeriodOneHour !== null ? savedOnePeriodOneHour : false,
@@ -2020,6 +2024,226 @@
       (task.extra && (task.extra.kind === 'EXAM' || task.extra.kind === 'COUNTDOWN')) ||
         (task.id && (task.id.startsWith('jxfw-exam/') || task.id.startsWith('jxfw-course-exam/'))),
     );
+  }
+
+  const MATRIX_DEFAULT_URGENCY_WINDOW_DAYS = 2;
+  const MATRIX_QUADRANTS = [
+    { id: 'Q1', title: '重要且紧急', cls: 'is-q1' },
+    { id: 'Q2', title: '重要不紧急', cls: 'is-q2' },
+    { id: 'Q3', title: '紧急不重要', cls: 'is-q3' },
+    { id: 'Q4', title: '不重要不紧急', cls: 'is-q4' },
+  ];
+
+  function isExactExamTask(task) {
+    return Boolean(
+      (task.extra && task.extra.kind === 'EXAM') ||
+        (task.id && (task.id.startsWith('jxfw-exam/') || task.id.startsWith('jxfw-course-exam/'))),
+    );
+  }
+
+  function isMatrixImportant(task) {
+    return Boolean(
+      isExactExamTask(task) ||
+        task.important ||
+        (task.extra && task.extra.important === 'true') ||
+        (Number(task.priority) || 0) >= 2,
+    );
+  }
+
+  function isMatrixUrgent(task, now = new Date(), urgencyWindowDays = MATRIX_DEFAULT_URGENCY_WINDOW_DAYS) {
+    const windowDays = Math.max(1, Number(urgencyWindowDays) || MATRIX_DEFAULT_URGENCY_WINDOW_DAYS);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const cutoffStr = formatDate(addDays(today, windowDays - 1));
+    if (task.due) {
+      const dueDt = parseLocalDateTime(task.due);
+      if (dueDt) {
+        const hasTime = Boolean(task.dueHasTime || task.dueBeforeNextClass);
+        if (hasTime && dueDt.getTime() < now.getTime()) return true;
+        return formatDate(dueDt) <= cutoffStr;
+      }
+    }
+    const startRaw = task.startDate || task.blockStart;
+    if (startRaw) {
+      const startDt = parseLocalDateTime(startRaw);
+      if (startDt) return formatDate(startDt) <= cutoffStr;
+    }
+    return false;
+  }
+
+  function quadrantOf(task, now = new Date(), urgencyWindowDays = MATRIX_DEFAULT_URGENCY_WINDOW_DAYS) {
+    const urgent = isMatrixUrgent(task, now, urgencyWindowDays);
+    const important = isMatrixImportant(task);
+    if (urgent && important) return 'Q1';
+    if (!urgent && important) return 'Q2';
+    if (urgent) return 'Q3';
+    return 'Q4';
+  }
+
+  function groupTasksByQuadrant(tasks, now = new Date(), urgencyWindowDays = MATRIX_DEFAULT_URGENCY_WINDOW_DAYS) {
+    const buckets = { Q1: [], Q2: [], Q3: [], Q4: [] };
+    for (const t of tasks) {
+      if (!t || t.deletedAt != null || t.parentId || t.done || t.dropped) continue;
+      buckets[quadrantOf(t, now, urgencyWindowDays)].push(t);
+    }
+    for (const key of ['Q1', 'Q2', 'Q3', 'Q4']) {
+      buckets[key].sort((a, b) => {
+        const da = a.due ? parseLocalDateTime(a.due) : null;
+        const db = b.due ? parseLocalDateTime(b.due) : null;
+        if ((da == null) !== (db == null)) return da == null ? 1 : -1;
+        if (da && db && da.getTime() !== db.getTime()) return da.getTime() - db.getTime();
+        const pa = Number(a.priority) || 0;
+        const pb = Number(b.priority) || 0;
+        if (pa !== pb) return pb - pa;
+        return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+      });
+    }
+    return buckets;
+  }
+
+  function buildMovedToQuadrantTask(task, targetQuadrant, now = new Date(), urgencyWindowDays = MATRIX_DEFAULT_URGENCY_WINDOW_DAYS) {
+    const wantImportant = targetQuadrant === 'Q1' || targetQuadrant === 'Q2';
+    const wantUrgent = targetQuadrant === 'Q1' || targetQuadrant === 'Q3';
+    const alreadyUrgent = isMatrixUrgent(task, now, urgencyWindowDays);
+    const windowDays = Math.max(1, Number(urgencyWindowDays) || MATRIX_DEFAULT_URGENCY_WINDOW_DAYS);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const curPriority = Number(task.priority) || 0;
+
+    let nextPriority = curPriority;
+    if (wantImportant) {
+      if (curPriority < 2) nextPriority = targetQuadrant === 'Q1' ? 3 : 2;
+    } else if (curPriority >= 2) {
+      nextPriority = targetQuadrant === 'Q3' ? 1 : 0;
+    }
+
+    const nextExtra = Object.assign({}, task.extra || {});
+    if (!wantImportant && Object.prototype.hasOwnProperty.call(nextExtra, 'important')) {
+      delete nextExtra.important;
+    }
+
+    const updated = Object.assign({}, task, {
+      priority: nextPriority,
+      important: wantImportant,
+      extra: nextExtra,
+    });
+
+    if (wantUrgent && !alreadyUrgent) {
+      const origDt = task.dueHasTime && task.due ? parseLocalDateTime(task.due) : null;
+      let resolvedTime = '23:59';
+      let nextHasTime = false;
+      if (origDt) {
+        const candidate = new Date(today.getFullYear(), today.getMonth(), today.getDate(), origDt.getHours(), origDt.getMinutes());
+        if (candidate.getTime() >= now.getTime()) {
+          resolvedTime = `${pad2(origDt.getHours())}:${pad2(origDt.getMinutes())}`;
+          nextHasTime = true;
+        }
+      }
+      updated.due = `${formatDate(today)}T${resolvedTime}`;
+      updated.dueHasTime = nextHasTime;
+      updated.startDate = null;
+      updated.blockStart = null;
+      updated.dueBeforeNextClass = false;
+    } else if (!wantUrgent && alreadyUrgent) {
+      if (targetQuadrant === 'Q2') {
+        const targetDate = addDays(today, Math.max(7, windowDays));
+        const origDt = task.dueHasTime && task.due ? parseLocalDateTime(task.due) : null;
+        const resolvedTime = origDt ? `${pad2(origDt.getHours())}:${pad2(origDt.getMinutes())}` : '23:59';
+        updated.due = `${formatDate(targetDate)}T${resolvedTime}`;
+        updated.dueHasTime = Boolean(task.dueHasTime && origDt);
+        updated.startDate = null;
+        updated.blockStart = null;
+        updated.dueBeforeNextClass = false;
+      } else {
+        updated.due = null;
+        updated.dueHasTime = false;
+        updated.startDate = null;
+        updated.blockStart = null;
+        updated.dueBeforeNextClass = false;
+      }
+    }
+
+    return updated;
+  }
+
+  async function moveTaskToQuadrant(task, targetQuadrant) {
+    if (!task || !targetQuadrant) return false;
+    const prevSnap = cloneRecord(task);
+    const updated = buildMovedToQuadrantTask(task, targetQuadrant, new Date());
+    const meta = MATRIX_QUADRANTS.find((q) => q.id === targetQuadrant);
+    const qLabel = meta ? meta.title : targetQuadrant;
+    const wire = buildWireRecord('task', 'Task', updated);
+    const ok = await pushWireRecords([wire], null, {
+      preserveInspector: true,
+      preserveTopbar: true,
+    });
+    if (ok) {
+      state.matrixOpenMoveMenuTaskId = null;
+      pushUndoableEntry({
+        message: `已移至${qLabel}`,
+        undoMessage: '已撤销象限移动',
+        items: [
+          {
+            typeTag: 'task',
+            kindName: 'Task',
+            record: Object.assign({}, prevSnap, { updatedAt: wire.updatedAt, deletedAt: null }),
+            tombstone: false,
+          },
+        ],
+      });
+    }
+    return ok;
+  }
+
+  async function quickAddInQuadrant(targetQuadrant, rawTitle) {
+    const title = String(rawTitle || '').trim();
+    if (!title) return false;
+    const now = new Date();
+    const todayStr = formatDate(now);
+    const isUrgent = targetQuadrant === 'Q1' || targetQuadrant === 'Q3';
+    const isImportant = targetQuadrant === 'Q1' || targetQuadrant === 'Q2';
+    const priorityMap = { Q1: 3, Q2: 2, Q3: 1, Q4: 0 };
+    const activeListId = state.taskListFilter && state.taskLists.has(state.taskListFilter) ? state.taskListFilter : null;
+    const extra = state.taskFilter === 'exam' ? { kind: 'EXAM' } : {};
+    const record = {
+      id: uuid(),
+      title,
+      note: '',
+      listId: activeListId,
+      tags: [],
+      priority: priorityMap[targetQuadrant] ?? 0,
+      important: isImportant,
+      startDate: null,
+      due: isUrgent ? `${todayStr}T23:59` : null,
+      dueHasTime: false,
+      estimateMinutes: null,
+      done: false,
+      doneAt: null,
+      dropped: false,
+      parentId: null,
+      repeat: null,
+      remindMinutes: null,
+      remindMinutesList: [],
+      remindPersistent: false,
+      courseId: null,
+      dueBeforeNextClass: false,
+      blockStart: null,
+      blockMinutes: null,
+      sortOrder: 0,
+      source: 'MANUAL',
+      extra,
+      attachments: [],
+    };
+    const meta = MATRIX_QUADRANTS.find((q) => q.id === targetQuadrant);
+    const qLabel = meta ? meta.title : targetQuadrant;
+    const wire = buildWireRecord('task', 'Task', record);
+    const ok = await pushWireRecords([wire], `已添加到${qLabel}「${title}」`, {
+      preserveInspector: true,
+      preserveTopbar: true,
+    });
+    if (ok) {
+      state.matrixAddingQuadrant = null;
+      refreshMainStagePreservingQuickAdd();
+    }
+    return ok;
   }
 
   function getParcelMeta(task) {
@@ -7633,10 +7857,12 @@
       state.visibleTaskIds = visibleTodos.map((t) => t.id);
       pruneSelectedTasks();
       const activeCount = visibleTodos.filter((t) => !t.done && !t.dropped).length + visibleExamEvents.length;
-      todoCountEl.textContent = `${q || state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodoCount : activeCount} 项`;
+      todoCountEl.textContent = `${state.taskViewMode === 'matrix' ? activeCount : q || state.taskFilter === 'dropped' || state.taskFilter === 'done' ? visibleTodoCount : activeCount} 项`;
       todoListSlot.replaceChildren();
 
-      if (visibleTodoCount === 0) {
+      if (state.taskViewMode === 'matrix') {
+        todoListSlot.appendChild(renderEisenhowerMatrix(visibleTodos));
+      } else if (visibleTodoCount === 0) {
         todoListSlot.appendChild(
           el(
             'div',
@@ -7689,6 +7915,252 @@
     }
   }
 
+  function renderEisenhowerMatrix(tasks) {
+    const now = new Date();
+    const grouped = groupTasksByQuadrant(tasks, now);
+    const grid = el('div', {
+      id: 'eisenhower-matrix-grid',
+      className: 'matrix-grid',
+      role: 'region',
+      'aria-label': '艾森豪威尔四象限视图',
+    });
+
+    for (const meta of MATRIX_QUADRANTS) {
+      const qTasks = grouped[meta.id] || [];
+      const isAdding = state.matrixAddingQuadrant === meta.id;
+
+      const card = el('section', {
+        className: `matrix-quadrant surface-card ${meta.cls}`,
+        dataset: { quadrant: meta.id },
+        'aria-label': `${meta.title}，${qTasks.length} 项待办`,
+      });
+
+      card.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        card.classList.add('is-drag-over');
+      });
+      card.addEventListener('dragleave', (e) => {
+        if (!card.contains(e.relatedTarget)) {
+          card.classList.remove('is-drag-over');
+        }
+      });
+      card.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        card.classList.remove('is-drag-over');
+        const draggedId = e.dataTransfer ? e.dataTransfer.getData('text/plain') : '';
+        if (!draggedId) return;
+        const draggedTask = state.tasks.get(draggedId);
+        if (!draggedTask) return;
+        await moveTaskToQuadrant(draggedTask, meta.id);
+      });
+
+      const addBtn = el(
+        'button',
+        {
+          type: 'button',
+          className: 'icon-btn matrix-add-btn',
+          'aria-label': `添加到${meta.title}`,
+          title: `添加到${meta.title}`,
+          dataset: { matrixAdd: meta.id },
+          onClick: () => {
+            state.matrixAddingQuadrant = isAdding ? null : meta.id;
+            refreshMainStagePreservingQuickAdd();
+            if (!isAdding) {
+              const inp = document.getElementById(`matrix-quick-add-${meta.id}`);
+              if (inp) inp.focus();
+            }
+          },
+        },
+        icon('plus', 'ic-16'),
+      );
+
+      const header = el(
+        'div',
+        { className: 'matrix-quadrant-head' },
+        el(
+          'div',
+          { className: 'matrix-quadrant-title-wrap' },
+          el('span', { className: `matrix-dot ${meta.cls}`, 'aria-hidden': 'true' }),
+          el('h3', { className: 'matrix-quadrant-title title-sm truncate', text: meta.title }),
+        ),
+        el(
+          'div',
+          { className: 'matrix-quadrant-actions' },
+          el('span', {
+            className: 'matrix-quadrant-count label-sm tabular',
+            dataset: { matrixCount: meta.id },
+            text: `${qTasks.length}`,
+          }),
+          addBtn,
+        ),
+      );
+      card.appendChild(header);
+
+      if (isAdding) {
+        const inputEl = el('input', {
+          id: `matrix-quick-add-${meta.id}`,
+          type: 'text',
+          className: 'matrix-quick-input',
+          placeholder: `添加到${meta.title}，回车创建…`,
+          'aria-label': `在${meta.title}中新建待办`,
+        });
+        const submitForm = async () => {
+          const val = inputEl.value.trim();
+          if (!val) return;
+          inputEl.disabled = true;
+          const ok = await quickAddInQuadrant(meta.id, val);
+          if (!ok) inputEl.disabled = false;
+        };
+        inputEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+            e.preventDefault();
+            submitForm();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            state.matrixAddingQuadrant = null;
+            refreshMainStagePreservingQuickAdd();
+          }
+        });
+        const formRow = el(
+          'div',
+          { className: 'matrix-quick-form' },
+          inputEl,
+          el('button', {
+            type: 'button',
+            className: 'btn btn-tonal btn-sm',
+            text: '添加',
+            onClick: () => submitForm(),
+          }),
+        );
+        card.appendChild(formRow);
+      }
+
+      const body = el('div', { className: 'matrix-quadrant-body' });
+      if (qTasks.length === 0) {
+        body.appendChild(el('div', { className: 'matrix-empty label-md text-muted', text: '暂无待办' }));
+      } else {
+        for (const t of qTasks) {
+          body.appendChild(renderMatrixTaskCard(t, meta.id));
+        }
+      }
+      card.appendChild(body);
+      grid.appendChild(card);
+    }
+
+    return grid;
+  }
+
+  function renderMatrixTaskCard(task, currentQuadrant) {
+    const overdue = isTaskOverdue(task);
+    const dueStr = formatRelativeDue(task);
+    const isMenuOpen = state.matrixOpenMoveMenuTaskId === task.id;
+
+    const checkBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'mint-check matrix-task-check',
+        'aria-label': `标记完成 ${task.title || ''}`.trim(),
+        onClick: (e) => {
+          e.stopPropagation();
+          toggleTaskDone(task);
+        },
+      },
+    );
+
+    const metaRow = el('div', { className: 'matrix-task-meta' });
+    if (task.priority > 0) metaRow.appendChild(renderPriorityIndicator(task.priority));
+    if (isExactExamTask(task)) {
+      metaRow.appendChild(el('span', { className: 'badge badge--sm badge--tag badge--solid-danger', text: '考试' }));
+    }
+    if (dueStr) {
+      metaRow.appendChild(
+        el('span', {
+          className: `label-sm tabular${overdue ? ' todo-due-overdue' : ' text-muted'}`,
+          text: dueStr,
+        }),
+      );
+    }
+
+    const moveWrap = el('div', { className: 'matrix-move-wrap' });
+    const moveBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'icon-btn matrix-move-btn',
+        'aria-label': `移动「${task.title || ''}」到其他象限`,
+        'aria-expanded': isMenuOpen ? 'true' : 'false',
+        title: '移至象限',
+        dataset: { matrixMoveTrigger: task.id },
+        onClick: (e) => {
+          e.stopPropagation();
+          state.matrixOpenMoveMenuTaskId = isMenuOpen ? null : task.id;
+          refreshMainStagePreservingQuickAdd();
+        },
+      },
+      el('span', { className: 'matrix-move-dots', 'aria-hidden': 'true', text: '⋮' }),
+    );
+    moveWrap.appendChild(moveBtn);
+
+    if (isMenuOpen) {
+      const menu = el(
+        'div',
+        { className: 'matrix-move-menu', role: 'menu', 'aria-label': '选择目标象限' },
+        MATRIX_QUADRANTS.filter((q) => q.id !== currentQuadrant).map((target) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              role: 'menuitem',
+              className: 'matrix-move-item',
+              dataset: { matrixMoveTarget: target.id, matrixMoveTask: task.id },
+              onClick: async (e) => {
+                e.stopPropagation();
+                await moveTaskToQuadrant(task, target.id);
+              },
+            },
+            el('span', { className: `matrix-dot ${target.cls}`, 'aria-hidden': 'true' }),
+            el('span', { text: target.title }),
+          ),
+        ),
+      );
+      moveWrap.appendChild(menu);
+    }
+
+    const card = el(
+      'div',
+      {
+        className: 'matrix-task',
+        draggable: 'true',
+        dataset: { taskId: task.id, quadrant: currentQuadrant },
+        onClick: () => openTaskInspector(task),
+      },
+      checkBtn,
+      el(
+        'div',
+        { className: 'matrix-task-content' },
+        el('div', { className: 'matrix-task-title body-md', text: task.title || '' }),
+        metaRow.childNodes.length > 0 ? metaRow : null,
+      ),
+      moveWrap,
+    );
+
+    card.addEventListener('dragstart', (e) => {
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', task.id);
+      }
+      card.classList.add('is-dragging');
+    });
+    card.addEventListener('dragend', () => {
+      card.classList.remove('is-dragging');
+      document.querySelectorAll('.matrix-quadrant.is-drag-over').forEach((n) => n.classList.remove('is-drag-over'));
+    });
+
+    return card;
+  }
+
   function renderTasksView(stage) {
     const wrap = el('div', { className: 'page-center' });
     const wsSlot = el('div', { id: 'tasks-ws-slot' });
@@ -7723,6 +8195,22 @@
           overrides: activeListOverrides,
         });
       }
+      const viewModeSwitcher = renderSegmentedControl({
+        ariaLabel: '任务视图模式',
+        options: [
+          ['list', '列表'],
+          ['matrix', '四象限'],
+        ],
+        activeValue: state.taskViewMode,
+        onSelect: (val) => {
+          if (val === state.taskViewMode) return;
+          state.taskViewMode = val;
+          state.matrixAddingQuadrant = null;
+          state.matrixOpenMoveMenuTaskId = null;
+          writeLocalStorage(STORAGE.taskViewMode, val);
+          renderAll();
+        },
+      });
       const todoSec = el(
         'section',
         { className: 'section-block' },
@@ -7730,7 +8218,7 @@
           'div',
           { className: 'section-head' },
           el('h2', { className: 'title-md', text: state.taskFilter === 'dropped' ? '不做了的任务' : '待办与提醒' }),
-          todoCountEl,
+          el('div', { className: 'section-head-actions' }, viewModeSwitcher, todoCountEl),
         ),
         overdueSlot,
         quickAddBar,

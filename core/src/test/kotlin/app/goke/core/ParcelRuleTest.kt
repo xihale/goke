@@ -60,6 +60,17 @@ class ParcelRuleTest {
     }
 
     @Test
+    fun kuaidabaoWithComma() {
+        val r =
+            parse("【快宝驿站】凭取件码963556，前往广工西区三饭D柜，免费18小时超时0.5元起封顶3.0元快递柜11格口取您的包裹")!!
+        assertEquals("kuaidabao_comma", r.ruleId)
+        assertEquals("963556", r.code)
+        assertEquals("广工西区三饭D柜", r.place)
+        assertEquals("快宝驿站", r.company)
+        assertEquals(now.plusHours(18), r.deadline)
+    }
+
+    @Test
     fun shunfengDeadline() {
         val r = parse("【顺丰速运】您的包裹已到梅苑东门顺丰摊位，请于19:30前凭2-2-4128取件。有问题请联系顺丰小哥。")!!
         assertEquals("shunfeng", r.ruleId)
