@@ -73,10 +73,20 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         WidgetKit.runAsyncAfterRepoReady(this, context) { appCtx, snap, st ->
             val now = LocalDateTime.now()
             val offset = readWeekOffset(appCtx, appWidgetId)
+            val launcherPkgs = resolveLauncherPackages(appCtx)
             appWidgetManager.updateAppWidget(
                 appWidgetId,
                 WidgetKit.buildResponsive(appCtx, optionsCopy) { size ->
-                    build(appCtx, appWidgetId, snap, st, now = now, size = size, weekOffset = offset)
+                    build(
+                        appCtx,
+                        appWidgetId,
+                        snap,
+                        st,
+                        now = now,
+                        size = size,
+                        weekOffset = offset,
+                        launcherPkgs = launcherPkgs,
+                    )
                 },
             )
         }
@@ -109,6 +119,8 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
         internal const val ACTION_PREV_WEEK = "app.goke.widget.WEEKLY_PREV_WEEK"
         internal const val ACTION_NEXT_WEEK = "app.goke.widget.WEEKLY_NEXT_WEEK"
         internal const val ACTION_RESET_WEEK = "app.goke.widget.WEEKLY_RESET_WEEK"
+        internal var onRenderForTest: ((widgetId: Int, weekOffset: Int) -> Unit)? = null
+        internal var onResolveLauncherPackagesForTest: (() -> Unit)? = null
 
         private fun offsetKey(widgetId: Int): String = "week_offset_$widgetId"
 
@@ -151,8 +163,11 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             st: Settings,
         ) {
             val now = LocalDateTime.now()
-            for (id in appWidgetIds) {
-                updateWidget(ctx, manager, id, snap, st, now)
+            if (appWidgetIds.isNotEmpty()) {
+                val launcherPkgs = resolveLauncherPackages(ctx)
+                for (id in appWidgetIds) {
+                    updateWidget(ctx, manager, id, snap, st, now, launcherPkgs)
+                }
             }
             WidgetKit.syncTickAlarm(ctx, snap, st, now)
         }
@@ -164,12 +179,22 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             snap: Snapshot?,
             st: Settings,
             now: LocalDateTime = LocalDateTime.now(),
+            launcherPkgs: Set<String> = resolveLauncherPackages(ctx),
         ) {
             val offset = readWeekOffset(ctx, widgetId)
             manager.updateAppWidget(
                 widgetId,
                 WidgetKit.buildResponsive(ctx, manager, widgetId) { size ->
-                    build(ctx, widgetId, snap, st, now = now, size = size, weekOffset = offset)
+                    build(
+                        ctx,
+                        widgetId,
+                        snap,
+                        st,
+                        now = now,
+                        size = size,
+                        weekOffset = offset,
+                        launcherPkgs = launcherPkgs,
+                    )
                 },
             )
         }
@@ -179,13 +204,23 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             snap: Snapshot,
             st: Settings,
             rescheduleTick: Boolean = true,
+            intradayTick: Boolean = false,
         ) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, WeeklyTimetableWidgetProvider::class.java))
             if (ids.isEmpty()) return
             val now = LocalDateTime.now()
-            for (id in ids) {
-                updateWidget(ctx, mgr, id, snap, st, now)
+            val targetIds =
+                if (intradayTick) {
+                    ids.filter { readWeekOffset(ctx, it) == 0 }
+                } else {
+                    ids.toList()
+                }
+            if (targetIds.isNotEmpty()) {
+                val launcherPkgs = resolveLauncherPackages(ctx)
+                for (id in targetIds) {
+                    updateWidget(ctx, mgr, id, snap, st, now, launcherPkgs)
+                }
             }
             if (rescheduleTick) WidgetKit.syncTickAlarm(ctx, snap, st, now)
         }
@@ -213,10 +248,12 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             now: LocalDateTime = LocalDateTime.now(),
             size: WidgetKit.SizeClass = WidgetKit.SizeClass(),
             weekOffset: Int = 0,
+            launcherPkgs: Set<String> = resolveLauncherPackages(ctx),
         ): RemoteViews {
             val views = RemoteViews(ctx.packageName, R.layout.widget_weekly_timetable)
+            onRenderForTest?.invoke(widgetId, weekOffset)
             val rendered = WeeklyTimetableRenderer.render(ctx, snap, st, size, now, weekOffset)
-            val gridUri = saveWidgetBitmapUri(ctx, widgetId, size, rendered.bitmap)
+            val gridUri = saveWidgetBitmapUri(ctx, widgetId, size, rendered.bitmap, launcherPkgs)
             if (gridUri != null) {
                 views.setImageViewUri(R.id.weekly_grid, gridUri)
                 rendered.bitmap.recycle()
@@ -300,11 +337,22 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        internal fun resolveLauncherPackages(ctx: Context): Set<String> =
+            runCatching {
+                onResolveLauncherPackagesForTest?.invoke()
+                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                ctx.packageManager
+                    .queryIntentActivities(homeIntent, 0)
+                    .mapNotNull { it.activityInfo?.packageName }
+                    .toSet()
+            }.getOrDefault(emptySet())
+
         private fun saveWidgetBitmapUri(
             ctx: Context,
             widgetId: Int,
             size: WidgetKit.SizeClass,
             bitmap: Bitmap,
+            launcherPkgs: Set<String>,
         ): android.net.Uri? =
             runCatching {
                 val dir = File(ctx.cacheDir, "widgets").apply { mkdirs() }
@@ -326,12 +374,6 @@ class WeeklyTimetableWidgetProvider : AppWidgetProvider() {
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                 }
                 val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
-                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                val launcherPkgs =
-                    ctx.packageManager
-                        .queryIntentActivities(homeIntent, 0)
-                        .mapNotNull { it.activityInfo?.packageName }
-                        .toSet()
                 launcherPkgs.forEach { pkg ->
                     runCatching {
                         ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)

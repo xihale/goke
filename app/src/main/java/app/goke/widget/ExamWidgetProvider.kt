@@ -73,6 +73,7 @@ class ExamWidgetProvider : AppWidgetProvider() {
     companion object {
         private const val RC_OPEN_EXAMS = 601
         private val SHORT_DATE = DateTimeFormatter.ofPattern("MM/dd")
+        internal var onPickStateForTest: (() -> Unit)? = null
 
         private fun readCachedGrades(ctx: Context): List<JxfwGrade> {
             val app = ctx.applicationContext as? GokeApp ?: return emptyList()
@@ -109,6 +110,7 @@ class ExamWidgetProvider : AppWidgetProvider() {
             now: LocalDateTime,
             grades: List<JxfwGrade> = emptyList(),
         ): ExamScheduleState {
+            onPickStateForTest?.invoke()
             if (snap == null) return ExamScheduleState()
             return ExamSchedule.build(
                 snap = snap,
