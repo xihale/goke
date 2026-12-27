@@ -4,11 +4,15 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.ExifInterface
 import android.net.Uri
 import app.goke.SmokeTestApp
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -56,4 +60,59 @@ class TimetableWallpaperTest {
             clearTimetableWallpaper(context)
             assertFalse(saved.exists())
         }
+
+    @Test
+    fun applyExifOrientationReturnsSameBitmapForNormalAndUndefined() {
+        val source = Bitmap.createBitmap(6, 4, Bitmap.Config.ARGB_8888)
+        try {
+            assertSame(source, applyExifOrientation(source, ExifInterface.ORIENTATION_NORMAL))
+            assertSame(source, applyExifOrientation(source, ExifInterface.ORIENTATION_UNDEFINED))
+            assertFalse(source.isRecycled)
+        } finally {
+            source.recycle()
+        }
+    }
+
+    @Test
+    fun applyExifOrientationTransformsRotatedAndFlippedCases() {
+        val source = Bitmap.createBitmap(6, 4, Bitmap.Config.ARGB_8888)
+        try {
+            val swapCases =
+                listOf(
+                    ExifInterface.ORIENTATION_ROTATE_90,
+                    ExifInterface.ORIENTATION_ROTATE_270,
+                    ExifInterface.ORIENTATION_TRANSPOSE,
+                    ExifInterface.ORIENTATION_TRANSVERSE,
+                )
+            for (orientation in swapCases) {
+                val result = applyExifOrientation(source, orientation)
+                try {
+                    assertNotSame(source, result)
+                    assertEquals(4, result.width)
+                    assertEquals(6, result.height)
+                } finally {
+                    if (result !== source) result.recycle()
+                }
+            }
+
+            val preserveCases =
+                listOf(
+                    ExifInterface.ORIENTATION_ROTATE_180,
+                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL,
+                    ExifInterface.ORIENTATION_FLIP_VERTICAL,
+                )
+            for (orientation in preserveCases) {
+                val result = applyExifOrientation(source, orientation)
+                try {
+                    assertNotSame(source, result)
+                    assertEquals(6, result.width)
+                    assertEquals(4, result.height)
+                } finally {
+                    if (result !== source) result.recycle()
+                }
+            }
+        } finally {
+            source.recycle()
+        }
+    }
 }
