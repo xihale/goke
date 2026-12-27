@@ -99,11 +99,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -715,14 +715,14 @@ fun TimetableScreen() {
 
     val slideSpec = MintTheme.spec<IntOffset>()
     val fadeSpec = MintTheme.spec<Float>()
-    // 宽度测量提到最外层：首帧直接取窗口像素宽度（兜底 screenWidthDp），
+    // 宽度测量提到最外层：首帧直接取窗口容器像素宽度（兜底 displayMetrics.widthPixels），
     // 容器实测后同步更新，供顶栏窄屏自适应与每页 WeekGrid 共用，彻底摆脱 BoxWithConstraints 子组合
     val density = LocalDensity.current
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
     val fallbackWidth =
         with(density) {
-            val dmWidth = resources.displayMetrics.widthPixels
-            if (dmWidth > 0) dmWidth.toDp() else screenWidthDp
+            val widthPx = if (windowWidthPx > 0) windowWidthPx else resources.displayMetrics.widthPixels
+            widthPx.coerceAtLeast(0).toDp()
         }
     var measuredWidthPx by remember { mutableIntStateOf(0) }
     val containerWidth = if (measuredWidthPx > 0) with(density) { measuredWidthPx.toDp() } else fallbackWidth
