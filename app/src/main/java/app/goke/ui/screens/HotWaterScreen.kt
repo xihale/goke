@@ -24,8 +24,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -211,7 +211,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                                         placeholder = stringResource(R.string.hotwater_sms_code_placeholder),
                                                     )
                                                 }
-                                                OutlinedButton(
+                                                FilledTonalButton(
                                                     onClick = {
                                                         scope.launch {
                                                             val res = app.hotWater.sendSmsCode(phone.trim())
@@ -554,7 +554,7 @@ fun HotWaterScreen(onBack: () -> Unit) {
                                 }
                             }
 
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = {
                                     app.scope.launch {
                                         if (app.hotWater.refreshStatusAndCheckArrears(probeBle = true).ok) {

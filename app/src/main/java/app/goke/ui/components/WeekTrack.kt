@@ -1349,6 +1349,7 @@ fun FlatOptionRow(
     enabled: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val inGroup = LocalInExpressiveGroup.current
     val labelColor by animateColorAsState(
         targetValue = if (selected) scheme.primary else scheme.onSurface,
         animationSpec = MintTheme.fastEffects(),
@@ -1369,7 +1370,7 @@ fun FlatOptionRow(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .then(if (inGroup) Modifier else Modifier.clip(RoundedCornerShape(10.dp)))
                 .drawBehind {
                     if (washAlpha > 0.002f) {
                         drawRect(scheme.primary.copy(alpha = washAlpha))
@@ -1380,7 +1381,7 @@ fun FlatOptionRow(
                     role = Role.RadioButton,
                     selected = selected,
                     onClick = onClick,
-                ).padding(horizontal = 8.dp, vertical = 12.dp),
+                ).padding(horizontal = if (inGroup) 16.dp else 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -273,6 +273,34 @@ class CheckUiRulesComponentPrimitivesTest(unittest.TestCase):
         )
         self.assertEqual(violations, [])
 
+    def test_flags_raw_dropdown_menu_and_directs_to_mint_overflow_and_hold_drag(self) -> None:
+        violations = self._check_component(
+            """
+            @Composable
+            fun OverflowMenu() {
+                DropdownMenu(expanded = false, onDismissRequest = {}) {}
+            }
+            """,
+            filename="CourseSheet.kt",
+        )
+        self.assertEqual(len(violations), 1)
+        rule_id, _rel, _line, message = violations[0]
+        self.assertEqual(rule_id, "no-raw-dropdown-menu")
+        self.assertIn("HoldDragMenu", message)
+        self.assertIn("MintOverflowMenu", message)
+
+    def test_allows_mint_overflow_menu_without_opt_out(self) -> None:
+        violations = self._check_component(
+            """
+            @Composable
+            fun OverflowMenu() {
+                MintOverflowMenu(expanded = false, onDismissRequest = {}) {}
+            }
+            """,
+            filename="CourseSheet.kt",
+        )
+        self.assertEqual(violations, [])
+
 
 class CheckUiRulesWidgetScopeTest(unittest.TestCase):
     def _check_widget_snippet(
@@ -383,6 +411,76 @@ class CheckUiRulesWidgetScopeTest(unittest.TestCase):
                 discovered = check_ui_rules.discover_ui_kotlin_files()
 
             self.assertEqual(discovered, [screen_file, config_file, overlay_file])
+
+
+class CheckUiRulesTonalHierarchyTest(unittest.TestCase):
+    def _check_snippet(
+        self, content: str, rel_subpath: str = "screens/SampleScreen.kt"
+    ) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            target_path = ui_dir / rel_subpath
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(target_path, violations)
+            return violations
+
+    def test_flags_outlined_button_and_border_stroke(self) -> None:
+        violations = self._check_snippet(
+            """
+            import androidx.compose.foundation.BorderStroke
+            import androidx.compose.material3.OutlinedButton
+
+            @Composable
+            fun Demo() {
+                OutlinedButton(onClick = {}) {
+                    Text("Secondary")
+                }
+                Surface(
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Text("Card")
+                }
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-outlined-button"), 1)
+        self.assertEqual(rules.count("no-surface-border-stroke"), 1)
+
+    def test_allows_tonal_buttons_modifier_border_comments_and_opt_out(self) -> None:
+        violations = self._check_snippet(
+            """
+            // OutlinedButton(onClick = {}) {}
+            // BorderStroke(1.dp, Color.Transparent)
+            @Composable
+            fun Demo() {
+                FilledTonalButton(onClick = {}) {
+                    Text("Secondary")
+                }
+                TextButton(onClick = {}) {
+                    Text("Cancel")
+                }
+                Box(Modifier.border(1.dp, MaterialTheme.colorScheme.primary))
+                // ui-lint-ok: tracked separately
+                OutlinedButton(onClick = {}) {
+                    Text("Exempt")
+                }
+                Surface(
+                    // ui-lint-ok: widget preview frame
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {}
+            }
+            """
+        )
+        self.assertEqual(violations, [])
 
 
 if __name__ == "__main__":

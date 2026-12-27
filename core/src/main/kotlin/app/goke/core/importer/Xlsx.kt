@@ -65,6 +65,8 @@ object XlsxReader {
                         val bytes = readEntryBounded(zip, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES - totalBytes)
                         totalBytes += bytes.size
                         files[e.name] = bytes
+                    } else {
+                        totalBytes += drainEntryBounded(zip, MAX_TOTAL_BYTES - totalBytes)
                     }
                     e = zip.nextEntry
                 }
@@ -99,12 +101,28 @@ object XlsxReader {
         }
     }
 
+    private fun drainEntryBounded(
+        zip: ZipInputStream,
+        remainingTotalBytes: Int,
+    ): Int {
+        val limit = remainingTotalBytes.coerceAtLeast(0)
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = zip.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > limit) throw XlsxTooLargeException()
+        }
+        return total
+    }
+
     private fun readEntryBounded(
         zip: ZipInputStream,
         maxEntryBytes: Int,
         remainingTotalBytes: Int,
     ): ByteArray {
-        val limit = minOf(maxEntryBytes, remainingTotalBytes)
+        val limit = minOf(maxEntryBytes, remainingTotalBytes).coerceAtLeast(0)
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         var total = 0

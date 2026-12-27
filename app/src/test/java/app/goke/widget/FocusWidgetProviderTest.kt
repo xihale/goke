@@ -289,12 +289,12 @@ class FocusWidgetProviderTest {
 
     @Test
     fun broadcastActionsStartPauseResumeAndStopFocusSession() {
-        val provider = FocusWidgetProvider()
+        val receiver = WidgetActionReceiver()
 
         fun sendAction(action: String) {
             val latch = CountDownLatch(1)
             WidgetKit.onAsyncBroadcastFinishedForTest = { latch.countDown() }
-            provider.onReceive(app, Intent(app, FocusWidgetProvider::class.java).setAction(action))
+            receiver.onReceive(app, Intent(app, WidgetActionReceiver::class.java).setAction(action))
             assertTrue("Broadcast $action timed out", latch.await(5, TimeUnit.SECONDS))
             WidgetKit.onAsyncBroadcastFinishedForTest = null
         }
@@ -331,6 +331,60 @@ class FocusWidgetProviderTest {
                 .focusSessions
                 .isEmpty(),
         )
+    }
+
+    @Test
+    fun buttonPendingIntentsTargetWidgetActionReceiverAndExportedProviderIgnoresCustomActions() {
+        val shadowApp = shadowOf(app)
+        val idleRv =
+            FocusWidgetProvider.build(
+                ctx = app,
+                snap = Snapshot(),
+                st = Settings(),
+                uiState = FocusTimerUiState(),
+                size = WidgetKit.sizeClassFor(260, 96),
+            )
+        val idleView = renderWidget(null, idleRv, 260, 96)
+
+        shadowApp.clearBroadcastIntents()
+        idleView.findViewById<View>(R.id.focus_action_start).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val startIntent = shadowApp.broadcastIntents.firstOrNull { it.action == FocusWidgetProvider.ACTION_START }
+        assertNotNull("Expected start button to broadcast ACTION_START", startIntent)
+        assertEquals(WidgetActionReceiver::class.java.name, startIntent?.component?.className)
+
+        val active = app.focusTimer.state.value.active
+        assertNotNull(active)
+        val runningRv =
+            FocusWidgetProvider.build(
+                ctx = app,
+                snap = Snapshot(),
+                st = Settings(),
+                uiState = FocusTimerUiState(active = active, taskTitle = "自由专注"),
+                size = WidgetKit.sizeClassFor(260, 96),
+            )
+        val runningView = renderWidget(null, runningRv, 260, 96)
+
+        shadowApp.clearBroadcastIntents()
+        runningView.findViewById<View>(R.id.focus_action_toggle).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val pauseIntent = shadowApp.broadcastIntents.firstOrNull { it.action == FocusWidgetProvider.ACTION_TOGGLE_PAUSE }
+        assertNotNull("Expected toggle button to broadcast ACTION_TOGGLE_PAUSE", pauseIntent)
+        assertEquals(WidgetActionReceiver::class.java.name, pauseIntent?.component?.className)
+
+        shadowApp.clearBroadcastIntents()
+        runningView.findViewById<View>(R.id.focus_action_stop).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val stopIntent = shadowApp.broadcastIntents.firstOrNull { it.action == FocusWidgetProvider.ACTION_STOP }
+        assertNotNull("Expected stop button to broadcast ACTION_STOP", stopIntent)
+        assertEquals(WidgetActionReceiver::class.java.name, stopIntent?.component?.className)
+        assertNull(app.focusTimer.state.value.active)
+
+        // Exported FocusWidgetProvider ignores custom focus actions
+        val provider = FocusWidgetProvider()
+        provider.onReceive(app, Intent(app, FocusWidgetProvider::class.java).setAction(FocusWidgetProvider.ACTION_START))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(app.focusTimer.state.value.active)
     }
 
     @Test

@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -82,6 +81,7 @@ import app.goke.ui.components.JxfwCaptchaRecoveryHost
 import app.goke.ui.components.MintAlertDialog
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintEditorScreen
+import app.goke.ui.components.MintOverflowMenu
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.NavRow
 import app.goke.ui.components.SectionLabel
@@ -90,7 +90,6 @@ import app.goke.ui.components.TimePickerDlg
 import app.goke.ui.components.ValueRow
 import app.goke.ui.components.mintClickable
 import app.goke.ui.components.rememberJxfwCaptchaRecovery
-import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.formatRooms
 import app.goke.ui.fullDate
 import app.goke.ui.hm
@@ -803,7 +802,6 @@ fun PeriodsScreen(
     var periods by remember(sem.id) { mutableStateOf(sem.periods.sortedBy { it.index }) }
     var editing by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
     var menu by remember { mutableStateOf(false) }
-    val noFocusPopup = rememberNoFocusPopup()
     val latest by rememberUpdatedState(periods)
     val semNow by rememberUpdatedState(sem)
     DisposableEffect(sem.id) {
@@ -826,8 +824,10 @@ fun PeriodsScreen(
         actions = {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options)) }
-                // ui-lint-ok: 顶栏溢出菜单
-                DropdownMenu(menu, { menu = false }, properties = noFocusPopup) {
+                MintOverflowMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false },
+                ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.reset_default)) },
                         onClick = {

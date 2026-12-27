@@ -19,11 +19,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -126,7 +126,7 @@ fun FocusStatsScreen(onBack: () -> Unit) {
                             onAction = { taskPickerOpen = true },
                             actionModifier = Modifier.testTag("focus_stats_pick_task_btn"),
                         )
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = {
                                 nav.select(Tab.TODO)
                                 nav.clearToRoot()
