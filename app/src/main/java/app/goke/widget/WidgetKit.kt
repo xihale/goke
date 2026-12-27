@@ -187,52 +187,6 @@ internal object WidgetKit {
         if (rescheduleTick) syncTickAlarm(ctx)
     }
 
-    /** 直读型小组件的 `onAppWidgetOptionsChanged` 共享实现。 */
-    @Suppress("DEPRECATION")
-    internal fun <S> updateWidgetOptions(
-        ctx: Context,
-        manager: AppWidgetManager,
-        appWidgetId: Int,
-        newOptions: Bundle,
-        listViewId: Int? = null,
-        prepare: (now: LocalDateTime) -> S,
-        build: (now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
-    ) {
-        val now = LocalDateTime.now()
-        val state = prepare(now)
-        manager.updateAppWidget(
-            appWidgetId,
-            buildResponsive(ctx, newOptions) { size -> build(now, size, state) },
-        )
-        if (listViewId != null) {
-            manager.notifyAppWidgetViewDataChanged(intArrayOf(appWidgetId), listViewId)
-        }
-    }
-
-    /** 仓库就绪型小组件的 `onAppWidgetOptionsChanged` 共享实现。 */
-    internal fun <S> updateRepoWidgetOptions(
-        ctx: Context,
-        manager: AppWidgetManager,
-        appWidgetId: Int,
-        newOptions: Bundle,
-        listViewId: Int? = null,
-        prepare: (snap: Snapshot?, st: Settings, now: LocalDateTime) -> S,
-        build: (snap: Snapshot?, st: Settings, now: LocalDateTime, size: SizeClass, state: S) -> RemoteViews,
-    ) {
-        val app = ctx.gokeApp
-        val snap = if (app.repo.ready.value) app.repo.snapshot.value else null
-        val st = app.settings.value
-        updateWidgetOptions(
-            ctx = ctx,
-            manager = manager,
-            appWidgetId = appWidgetId,
-            newOptions = newOptions,
-            listViewId = listViewId,
-            prepare = { now -> prepare(snap, st, now) },
-            build = { now, size, state -> build(snap, st, now, size, state) },
-        )
-    }
-
     /** 小组件全部移除时的共享 `onDisabled` 闹钟同步。 */
     internal fun onProviderDisabled(
         ctx: Context,
