@@ -35,6 +35,7 @@ import app.goke.data.DarkMode
 import app.goke.data.Settings
 import app.goke.data.ThemeSource
 import app.goke.focus.CompletedFocusBanner
+import app.goke.focus.FocusAmbientSound
 import app.goke.focus.FocusTimerUiState
 import app.goke.ui.Actions
 import app.goke.ui.GokeRoot
@@ -883,5 +884,55 @@ class FocusFlowTest {
             zeroBarPlot.bottom.value,
             0.5f,
         )
+    }
+
+    @Test
+    fun focusTimerSoundPickerOpensSelectsSoundscapeAndPersists() {
+        val task = Task(id = "t-sound-ui", title = "高等数学复习")
+        seedTasksAndClearSessions(listOf(task))
+        app.settings.update {
+            it.copy(
+                darkMode = DarkMode.LIGHT,
+                focusAmbientSound = FocusAmbientSound.OFF,
+                focusAmbientVolume = 0.6f,
+                focusAmbientMuteOnBreak = true,
+            )
+        }
+
+        rule.setContent {
+            val nav = rememberNav(initialTab = Tab.TODO)
+            val scope = rememberCoroutineScope()
+            val actions = remember { Actions(app, scope, nav) }
+            GokeTheme(settings = Settings(themeSource = ThemeSource.DYNAMIC, darkMode = DarkMode.LIGHT)) {
+                CompositionLocalProvider(LocalApp provides app, LocalActions provides actions, LocalNav provides nav) {
+                    FocusTimerScreen(taskId = task.id, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Top bar sound picker button is visible and opens the MintBottomSheet
+        rule.onNodeWithTag("focus_sound_picker_btn").assertIsDisplayed()
+        saveShot("focus_timer_with_sound_btn")
+        rule.onNodeWithTag("focus_sound_picker_btn").performClick()
+        rule.waitForIdle()
+
+        // Verify Off + all 5 soundscapes and volume slider are present
+        for (sound in FocusAmbientSound.entries) {
+            rule.onNodeWithTag("focus_sound_option_${sound.name}").assertExists()
+        }
+        rule.onNodeWithTag("focus_sound_volume_slider").assertExists()
+
+        // Select Soft Rain and persist to SettingsStore
+        rule.onNodeWithTag("focus_sound_option_${FocusAmbientSound.SOFT_RAIN.name}").performClick()
+        rule.waitForIdle()
+        assertEquals(FocusAmbientSound.SOFT_RAIN, app.settings.value.focusAmbientSound)
+        saveShot("focus_ambient_sound_sheet")
+
+        // Toggle mute-on-break
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        rule.onNodeWithText(ctx.getString(R.string.focus_sound_mute_on_break)).performClick()
+        rule.waitForIdle()
+        assertFalse(app.settings.value.focusAmbientMuteOnBreak)
     }
 }

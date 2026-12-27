@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +82,8 @@ import app.goke.core.focus.FocusTimerState
 import app.goke.core.model.FocusMode
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.focus.FocusAmbientConfig
+import app.goke.focus.FocusAmbientSound
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -96,16 +99,20 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SegmentedPill
+import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.Tag
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.History
 import app.goke.ui.icons.Schedule
+import app.goke.ui.icons.VolumeOff
+import app.goke.ui.icons.VolumeUp
 import app.goke.ui.theme.MintTheme
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val WORK_PRESETS = listOf(15, 25, 45, 60)
 private val BREAK_PRESETS = listOf(5, 10, 15)
@@ -125,6 +132,8 @@ fun FocusTimerScreen(
     val scope = rememberCoroutineScope()
     val snap by app.repo.snapshot.collectAsStateWithLifecycle()
     val timerState by app.focusTimer.state.collectAsStateWithLifecycle()
+    val settings by app.settings.flow.collectAsStateWithLifecycle()
+    val ambientConfig = settings.focusAmbientConfig
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Recompute wall-clock time immediately on resume from background or screen lock.
@@ -141,6 +150,7 @@ fun FocusTimerScreen(
 
     var pickedTaskId by rememberSaveable(taskId) { mutableStateOf<String?>(null) }
     var taskPickerOpen by remember { mutableStateOf(false) }
+    var soundPickerOpen by remember { mutableStateOf(false) }
 
     val live = remember(snap) { snap.live() }
     val active = timerState.active
@@ -186,6 +196,17 @@ fun FocusTimerScreen(
         title = stringResource(R.string.focus_title),
         onBack = onBack,
         actions = {
+            IconButton(
+                onClick = { soundPickerOpen = true },
+                modifier = Modifier.testTag("focus_sound_picker_btn"),
+            ) {
+                val soundEnabled = ambientConfig.sound != FocusAmbientSound.OFF
+                Icon(
+                    imageVector = if (soundEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                    contentDescription = stringResource(R.string.focus_sound_button_cd),
+                    tint = if (soundEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             IconButton(onClick = { nav.push(Route.FocusStats) }) {
                 Icon(Icons.Rounded.History, stringResource(R.string.focus_stats_title))
             }
@@ -528,6 +549,22 @@ fun FocusTimerScreen(
             },
         )
     }
+
+    if (soundPickerOpen) {
+        FocusAmbientSoundSheet(
+            config = ambientConfig,
+            onDismiss = { soundPickerOpen = false },
+            onSelectSound = { sound ->
+                app.settings.update { it.copy(focusAmbientSound = sound) }
+            },
+            onVolumeChange = { volume ->
+                app.settings.update { it.copy(focusAmbientVolume = volume) }
+            },
+            onMuteOnBreakChange = { muteOnBreak ->
+                app.settings.update { it.copy(focusAmbientMuteOnBreak = muteOnBreak) }
+            },
+        )
+    }
 }
 
 @Composable
@@ -812,6 +849,152 @@ internal fun FocusTaskPickerSheet(
         }
     }
 }
+
+@Composable
+internal fun FocusAmbientSoundSheet(
+    config: FocusAmbientConfig,
+    onDismiss: () -> Unit,
+    onSelectSound: (FocusAmbientSound) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onMuteOnBreakChange: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val options = FocusAmbientSound.entries
+    val volumePercent = (config.volume * 100f).roundToInt().coerceIn(0, 100)
+
+    MintBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.focus_sound_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+            )
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                options.forEachIndexed { index, sound ->
+                    val selected = config.sound == sound
+                    ExpressiveGroupItem(
+                        index = index,
+                        count = options.size,
+                        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                        modifier =
+                            Modifier
+                                .mintClickable(pressedScale = 0.98f, role = Role.RadioButton) {
+                                    onSelectSound(sound)
+                                }.testTag("focus_sound_option_${sound.name}"),
+                    ) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(soundLabelRes(sound)),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(soundDescRes(sound)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = scheme.onSecondaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.focus_sound_volume),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.focus_sound_volume_percent, volumePercent),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Slider(
+                    value = config.volume,
+                    onValueChange = onVolumeChange,
+                    valueRange = 0f..1f,
+                    enabled = config.sound != FocusAmbientSound.OFF,
+                    modifier = Modifier.fillMaxWidth().testTag("focus_sound_volume_slider"),
+                )
+            }
+
+            SwitchRow(
+                title = stringResource(R.string.focus_sound_mute_on_break),
+                subtitle = stringResource(R.string.focus_sound_mute_on_break_desc),
+                checked = config.muteOnBreak,
+                enabled = config.sound != FocusAmbientSound.OFF,
+                onChange = onMuteOnBreakChange,
+            )
+        }
+    }
+}
+
+private fun soundLabelRes(sound: FocusAmbientSound): Int =
+    when (sound) {
+        FocusAmbientSound.OFF -> R.string.focus_sound_off
+        FocusAmbientSound.WHITE_NOISE -> R.string.focus_sound_white_noise
+        FocusAmbientSound.PINK_NOISE -> R.string.focus_sound_pink_noise
+        FocusAmbientSound.BROWN_NOISE -> R.string.focus_sound_brown_noise
+        FocusAmbientSound.SOFT_RAIN -> R.string.focus_sound_soft_rain
+        FocusAmbientSound.WIND -> R.string.focus_sound_wind
+    }
+
+private fun soundDescRes(sound: FocusAmbientSound): Int =
+    when (sound) {
+        FocusAmbientSound.OFF -> R.string.focus_sound_off_desc
+        FocusAmbientSound.WHITE_NOISE -> R.string.focus_sound_white_noise_desc
+        FocusAmbientSound.PINK_NOISE -> R.string.focus_sound_pink_noise_desc
+        FocusAmbientSound.BROWN_NOISE -> R.string.focus_sound_brown_noise_desc
+        FocusAmbientSound.SOFT_RAIN -> R.string.focus_sound_soft_rain_desc
+        FocusAmbientSound.WIND -> R.string.focus_sound_wind_desc
+    }
 
 internal fun formatTimerClock(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L) + 999L) / 1_000L
