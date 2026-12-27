@@ -6,6 +6,16 @@ import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
 import app.goke.core.model.isSafeAttachmentFileName
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
@@ -20,6 +30,8 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.spec.SecretKeySpec
 
 data class WebDavConfig(
     val serverUrl: String,
@@ -742,6 +754,12 @@ class WebDavClient(
     fun downloadAttachment(
         config: WebDavConfig,
         fileName: String,
+    ): ByteArray? = downloadAttachment(config, fileName, keyCache = null)
+
+    private fun downloadAttachment(
+        config: WebDavConfig,
+        fileName: String,
+        keyCache: ConcurrentHashMap<Pair<String, Int>, SecretKeySpec>?,
     ): ByteArray? {
         require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
         val passphrase =
@@ -764,7 +782,7 @@ class WebDavClient(
             if (statusCode == 404) return@executeDownload null
             if (statusCode != 200) throw mapErrorStatus(statusCode)
             try {
-                SyncCrypto.decodeAttachmentBlob(stream, passphrase)
+                SyncCrypto.decodeAttachmentBlob(stream, passphrase, keyCache)
             } catch (e: SyncCryptoException) {
                 throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
             }
@@ -791,6 +809,53 @@ class WebDavClient(
         if (resp.statusCode !in 200..299) throw mapErrorStatus(resp.statusCode)
     }
 
+    private sealed interface UploadItemOutcome {
+        data object Skipped : UploadItemOutcome
+
+        data object Oversized : UploadItemOutcome
+
+        data object Uploaded : UploadItemOutcome
+
+        data class Failed(
+            val error: Throwable?,
+        ) : UploadItemOutcome
+    }
+
+    private sealed interface TransferItemOutcome {
+        data object Succeeded : TransferItemOutcome
+
+        data class Failed(
+            val error: Throwable?,
+        ) : TransferItemOutcome
+    }
+
+    private suspend fun <T, R> runPhase(
+        items: List<T>,
+        maxConcurrency: Int,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        block: (T) -> R,
+    ): List<R> {
+        if (items.isEmpty()) return emptyList()
+        if (items.size == 1 || maxConcurrency <= 1) {
+            return items.map { item ->
+                currentCoroutineContext().ensureActive()
+                block(item)
+            }
+        }
+        val semaphore = Semaphore(maxConcurrency)
+        return coroutineScope {
+            items
+                .map { item ->
+                    async(dispatcher) {
+                        semaphore.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            block(item)
+                        }
+                    }
+                }.awaitAll()
+        }
+    }
+
     /**
      * Synchronizes encrypted attachment binaries referenced by active courses and tasks:
      * - Skips cleanly when no encryption passphrase is configured (never uploads plaintext student files).
@@ -798,20 +863,22 @@ class WebDavClient(
      * - Downloads remote files missing locally.
      * - Removes remote orphan blobs only when unreferenced by all [app.goke.core.model.Course] and [app.goke.core.model.Task] records.
      */
-    fun syncAttachments(
+    suspend fun syncAttachments(
         config: WebDavConfig,
         snapshot: Snapshot,
         hasLocal: (String) -> Boolean,
         readLocal: (String) -> ByteArray?,
         writeLocal: (String, ByteArray) -> Boolean,
         deleteRemoteOrphans: Boolean = true,
+        maxConcurrency: Int = DEFAULT_ATTACHMENT_SYNC_CONCURRENCY,
     ): AttachmentSyncSummary {
+        require(maxConcurrency >= 1) { "maxConcurrency must be at least 1" }
+        currentCoroutineContext().ensureActive()
         val passphrase = config.passphrase?.takeIf { it.isNotEmpty() } ?: return AttachmentSyncSummary()
-        val referenced = AttachmentRefs.referencedFileNames(snapshot, includeDeleted = false)
+        val referenced = AttachmentRefs.referencedFileNames(snapshot, includeDeleted = false).sorted()
         val remoteFiles = listRemoteAttachments(config)
         val folderUrl = resolveFolderUrl(config)
         val attachmentsUrl = "${folderUrl}$ATTACHMENTS_DIR_NAME/"
-        var collectionEnsured = remoteFiles.isNotEmpty()
 
         var uploaded = 0
         var downloaded = 0
@@ -820,86 +887,133 @@ class WebDavClient(
         var failedTransfers = 0
         var lastError: Throwable? = null
 
-        for (fileName in referenced.sorted()) {
-            if (fileName in remoteFiles) continue
-            if (!hasLocal(fileName)) continue
-            var bytes: ByteArray? = readLocal(fileName) ?: continue
-            val localBytes = bytes
-            if (localBytes == null || localBytes.isEmpty()) continue
-            if (localBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
-                skippedOversized++
-                bytes = null
-                continue
-            }
-            if (!collectionEnsured) {
+        val toUpload = referenced.filter { it !in remoteFiles && hasLocal(it) }
+        if (toUpload.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
+            if (remoteFiles.isEmpty()) {
                 ensureCollection(config, folderUrl)
                 ensureCollection(config, attachmentsUrl)
-                collectionEnsured = true
             }
-            val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
-            val contentLength = SyncCrypto.encodedAttachmentBlobLength(localBytes.size)
-            val putOutcome =
-                runCatching {
-                    transport.executeUpload(
-                        request =
-                            WebDavHttpRequest(
-                                method = "PUT",
-                                url = "$attachmentsUrl$encodedName",
-                                headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
-                            ),
-                        contentLength = contentLength,
-                    ) { out ->
-                        SyncCrypto.encodeAttachmentBlobToStream(localBytes, passphrase, out)
+            val batchUploadKey = SyncCrypto.deriveBatchKey(passphrase)
+            val uploadOutcomes =
+                runPhase(toUpload, maxConcurrency) { fileName ->
+                    val localBytes = readLocal(fileName)
+                    if (localBytes == null || localBytes.isEmpty()) {
+                        return@runPhase UploadItemOutcome.Skipped
                     }
-                }
-            bytes = null
-            putOutcome
-                .onSuccess { putResp ->
-                    if (putResp.statusCode in 200..299) {
-                        uploaded++
-                    } else {
-                        failedTransfers++
-                        lastError = lastError ?: mapErrorStatus(putResp.statusCode)
+                    if (localBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
+                        return@runPhase UploadItemOutcome.Oversized
                     }
-                }.onFailure { err ->
-                    failedTransfers++
-                    val mapped =
-                        if (err is SyncCryptoException) {
-                            WebDavException(WebDavErrorCode.CRYPTO_ERROR, err.message ?: "Crypto error", cause = err)
+                    val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
+                    val contentLength = SyncCrypto.encodedAttachmentBlobLength(localBytes.size, batchUploadKey.iterations)
+                    try {
+                        val putResp =
+                            transport.executeUpload(
+                                request =
+                                    WebDavHttpRequest(
+                                        method = "PUT",
+                                        url = "$attachmentsUrl$encodedName",
+                                        headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                                    ),
+                                contentLength = contentLength,
+                            ) { out ->
+                                SyncCrypto.encodeAttachmentBlobToStream(localBytes, batchUploadKey, out)
+                            }
+                        if (putResp.statusCode in 200..299) {
+                            UploadItemOutcome.Uploaded
                         } else {
-                            err
+                            UploadItemOutcome.Failed(mapErrorStatus(putResp.statusCode))
                         }
-                    lastError = lastError ?: mapped
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (err: Throwable) {
+                        val mapped =
+                            if (err is SyncCryptoException) {
+                                WebDavException(WebDavErrorCode.CRYPTO_ERROR, err.message ?: "Crypto error", cause = err)
+                            } else {
+                                err
+                            }
+                        UploadItemOutcome.Failed(mapped)
+                    }
                 }
+            for (outcome in uploadOutcomes) {
+                when (outcome) {
+                    UploadItemOutcome.Skipped -> {}
+
+                    UploadItemOutcome.Oversized -> {
+                        skippedOversized++
+                    }
+
+                    UploadItemOutcome.Uploaded -> {
+                        uploaded++
+                    }
+
+                    is UploadItemOutcome.Failed -> {
+                        failedTransfers++
+                        lastError = lastError ?: outcome.error
+                    }
+                }
+            }
         }
 
-        for (fileName in referenced.sorted()) {
-            if (hasLocal(fileName) || fileName !in remoteFiles) continue
-            val downloadOutcome = runCatching { downloadAttachment(config, fileName) }
-            downloadOutcome
-                .onSuccess { plain ->
-                    if (plain != null && plain.isNotEmpty() && writeLocal(fileName, plain)) {
-                        downloaded++
-                    } else {
-                        failedTransfers++
+        val toDownload = referenced.filter { !hasLocal(it) && it in remoteFiles }
+        if (toDownload.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
+            val downloadKeyCache = ConcurrentHashMap<Pair<String, Int>, SecretKeySpec>()
+            val downloadOutcomes =
+                runPhase(toDownload, maxConcurrency) { fileName ->
+                    try {
+                        val plain = downloadAttachment(config, fileName, downloadKeyCache)
+                        if (plain != null && plain.isNotEmpty() && writeLocal(fileName, plain)) {
+                            TransferItemOutcome.Succeeded
+                        } else {
+                            TransferItemOutcome.Failed(null)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (err: Throwable) {
+                        TransferItemOutcome.Failed(err)
                     }
-                }.onFailure { err ->
-                    failedTransfers++
-                    lastError = lastError ?: err
                 }
+            for (outcome in downloadOutcomes) {
+                when (outcome) {
+                    TransferItemOutcome.Succeeded -> {
+                        downloaded++
+                    }
+
+                    is TransferItemOutcome.Failed -> {
+                        failedTransfers++
+                        lastError = lastError ?: outcome.error
+                    }
+                }
+            }
         }
 
         if (deleteRemoteOrphans && remoteFiles.isNotEmpty()) {
-            val orphans = AttachmentRefs.orphanFileNames(remoteFiles, snapshot, includeDeleted = false)
-            for (orphan in orphans) {
-                val deleteOutcome = runCatching { deleteRemoteAttachment(config, orphan) }
-                deleteOutcome
-                    .onSuccess {
-                        deletedRemote++
-                    }.onFailure { err ->
-                        failedTransfers++
-                        lastError = lastError ?: err
+            currentCoroutineContext().ensureActive()
+            val orphans = AttachmentRefs.orphanFileNames(remoteFiles, snapshot, includeDeleted = false).sorted()
+            val deleteOutcomes =
+                runPhase(orphans, maxConcurrency) { orphan ->
+                    try {
+                        deleteRemoteAttachment(config, orphan)
+                        TransferItemOutcome.Succeeded
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (err: Throwable) {
+                        TransferItemOutcome.Failed(err)
                     }
+                }
+            for (outcome in deleteOutcomes) {
+                when (outcome) {
+                    TransferItemOutcome.Succeeded -> {
+                        deletedRemote++
+                    }
+
+                    is TransferItemOutcome.Failed -> {
+                        failedTransfers++
+                        lastError = lastError ?: outcome.error
+                    }
+                }
             }
         }
 
@@ -1033,6 +1147,7 @@ class WebDavClient(
         const val BACKUPS_DIR_NAME = "backups"
         const val ATTACHMENTS_DIR_NAME = "attachments"
         const val ATTACHMENT_BLOB_SUFFIX = ".enc"
+        const val DEFAULT_ATTACHMENT_SYNC_CONCURRENCY = 4
         private const val PROBE_FILE_NAME = ".goke-probe"
         const val MAX_CONFLICT_RETRIES = 3
         private val BACKUP_STAMP_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")

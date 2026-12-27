@@ -1,6 +1,7 @@
 package app.goke.core.sync
 
 import app.goke.core.export.ExportBundle
+import app.goke.core.model.Attachment
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
@@ -9,6 +10,10 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -16,10 +21,17 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.spec.SecretKeySpec
 
 class WebDavSyncCoreTest {
     private fun sampleBundle(): ExportBundle {
@@ -705,4 +717,486 @@ class WebDavSyncCoreTest {
             }
         assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, oversizedEncodeErr.code)
     }
+
+    @Test
+    fun `deriveBatchKey and encodeAttachmentBlobToStream preserve SyncEnvelope v1 with shared salt and unique nonces`() {
+        val passphrase = "batch-attachment-pass"
+        val iterations = 10_000
+        val batchKey = SyncCrypto.deriveBatchKey(passphrase, iterations = iterations)
+
+        val payloads =
+            listOf(
+                "attachment-alpha".toByteArray(Charsets.UTF_8),
+                ByteArray(2048) { ((it * 17) and 0xFF).toByte() },
+                "attachment-gamma".toByteArray(Charsets.UTF_8),
+            )
+        val encodedBlobs =
+            payloads.map { plain ->
+                val out = ByteArrayOutputStream()
+                SyncCrypto.encodeAttachmentBlobToStream(plain, batchKey, out)
+                val bytes = out.toByteArray()
+                assertEquals(SyncCrypto.encodedAttachmentBlobLength(plain.size, iterations), bytes.size.toLong())
+                bytes
+            }
+
+        val envelopes =
+            encodedBlobs.map { blob ->
+                app.goke.core.util.MintJson
+                    .decodeFromString(SyncEnvelope.serializer(), blob.toString(Charsets.UTF_8))
+            }
+        assertEquals(setOf(batchKey.saltBase64), envelopes.map { it.salt }.toSet())
+        assertEquals(payloads.size, envelopes.map { it.nonce }.toSet().size)
+        for (env in envelopes) {
+            assertEquals(SyncEnvelope.FORMAT, env.format)
+            assertEquals(SyncEnvelope.VERSION, env.version)
+            assertTrue(env.encrypted)
+            assertEquals(SyncEnvelope.KDF_PBKDF2_SHA256, env.kdf)
+            assertEquals(iterations, env.iterations)
+            assertEquals(SyncEnvelope.CIPHER_AES_256_GCM, env.cipher)
+            assertEquals(SyncEnvelope.SALT_BYTES, Base64.getDecoder().decode(env.salt).size)
+            assertEquals(SyncEnvelope.NONCE_BYTES, Base64.getDecoder().decode(env.nonce).size)
+        }
+
+        // Standard decodeAttachmentBlob (no cache) decodes every blob cleanly
+        payloads.zip(encodedBlobs).forEach { (plain, blob) ->
+            assertArrayEquals(plain, SyncCrypto.decodeAttachmentBlob(blob, passphrase))
+        }
+
+        // Per-sync key cache reuses derived key for shared salt and caches distinct salts separately
+        val keyCache = ConcurrentHashMap<Pair<String, Int>, SecretKeySpec>()
+        payloads.zip(encodedBlobs).forEach { (plain, blob) ->
+            assertArrayEquals(plain, SyncCrypto.decodeAttachmentBlob(blob, passphrase, keyCache))
+        }
+        assertEquals(1, keyCache.size)
+
+        val distinctPlain = "distinct-salt-blob".toByteArray(Charsets.UTF_8)
+        val distinctBlob = SyncCrypto.encodeAttachmentBlob(distinctPlain, passphrase, iterations = iterations)
+        assertArrayEquals(distinctPlain, SyncCrypto.decodeAttachmentBlob(distinctBlob, passphrase, keyCache))
+        assertEquals(2, keyCache.size)
+
+        val missingPassErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.deriveBatchKey("", iterations = iterations)
+            }
+        assertEquals(SyncCryptoErrorCode.PASSPHRASE_REQUIRED, missingPassErr.code)
+
+        val oversized = ByteArray((app.goke.core.model.MAX_ATTACHMENT_BYTES + 1L).toInt())
+        val oversizedErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.encodeAttachmentBlobToStream(oversized, batchKey, ByteArrayOutputStream())
+            }
+        assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, oversizedErr.code)
+    }
+
+    @Test
+    fun `syncAttachments parallelizes uploads downloads and orphan deletes within maxConcurrency`() =
+        runBlocking {
+            val remoteDir = "https://dav.example.com/goke-sync/attachments/"
+            val config =
+                WebDavConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "u",
+                    password = "p",
+                    passphrase = "parallel-sync-pass",
+                )
+            val remoteFiles = ConcurrentHashMap<String, ByteArray>()
+            val localStore = ConcurrentHashMap<String, ByteArray>()
+
+            val uploadCount = 8
+            val downloadCount = 8
+            val orphanCount = 8
+            val attachments = mutableListOf<Attachment>()
+
+            for (i in 0 until uploadCount) {
+                val file = "up-$i.bin"
+                attachments += Attachment(name = file, mime = "application/octet-stream", file = file)
+                localStore[file] = "upload-payload-$i".toByteArray(Charsets.UTF_8)
+            }
+
+            val remoteBatchKey = SyncCrypto.deriveBatchKey(config.passphrase, iterations = 10_000)
+            val expectedDownloads = mutableMapOf<String, ByteArray>()
+            for (i in 0 until downloadCount) {
+                val file = "down-$i.bin"
+                attachments += Attachment(name = file, mime = "application/octet-stream", file = file)
+                val plain = "download-payload-$i".toByteArray(Charsets.UTF_8)
+                expectedDownloads[file] = plain
+                val out = ByteArrayOutputStream()
+                if (i == 0) {
+                    SyncCrypto.encodeAttachmentBlobToStream(plain, config.passphrase, out, iterations = 10_000)
+                } else {
+                    SyncCrypto.encodeAttachmentBlobToStream(plain, remoteBatchKey, out)
+                }
+                remoteFiles["$remoteDir$file.enc"] = out.toByteArray()
+            }
+            for (i in 0 until orphanCount) {
+                val file = "orphan-$i.bin"
+                remoteFiles["$remoteDir$file.enc"] = "orphan".toByteArray(Charsets.UTF_8)
+            }
+
+            val inFlight = AtomicInteger(0)
+            val maxInFlight = AtomicInteger(0)
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse {
+                        if (request.method in setOf("PUT", "GET", "DELETE")) {
+                            val active = inFlight.incrementAndGet()
+                            maxInFlight.accumulateAndGet(active, ::maxOf)
+                            try {
+                                Thread.sleep(35)
+                                return handleRequest(request)
+                            } finally {
+                                inFlight.decrementAndGet()
+                            }
+                        }
+                        return handleRequest(request)
+                    }
+
+                    private fun handleRequest(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when (request.method) {
+                            "PROPFIND" -> {
+                                val items =
+                                    remoteFiles.keys.sorted().joinToString("\n") { path ->
+                                        "<d:response><d:href>$path</d:href></d:response>"
+                                    }
+                                val xml = """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">$items</d:multistatus>"""
+                                WebDavHttpResponse(207, emptyMap(), xml.toByteArray(Charsets.UTF_8))
+                            }
+
+                            "MKCOL" -> {
+                                WebDavHttpResponse(201)
+                            }
+
+                            "PUT" -> {
+                                remoteFiles[request.url] = request.body ?: ByteArray(0)
+                                WebDavHttpResponse(201)
+                            }
+
+                            "GET" -> {
+                                val data = remoteFiles[request.url]
+                                if (data != null) WebDavHttpResponse(200, emptyMap(), data) else WebDavHttpResponse(404)
+                            }
+
+                            "DELETE" -> {
+                                remoteFiles.remove(request.url)
+                                WebDavHttpResponse(204)
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(405)
+                            }
+                        }
+                }
+
+            val snap = Snapshot(tasks = listOf(Task(id = "t-attach", title = "Files", attachments = attachments, updatedAt = 1000L)))
+            val client = WebDavClient(transport)
+            val summary =
+                client.syncAttachments(
+                    config = config,
+                    snapshot = snap,
+                    hasLocal = { localStore.containsKey(it) },
+                    readLocal = { localStore[it] },
+                    writeLocal = { k, v ->
+                        localStore[k] = v
+                        true
+                    },
+                    maxConcurrency = 4,
+                )
+
+            assertEquals(uploadCount, summary.uploaded)
+            assertEquals(downloadCount, summary.downloaded)
+            assertEquals(orphanCount, summary.deletedRemote)
+            assertEquals(0, summary.failedTransfers)
+            assertNull(summary.lastError)
+            assertTrue(maxInFlight.get() > 1, "Expected parallel in-flight transfers (>1), got ${maxInFlight.get()}")
+            assertTrue(maxInFlight.get() <= 4, "Expected bounded concurrency (<=4), got ${maxInFlight.get()}")
+
+            // Verify all uploaded blobs share one batch salt, have unique nonces, and decode cleanly
+            val uploadedSalts = mutableSetOf<String>()
+            val uploadedNonces = mutableSetOf<String>()
+            for (i in 0 until uploadCount) {
+                val file = "up-$i.bin"
+                val blob = remoteFiles["$remoteDir$file.enc"]
+                assertNotNull(blob)
+                val env =
+                    app.goke.core.util.MintJson
+                        .decodeFromString(SyncEnvelope.serializer(), blob!!.toString(Charsets.UTF_8))
+                uploadedSalts += env.salt
+                uploadedNonces += env.nonce
+                assertArrayEquals("upload-payload-$i".toByteArray(Charsets.UTF_8), SyncCrypto.decodeAttachmentBlob(blob, config.passphrase))
+            }
+            assertEquals(1, uploadedSalts.size)
+            assertEquals(uploadCount, uploadedNonces.size)
+
+            // Verify downloads and orphan deletions
+            for ((file, expectedBytes) in expectedDownloads) {
+                assertArrayEquals(expectedBytes, localStore[file])
+            }
+            for (i in 0 until orphanCount) {
+                assertFalse(remoteFiles.containsKey("${remoteDir}orphan-$i.bin.enc"))
+            }
+        }
+
+    @Test
+    fun `syncAttachments isolates partial failures and merges counts and lastError deterministically`() =
+        runBlocking {
+            val remoteDir = "https://dav.example.com/goke-sync/attachments/"
+            val config =
+                WebDavConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "u",
+                    password = "p",
+                    passphrase = "partial-failure-pass",
+                )
+            val remoteFiles = ConcurrentHashMap<String, ByteArray>()
+            val localStore = ConcurrentHashMap<String, ByteArray>()
+            val attachments = mutableListOf<Attachment>()
+
+            for (i in 0 until 6) {
+                val file = "up-$i.bin"
+                attachments += Attachment(name = file, mime = "application/octet-stream", file = file)
+                localStore[file] = "up-$i".toByteArray(Charsets.UTF_8)
+            }
+            val batchKey = SyncCrypto.deriveBatchKey(config.passphrase, iterations = 10_000)
+            for (i in 0 until 4) {
+                val file = "down-$i.bin"
+                attachments += Attachment(name = file, mime = "application/octet-stream", file = file)
+                val out = ByteArrayOutputStream()
+                SyncCrypto.encodeAttachmentBlobToStream("down-$i".toByteArray(Charsets.UTF_8), batchKey, out)
+                remoteFiles["$remoteDir$file.enc"] = out.toByteArray()
+            }
+            for (i in 0 until 4) {
+                val file = "orphan-$i.bin"
+                remoteFiles["$remoteDir$file.enc"] = "orphan".toByteArray(Charsets.UTF_8)
+            }
+
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when (request.method) {
+                            "PROPFIND" -> {
+                                val items =
+                                    remoteFiles.keys.sorted().joinToString("\n") { path ->
+                                        "<d:response><d:href>$path</d:href></d:response>"
+                                    }
+                                val xml = """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">$items</d:multistatus>"""
+                                WebDavHttpResponse(207, emptyMap(), xml.toByteArray(Charsets.UTF_8))
+                            }
+
+                            "PUT" -> {
+                                when {
+                                    request.url.endsWith("up-2.bin.enc") -> {
+                                        Thread.sleep(30)
+                                        WebDavHttpResponse(500)
+                                    }
+
+                                    request.url.endsWith("up-4.bin.enc") -> {
+                                        WebDavHttpResponse(429)
+                                    }
+
+                                    else -> {
+                                        remoteFiles[request.url] = request.body ?: ByteArray(0)
+                                        WebDavHttpResponse(201)
+                                    }
+                                }
+                            }
+
+                            "GET" -> {
+                                if (request.url.endsWith("down-1.bin.enc")) {
+                                    WebDavHttpResponse(503)
+                                } else {
+                                    val data = remoteFiles[request.url]
+                                    if (data != null) WebDavHttpResponse(200, emptyMap(), data) else WebDavHttpResponse(404)
+                                }
+                            }
+
+                            "DELETE" -> {
+                                if (request.url.endsWith("orphan-3.bin.enc")) {
+                                    WebDavHttpResponse(500)
+                                } else {
+                                    remoteFiles.remove(request.url)
+                                    WebDavHttpResponse(204)
+                                }
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(405)
+                            }
+                        }
+                }
+
+            val snap = Snapshot(tasks = listOf(Task(id = "t-partial", title = "Partial", attachments = attachments, updatedAt = 1000L)))
+            val summary =
+                WebDavClient(transport).syncAttachments(
+                    config = config,
+                    snapshot = snap,
+                    hasLocal = { localStore.containsKey(it) },
+                    readLocal = { localStore[it] },
+                    writeLocal = { k, v ->
+                        localStore[k] = v
+                        true
+                    },
+                    maxConcurrency = 4,
+                )
+
+            assertEquals(4, summary.uploaded)
+            assertEquals(3, summary.downloaded)
+            assertEquals(3, summary.deletedRemote)
+            assertEquals(4, summary.failedTransfers)
+            val err = summary.lastError as? WebDavException
+            assertNotNull(err)
+            assertEquals(WebDavErrorCode.SERVER_ERROR, err?.code)
+            assertEquals(500, err?.statusCode)
+        }
+
+    @Test
+    fun `syncAttachments propagates cancellation and stops queued transfers`() =
+        runBlocking {
+            val config =
+                WebDavConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "u",
+                    password = "p",
+                    passphrase = "cancel-sync-pass",
+                )
+            val totalFiles = 12
+            val localStore = ConcurrentHashMap<String, ByteArray>()
+            val attachments =
+                (0 until totalFiles).map { i ->
+                    val file = "cancel-$i.bin"
+                    localStore[file] = "payload-$i".toByteArray(Charsets.UTF_8)
+                    Attachment(name = file, mime = "application/octet-stream", file = file)
+                }
+
+            val startedPuts = AtomicInteger(0)
+            val firstBatchStarted = CountDownLatch(2)
+            val transport =
+                object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when (request.method) {
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(404)
+                            }
+
+                            "MKCOL" -> {
+                                WebDavHttpResponse(201)
+                            }
+
+                            "PUT" -> {
+                                startedPuts.incrementAndGet()
+                                firstBatchStarted.countDown()
+                                Thread.sleep(150)
+                                WebDavHttpResponse(201)
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                }
+
+            val snap = Snapshot(tasks = listOf(Task(id = "t-cancel", title = "Cancel", attachments = attachments, updatedAt = 1000L)))
+            val deferred =
+                async(Dispatchers.Default) {
+                    WebDavClient(transport).syncAttachments(
+                        config = config,
+                        snapshot = snap,
+                        hasLocal = { localStore.containsKey(it) },
+                        readLocal = { localStore[it] },
+                        writeLocal = { _, _ -> true },
+                        maxConcurrency = 2,
+                    )
+                }
+
+            assertTrue(firstBatchStarted.await(5, TimeUnit.SECONDS), "Expected initial batch of PUTs to start")
+            deferred.cancel()
+            assertThrows(CancellationException::class.java) {
+                runBlocking { deferred.await() }
+            }
+            assertTrue(startedPuts.get() < totalFiles, "Expected cancellation to skip queued PUTs, started=${startedPuts.get()}")
+        }
+
+    @Tag("benchmark")
+    @Test
+    fun `benchmark syncAttachments compares maxConcurrency 1 vs 4`() =
+        runBlocking {
+            val fileCount = 16
+            val payloadSize = 128 * 1024
+            val simulatedRttMs = 50L
+            val config =
+                WebDavConfig(
+                    serverUrl = "https://dav.example.com",
+                    username = "u",
+                    password = "p",
+                    passphrase = "benchmark-attachment-pass",
+                )
+            val localStore = HashMap<String, ByteArray>(fileCount)
+            val attachments =
+                (0 until fileCount).map { i ->
+                    val file = "bench-$i.bin"
+                    localStore[file] = ByteArray(payloadSize) { ((it + i) and 0xFF).toByte() }
+                    Attachment(name = file, mime = "application/octet-stream", file = file)
+                }
+            val snap = Snapshot(tasks = listOf(Task(id = "t-bench", title = "Bench", attachments = attachments, updatedAt = 1000L)))
+
+            fun buildTransport(): WebDavTransport {
+                val remote = ConcurrentHashMap<String, ByteArray>()
+                return object : WebDavTransport {
+                    override fun execute(request: WebDavHttpRequest): WebDavHttpResponse =
+                        when (request.method) {
+                            "PROPFIND" -> {
+                                WebDavHttpResponse(404)
+                            }
+
+                            "MKCOL" -> {
+                                WebDavHttpResponse(201)
+                            }
+
+                            "PUT" -> {
+                                Thread.sleep(simulatedRttMs)
+                                remote[request.url] = request.body ?: ByteArray(0)
+                                WebDavHttpResponse(201)
+                            }
+
+                            else -> {
+                                WebDavHttpResponse(200)
+                            }
+                        }
+                }
+            }
+
+            val seqStart = System.nanoTime()
+            val seqSummary =
+                WebDavClient(buildTransport()).syncAttachments(
+                    config = config,
+                    snapshot = snap,
+                    hasLocal = { it in localStore },
+                    readLocal = { localStore[it] },
+                    writeLocal = { _, _ -> true },
+                    maxConcurrency = 1,
+                )
+            val seqMs = (System.nanoTime() - seqStart) / 1_000_000.0
+
+            val parStart = System.nanoTime()
+            val parSummary =
+                WebDavClient(buildTransport()).syncAttachments(
+                    config = config,
+                    snapshot = snap,
+                    hasLocal = { it in localStore },
+                    readLocal = { localStore[it] },
+                    writeLocal = { _, _ -> true },
+                    maxConcurrency = 4,
+                )
+            val parMs = (System.nanoTime() - parStart) / 1_000_000.0
+
+            assertEquals(fileCount, seqSummary.uploaded)
+            assertEquals(0, seqSummary.failedTransfers)
+            assertEquals(fileCount, parSummary.uploaded)
+            assertEquals(0, parSummary.failedTransfers)
+            println(
+                "WebDavClient.syncAttachments benchmark ($fileCount x ${payloadSize / 1024} KiB, ${simulatedRttMs}ms RTT): " +
+                    "maxConcurrency=1: ${"%.2f".format(seqMs)}ms vs maxConcurrency=4: ${"%.2f".format(parMs)}ms " +
+                    "(speedup=${"%.2f".format(seqMs / parMs)}x)",
+            )
+            assertTrue(parMs < seqMs, "Expected maxConcurrency=4 (${parMs}ms) to be faster than maxConcurrency=1 (${seqMs}ms)")
+        }
 }
