@@ -460,6 +460,23 @@ fun TodoEditScreen(
         } else {
             persistent
         }
+    var remindExplicitlyCleared by remember(existing) { mutableStateOf(existing?.remindDisabled == true) }
+    val courseDefaultWhen =
+        remember(linkedCourse, dueBeforeNextClass, targetCourseOcc) {
+            if (linkedCourse != null && dueBeforeNextClass && targetCourseOcc != null) {
+                WhenPick(targetCourseOcc.start.toLocalDate(), targetCourseOcc.start.toLocalTime())
+            } else {
+                null
+            }
+        }
+    val displayRemindList =
+        effectiveRemindList.ifEmpty {
+            if (linkedCourse != null && dueBeforeNextClass && !remindExplicitlyCleared) {
+                settings.effectiveCourseRemindMinutes
+            } else {
+                emptyList()
+            }
+        }
     val textWhen =
         remember(parsed, existing, text) {
             // 已有无日期任务刚打开时，不因标题自带日期词而擅自套上日期；仅用户修改标题后才识别
@@ -512,6 +529,7 @@ fun TodoEditScreen(
             listId != existing?.listId || priority != (existing?.priority ?: 0) ||
             tags != initialExistingTags || normalizeTag(newTag) != null || !pendingListName.isNullOrBlank() ||
             effectiveRemindList != existing?.effectiveRemindMinutes.orEmpty() ||
+            remindExplicitlyCleared != (existing?.remindDisabled == true) ||
             effectivePersistent != (existing?.remindPersistent == true) ||
             freq != existing?.repeat?.freq ||
             linkedCourseId != initialCourseId || linkedCourseWeek != initialCourseWeek || dueBeforeNextClass != initialBeforeClass ||
@@ -711,6 +729,11 @@ fun TodoEditScreen(
                     put(Task.EXTRA_COURSE_WEEK, linkedCourseWeek.toString())
                 } else {
                     remove(Task.EXTRA_COURSE_WEEK)
+                }
+                if (linkedCourseId != null && dueBeforeNextClass && effectiveRemindList.isEmpty() && remindExplicitlyCleared) {
+                    put(Task.EXTRA_REMIND_DISABLED, "true")
+                } else {
+                    remove(Task.EXTRA_REMIND_DISABLED)
                 }
             }
         val next =
@@ -1019,7 +1042,7 @@ fun TodoEditScreen(
                     WhenRow(
                         whenPick = whenPick,
                         today = today,
-                        remindList = effectiveRemindList,
+                        remindList = displayRemindList,
                         freq = freq,
                         interval = interval,
                         until = until,
@@ -1035,6 +1058,7 @@ fun TodoEditScreen(
                             remindEdited = true
                             remindList = emptyList()
                             persistent = false
+                            remindExplicitlyCleared = true
                             freq = null
                             interval = 1
                             until = null
@@ -1483,6 +1507,7 @@ fun TodoEditScreen(
                                         if (on) {
                                             picked = null
                                             cleared = true
+                                            remindExplicitlyCleared = false
                                             freq = null
                                             until = null
                                             byDays = emptySet()
@@ -1523,7 +1548,10 @@ fun TodoEditScreen(
                                                 if (!selected) {
                                                     linkedCourseId = c.id
                                                     linkedCourseWeek = null
-                                                    if (whenPick == null) dueBeforeNextClass = true
+                                                    if (whenPick == null) {
+                                                        dueBeforeNextClass = true
+                                                        remindExplicitlyCleared = false
+                                                    }
                                                 }
                                                 barPanel = null
                                             }.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1977,11 +2005,12 @@ fun TodoEditScreen(
     }
 
     if (timeSheet) {
+        val panelInitial = whenPick ?: courseDefaultWhen
         WhenPanel(
-            initial = whenPick,
-            defaultDate = whenPick?.date ?: argDate ?: today,
+            initial = panelInitial,
+            defaultDate = panelInitial?.date ?: argDate ?: today,
             defaultMinutes = settings.defaultBlockMinutes,
-            initialRemindList = effectiveRemindList,
+            initialRemindList = displayRemindList,
             initialPersistent = effectivePersistent,
             initialFreq = freq,
             initialInterval = interval,
@@ -1996,18 +2025,41 @@ fun TodoEditScreen(
                 if (wp == null) {
                     picked = null
                     cleared = true
+                    dueBeforeNextClass = false
                     remindList = emptyList()
                     persistent = false
+                    remindExplicitlyCleared = true
                     freq = null
                     until = null
                     byDays = emptySet()
                     byMonths = emptySet()
                 } else {
-                    picked = wp
-                    cleared = false
-                    if (linkedCourse != null) dueBeforeNextClass = false
-                    remindList = r.remindMinutesList
-                    persistent = r.remindPersistent
+                    val keptCourseBeforeClass =
+                        linkedCourse != null &&
+                            dueBeforeNextClass &&
+                            courseDefaultWhen != null &&
+                            wp.date == courseDefaultWhen.date &&
+                            wp.start == courseDefaultWhen.start &&
+                            wp.minutes == null &&
+                            r.freq == null
+                    if (keptCourseBeforeClass) {
+                        val isDefaultCourseRemind =
+                            effectiveRemindList.isEmpty() &&
+                                r.remindMinutesList == settings.effectiveCourseRemindMinutes &&
+                                !r.remindPersistent
+                        if (!isDefaultCourseRemind) {
+                            remindList = r.remindMinutesList
+                            persistent = r.remindPersistent
+                        }
+                        remindExplicitlyCleared = r.remindMinutesList.isEmpty()
+                    } else {
+                        picked = wp
+                        cleared = false
+                        if (linkedCourse != null) dueBeforeNextClass = false
+                        remindList = r.remindMinutesList
+                        persistent = r.remindPersistent
+                        remindExplicitlyCleared = r.remindMinutesList.isEmpty()
+                    }
                     freq = r.freq
                     interval = r.interval
                     until = r.until

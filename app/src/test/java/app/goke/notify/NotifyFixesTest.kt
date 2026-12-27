@@ -2504,6 +2504,86 @@ class NotifyFixesTest {
     }
 
     @Test
+    fun dueBeforeNextClassTaskUsesCourseDefaultRemindMinutesAtClassStart() {
+        val now =
+            LocalDateTime
+                .now()
+                .withHour(8)
+                .withMinute(0)
+                .withSecond(0)
+                .withNano(0)
+        val sem = app.repo.snapshot.value.currentSemester!!
+        val monday = now.toLocalDate().with(DayOfWeek.MONDAY)
+        val sem2 = sem.copy(week1Monday = monday)
+        val course =
+            Course(
+                id = "c-task-default-remind",
+                semesterId = sem.id,
+                name = "助管值班",
+                dayOfWeek = now.dayOfWeek.value,
+                startPeriod = 5,
+                endPeriod = 6,
+                weeks = setOf(1),
+            )
+        val linkedTask =
+            Task(
+                id = "t-before-class-default-remind",
+                title = "快递",
+                courseId = course.id,
+                dueBeforeNextClass = true,
+            )
+        val customTask =
+            Task(
+                id = "t-before-class-custom-remind",
+                title = "带材料",
+                courseId = course.id,
+                dueBeforeNextClass = true,
+                remindMinutes = 30,
+                remindMinutesList = listOf(30),
+            )
+        val disabledTask =
+            Task(
+                id = "t-before-class-disabled-remind",
+                title = "不用提醒",
+                courseId = course.id,
+                dueBeforeNextClass = true,
+                extra = mapOf(Task.EXTRA_REMIND_DISABLED to "true"),
+            )
+        runBlocking {
+            app.repo.commit(
+                Edits.saveAll(
+                    app.repo.snapshot.value,
+                    listOf(sem2, course, linkedTask, customTask, disabledTask),
+                    "seed course-linked tasks",
+                    1L,
+                ),
+            )
+        }
+
+        val snap = app.repo.snapshot.value
+        val st =
+            app.settings.value.copy(
+                remindCourse = false,
+                remindTask = true,
+                courseRemindMinutes = 15,
+                courseRemindMinutesList = listOf(15),
+            )
+        val reminders = ReminderScheduler.compute(app, snap, st, now)
+        val period5Start = sem2.periods.first { it.index == 5 }.start
+        val courseStart = now.toLocalDate().atTime(period5Start)
+
+        assertEquals(
+            listOf(courseStart.minusMinutes(15)),
+            reminders.filter { it.taskId == linkedTask.id }.map { it.triggerAt },
+        )
+        assertEquals(
+            listOf(courseStart.minusMinutes(30)),
+            reminders.filter { it.taskId == customTask.id }.map { it.triggerAt },
+        )
+        assertTrue(reminders.none { it.taskId == disabledTask.id })
+    }
+
+    @Test
     fun reminderAlertMediaButtonExtractionHandlesValidMissingAndMalformedExtras() {
         val dismissKey = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK)
         val dismissIntent = Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, dismissKey)

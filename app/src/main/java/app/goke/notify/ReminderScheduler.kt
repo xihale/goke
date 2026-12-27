@@ -744,7 +744,13 @@ class ReminderScheduler(
                             val t = item.task
                             val isExam = t.isExam
                             val isImportant = t.isImportant
-                            val minutesList = if (isExam) t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else t.effectiveRemindMinutes
+                            val minutesList =
+                                when {
+                                    t.remindDisabled -> emptyList()
+                                    isExam -> t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
+                                    t.dueBeforeNextClass -> t.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
+                                    else -> t.effectiveRemindMinutes
+                                }
                             val enabled =
                                 (isExam && st.remindExam) ||
                                     (t.isShow && (st.showSmsEnabled || st.remindEvent || st.remindExam)) ||
@@ -765,7 +771,13 @@ class ReminderScheduler(
                             val t = item.task
                             val isExam = t.isExam
                             val isImportant = t.isImportant
-                            val minutesList = if (isExam) t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes } else t.effectiveRemindMinutes
+                            val minutesList =
+                                when {
+                                    t.remindDisabled -> emptyList()
+                                    isExam -> t.effectiveRemindMinutes.ifEmpty { st.effectiveExamRemindMinutes }
+                                    t.dueBeforeNextClass -> t.effectiveRemindMinutes.ifEmpty { st.effectiveCourseRemindMinutes }
+                                    else -> t.effectiveRemindMinutes
+                                }
                             val enabled =
                                 (isExam && st.remindExam) ||
                                     (t.isShow && (st.showSmsEnabled || st.remindEvent || st.remindExam)) ||

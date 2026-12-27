@@ -298,6 +298,7 @@ data class Task(
      * - 快递：`code` / `place` / `company` / `windowStart` / `windowEnd`（兼容旧键 `pickupCode` / `pickupPlace`）
      * - 日程/考试/倒数日：`kind`（`EXAM` / `COUNTDOWN` / `NORMAL`）、`location`、`checkable`（`"false"` 表示不可勾选）
      * - 课程具体课次：`courseWeek`（对应 `CourseOccurrence.originalWeek`，缺省表示未钉死到单次课）
+     * - 提醒开关：`remindDisabled`（`"true"` 表示显式关闭默认提醒，避免回退课程/考试默认提醒）
      */
     val extra: Map<String, String> = emptyMap(),
     val attachments: List<Attachment> = emptyList(),
@@ -309,10 +310,15 @@ data class Task(
 ) : Record {
     companion object {
         const val EXTRA_COURSE_WEEK = "courseWeek"
+        const val EXTRA_REMIND_DISABLED = "remindDisabled"
     }
 
     val effectiveRemindMinutes: List<Int>
         get() = Reminders.normalize(remindMinutes, remindMinutesList)
+
+    /** 是否显式关闭提醒（用于阻止 `dueBeforeNextClass` / `isExam` 回退到全局默认提前量）。 */
+    val remindDisabled: Boolean
+        get() = extra[EXTRA_REMIND_DISABLED] == "true"
 
     /** 钉死到某一节具体课时的原教学周（对应 `CourseOccurrence.originalWeek`）；null 表示未指定单节课。 */
     val courseWeek: Int?
