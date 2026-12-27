@@ -18,8 +18,9 @@ import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
@@ -248,6 +249,7 @@ object PortalDiagnosticsFormatter {
     private val BEARER_REGEX = Regex("""\bBearer\s+[A-Za-z0-9._\-+/=]+""", RegexOption.IGNORE_CASE)
     private val STACK_FRAME_REGEX = Regex("""(?m)^\s*at\s+[A-Za-z0-9_$.<>]+\([^)]*\)\s*$""")
     private val FILE_PATH_REGEX = Regex("""(?:/(?:data/user|storage/emulated|Users|var/mobile|private/var)/[^\s,;:)\]}]+)""")
+    private val CHECKED_AT_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
 
     fun sanitizeForSupport(raw: String): String {
         if (raw.isBlank()) return ""
@@ -275,7 +277,7 @@ object PortalDiagnosticsFormatter {
     ): String {
         val checkedTime =
             snapshot.checkedAtMs?.let {
-                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(it))
+                CHECKED_AT_FORMATTER.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))
             } ?: "not_checked"
         val raw =
             buildString {
