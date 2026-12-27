@@ -76,6 +76,7 @@ internal object WidgetKit {
     internal var onColdStartHydrationFinishedForTest: (() -> Unit)? = null
     internal var asyncBroadcastDispatcher: CoroutineDispatcher = Dispatchers.IO
     internal var onAsyncBroadcastFinishedForTest: (() -> Unit)? = null
+    internal var onComputeStateSignatureForTest: (() -> Unit)? = null
 
     /** 等待仓库首启水合完成，受超时约束以避免超过 BroadcastReceiver 10s ANR 上限。 */
     internal suspend fun awaitRepoReady(app: GokeApp): Boolean {
@@ -340,6 +341,8 @@ internal object WidgetKit {
     data class WidgetRefreshPlan(
         val targets: Set<WidgetTarget>,
         val rescheduleTick: Boolean,
+        val persistSignature: Boolean = true,
+        val intradayTick: Boolean = false,
     ) {
         val isEmpty: Boolean get() = targets.isEmpty() && !rescheduleTick
     }
@@ -720,43 +723,95 @@ internal object WidgetKit {
         if (snap == null) {
             return null
         }
-        val intervals: List<Pair<LocalDateTime, LocalDateTime>> =
-            buildList {
-                when {
-                    WidgetTarget.TODAY in active || WidgetTarget.NEXT in active -> {
-                        addAll(timedIntervals(Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)))
+        val courseTargets =
+            active.intersect(
+                setOf(WidgetTarget.TODAY, WidgetTarget.NEXT, WidgetTarget.SCHEDULE, WidgetTarget.WEEKLY),
+            )
+        val agendaTimedTargets = active.intersect(setOf(WidgetTarget.TODAY, WidgetTarget.NEXT))
+        val examTargets = if (WidgetTarget.EXAM in active) setOf(WidgetTarget.EXAM) else emptySet()
+        val boundaryTargets = HashMap<LocalDateTime, MutableSet<WidgetTarget>>()
+
+        fun recordBoundary(
+            time: LocalDateTime,
+            targets: Set<WidgetTarget>,
+        ) {
+            if (targets.isEmpty() || !time.isAfter(now)) return
+            boundaryTargets.getOrPut(time) { mutableSetOf() }.addAll(targets)
+        }
+
+        if (courseTargets.isNotEmpty()) {
+            for (item in Agenda.forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)) {
+                when (item) {
+                    is CourseItem -> {
+                        recordBoundary(item.occ.start, courseTargets)
+                        recordBoundary(item.occ.end, courseTargets)
                     }
 
-                    WidgetTarget.SCHEDULE in active || WidgetTarget.WEEKLY in active -> {
-                        addAll(
-                            Agenda
-                                .forDay(snap, now.toLocalDate(), st.defaultBlockMinutes)
-                                .filterIsInstance<CourseItem>()
-                                .map { it.occ.start to it.occ.end },
-                        )
+                    is EventItem -> {
+                        if (!item.allDay) {
+                            recordBoundary(item.start, agendaTimedTargets)
+                            recordBoundary(item.end, agendaTimedTargets)
+                        }
                     }
-                }
-                if (WidgetTarget.EXAM in active) {
-                    val exams =
-                        ExamSchedule
-                            .build(
-                                snap = snap,
-                                now = now,
-                                grades = grades,
-                                manualDeferredKeys = st.deferredExamKeys,
-                                dismissedAutoDeferredKeys = st.dismissedAutoDeferredExamKeys,
-                            ).upcoming
-                    for (exam in exams) {
-                        add(exam.start to exam.end)
+                    is BlockItem -> {
+                        if (!item.task.done) {
+                            recordBoundary(item.start, agendaTimedTargets)
+                            recordBoundary(item.end, agendaTimedTargets)
+                        }
                     }
+
+                    else -> {}
                 }
             }
-        val next = nextTickTime(intervals, now)
+        }
+        if (examTargets.isNotEmpty()) {
+            val exams =
+                ExamSchedule
+                    .build(
+                        snap = snap,
+                        now = now,
+                        grades = grades,
+                        manualDeferredKeys = st.deferredExamKeys,
+                        dismissedAutoDeferredKeys = st.dismissedAutoDeferredExamKeys,
+                    ).upcoming
+            for (exam in exams) {
+                recordBoundary(exam.start, examTargets)
+                recordBoundary(exam.end, examTargets)
+            }
+        }
+
+        val midnightRollover =
+            now
+                .toLocalDate()
+                .plusDays(1)
+                .atStartOfDay()
+                .plusMinutes(1)
+        val earliestBoundary = boundaryTargets.keys.minOrNull()
+        val isRollover: Boolean
+        val next: LocalDateTime
+        val tickTargets: Set<WidgetTarget>
+        if (earliestBoundary != null && earliestBoundary.isBefore(midnightRollover)) {
+            next = earliestBoundary
+            isRollover = false
+            tickTargets = boundaryTargets.getValue(earliestBoundary)
+        } else {
+            next = midnightRollover
+            isRollover = true
+            tickTargets = active
+        }
+        val tickIntent =
+            Intent(ctx, WidgetTickReceiver::class.java)
+                .setAction(WidgetTickReceiver.ACTION_TICK)
+                .putExtra(
+                    WidgetTickReceiver.EXTRA_TARGETS,
+                    tickTargets.map { it.name }.sorted().toTypedArray(),
+                ).putExtra(WidgetTickReceiver.EXTRA_IS_ROLLOVER, isRollover)
+                .putExtra(WidgetTickReceiver.EXTRA_SCHEDULED_EPOCH_DAY, next.toLocalDate().toEpochDay())
         val pi =
             PendingIntent.getBroadcast(
                 ctx,
                 WidgetTickReceiver.REQUEST_CODE,
-                Intent(ctx, WidgetTickReceiver::class.java).setAction(WidgetTickReceiver.ACTION_TICK),
+                tickIntent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -792,6 +847,7 @@ internal object WidgetKit {
         zoneId: String = ZoneId.systemDefault().id,
         grades: List<JxfwGrade> = readCachedGrades(ctx),
     ): String {
+        onComputeStateSignatureForTest?.invoke()
         val md = MessageDigest.getInstance("SHA-256")
 
         fun feed(value: String?) {
@@ -978,7 +1034,13 @@ internal object WidgetKit {
             ScheduleWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
         if (WidgetTarget.WEEKLY in plan.targets) {
-            WeeklyTimetableWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+            WeeklyTimetableWidgetProvider.refreshAll(
+                ctx,
+                snap,
+                st,
+                rescheduleTick = false,
+                intradayTick = plan.intradayTick,
+            )
         }
         if (WidgetTarget.NEXT in plan.targets) {
             NextWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
@@ -989,9 +1051,11 @@ internal object WidgetKit {
         if (plan.rescheduleTick) {
             syncTickAlarm(ctx, snap, st, now, grades = grades)
         }
-        val sig = computeStateSignature(ctx, snap, st, now, grades = grades)
-        ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).edit {
-            putString(KEY_STATE_SIGNATURE, sig)
+        if (plan.persistSignature) {
+            val sig = computeStateSignature(ctx, snap, st, now, grades = grades)
+            ctx.getSharedPreferences(SIG_PREFS_NAME, Context.MODE_PRIVATE).edit {
+                putString(KEY_STATE_SIGNATURE, sig)
+            }
         }
     }
 
