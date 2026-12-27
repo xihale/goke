@@ -38,6 +38,7 @@ object ParcelCapture {
     private const val KEY_SEEN_IDS = "seen_ids"
     private const val INITIAL_LOOKBACK_MS = 24L * 3600_000L
     private const val OVERLAP_MS = 60_000L
+    internal const val FOREGROUND_RESUME_COOLDOWN_MS = 60_000L
     private const val MAX_SCAN_ROWS = 50
     private const val MAX_SEEN_IDS = 200
 
@@ -67,6 +68,25 @@ object ParcelCapture {
     private var systemRedactedResolver: () -> String? = defaultSystemRedactedResolver
 
     internal var onWakeLockEventForTest: ((acquired: Boolean) -> Unit)? = null
+
+    @Volatile
+    private var lastResumeScanAt: Long? = null
+
+    @Volatile
+    internal var clockForTest: (() -> Long)? = null
+
+    private fun cooldownNowMs(): Long = clockForTest?.invoke() ?: System.currentTimeMillis()
+
+    private fun isWithinResumeCooldown(): Boolean {
+        val lastAt = lastResumeScanAt ?: return false
+        val elapsed = cooldownNowMs() - lastAt
+        return elapsed in 0 until FOREGROUND_RESUME_COOLDOWN_MS
+    }
+
+    internal fun resetResumeScanStateForTest() {
+        lastResumeScanAt = null
+        clockForTest = null
+    }
 
     internal data class IngestResult(
         val captured: Boolean,
@@ -264,14 +284,20 @@ object ParcelCapture {
      * 兜底扫描最近收件箱短信：解决息屏锁屏隐藏通知内容、Android 15+ 敏感通知脱敏，
      * 或部分系统在息屏/后台延迟/拦截广播时漏读取件短信的问题。
      */
-    suspend fun scanRecentSmsInbox(ctx: Context): Int {
+    suspend fun scanRecentSmsInbox(
+        ctx: Context,
+        respectResumeCooldown: Boolean = false,
+        holdWakeLock: Boolean = true,
+    ): Int {
         val appCtx = ctx.applicationContext
         val app = appCtx.gokeApp
         if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return 0
+        if (respectResumeCooldown && isWithinResumeCooldown()) return 0
         app.repo.ready.first { it }
         return scanMutex.withLock {
             if (!app.settings.value.smsCaptureEnabled || !hasReadSmsPermission(appCtx)) return@withLock 0
-            withWakeLock(appCtx) {
+            if (respectResumeCooldown && isWithinResumeCooldown()) return@withLock 0
+            val scanBlock: suspend () -> Int = {
                 withContext(Dispatchers.IO) {
                     val sp = appCtx.getSharedPreferences(SCAN_PREFS, Context.MODE_PRIVATE)
                     val lastScanMs = sp.getLong(KEY_LAST_SCAN_MS, 0L)
@@ -344,6 +370,10 @@ object ParcelCapture {
                     captured
                 }
             }
+            val shouldHoldWakeLock = holdWakeLock && !app.uiActive.value
+            val captured = if (shouldHoldWakeLock) withWakeLock(appCtx, scanBlock) else scanBlock()
+            lastResumeScanAt = cooldownNowMs()
+            captured
         }
     }
 

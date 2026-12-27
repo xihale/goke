@@ -61,6 +61,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = SmokeTestApp::class)
@@ -70,6 +71,7 @@ class NotifyFixesTest {
     @Before
     fun setUp() {
         ParcelCapture.cancelPendingCatchUpForTest()
+        ParcelCapture.resetResumeScanStateForTest()
         runBlocking {
             app.repo.load()
             app.repo.ensureDefaultSemester()
@@ -91,6 +93,8 @@ class NotifyFixesTest {
     @After
     fun tearDown() {
         ParcelCapture.cancelPendingCatchUpForTest()
+        ParcelCapture.resetResumeScanStateForTest()
+        app.uiActive.value = false
         app.scope.coroutineContext.cancelChildren()
     }
 
@@ -1059,6 +1063,115 @@ class NotifyFixesTest {
             assertEquals(0, active.get())
         } finally {
             ParcelCapture.onWakeLockEventForTest = null
+        }
+    }
+
+    @Test
+    fun parcelScanResumeRespects60sCooldownAndSkipsWakeLockInForeground() {
+        app.settings.update { it.copy(parcelEnabled = true, showSmsEnabled = true) }
+        app
+            .getSharedPreferences("parcel_sms_scan", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        ShadowPowerManager.reset()
+
+        val nowMs = AtomicLong(1_000_000L)
+        val queryCalls = AtomicInteger(0)
+        val wakeLockAcquires = AtomicInteger(0)
+        ParcelCapture.clockForTest = { nowMs.get() }
+        ParcelCapture.onWakeLockEventForTest = { acquired ->
+            if (acquired) wakeLockAcquires.incrementAndGet()
+        }
+        ShadowContentResolver.registerProviderInternal(
+            "sms",
+            object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?,
+                ): Cursor {
+                    queryCalls.incrementAndGet()
+                    return MatrixCursor(arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE))
+                }
+
+                override fun getType(uri: Uri): String? = null
+
+                override fun insert(
+                    uri: Uri,
+                    values: ContentValues?,
+                ): Uri? = null
+
+                override fun delete(
+                    uri: Uri,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+            },
+        )
+        try {
+            // Foreground resume scan runs and skips WakeLock when holdWakeLock = false
+            runBlocking {
+                ParcelCapture.scanRecentSmsInbox(app, respectResumeCooldown = true, holdWakeLock = false)
+            }
+            assertEquals(1, queryCalls.get())
+            assertEquals(0, wakeLockAcquires.get())
+
+            // Second resume scan 30s later (within 60s cooldown) is skipped
+            nowMs.addAndGet(30_000L)
+            runBlocking {
+                ParcelCapture.scanRecentSmsInbox(app, respectResumeCooldown = true, holdWakeLock = false)
+            }
+            assertEquals(1, queryCalls.get())
+            assertEquals(0, wakeLockAcquires.get())
+
+            // Direct non-resume caller bypasses cooldown, and skips WakeLock when uiActive is true
+            app.uiActive.value = true
+            runBlocking {
+                ParcelCapture.scanRecentSmsInbox(app, respectResumeCooldown = false, holdWakeLock = true)
+            }
+            assertEquals(2, queryCalls.get())
+            assertEquals(0, wakeLockAcquires.get())
+
+            // After 60s elapse, foreground resume scan runs again without WakeLock
+            nowMs.addAndGet(ParcelCapture.FOREGROUND_RESUME_COOLDOWN_MS)
+            runBlocking {
+                ParcelCapture.scanRecentSmsInbox(app, respectResumeCooldown = true, holdWakeLock = false)
+            }
+            assertEquals(3, queryCalls.get())
+            assertEquals(0, wakeLockAcquires.get())
+
+            // Clock skew backwards (elapsed < 0) does not stall resume scan
+            nowMs.addAndGet(-5_000L)
+            runBlocking {
+                ParcelCapture.scanRecentSmsInbox(app, respectResumeCooldown = true, holdWakeLock = false)
+            }
+            assertEquals(4, queryCalls.get())
+            assertEquals(0, wakeLockAcquires.get())
+
+            // Background caller (uiActive = false, holdWakeLock = true) still acquires WakeLock
+            app.uiActive.value = false
+            runBlocking {
+                ParcelCapture.scanRecentSmsInbox(app, respectResumeCooldown = false, holdWakeLock = true)
+            }
+            assertEquals(5, queryCalls.get())
+            assertEquals(1, wakeLockAcquires.get())
+        } finally {
+            app.uiActive.value = false
+            ParcelCapture.onWakeLockEventForTest = null
+            ParcelCapture.resetResumeScanStateForTest()
         }
     }
 
