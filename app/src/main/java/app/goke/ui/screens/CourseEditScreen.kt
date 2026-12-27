@@ -428,6 +428,9 @@ fun CourseEditScreen(
         onDiscard = {
             if (!committed) {
                 committed = true
+                actions.scope.launch(Dispatchers.IO) {
+                    Attachments.pruneOrphans(ctx, snap)
+                }
                 onBack()
             }
         },
