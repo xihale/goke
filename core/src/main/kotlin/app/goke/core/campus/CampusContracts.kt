@@ -224,7 +224,11 @@ interface JxfwAdapter {
 
     suspend fun weeklySync(auto: Boolean = false): JxfwPlan?
 
-    suspend fun refreshGrades(termCode: String = ""): Result<List<JxfwGrade>>
+    suspend fun refreshGrades(
+        termCode: String = "",
+        includeBreakdowns: Boolean = true,
+        includePlan: Boolean = true,
+    ): Result<List<JxfwGrade>>
 
     /**
      * 走门户「成绩单申请」补齐被未评教隐藏的成绩。

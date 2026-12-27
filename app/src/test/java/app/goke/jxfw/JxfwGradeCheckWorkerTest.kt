@@ -16,6 +16,8 @@ import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.campus.JxfwAdapter
+import app.goke.core.change.Change
+import app.goke.core.change.ChangeSet
 import app.goke.core.jxfw.JxfwGrade
 import app.goke.core.model.Event
 import app.goke.core.model.EventKind
@@ -26,6 +28,7 @@ import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.WidgetKit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +40,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -198,7 +202,11 @@ class JxfwGradeCheckWorkerTest {
 
                     override fun hydrateGrades() = Unit
 
-                    override suspend fun refreshGrades(termCode: String): Result<List<JxfwGrade>> {
+                    override suspend fun refreshGrades(
+                        termCode: String,
+                        includeBreakdowns: Boolean,
+                        includePlan: Boolean,
+                    ): Result<List<JxfwGrade>> {
                         gradesFlow.value = JxfwGradesState(grades = updatedGrades, fetchedAt = System.currentTimeMillis())
                         return Result.success(updatedGrades)
                     }
@@ -217,5 +225,63 @@ class JxfwGradeCheckWorkerTest {
             } finally {
                 field.set(app, original)
             }
+        }
+
+    @Test
+    fun doWorkCallsRefreshGradesWithoutBreakdownsOrPlan() =
+        runBlocking {
+            app.repo.ready.first { it }
+            val examEnd = LocalDateTime.now().minusDays(10)
+            app.repo.commit(
+                ChangeSet(
+                    id = "seed-pending-exam",
+                    changes =
+                        listOf(
+                            Change.Add(
+                                Event(
+                                    id = "jxfw-exam/202601/pending_1",
+                                    title = "高等数学",
+                                    start = examEnd.minusHours(2),
+                                    end = examEnd,
+                                    kind = EventKind.EXAM,
+                                ),
+                            ),
+                        ),
+                ),
+            )
+
+            val calls = mutableListOf<Triple<String, Boolean, Boolean>>()
+            val field = GokeApp::class.java.getDeclaredField("jxfw").apply { isAccessible = true }
+            val original = field.get(app) as JxfwAdapter
+            val fake =
+                object : JxfwAdapter by original {
+                    override val isSupported: Boolean = true
+                    override val state: StateFlow<JxfwState> =
+                        MutableStateFlow(JxfwState(username = "student", autoGradeCheck = true))
+                    override val gradesState: StateFlow<JxfwGradesState> =
+                        MutableStateFlow(JxfwGradesState())
+
+                    override fun hydrate() {}
+
+                    override fun hydrateGrades() {}
+
+                    override suspend fun refreshGrades(
+                        termCode: String,
+                        includeBreakdowns: Boolean,
+                        includePlan: Boolean,
+                    ): Result<List<JxfwGrade>> {
+                        calls += Triple(termCode, includeBreakdowns, includePlan)
+                        return Result.success(emptyList())
+                    }
+                }
+            field.set(app, fake)
+            try {
+                val worker = TestListenableWorkerBuilder<JxfwGradeCheckWorker>(app).build()
+                assertEquals(ListenableWorker.Result.success(), worker.doWork())
+            } finally {
+                field.set(app, original)
+            }
+
+            assertEquals(listOf(Triple("", false, false)), calls)
         }
 }
