@@ -2931,7 +2931,6 @@
     <string name="focus_notif_running_break">休息倒计时 · %1$s</string>
     <string name="focus_notif_paused">已暂停 · %1$s</string>
     <string name="focus_notif_stop">结束</string>
-    <string name="focus_no_task_selected">请先从待办列表选择一项任务</string>
     <string name="focus_stats_today">今日专注</string>
     <string name="focus_stats_week">近 7 天</string>
     <string name="focus_stats_sessions">完成次数</string>
