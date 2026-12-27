@@ -91,6 +91,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
         val code: String?,
         /** 课程 / 日程的植物色序号；待办行用 -1 表示无彩底。 */
         val colorIndex: Int,
+        val customColor: Int? = null,
         val priority: Int,
         val overdue: Boolean,
         val ongoing: Boolean,
@@ -184,6 +185,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                                 sub = sub,
                                 code = null,
                                 colorIndex = o.course.colorIndex,
+                                customColor = o.course.customColor,
                                 priority = 0,
                                 overdue = false,
                                 ongoing = phase == WidgetKit.TimePhase.ONGOING,
@@ -384,7 +386,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.today_mini_time_col, if (size.compactWidth) View.GONE else View.VISIBLE)
                 val barColor =
                     if (first.colorIndex >= 0) {
-                        WidgetKit.courseFg(ctx, first.colorIndex)
+                        WidgetKit.courseFg(ctx, first.colorIndex, first.customColor)
                     } else {
                         ctx.getColor(R.color.widget_accent)
                     }

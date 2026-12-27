@@ -475,4 +475,55 @@ class TimetableImageTest {
         assertEquals(2, single.startRow)
         assertEquals(2, single.endRow)
     }
+
+    @Test
+    fun `renderWeek uses customColor when set on course`() {
+        val customArgb = 0xFFE55353.toInt()
+        val defaultCourse =
+            Course(
+                id = "c-default",
+                semesterId = primarySem.id,
+                name = "默认配色",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1),
+                colorIndex = 0,
+            )
+        val customCourse =
+            Course(
+                id = "c-custom",
+                semesterId = primarySem.id,
+                name = "自定义配色",
+                dayOfWeek = 2,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1),
+                colorIndex = 0,
+                customColor = customArgb,
+            )
+        val st = Settings(darkMode = DarkMode.LIGHT, themeSource = ThemeSource.CUSTOM, courseColorMode = CourseColorMode.PLANT_CLASSIC)
+        val snap = Snapshot(semesters = listOf(primarySem), courses = listOf(defaultCourse, customCourse))
+        val bmp = TimetableImage.render(ctx, snap, st, week = 1)
+        assertNotNull(bmp)
+        bmp!!
+
+        val days = TimetableImage.visibleDays(st)
+        val occs = CourseExpander.occurrencesInWeek(primarySem, listOf(defaultCourse, customCourse), emptyList(), week = 1)
+        val rows = TimetableImage.resolvePeriodRows(primarySem.periods, occs)
+        val colW = (TimetableImage.W - TimetableImage.LEFT - TimetableImage.PAD) / days.size.toFloat()
+        val gridTop = (TimetableImage.TITLE_H + TimetableImage.HEADER).toFloat()
+        val placements = TimetableImage.computeLayout(occs, days, rows, colW, gridTop).associateBy { it.occurrence.course.id }
+
+        val defaultRect = placements.getValue("c-default").rect
+        val customRect = placements.getValue("c-custom").rect
+        // Sample bottom-right corner inside each card (away from text)
+        val defaultPixel = bmp.getPixel((defaultRect.right - 12f).toInt(), (defaultRect.bottom - 12f).toInt())
+        val customPixel = bmp.getPixel((customRect.right - 12f).toInt(), (customRect.bottom - 12f).toInt())
+
+        val colors = mintColors(false, resolveColorScheme(ctx, st, dark = false), st.courseColorMode)
+        assertEquals(colors.bg(0).toArgb(), defaultPixel)
+        assertEquals(colors.resolveBg(0, customArgb).toArgb(), customPixel)
+        assertNotEquals(defaultPixel, customPixel)
+    }
 }

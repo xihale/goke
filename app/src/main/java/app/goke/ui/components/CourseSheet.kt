@@ -482,7 +482,7 @@ fun CourseSheet(
                                             .width(4.dp)
                                             .height(22.dp)
                                             .clip(CircleShape)
-                                            .background(MintTheme.colors.fg(liveCourse.colorIndex)),
+                                            .background(MintTheme.colors.resolveFg(liveCourse.colorIndex, liveCourse.customColor)),
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Text(

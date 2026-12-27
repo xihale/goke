@@ -1054,6 +1054,7 @@ internal object WidgetKit {
         ctx: Context,
         colorIndex: Int,
         settings: Settings = (ctx.applicationContext as? GokeApp)?.settings?.value ?: Settings(),
+        customColor: Int? = null,
     ): Pair<Int, Int> {
         val dark = isSystemDark(ctx)
         val effectiveMode = if (settings.themeScopeWidgets) settings.courseColorMode else CourseColorMode.PLANT_CLASSIC
@@ -1064,13 +1065,14 @@ internal object WidgetKit {
                 resolveColorScheme(ctx, settings, dark, preferSystemDynamic = true)
             }
         val palette = mintColors(dark, scheme, effectiveMode)
-        return palette.bg(colorIndex).toArgb() to palette.fg(colorIndex).toArgb()
+        return palette.resolveBg(colorIndex, customColor).toArgb() to palette.resolveFg(colorIndex, customColor).toArgb()
     }
 
     fun courseFg(
         ctx: Context,
         colorIndex: Int,
-    ): Int = courseColors(ctx, colorIndex).second
+        customColor: Int? = null,
+    ): Int = courseColors(ctx, colorIndex, customColor = customColor).second
 
     /** 彩底上的副文：与 web `.item-meta`（opacity .8）/ App `fg.copy(alpha = .8f)` 同一档。 */
     fun softFg(color: Int): Int = ColorUtils.setAlphaComponent(color, 204)

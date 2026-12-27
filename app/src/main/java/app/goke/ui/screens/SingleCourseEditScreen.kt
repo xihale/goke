@@ -133,6 +133,7 @@ fun SingleCourseEditScreen(
 
     var name by remember(courseId, focusWeek) { mutableStateOf(target.name) }
     var color by remember(courseId, focusWeek) { mutableIntStateOf(target.colorIndex) }
+    var customColor by remember(courseId, focusWeek) { mutableStateOf(target.customColor) }
     var kind by remember(courseId, focusWeek) { mutableStateOf(target.kind) }
     var dayOfWeek by remember(courseId, focusWeek) { mutableIntStateOf(initSlot.dayOfWeek) }
     var startPeriod by remember(courseId, focusWeek) { mutableIntStateOf(initSlot.startPeriod) }
@@ -176,6 +177,7 @@ fun SingleCourseEditScreen(
             endTime = endTime,
             syncNameColorToOtherSlots = syncOtherSlots && otherSlotsCount > 0,
             weeks = if (canEditWeeks) selectedWeeks else null,
+            customColor = customColor,
         )
 
     val expectedScopeSlot =
@@ -190,6 +192,7 @@ fun SingleCourseEditScreen(
     val dirty =
         name.trim() != target.name ||
             color != target.colorIndex ||
+            customColor != target.customColor ||
             kind != target.kind ||
             dayOfWeek != expectedScopeSlot.dayOfWeek ||
             startPeriod != expectedScopeSlot.startPeriod ||
@@ -412,8 +415,13 @@ fun SingleCourseEditScreen(
                         remindPersistent = true
                     }
                 },
+                customColor = customColor,
+                onCustomColorChange = { customColor = it },
                 extraContent = {
-                    val nameOrColorChanged = name.trim() != target.name || color != target.colorIndex
+                    val nameOrColorChanged =
+                        name.trim() != target.name ||
+                            color != target.colorIndex ||
+                            customColor != target.customColor
                     AnimatedVisibility(
                         visible = otherSlotsCount > 0 && nameOrColorChanged,
                         enter = expandVertically(MintTheme.spec()) + fadeIn(MintTheme.effects()),

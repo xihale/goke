@@ -201,7 +201,13 @@ object ImportPlanner {
             val match = pool.firstOrNull { it.name == c.name && it.dayOfWeek == c.dayOfWeek && it.startPeriod == c.startPeriod && it.endPeriod == c.endPeriod }
             if (match != null) {
                 pool.remove(match)
-                val merged = c.copy(id = match.id, semesterId = semester.id, colorIndex = match.colorIndex)
+                val merged =
+                    c.copy(
+                        id = match.id,
+                        semesterId = semester.id,
+                        colorIndex = match.colorIndex,
+                        customColor = match.customColor,
+                    )
                 if (merged.withMeta(0, null) != match.withMeta(0, null)) changes += Change.Modify(match, merged)
             } else {
                 changes += Change.Add(c)

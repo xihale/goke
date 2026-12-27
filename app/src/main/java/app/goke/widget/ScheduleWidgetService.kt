@@ -38,7 +38,7 @@ class ScheduleWidgetService : RemoteViewsService() {
                     }
 
                     WidgetKit.TimePhase.ONGOING -> {
-                        val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex)
+                        val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex, customColor = r.customColor)
                         v.setInt(R.id.sched_item_bg, "setColorFilter", bg)
                         v.setViewVisibility(R.id.sched_item_progress, View.VISIBLE)
                         v.setProgressBar(
@@ -51,7 +51,7 @@ class ScheduleWidgetService : RemoteViewsService() {
                     }
 
                     WidgetKit.TimePhase.UPCOMING -> {
-                        val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex)
+                        val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex, customColor = r.customColor)
                         v.setInt(R.id.sched_item_bg, "setColorFilter", bg)
                         v.setViewVisibility(R.id.sched_item_progress, View.GONE)
                         textFg

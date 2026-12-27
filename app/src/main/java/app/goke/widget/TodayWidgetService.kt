@@ -57,7 +57,7 @@ class TodayWidgetService : RemoteViewsService() {
                         }
 
                         r.ongoing -> {
-                            val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex)
+                            val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex, customColor = r.customColor)
                             v.setInt(R.id.today_item_bg, "setColorFilter", bg)
                             v.setViewVisibility(R.id.today_item_progress, View.VISIBLE)
                             v.setProgressBar(
@@ -70,7 +70,7 @@ class TodayWidgetService : RemoteViewsService() {
                         }
 
                         else -> {
-                            val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex)
+                            val (bg, textFg) = WidgetKit.courseColors(ctx, r.colorIndex, customColor = r.customColor)
                             v.setInt(R.id.today_item_bg, "setColorFilter", bg)
                             v.setViewVisibility(R.id.today_item_progress, View.GONE)
                             textFg

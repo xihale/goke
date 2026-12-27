@@ -679,4 +679,73 @@ class SingleCourseEditScreenTest {
                 .none { it.deletedAt == null && it.id == exceptionId },
         )
     }
+
+    @Test
+    fun `custom color change shows sync toggle and propagates to other slots`() {
+        val app = ApplicationProvider.getApplicationContext<GokeApp>()
+        val monId = Ids.next()
+        val thuId = Ids.next()
+        val mon =
+            Course(
+                id = monId,
+                semesterId = "",
+                name = "计算机网络",
+                teacher = "陈老师",
+                room = "教1-401",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = (1..16).toSet(),
+                colorIndex = 0,
+                source = Source.MANUAL,
+            )
+        val thu =
+            mon.copy(
+                id = thuId,
+                dayOfWeek = 4,
+                startPeriod = 5,
+                endPeriod = 6,
+                room = "教1-402",
+            )
+        seedSemester(app, courses = listOf(mon, thu))
+        var backCalled = false
+
+        mountSingleCourseEdit(app, courseId = monId, focusWeek = 3, onBack = { backCalled = true })
+        rule.waitForIdle()
+
+        val customDesc = app.getString(R.string.course_custom_color)
+        val okLabel = app.getString(R.string.ok)
+        val saveLabel = app.getString(R.string.save)
+        val syncLabel = app.getString(R.string.course_edit_sync_other_slots, 1)
+
+        // Open custom color dialog and tap extended preset #9354C9
+        rule.onNodeWithContentDescription(customDesc).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("#9354C9").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(okLabel).performClick()
+        rule.waitForIdle()
+
+        // Changing customColor reveals sync-other-slots toggle
+        rule
+            .onNodeWithText(syncLabel)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText(saveLabel).performClick()
+        rule.waitUntil(5_000) {
+            backCalled &&
+                app.repo.snapshot.value.courses
+                    .filter { it.deletedAt == null && it.name == "计算机网络" }
+                    .all { it.customColor == 0xFF9354C9.toInt() }
+        }
+        val live =
+            app.repo.snapshot.value.courses
+                .filter { it.deletedAt == null && it.name == "计算机网络" }
+                .associateBy { it.id }
+        assertEquals(0xFF9354C9.toInt(), live.getValue(monId).customColor)
+        assertEquals(0xFF9354C9.toInt(), live.getValue(thuId).customColor)
+    }
 }

@@ -119,6 +119,8 @@ internal fun CourseIdentitySection(
     onColorChange: (Int) -> Unit,
     kind: EventKind,
     onKindChange: (EventKind) -> Unit,
+    customColor: Int? = null,
+    onCustomColorChange: ((Int?) -> Unit)? = null,
     nameFocusRequester: FocusRequester? = null,
     extraContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
@@ -162,7 +164,12 @@ internal fun CourseIdentitySection(
                         }
                     },
                 )
-                ColorPicker(color, onColorChange)
+                ColorPicker(
+                    selected = color,
+                    onSelect = onColorChange,
+                    customColor = customColor,
+                    onCustomColorChange = onCustomColorChange,
+                )
                 SegmentedPill(
                     options =
                         listOf(

@@ -80,6 +80,10 @@
     <string name="period_n">第 %1$d 节</string>
     <string name="minutes_n">%1$d 分钟</string>
     <string name="color_n">颜色 %1$d</string>
+    <string name="course_custom_color">自定义颜色</string>
+    <string name="course_custom_color_presets">扩展色板</string>
+    <string name="course_custom_color_preview_title">高等数学</string>
+    <string name="course_custom_color_preview_meta">教1-101</string>
     <string name="all_day">全天</string>
     <string name="back_to_this_week">回到本周</string>
     <string name="semester_not_started">学期尚未开始</string>
