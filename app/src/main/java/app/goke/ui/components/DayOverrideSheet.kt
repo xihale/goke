@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -130,18 +129,16 @@ fun DayOverrideSheet(
                 contentPadding = PaddingValues(0.dp),
             )
 
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            ExpressiveGroup {
+                item {
                     ValueRow(
                         label = stringResource(R.string.day_override_source_date),
                         value = ctx.fullDate(sourceDate),
                         onClick = { pickSource = true },
                     )
-                    if (mode == DayScheduleOverrideMode.MOVE) {
+                }
+                if (mode == DayScheduleOverrideMode.MOVE) {
+                    item {
                         ValueRow(
                             label = stringResource(R.string.day_override_target_date),
                             value = ctx.fullDate(targetDate),
@@ -159,12 +156,8 @@ fun DayOverrideSheet(
                 singleLine = true,
             )
 
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            ExpressiveGroup {
+                item {
                     SwitchRow(
                         title = stringResource(R.string.day_override_include_exams_title),
                         subtitle = stringResource(R.string.day_override_include_exams_sub),
@@ -176,37 +169,23 @@ fun DayOverrideSheet(
 
             val err = preview.validationError
             if (err != null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = scheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text =
-                            stringResource(
-                                when (err) {
-                                    DayOverrideValidationError.MISSING_TARGET_DATE -> R.string.day_override_err_missing_target
-                                    DayOverrideValidationError.SAME_SOURCE_AND_TARGET -> R.string.day_override_err_same_date
-                                    DayOverrideValidationError.DUPLICATE_SOURCE_DATE -> R.string.day_override_err_duplicate_source
-                                    DayOverrideValidationError.CIRCULAR_OVERRIDE -> R.string.day_override_err_circular
-                                },
-                            ),
-                        style = typography.bodySmall,
-                        color = scheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
+                MintErrorBanner(
+                    message =
+                        stringResource(
+                            when (err) {
+                                DayOverrideValidationError.MISSING_TARGET_DATE -> R.string.day_override_err_missing_target
+                                DayOverrideValidationError.SAME_SOURCE_AND_TARGET -> R.string.day_override_err_same_date
+                                DayOverrideValidationError.DUPLICATE_SOURCE_DATE -> R.string.day_override_err_duplicate_source
+                                DayOverrideValidationError.CIRCULAR_OVERRIDE -> R.string.day_override_err_circular
+                            },
+                        ),
+                )
             }
 
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
+            MintCard(
+                modifier = Modifier.fillMaxWidth().testTag("day_override_preview_card"),
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.day_override_preview_title),
                         style = typography.labelLarge,
@@ -260,40 +239,6 @@ fun DayOverrideSheet(
                         }
                     }
 
-                    if (preview.conflicts.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = scheme.errorContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.day_override_conflict_title, preview.conflicts.size),
-                                    style = typography.labelMedium,
-                                    color = scheme.onErrorContainer,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                preview.conflicts.forEach { conflict ->
-                                    Text(
-                                        text =
-                                            stringResource(
-                                                R.string.day_override_conflict_item,
-                                                conflict.moved.course.name,
-                                                conflict.existing.course.name,
-                                            ),
-                                        style = typography.bodySmall,
-                                        color = scheme.onErrorContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     if (preview.skippedByExceptionCount > 0) {
                         Text(
                             text = stringResource(R.string.day_override_skipped_exception, preview.skippedByExceptionCount),
@@ -311,13 +256,35 @@ fun DayOverrideSheet(
                 }
             }
 
+            if (preview.conflicts.isNotEmpty()) {
+                ConflictCard(
+                    title = stringResource(R.string.day_override_conflict_title, preview.conflicts.size),
+                    modifier = Modifier.testTag("day_override_conflict_card"),
+                ) {
+                    preview.conflicts.forEach { conflict ->
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.day_override_conflict_item,
+                                    conflict.moved.course.name,
+                                    conflict.existing.course.name,
+                                ),
+                            style = typography.bodySmall,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
             Button(
                 onClick = {
                     onApply(candidate)
                     label = ""
                 },
                 enabled = preview.isValid,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text(
                     text =
@@ -334,74 +301,77 @@ fun DayOverrideSheet(
 
             Spacer(Modifier.height(4.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionLabel(
                     text = stringResource(R.string.day_override_active_title, sortedActiveOverrides.size),
-                    style = typography.labelLarge,
-                    color = scheme.onSurfaceVariant,
                 )
                 if (sortedActiveOverrides.isEmpty()) {
                     Text(
                         text = stringResource(R.string.day_override_active_empty),
                         style = typography.bodySmall,
                         color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 } else {
-                    sortedActiveOverrides.forEach { ov ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = scheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ExpressiveGroup {
+                        sortedActiveOverrides.forEach { ov ->
+                            item {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    val ovTarget = ov.targetDate
-                                    val summary =
-                                        if (ov.mode == DayScheduleOverrideMode.MOVE && ovTarget != null) {
-                                            stringResource(
-                                                R.string.day_override_active_move_arrow,
-                                                ctx.fullDate(ov.sourceDate),
-                                                ctx.fullDate(ovTarget),
-                                            )
-                                        } else {
-                                            stringResource(
-                                                R.string.day_override_active_cancel_summary,
-                                                ctx.fullDate(ov.sourceDate),
-                                            )
-                                        }
-                                    Text(
-                                        text = summary,
-                                        style = typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val metaParts =
-                                        buildList {
-                                            ov.label?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                            if (ov.includeExamsAndShifts) {
-                                                add(stringResource(R.string.day_override_active_include_exams_tag))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        val ovTarget = ov.targetDate
+                                        val summary =
+                                            if (ov.mode == DayScheduleOverrideMode.MOVE && ovTarget != null) {
+                                                stringResource(
+                                                    R.string.day_override_active_move_arrow,
+                                                    ctx.fullDate(ov.sourceDate),
+                                                    ctx.fullDate(ovTarget),
+                                                )
+                                            } else {
+                                                stringResource(
+                                                    R.string.day_override_active_cancel_summary,
+                                                    ctx.fullDate(ov.sourceDate),
+                                                )
                                             }
-                                        }
-                                    if (metaParts.isNotEmpty()) {
                                         Text(
-                                            text = metaParts.joinToString(" · "),
-                                            style = typography.bodySmall,
-                                            color = scheme.onSurfaceVariant,
+                                            text = summary,
+                                            style = typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        val metaParts =
+                                            buildList {
+                                                ov.label?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                                if (ov.includeExamsAndShifts) {
+                                                    add(stringResource(R.string.day_override_active_include_exams_tag))
+                                                }
+                                            }
+                                        if (metaParts.isNotEmpty()) {
+                                            Text(
+                                                text = metaParts.joinToString(" · "),
+                                                style = typography.bodySmall,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
-                                }
-                                TextButton(onClick = { onRevert(ov) }) {
-                                    Text(stringResource(R.string.day_override_revert_action), maxLines = 1)
+                                    TextButton(
+                                        onClick = { onRevert(ov) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.day_override_revert_action),
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
