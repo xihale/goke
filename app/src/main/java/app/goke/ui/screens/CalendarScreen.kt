@@ -34,6 +34,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -241,6 +242,11 @@ fun CalendarScreen() {
     var quickAddInitialWhen by remember { mutableStateOf<WhenPick?>(null) }
     var previewDate by remember { mutableStateOf<LocalDate?>(null) }
     var selectedEventId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(nav.pendingEventId) {
+        val targetEventId = nav.pendingEventId ?: return@LaunchedEffect
+        nav.pendingEventId = null
+        selectedEventId = targetEventId
+    }
     var timelineDrawerExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
     val courseSheetOpen = selectedCourse != null
@@ -303,6 +309,7 @@ fun CalendarScreen() {
                         pager = pager,
                         periodStart = periodStartFn,
                         onOpenPicker = { showPicker = true },
+                        onOpenSearch = { nav.openGlobalSearch() },
                         onOpenSync = { nav.push(Route.CalendarSync) },
                         onSelectMode = { mode = it },
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -360,6 +367,7 @@ fun CalendarScreen() {
                             pager = pager,
                             periodStart = periodStartFn,
                             onOpenPicker = { showPicker = true },
+                            onOpenSearch = { nav.openGlobalSearch() },
                             onOpenSync = { nav.push(Route.CalendarSync) },
                             onSelectMode = { mode = it },
                         )
@@ -1312,10 +1320,12 @@ private fun CalendarHeaderRow(
     pager: PagerState,
     periodStart: (Int) -> LocalDate,
     onOpenPicker: () -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenSync: () -> Unit,
     onSelectMode: (CalMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val searchActionDesc = stringResource(R.string.global_search_open)
     val syncActionDesc = stringResource(R.string.cal_sub_manage_action)
     Row(
         modifier
@@ -1341,6 +1351,21 @@ private fun CalendarHeaderRow(
                 modifier = Modifier.weight(1f, fill = false),
             )
             Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .mintClickable(role = Role.Button, pressedScale = 0.96f, onClick = onOpenSearch)
+                .semantics { contentDescription = searchActionDesc },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.Search,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Box(
             Modifier

@@ -147,6 +147,11 @@
         <div id="topbar-left" class="topbar-left"></div>
         <div id="topbar-center" class="topbar-center"></div>
         <div class="topbar-right">
+          <button id="topbar-search-btn" class="topbar-search-btn" type="button" title="全局搜索 (Cmd+K / Ctrl+K)" aria-label="全局搜索" aria-keyshortcuts="Meta+K Control+K">
+            <span class="nav-icon" data-icon-slot="search" data-icon-size="ic-16" aria-hidden="true"></span>
+            <span class="label-md topbar-search-label">搜索</span>
+            <span class="kbd topbar-search-kbd topbar-desktop-only" aria-hidden="true">⌘K</span>
+          </button>
           <button id="topbar-focus-pill" class="badge badge--interactive badge--focus hidden" type="button" title="打开专注计时器">
             <span class="status-dot status-dot-busy" aria-hidden="true"></span>
             <span id="topbar-focus-text" class="label-md tabular">25:00</span>
@@ -222,6 +227,9 @@
 
   <!-- Keyboard Shortcuts Overlay -->
   <div id="shortcut-help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortcut-help-title"></div>
+
+  <!-- Global Search Command Palette Overlay -->
+  <div id="command-palette-modal" class="modal-backdrop modal-backdrop--palette hidden" role="dialog" aria-modal="true" aria-labelledby="command-palette-title"></div>
 
   <!-- Cancelled Classes Recovery Overlay -->
   <div id="cancelled-recovery-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cancelled-recovery-title"></div>
