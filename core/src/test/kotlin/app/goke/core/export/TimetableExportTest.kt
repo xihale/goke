@@ -533,6 +533,72 @@ class TimetableExportTest {
         assertEquals(listOf("xlsx_too_large"), result.errors)
     }
 
+    @Test
+    fun `XlsxReader rejects oversized skipped non-XML and directory entries`() {
+        val oversizedBytes = XlsxReader.MAX_TOTAL_BYTES + 2 * 1024 * 1024
+        for (entryName in listOf("ignored.bin", "dir/")) {
+            val out = ByteArrayOutputStream()
+            ZipOutputStream(out).use { zos ->
+                zos.setLevel(Deflater.BEST_COMPRESSION)
+                zos.putNextEntry(ZipEntry(entryName))
+                val chunk = ByteArray(64 * 1024)
+                var remaining = oversizedBytes
+                while (remaining > 0) {
+                    val toWrite = minOf(remaining, chunk.size)
+                    zos.write(chunk, 0, toWrite)
+                    remaining -= toWrite
+                }
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("xl/workbook.xml"))
+                zos.write("<workbook/>".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            val result = XlsxReader.read(out.toByteArray())
+            assertFalse(result.ok, "Expected failure for oversized $entryName")
+            assertNull(result.value)
+            assertEquals(listOf("xlsx_too_large"), result.errors, "Entry: $entryName")
+        }
+    }
+
+    @Test
+    fun `XlsxReader reads valid archive containing small media and directory entries`() {
+        val wbXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" """ +
+                """xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">""" +
+                """<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+        val relsXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""" +
+                """<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" """ +
+                """Target="worksheets/sheet1.xml"/></Relationships>"""
+        val sheetXml =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""" +
+                """<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Hello</t></is></c></row></sheetData>""" +
+                """</worksheet>"""
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            zos.putNextEntry(ZipEntry("xl/media/"))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("xl/media/logo.png"))
+            zos.write(ByteArray(1024) { 1 })
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("xl/workbook.xml"))
+            zos.write(wbXml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("xl/_rels/workbook.xml.rels"))
+            zos.write(relsXml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+            zos.write(sheetXml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val result = XlsxReader.read(out.toByteArray())
+        assertTrue(result.ok, result.errors.toString())
+        assertEquals("Hello", result.value!!.single().text(1, 1))
+    }
+
     private fun buildMinimalXlsx(sheetXml: String): ByteArray {
         val wbXml =
             """<?xml version="1.0" encoding="UTF-8"?>""" +

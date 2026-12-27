@@ -1,6 +1,5 @@
 package app.goke.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
@@ -78,6 +76,7 @@ import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintCard
 import app.goke.ui.components.MintScreen
 import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.Tag
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
@@ -939,18 +938,12 @@ private fun GradesSummaryCard(
                     )
                     if (gpaDelta != null && (hasSimulationEdits || abs(gpaDelta) >= 0.005)) {
                         val positive = gpaDelta >= -1e-9
-                        Surface(
-                            shape = CircleShape,
-                            color = if (positive) scheme.primary else MintTheme.colors.removed,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.grades_simulated_delta_badge, formatSignedDelta(gpaDelta, scale)),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = if (positive) scheme.onPrimary else scheme.onError,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
+                        Tag(
+                            text = stringResource(R.string.grades_simulated_delta_badge, formatSignedDelta(gpaDelta, scale)),
+                            bg = if (positive) scheme.primary else MintTheme.colors.removed,
+                            fg = if (positive) scheme.onPrimary else scheme.onError,
+                            tabularNums = true,
+                        )
                     }
                 }
             }
@@ -1041,20 +1034,12 @@ private fun HypotheticalGradeRow(
                 )
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
-                ) {
-                    Text(
-                        text = stringResource(R.string.grades_sim_planned_est_score, item.score),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Medium,
-                        color = scheme.primary,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
-                }
+                Tag(
+                    text = stringResource(R.string.grades_sim_planned_est_score, item.score),
+                    bg = scheme.primaryContainer,
+                    fg = scheme.onPrimaryContainer,
+                    tabularNums = true,
+                )
                 scaledGpa?.let { gpa ->
                     Text(
                         text =
@@ -1178,19 +1163,12 @@ private fun GradeRow(
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (hasOverride) {
                     val originalLabel = grade.score.ifBlank { dash }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.grades_sim_score_override_badge, scoreText, originalLabel),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
+                    Tag(
+                        text = stringResource(R.string.grades_sim_score_override_badge, scoreText, originalLabel),
+                        bg = MaterialTheme.colorScheme.primaryContainer,
+                        fg = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tabularNums = true,
+                    )
                 } else {
                     Text(
                         scoreText,

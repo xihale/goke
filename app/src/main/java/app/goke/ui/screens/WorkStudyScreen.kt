@@ -27,10 +27,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,6 +101,7 @@ import app.goke.ui.components.SectionLabel
 import app.goke.ui.components.SwitchRow
 import app.goke.ui.components.TonalField
 import app.goke.ui.components.mintClickable
+import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.icons.CalendarMonth
 import app.goke.ui.icons.UploadFile
 import app.goke.ui.icons.Work
@@ -314,13 +318,13 @@ fun WorkStudyScreen(onBack: () -> Unit) {
         nav.clearToRoot()
     }
 
+    var actionsMenuOpen by remember { mutableStateOf(false) }
+    val noFocusPopup = rememberNoFocusPopup()
+
     MintScreen(
         title = stringResource(R.string.work_study_title),
         onBack = onBack,
         actions = {
-            IconButton(onClick = { showShiftImport = true }) {
-                Icon(Icons.Rounded.UploadFile, contentDescription = stringResource(R.string.work_study_import_shifts))
-            }
             if (app.workStudy.isSupported) {
                 IconButton(
                     enabled = !isBusy,
@@ -329,8 +333,33 @@ fun WorkStudyScreen(onBack: () -> Unit) {
                     Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.work_study_refresh_action))
                 }
             }
-            IconButton(onClick = { showConfig = true }) {
-                Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.work_study_settings_action))
+            Box {
+                IconButton(onClick = { actionsMenuOpen = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options))
+                }
+                // ui-lint-ok: 顶栏溢出菜单
+                DropdownMenu(
+                    expanded = actionsMenuOpen,
+                    onDismissRequest = { actionsMenuOpen = false },
+                    properties = noFocusPopup,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.work_study_import_shifts)) },
+                        leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
+                        onClick = {
+                            actionsMenuOpen = false
+                            showShiftImport = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.work_study_settings_action)) },
+                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                        onClick = {
+                            actionsMenuOpen = false
+                            showConfig = true
+                        },
+                    )
+                }
             }
         },
     ) {

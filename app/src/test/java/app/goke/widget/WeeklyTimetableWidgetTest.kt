@@ -11,6 +11,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.os.Bundle
+import android.os.Looper
 import android.util.SizeF
 import android.view.View
 import android.widget.FrameLayout
@@ -460,38 +461,95 @@ class WeeklyTimetableWidgetTest {
         val shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(ctx))
         val widgetId = shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
         val provider = WeeklyTimetableWidgetProvider()
+        val receiver = WidgetActionReceiver()
         WeeklyTimetableWidgetProvider.writeWeekOffset(ctx, widgetId, 0)
 
-        provider.onReceive(
+        receiver.onReceive(
             ctx,
-            Intent(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+            Intent(ctx, WidgetActionReceiver::class.java)
+                .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
         )
         assertEquals(1, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, widgetId))
 
-        provider.onReceive(
+        receiver.onReceive(
             ctx,
-            Intent(WeeklyTimetableWidgetProvider.ACTION_PREV_WEEK)
+            Intent(ctx, WidgetActionReceiver::class.java)
+                .setAction(WeeklyTimetableWidgetProvider.ACTION_PREV_WEEK)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
         )
         assertEquals(0, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, widgetId))
 
-        provider.onReceive(
+        receiver.onReceive(
             ctx,
-            Intent(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+            Intent(ctx, WidgetActionReceiver::class.java)
+                .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
         )
-        provider.onReceive(
+        receiver.onReceive(
             ctx,
-            Intent(WeeklyTimetableWidgetProvider.ACTION_RESET_WEEK)
+            Intent(ctx, WidgetActionReceiver::class.java)
+                .setAction(WeeklyTimetableWidgetProvider.ACTION_RESET_WEEK)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
         )
         assertEquals(0, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, widgetId))
+
+        // Exported provider ignores custom week-stepping actions
+        provider.onReceive(
+            ctx,
+            Intent(ctx, WeeklyTimetableWidgetProvider::class.java)
+                .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+        )
+        assertEquals(0, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, widgetId))
+
+        // Unregistered/forged widgetId is ignored by WidgetActionReceiver
+        val unknownWidgetId = widgetId + 999
+        WeeklyTimetableWidgetProvider.writeWeekOffset(ctx, unknownWidgetId, 0)
+        receiver.onReceive(
+            ctx,
+            Intent(ctx, WidgetActionReceiver::class.java)
+                .setAction(WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, unknownWidgetId),
+        )
+        assertEquals(0, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, unknownWidgetId))
 
         // Cleanup on widget deletion
         WeeklyTimetableWidgetProvider.writeWeekOffset(ctx, widgetId, 3)
         provider.onDeleted(ctx, intArrayOf(widgetId))
         assertEquals(0, WeeklyTimetableWidgetProvider.readWeekOffset(ctx, widgetId))
+    }
+
+    @Test
+    fun headerButtonsTargetNonExportedWidgetActionReceiver() {
+        val app = ctx.applicationContext as SmokeTestApp
+        val shadowApp = Shadows.shadowOf(app)
+        val sem = sampleSemester()
+        val snap = Snapshot(semesters = listOf(sem), courses = sampleCourses())
+        val now = LocalDate.of(2026, 12, 23).atTime(15, 0)
+        val st = Settings(courseColorMode = CourseColorMode.PLANT_CLASSIC, showWeekend = false)
+
+        val shadowMgr = Shadows.shadowOf(AppWidgetManager.getInstance(ctx))
+        val widgetId = shadowMgr.createWidget(WeeklyTimetableWidgetProvider::class.java, R.layout.widget_weekly_timetable)
+        val rv = WeeklyTimetableWidgetProvider.build(ctx, widgetId, snap, st, now, WidgetKit.sizeClassFor(320, 160))
+        val view = rv.apply(ctx, FrameLayout(ctx))
+
+        fun assertButtonBroadcasts(
+            viewId: Int,
+            expectedAction: String,
+        ) {
+            shadowApp.clearBroadcastIntents()
+            view.findViewById<View>(viewId).performClick()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val intent = shadowApp.broadcastIntents.firstOrNull { it.action == expectedAction }
+            assertNotNull("Expected button click to broadcast $expectedAction", intent)
+            assertEquals(WidgetActionReceiver::class.java.name, intent?.component?.className)
+            assertEquals(widgetId, intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID))
+        }
+
+        assertButtonBroadcasts(R.id.weekly_prev_btn, WeeklyTimetableWidgetProvider.ACTION_PREV_WEEK)
+        assertButtonBroadcasts(R.id.weekly_next_btn, WeeklyTimetableWidgetProvider.ACTION_NEXT_WEEK)
+        assertButtonBroadcasts(R.id.weekly_week_badge, WeeklyTimetableWidgetProvider.ACTION_RESET_WEEK)
     }
 
     @Test

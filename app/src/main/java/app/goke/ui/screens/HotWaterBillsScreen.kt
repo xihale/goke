@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -293,7 +293,7 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.error,
                                     )
-                                    OutlinedButton(
+                                    FilledTonalButton(
                                         onClick = {
                                             if (!active.isBusy) {
                                                 val targetTab = tab
@@ -363,7 +363,7 @@ fun HotWaterBillsScreen(onBack: () -> Unit) {
                             }
                         } else if (active.hasMore) {
                             item(key = "load_more") {
-                                OutlinedButton(
+                                FilledTonalButton(
                                     onClick = {
                                         if (!active.isBusy) {
                                             val targetTab = tab

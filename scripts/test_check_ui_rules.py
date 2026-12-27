@@ -273,6 +273,34 @@ class CheckUiRulesComponentPrimitivesTest(unittest.TestCase):
         )
         self.assertEqual(violations, [])
 
+    def test_flags_raw_dropdown_menu_and_directs_to_mint_overflow_and_hold_drag(self) -> None:
+        violations = self._check_component(
+            """
+            @Composable
+            fun OverflowMenu() {
+                DropdownMenu(expanded = false, onDismissRequest = {}) {}
+            }
+            """,
+            filename="CourseSheet.kt",
+        )
+        self.assertEqual(len(violations), 1)
+        rule_id, _rel, _line, message = violations[0]
+        self.assertEqual(rule_id, "no-raw-dropdown-menu")
+        self.assertIn("HoldDragMenu", message)
+        self.assertIn("MintOverflowMenu", message)
+
+    def test_allows_mint_overflow_menu_without_opt_out(self) -> None:
+        violations = self._check_component(
+            """
+            @Composable
+            fun OverflowMenu() {
+                MintOverflowMenu(expanded = false, onDismissRequest = {}) {}
+            }
+            """,
+            filename="CourseSheet.kt",
+        )
+        self.assertEqual(violations, [])
+
 
 class CheckUiRulesWidgetScopeTest(unittest.TestCase):
     def _check_widget_snippet(
@@ -383,6 +411,248 @@ class CheckUiRulesWidgetScopeTest(unittest.TestCase):
                 discovered = check_ui_rules.discover_ui_kotlin_files()
 
             self.assertEqual(discovered, [screen_file, config_file, overlay_file])
+
+
+class CheckUiRulesTonalHierarchyTest(unittest.TestCase):
+    def _check_snippet(
+        self, content: str, rel_subpath: str = "screens/SampleScreen.kt"
+    ) -> list[tuple[str, str, int, str]]:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            target_path = ui_dir / rel_subpath
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(target_path, violations)
+            return violations
+
+    def test_flags_outlined_button_and_border_stroke(self) -> None:
+        violations = self._check_snippet(
+            """
+            import androidx.compose.foundation.BorderStroke
+            import androidx.compose.material3.OutlinedButton
+
+            @Composable
+            fun Demo() {
+                OutlinedButton(onClick = {}) {
+                    Text("Secondary")
+                }
+                Surface(
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Text("Card")
+                }
+            }
+            """
+        )
+        rules = [v[0] for v in violations]
+        self.assertEqual(rules.count("no-outlined-button"), 1)
+        self.assertEqual(rules.count("no-surface-border-stroke"), 1)
+
+    def test_allows_tonal_buttons_modifier_border_comments_and_opt_out(self) -> None:
+        violations = self._check_snippet(
+            """
+            // OutlinedButton(onClick = {}) {}
+            // BorderStroke(1.dp, Color.Transparent)
+            @Composable
+            fun Demo() {
+                FilledTonalButton(onClick = {}) {
+                    Text("Secondary")
+                }
+                TextButton(onClick = {}) {
+                    Text("Cancel")
+                }
+                Box(Modifier.border(1.dp, MaterialTheme.colorScheme.primary))
+                // ui-lint-ok: tracked separately
+                OutlinedButton(onClick = {}) {
+                    Text("Exempt")
+                }
+                Surface(
+                    // ui-lint-ok: widget preview frame
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {}
+            }
+            """
+        )
+        self.assertEqual(violations, [])
+
+
+class CheckUiRulesNewGuardrailsTest(unittest.TestCase):
+    def _check_ui(self, content: str, rel_subpath: str = "screens/SampleScreen.kt"):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ui_dir = root / "app" / "src" / "main" / "java" / "app" / "goke" / "ui"
+            target_path = ui_dir / rel_subpath
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(content, encoding="utf-8")
+
+            violations: list[tuple[str, str, int, str]] = []
+            with (
+                mock.patch.object(check_ui_rules, "ROOT", root),
+                mock.patch.object(check_ui_rules, "UI_DIR", ui_dir),
+            ):
+                check_ui_rules.check_kotlin_file(target_path, violations)
+            return violations
+
+    def test_flags_mint_screen_with_more_than_two_actions(self) -> None:
+        violations = self._check_ui(
+            """
+            @Composable
+            fun Demo(onBack: () -> Unit) {
+                MintScreen(
+                    title = "Demo",
+                    onBack = onBack,
+                    actions = {
+                        IconButton(onClick = {}) {}
+                        IconButton(onClick = {}) {}
+                        IconButton(onClick = {}) {}
+                    },
+                ) {}
+            }
+            """
+        )
+        self.assertEqual([v[0] for v in violations], ["no-mint-screen-excess-actions"])
+
+    def test_allows_mint_screen_with_two_actions_or_opt_out(self) -> None:
+        ok = self._check_ui(
+            """
+            @Composable
+            fun Demo(onBack: () -> Unit) {
+                MintScreen(
+                    title = "Demo",
+                    onBack = onBack,
+                    actions = {
+                        IconButton(onClick = {}) {}
+                        IconButton(onClick = {}) {}
+                    },
+                ) {}
+            }
+            """
+        )
+        self.assertEqual(ok, [])
+
+        opted_out = self._check_ui(
+            """
+            @Composable
+            fun Demo(onBack: () -> Unit) {
+                MintScreen(
+                    title = "Demo",
+                    onBack = onBack,
+                    // ui-lint-ok: test exemption
+                    actions = {
+                        IconButton(onClick = {}) {}
+                        IconButton(onClick = {}) {}
+                        IconButton(onClick = {}) {}
+                    },
+                ) {}
+            }
+            """
+        )
+        self.assertEqual(opted_out, [])
+
+    def test_flags_custom_mint_dialog_confirmation_and_allows_non_confirm_and_opt_out(self) -> None:
+        flagged = self._check_ui(
+            """
+            @Composable
+            fun ConfirmBox(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+                MintDialog(onDismissRequest = onDismiss) {
+                    Surface {
+                        Column {
+                            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                            Button(onClick = onConfirm) { Text("OK") }
+                        }
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual([v[0] for v in flagged], ["no-custom-mint-dialog-confirm"])
+
+        opted_out = self._check_ui(
+            """
+            @Composable
+            fun ConfirmBox(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+                // ui-lint-ok: test exemption
+                MintDialog(onDismissRequest = onDismiss) {
+                    Surface {
+                        Column {
+                            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                            Button(onClick = onConfirm) { Text("OK") }
+                        }
+                    }
+                }
+            }
+            """
+        )
+        self.assertEqual(opted_out, [])
+
+        qr_card = self._check_ui(
+            """
+            @Composable
+            fun QrCard(onDismiss: () -> Unit) {
+                MintDialog(onDismissRequest = onDismiss) {
+                    Surface {
+                        Row {
+                            TextButton(onClick = {}) { Text("Copy") }
+                            TextButton(onClick = {}) { Text("Save") }
+                        }
+                    }
+                }
+            }
+            """,
+            rel_subpath="components/CuteQrCode.kt",
+        )
+        self.assertEqual(qr_card, [])
+
+        canonical = self._check_ui(
+            """
+            @Composable
+            fun MintAlertDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+                MintDialog(onDismissRequest = onDismiss) {
+                    Surface {
+                        TextButton(onClick = onDismiss) {}
+                        Button(onClick = onConfirm) {}
+                    }
+                }
+            }
+            """,
+            rel_subpath="components/FormKit.kt",
+        )
+        self.assertEqual(canonical, [])
+
+    def test_flags_course_color_bypass_and_allows_resolve_and_non_course(self) -> None:
+        flagged = self._check_ui(
+            """
+            @Composable
+            fun HitRow(hit: GlobalSearchHit) {
+                val bg = MintTheme.colors.bg(hit.course?.colorIndex ?: 0)
+                val fg = MintTheme.colors.fg(course.colorIndex)
+            }
+            """
+        )
+        self.assertEqual(
+            [v[0] for v in flagged],
+            ["no-course-color-bypass", "no-course-color-bypass"],
+        )
+
+        allowed = self._check_ui(
+            """
+            @Composable
+            fun HitRow(hit: GlobalSearchHit, currentList: TaskList) {
+                val bg = MintTheme.colors.resolveBg(hit.course?.colorIndex ?: 0, hit.course?.customColor)
+                val fg = MintTheme.colors.resolveFg(hit.course?.colorIndex ?: 0, hit.course?.customColor)
+                val listFg = MintTheme.colors.fg(currentList.colorIndex)
+                val opted = MintTheme.colors.bg(course.colorIndex) // ui-lint-ok: test exemption
+            }
+            """
+        )
+        self.assertEqual(allowed, [])
 
 
 if __name__ == "__main__":

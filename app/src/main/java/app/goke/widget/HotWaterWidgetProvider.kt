@@ -1,13 +1,11 @@
 package app.goke.widget
 
-import android.Manifest
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -16,14 +14,12 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import app.goke.DeepLinks
-import app.goke.MainActivity
 import app.goke.R
 import app.goke.gokeApp
 import app.goke.hotwater.HotWaterErrorCode
 import app.goke.hotwater.HotWaterPhase
 import app.goke.hotwater.HotWaterSchedule
 import app.goke.hotwater.HotWaterState
-import app.goke.ui.FeedbackEvent
 import app.goke.ui.screens.errorStringRes
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
@@ -72,39 +68,6 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    override fun onReceive(
-        context: Context,
-        intent: Intent,
-    ) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_TOGGLE) {
-            val app = context.gokeApp
-            val pending = goAsync()
-            app.scope.launch {
-                try {
-                    app.hotWater.ensureHydrated()
-                    val state = app.hotWater.state.value
-                    if (
-                        !state.isBound ||
-                        !hasBlePermission(context) ||
-                        (state.phase == HotWaterPhase.ERROR && state.errorCode.requiresAppRecovery())
-                    ) {
-                        val launch =
-                            Intent(Intent.ACTION_VIEW, DeepLinks.hotWaterUri(), context, MainActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        context.startActivity(launch)
-                        return@launch
-                    }
-                    if (app.hotWater.toggleValve().ok) {
-                        app.feedback.play(FeedbackEvent.SUCCESS)
-                    }
-                } finally {
-                    pending?.finish()
-                }
-            }
-        }
-    }
-
     companion object {
         const val ACTION_TOGGLE = "app.goke.widget.HOTWATER_TOGGLE"
         private const val RC_OPEN_SCREEN = 3101
@@ -117,18 +80,6 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
             val state = ctx.gokeApp.hotWater.state.value
             for (id in ids) {
                 mgr.updateAppWidget(id, build(ctx, state, mgr.getAppWidgetOptions(id)))
-            }
-        }
-
-        private fun hasBlePermission(ctx: Context): Boolean {
-            val perms =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-                } else {
-                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-                }
-            return perms.all {
-                ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
             }
         }
 
@@ -432,7 +383,7 @@ class HotWaterWidgetProvider : AppWidgetProvider() {
                 PendingIntent.getBroadcast(
                     ctx,
                     RC_TOGGLE,
-                    Intent(ctx, HotWaterWidgetProvider::class.java).setAction(ACTION_TOGGLE),
+                    Intent(ctx, WidgetActionReceiver::class.java).setAction(ACTION_TOGGLE),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             rv.setOnClickPendingIntent(R.id.widget_root, if (!state.isBound || needsAppRecovery) openIntent else togglePi)
