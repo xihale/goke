@@ -290,6 +290,7 @@ internal object WidgetKit {
         TODO,
         PARCEL,
         EXAM,
+        COUNTDOWN,
         FOCUS,
     }
 
@@ -633,6 +634,7 @@ internal object WidgetKit {
             if (hasIds(TodoWidgetProvider::class.java)) add(WidgetTarget.TODO)
             if (hasIds(ParcelWidgetProvider::class.java)) add(WidgetTarget.PARCEL)
             if (hasIds(ExamWidgetProvider::class.java)) add(WidgetTarget.EXAM)
+            if (hasIds(CountdownWidgetProvider::class.java)) add(WidgetTarget.COUNTDOWN)
             if (hasIds(FocusWidgetProvider::class.java)) add(WidgetTarget.FOCUS)
         }
     }
@@ -960,6 +962,9 @@ internal object WidgetKit {
         if (courseSliceChanged || eventsChanged || nonParcelTasksChanged || deferredExamsChanged || themeScopeChanged || gradesChanged) {
             targets += WidgetTarget.EXAM
         }
+        if (eventsChanged || themeScopeChanged || widgetThemePaletteChanged) {
+            targets += WidgetTarget.COUNTDOWN
+        }
         if (focusSessionsChanged || themeScopeChanged || widgetThemePaletteChanged) {
             targets += WidgetTarget.FOCUS
         }
@@ -1011,6 +1016,9 @@ internal object WidgetKit {
         }
         if (WidgetTarget.EXAM in plan.targets) {
             ExamWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
+        }
+        if (WidgetTarget.COUNTDOWN in plan.targets) {
+            CountdownWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)
         }
         if (WidgetTarget.FOCUS in plan.targets) {
             FocusWidgetProvider.refreshAll(ctx, snap, st, rescheduleTick = false)

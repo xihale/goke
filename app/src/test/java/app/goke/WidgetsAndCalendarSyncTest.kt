@@ -42,6 +42,7 @@ import app.goke.ui.screens.WidgetPinOutcome
 import app.goke.ui.screens.WidgetSpec
 import app.goke.ui.screens.requestPinWidget
 import app.goke.ui.screens.totalAddedWidgets
+import app.goke.widget.CountdownWidgetProvider
 import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.FocusWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
@@ -675,6 +676,7 @@ class WidgetsAndCalendarSyncTest {
                     ParcelWidgetProvider::class.java,
                     NextWidgetProvider::class.java,
                     ExamWidgetProvider::class.java,
+                    CountdownWidgetProvider::class.java,
                     HotWaterWidgetProvider::class.java,
                     FocusWidgetProvider::class.java,
                 ),
@@ -696,6 +698,7 @@ class WidgetsAndCalendarSyncTest {
                 R.xml.widget_parcel_info,
                 R.xml.widget_next_info,
                 R.xml.widget_exam_info,
+                R.xml.widget_countdown_info,
                 R.xml.widget_hotwater_info,
                 R.xml.widget_focus_info,
             )

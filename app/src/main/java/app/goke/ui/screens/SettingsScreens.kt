@@ -102,6 +102,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.BuildConfig
 import app.goke.R
 import app.goke.core.agenda.Agenda
+import app.goke.core.agenda.CountdownSchedule
 import app.goke.core.agenda.ExamSchedule
 import app.goke.core.jxfw.JxfwParse
 import app.goke.core.jxfw.TzcsParse
@@ -164,6 +165,7 @@ import app.goke.ui.icons.CalendarViewWeek
 import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
+import app.goke.ui.icons.Flag
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.LaptopMac
 import app.goke.ui.icons.LocalShipping
@@ -375,6 +377,7 @@ fun SettingsScreen() {
                             }
                             item { GradesNavRow { nav.push(Route.Grades) } }
                             item { ExamsNavRow { nav.push(Route.Exams) } }
+                            item { CountdownsNavRow { nav.push(Route.Countdowns()) } }
                             item { PhysicalTestNavRow { nav.push(Route.PhysicalTest) } }
                             item { ErkeNavRow { nav.push(Route.Erke) } }
                             item {
@@ -1261,6 +1264,27 @@ private fun ExamsNavRow(onOpen: () -> Unit) {
         stringResource(R.string.exams_title),
         null,
         Icons.Rounded.Event,
+        trailing = trailing,
+        onClick = onOpen,
+    )
+}
+
+@Composable
+private fun CountdownsNavRow(onOpen: () -> Unit) {
+    val app = LocalApp.current
+    val snap by app.repo.snapshot.collectAsStateWithLifecycle()
+    val upcomingCount =
+        remember(snap) {
+            CountdownSchedule.build(snap = snap, today = LocalDate.now()).upcoming.size
+        }
+    val trailing =
+        upcomingCount.takeIf { it > 0 }?.let {
+            stringResource(R.string.countdowns_nav_count, it)
+        }
+    NavRow(
+        stringResource(R.string.countdowns_title),
+        null,
+        Icons.Rounded.Flag,
         trailing = trailing,
         onClick = onOpen,
     )

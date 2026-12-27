@@ -106,6 +106,11 @@ sealed interface Route {
 
     @Serializable data object Exams : Route
 
+    /** 倒数日中心：[openCreate] 为 true 时自动弹出新建倒数日面板。 */
+    @Serializable data class Countdowns(
+        val openCreate: Boolean = false,
+    ) : Route
+
     @Serializable data object PhysicalTest : Route
 
     @Serializable data object Classroom : Route
@@ -231,6 +236,7 @@ fun Route.screenKey(): String =
         Route.JxfwNotices -> "jxfw_notices"
         Route.Grades -> "grades"
         Route.Exams -> "exams"
+        is Route.Countdowns -> "countdowns"
         Route.PhysicalTest -> "physical_test"
         Route.Classroom -> "classroom"
         Route.CourseSelection -> "course_selection"
