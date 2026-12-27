@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.RenderEffect
 import android.graphics.Shader
-import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.Image
@@ -29,6 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.scale
+import androidx.exifinterface.media.ExifInterface
 import app.goke.data.TimetableCardStyle
 import app.goke.data.WallpaperScaleMode
 import com.materialkolor.quantize.QuantizerCelebi

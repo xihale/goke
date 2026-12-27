@@ -394,6 +394,7 @@ dependencies {
     }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
+    implementation(libs.androidx.exifinterface)
     // 手写 baseline profile（baseline-prof.txt）在装包时 AOT 生效的载体
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.work.runtime)
