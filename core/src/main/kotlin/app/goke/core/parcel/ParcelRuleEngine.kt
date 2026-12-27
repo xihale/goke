@@ -37,6 +37,7 @@ object ParcelRuleEngine {
             ParcelRule("fengchao", "丰巢", "凭取件码{code}至{place}{skip}取", company = "丰巢", deadline = DeadlineSpec.Const(18), builtin = true),
             ParcelRule("fengchao_warn", "丰巢-超时预警", "您的快递{n}小时后将超{skip}取件码{code}", company = "丰巢", deadline = DeadlineSpec.AddHours("n"), builtin = true),
             ParcelRule("kuaidabao", "快宝驿站", "凭取件码{code}，前往{place}免费{n}小时超时", deadline = DeadlineSpec.AddHours("n"), builtin = true),
+            ParcelRule("kuaidabao_comma", "快宝驿站-逗号", "凭取件码{code}，前往{place}，免费{n}小时超时", deadline = DeadlineSpec.AddHours("n"), builtin = true),
             ParcelRule("shunfeng", "顺丰-限时", "已到{place}{skip}，请于{time}前凭{code}取件", company = "顺丰", deadline = DeadlineSpec.AtTime("time"), builtin = true),
             ParcelRule("mama", "妈妈驿站", "取货码{code}，您有包裹已到{place}，请{hours}到店取件", deadline = DeadlineSpec.Closing("hours"), builtin = true),
             ParcelRule("mama_nag", "妈妈驿站-催取", "取货码{code}，您的包裹尾号{n}存放多日，请尽快到{place}前领取", builtin = true),
