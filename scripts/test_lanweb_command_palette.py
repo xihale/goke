@@ -309,7 +309,9 @@ class LanWebCommandPaletteTest(unittest.TestCase):
 
             # 5. Empty state + quick reset
             inp.fill("完全不存在的关键词xyz")
-            self.assertIn("没有找到匹配的记录", page.locator("#command-palette-results").inner_text())
+            self.assertIn(
+                "没有找到匹配的记录", page.locator("#command-palette-results").inner_text()
+            )
             page.locator("#command-palette-reset-btn").click()
             self.assertEqual(inp.input_value(), "")
 
@@ -376,7 +378,11 @@ class LanWebCommandPaletteTest(unittest.TestCase):
             page.reload(wait_until="networkidle")
             page.locator("#app-shell:not(.hidden)").wait_for(state="visible", timeout=5000)
             page.keyboard.press("Control+k")
-            self.assertTrue(page.locator("#command-palette-modal").evaluate("el => el.classList.contains('hidden')"))
+            self.assertTrue(
+                page.locator("#command-palette-modal").evaluate(
+                    "el => el.classList.contains('hidden')"
+                )
+            )
 
             browser.close()
 

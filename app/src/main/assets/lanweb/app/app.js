@@ -3836,8 +3836,17 @@
               entityKind: hit.entityKind,
               entityId: hit.id,
             },
-            onMouseEnter: () => {
-              if (!state.commandPalette || state.commandPalette.activeIndex === idx) return;
+            onMouseMove: (e) => {
+              if (!state.commandPalette) return;
+              if (
+                state.commandPalette.lastPointerX === e.clientX &&
+                state.commandPalette.lastPointerY === e.clientY
+              ) {
+                return;
+              }
+              state.commandPalette.lastPointerX = e.clientX;
+              state.commandPalette.lastPointerY = e.clientY;
+              if (state.commandPalette.activeIndex === idx) return;
               state.commandPalette.activeIndex = idx;
               syncCommandPaletteActiveRow();
             },
