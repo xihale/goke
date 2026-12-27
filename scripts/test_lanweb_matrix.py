@@ -282,7 +282,9 @@ class LanWebMatrixTest(unittest.TestCase):
         page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
         page.on(
             "console",
-            lambda msg: errors.append(f"console.{msg.type}: {msg.text}") if msg.type == "error" else None,
+            lambda msg: (
+                errors.append(f"console.{msg.type}: {msg.text}") if msg.type == "error" else None
+            ),
         )
         page.add_init_script("sessionStorage.setItem('goke_lan_token', 'test-token');")
         page.goto(f"http://127.0.0.1:{self.port}/app/", wait_until="networkidle")
@@ -305,11 +307,21 @@ class LanWebMatrixTest(unittest.TestCase):
             self.assertEqual(page.locator('[data-matrix-count="Q2"]').inner_text(), "1")
             self.assertEqual(page.locator('[data-matrix-count="Q3"]').inner_text(), "1")
             self.assertEqual(page.locator('[data-matrix-count="Q4"]').inner_text(), "1")
-            self.assertIn("提交高数期中作业", page.locator('section[data-quadrant="Q1"]').inner_text())
-            self.assertIn("数据结构期末考试复习", page.locator('section[data-quadrant="Q2"]').inner_text())
-            self.assertIn("归还图书馆书籍", page.locator('section[data-quadrant="Q3"]').inner_text())
-            self.assertIn("整理桌面文件夹", page.locator('section[data-quadrant="Q4"]').inner_text())
-            self.assertNotIn("已完成任务不应出现", page.locator("#eisenhower-matrix-grid").inner_text())
+            self.assertIn(
+                "提交高数期中作业", page.locator('section[data-quadrant="Q1"]').inner_text()
+            )
+            self.assertIn(
+                "数据结构期末考试复习", page.locator('section[data-quadrant="Q2"]').inner_text()
+            )
+            self.assertIn(
+                "归还图书馆书籍", page.locator('section[data-quadrant="Q3"]').inner_text()
+            )
+            self.assertIn(
+                "整理桌面文件夹", page.locator('section[data-quadrant="Q4"]').inner_text()
+            )
+            self.assertNotIn(
+                "已完成任务不应出现", page.locator("#eisenhower-matrix-grid").inner_text()
+            )
 
             # Filter by list "学习" and verify preserved when toggling back and forth
             page.locator("#task-list-filter").select_option("list-study")
@@ -351,7 +363,9 @@ class LanWebMatrixTest(unittest.TestCase):
 
             # Move Q4 inbox task into Q1 via move menu
             page.locator('[data-matrix-move-trigger="task-q4-inbox"]').click()
-            page.locator('[data-matrix-move-task="task-q4-inbox"][data-matrix-move-target="Q1"]').click()
+            page.locator(
+                '[data-matrix-move-task="task-q4-inbox"][data-matrix-move-target="Q1"]'
+            ).click()
             page.wait_for_function(
                 "() => document.querySelector('[data-quadrant=\"Q1\"]')?.textContent.includes('整理桌面文件夹')"
             )
@@ -387,7 +401,9 @@ class LanWebMatrixTest(unittest.TestCase):
             if os.environ.get("GOKE_CAPTURE_MATRIX_SHOTS") == "1":
                 page.screenshot(path="/tmp/lanweb-matrix-mobile.png", full_page=True)
             # Verify no horizontal overflow on mobile viewport
-            overflow = page.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
+            overflow = page.evaluate(
+                "() => document.documentElement.scrollWidth > window.innerWidth + 1"
+            )
             self.assertFalse(overflow)
             self.assertEqual(errors, [])
         finally:
