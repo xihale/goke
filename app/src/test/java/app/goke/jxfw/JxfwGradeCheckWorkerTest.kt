@@ -1,6 +1,7 @@
 package app.goke.jxfw
 
 import android.appwidget.AppWidgetManager
+import android.content.Context
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.BackoffPolicy
@@ -24,6 +25,7 @@ import app.goke.core.model.EventKind
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.data.Settings
+import app.goke.sync.PeriodicSync
 import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.WidgetKit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -284,4 +286,39 @@ class JxfwGradeCheckWorkerTest {
 
             assertEquals(listOf(Triple("", false, false)), calls)
         }
+
+    @Test
+    fun followSkipsIdempotentCallsAndReactsToTransitions() {
+        val sp = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().remove(JxfwGradeCheckWorker.KEY_GUARD_ENABLED).commit()
+
+        assertTrue(JxfwGradeCheckWorker.follow(app, enabled = false))
+        assertFalse(sp.getBoolean(JxfwGradeCheckWorker.KEY_GUARD_ENABLED, true))
+        assertFalse(JxfwGradeCheckWorker.follow(app, enabled = false))
+
+        assertTrue(JxfwGradeCheckWorker.follow(app, enabled = true))
+        assertTrue(sp.getBoolean(JxfwGradeCheckWorker.KEY_GUARD_ENABLED, false))
+
+        val probeReq =
+            PeriodicWorkRequestBuilder<JxfwGradeCheckWorker>(6, TimeUnit.HOURS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
+                .build()
+        workManager
+            .enqueueUniquePeriodicWork(JxfwGradeCheckWorker.WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, probeReq)
+            .result
+            .get()
+        assertFalse(JxfwGradeCheckWorker.follow(app, enabled = true))
+        val afterIdempotent = workManager.getWorkInfosForUniqueWork(JxfwGradeCheckWorker.WORK_NAME).get().single()
+        assertEquals(TimeUnit.HOURS.toMillis(6), afterIdempotent.periodicityInfo!!.repeatIntervalMillis)
+
+        assertTrue(JxfwGradeCheckWorker.follow(app, enabled = false))
+        assertTrue(workManager.getWorkInfosForUniqueWork(JxfwGradeCheckWorker.WORK_NAME).get().all { it.state == WorkInfo.State.CANCELLED })
+        assertFalse(JxfwGradeCheckWorker.follow(app, enabled = false))
+
+        assertTrue(JxfwGradeCheckWorker.follow(app, enabled = true))
+        val reenabled = workManager.getWorkInfosForUniqueWork(JxfwGradeCheckWorker.WORK_NAME).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, reenabled.state)
+        assertEquals(TimeUnit.HOURS.toMillis(24), reenabled.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(4), reenabled.periodicityInfo!!.flexIntervalMillis)
+    }
 }

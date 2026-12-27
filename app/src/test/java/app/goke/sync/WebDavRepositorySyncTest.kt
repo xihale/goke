@@ -226,7 +226,10 @@ class WebDavRepositorySyncTest {
     fun followWebDavMigratesLegacy1HourScheduleOnceThenUsesKeep() {
         val wm = WorkManager.getInstance(app)
         val guardPrefs = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
-        guardPrefs.edit { remove(PeriodicSync.KEY_WEBDAV_SCHEDULE_VERSION) }
+        guardPrefs.edit {
+            remove(PeriodicSync.KEY_WEBDAV_SCHEDULE_VERSION)
+            remove(PeriodicSync.KEY_WEBDAV_SYNC_ENABLED)
+        }
 
         val legacyReq =
             PeriodicWorkRequestBuilder<WebDavSyncWorker>(1, TimeUnit.HOURS)
@@ -245,7 +248,7 @@ class WebDavRepositorySyncTest {
         assertEquals(TimeUnit.HOURS.toMillis(1), before.periodicityInfo!!.flexIntervalMillis)
 
         // First call migrates legacy 1-hour no-flex schedule to 6h/1h flex via UPDATE
-        PeriodicSync.followWebDav(app, enabled = true)
+        assertTrue(PeriodicSync.followWebDav(app, enabled = true))
         val migrated = wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_WORK_NAME).get().single()
         assertEquals(before.id, migrated.id)
         assertEquals(WorkInfo.State.ENQUEUED, migrated.state)
@@ -257,8 +260,9 @@ class WebDavRepositorySyncTest {
             PeriodicSync.WEBDAV_SCHEDULE_VERSION,
             guardPrefs.getInt(PeriodicSync.KEY_WEBDAV_SCHEDULE_VERSION, 0),
         )
+        assertTrue(guardPrefs.getBoolean(PeriodicSync.KEY_WEBDAV_SYNC_ENABLED, false))
 
-        // Subsequent cold-start call uses KEEP and does not rewrite existing WorkManager metadata
+        // Subsequent cold-start call is skipped by persisted guard and does not rewrite WorkManager metadata
         val probeReq =
             PeriodicWorkRequestBuilder<WebDavSyncWorker>(2, TimeUnit.HOURS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
@@ -270,9 +274,42 @@ class WebDavRepositorySyncTest {
                 probeReq,
             ).result
             .get()
-        PeriodicSync.followWebDav(app, enabled = true)
+        assertFalse(PeriodicSync.followWebDav(app, enabled = true))
         val afterSecondCall = wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_WORK_NAME).get().single()
         assertEquals(TimeUnit.HOURS.toMillis(2), afterSecondCall.periodicityInfo!!.repeatIntervalMillis)
+    }
+
+    @Test
+    fun followWebDavSkipsIdempotentCallsAndReactsToTransitions() {
+        val wm = WorkManager.getInstance(app)
+        val guardPrefs = app.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+        guardPrefs.edit {
+            remove(PeriodicSync.KEY_WEBDAV_SYNC_ENABLED)
+            remove(PeriodicSync.KEY_WEBDAV_SCHEDULE_VERSION)
+        }
+
+        // First disabled call persists guard; repeat disabled call is skipped
+        assertTrue(PeriodicSync.followWebDav(app, enabled = false))
+        assertFalse(guardPrefs.getBoolean(PeriodicSync.KEY_WEBDAV_SYNC_ENABLED, true))
+        assertFalse(PeriodicSync.followWebDav(app, enabled = false))
+
+        // Enabling transitions guard and enqueues 6h/1h flex work
+        assertTrue(PeriodicSync.followWebDav(app, enabled = true))
+        assertTrue(guardPrefs.getBoolean(PeriodicSync.KEY_WEBDAV_SYNC_ENABLED, false))
+        val enqueued = wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_WORK_NAME).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, enqueued.state)
+        assertEquals(TimeUnit.HOURS.toMillis(6), enqueued.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(TimeUnit.HOURS.toMillis(1), enqueued.periodicityInfo!!.flexIntervalMillis)
+        assertFalse(PeriodicSync.followWebDav(app, enabled = true))
+
+        // Disabling cancels work and persists false; re-enabling re-enqueues work
+        assertTrue(PeriodicSync.followWebDav(app, enabled = false))
+        assertTrue(wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_WORK_NAME).get().all { it.state == WorkInfo.State.CANCELLED })
+        assertFalse(PeriodicSync.followWebDav(app, enabled = false))
+
+        assertTrue(PeriodicSync.followWebDav(app, enabled = true))
+        val reenabled = wm.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_WORK_NAME).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, reenabled.state)
     }
 
     @Test

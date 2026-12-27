@@ -1,6 +1,7 @@
 package app.goke.jxfw
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -12,6 +13,7 @@ import androidx.work.WorkerParameters
 import app.goke.core.jxfw.JxfwGradeCheck
 import app.goke.gokeApp
 import app.goke.notify.Notifications
+import app.goke.sync.PeriodicSync
 import app.goke.widget.WidgetKit
 import kotlinx.coroutines.flow.first
 import java.time.LocalDateTime
@@ -91,6 +93,7 @@ class JxfwGradeCheckWorker(
 
     companion object {
         const val WORK_NAME = "goke-jxfw-grade-check"
+        internal const val KEY_GUARD_ENABLED = "jxfw_grade_check_worker_enabled"
         private const val MIN_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
         private const val MAX_NETWORK_RETRIES = 2
 
@@ -101,11 +104,15 @@ class JxfwGradeCheckWorker(
                 .setRequiresBatteryNotLow(true)
                 .build()
 
-        /** 跟随「教务已登录 && 考后自动查成绩开启」排/撤唯一 24h 周期任务（4h flex，NetworkType.CONNECTED + 非低电量，UPDATE）。 */
+        /** 跟随「教务已登录 && 考后自动查成绩开启」排/撤唯一 24h 周期任务（4h flex，NetworkType.CONNECTED + 非低电量，UPDATE），并通过偏好守卫跳过幂等重写。 */
         fun follow(
             context: Context,
             enabled: Boolean,
-        ) {
+        ): Boolean {
+            val sp = context.getSharedPreferences(PeriodicSync.GUARD_PREFS_NAME, Context.MODE_PRIVATE)
+            if (sp.contains(KEY_GUARD_ENABLED) && sp.getBoolean(KEY_GUARD_ENABLED, false) == enabled) {
+                return false
+            }
             val wm = WorkManager.getInstance(context)
             if (enabled) {
                 val req =
@@ -117,6 +124,8 @@ class JxfwGradeCheckWorker(
             } else {
                 wm.cancelUniqueWork(WORK_NAME)
             }
+            sp.edit { putBoolean(KEY_GUARD_ENABLED, enabled) }
+            return true
         }
     }
 }
