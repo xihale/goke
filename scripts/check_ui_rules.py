@@ -42,6 +42,11 @@ ALPHA_IDENTIFIER_RE = re.compile(r"(?:alpha|opacity)", re.IGNORECASE)
 LABEL_ARG_RE = re.compile(r'\blabel\s*=\s*"([^"]*)"')
 ADHOC_MOTION_SPEC_RE = re.compile(r"(?<![.\w])(?:spring|tween)\s*(?:<[^>]+>\s*)?\(")
 COMPOSE_FILE_RE = re.compile(r"@Composable\b|(?<![.\w])setContent\s*[\({]")
+TOUCH_TARGET_DIM_RE = re.compile(
+    r"\.(size|height)\(\s*(\d+(?:\.\d+)?)\.dp\s*\)|\.(heightIn)\(\s*min\s*=\s*(\d+(?:\.\d+)?)\.dp"
+)
+CLICKABLE_MODIFIER_RE = re.compile(r"\b(?:mintClickable|mintPressable)\b")
+MIN_TOUCH_TARGET_DP = 48.0
 COURSE_COLOR_BYPASS_RE = re.compile(r"\bMintTheme\.colors\.(bg|fg)\s*\(([^)]*)\)")
 
 
@@ -519,6 +524,44 @@ def check_kotlin_file(path: pathlib.Path, violations: list[tuple[str, str, int, 
                     f"{name}() 禁止空参调用，请传入 MintTheme.spec() 等动效令牌以遵循系统减弱动态效果（确需豁免请加 // ui-lint-ok:）",
                 )
             )
+
+    # 12. no-undersized-touch-target (CountdownsScreen.kt tracked separately)
+    if path.name != "CountdownsScreen.kt":
+        for name, start, call in iter_calls(
+            text, ("IconButton", "FilledTonalButton", "Box", "Row", "Column", "Surface")
+        ):
+            call_start_line = text[:start].count("\n") + 1
+            stripped = lines[call_start_line - 1].lstrip()
+            if (
+                stripped.startswith("//")
+                or stripped.startswith("*")
+                or stripped.startswith("import ")
+            ):
+                continue
+            code_call = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), call)
+            is_interactive = name in ("IconButton", "FilledTonalButton") or bool(
+                CLICKABLE_MODIFIER_RE.search(code_call)
+            )
+            if not is_interactive:
+                continue
+            for m_dim in TOUCH_TARGET_DIM_RE.finditer(code_call):
+                dim_fn = m_dim.group(1) or m_dim.group(3)
+                dp_raw = m_dim.group(2) or m_dim.group(4)
+                if float(dp_raw) >= MIN_TOUCH_TARGET_DP:
+                    continue
+                match_line = text[: start + m_dim.start()].count("\n") + 1
+                if has_opt_out(lines, call_start_line, KT_OPT_OUT) or has_opt_out(
+                    lines, match_line, KT_OPT_OUT
+                ):
+                    continue
+                violations.append(
+                    (
+                        "no-undersized-touch-target",
+                        rel,
+                        match_line,
+                        f"{name} 交互热区使用 .{dim_fn}({dp_raw}.dp)（小于 48dp 无障碍最小触控热区），请扩大至 >= 48.dp、移除缩窄覆盖或使用外层 48dp 容器 / minimumInteractiveComponentSize()（确需豁免请加 // ui-lint-ok:）",
+                    )
+                )
 
 
 class _WidgetXmlHandler(xml.sax.handler.ContentHandler):

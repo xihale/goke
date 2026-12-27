@@ -1377,7 +1377,7 @@ private fun FocusReturnPill(
             )
             IconButton(
                 onClick = onTogglePauseResume,
-                modifier = Modifier.size(40.dp).testTag("focus_return_pill_toggle"),
+                modifier = Modifier.testTag("focus_return_pill_toggle"),
             ) {
                 Icon(
                     imageVector = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,

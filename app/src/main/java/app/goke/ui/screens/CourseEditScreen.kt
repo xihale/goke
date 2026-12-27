@@ -1198,7 +1198,7 @@ private fun CourseCustomColorDialog(
                                 Box(
                                     Modifier
                                         .weight(1f)
-                                        .heightIn(min = 38.dp)
+                                        .heightIn(min = 48.dp)
                                         .mintClickable(pressedScale = 0.94f, role = Role.RadioButton, selected = presetSel) {
                                             syncFromArgb(presetArgb)
                                         }.semantics { contentDescription = hexLabel },
