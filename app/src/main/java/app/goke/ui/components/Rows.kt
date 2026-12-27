@@ -628,7 +628,7 @@ private fun RowFocusButton(
     val description = stringResource(R.string.focus_start)
     Box(
         modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .mintClickable(pressedScale = 0.96f, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }

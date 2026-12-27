@@ -276,7 +276,7 @@ fun TonalField(
                     if (secret && value.isNotEmpty()) {
                         Box(
                             Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .mintClickable(enabled = enabled, pressedScale = 0.96f, role = Role.Button) {
                                     revealSecret = !revealSecret

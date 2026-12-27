@@ -375,7 +375,7 @@ private fun TidyActionPill(
     Box(
         modifier =
             Modifier
-                .heightIn(min = 36.dp)
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(containerColor)
                 .mintClickable(enabled = enabled, pressedScale = 0.96f, role = Role.Button, onClick = onClick)

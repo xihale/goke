@@ -1056,7 +1056,7 @@ private fun XkCourseCard(
                         FilledTonalButton(
                             onClick = onDropClick,
                             enabled = canDrop && !actionsDisabled,
-                            modifier = Modifier.heightIn(min = 36.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             colors =
                                 ButtonDefaults.filledTonalButtonColors(

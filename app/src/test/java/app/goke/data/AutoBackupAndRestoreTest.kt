@@ -19,14 +19,17 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.share.Sharing
 import app.goke.ui.Actions
 import app.goke.ui.Nav
 import app.goke.ui.screens.BackupLoadException
 import app.goke.ui.screens.ImportState
 import app.goke.ui.screens.RestorePreview
 import app.goke.ui.screens.backupLoadErrorMessage
+import app.goke.ui.screens.backupStagingDir
 import app.goke.ui.screens.buildBackupMergeChangeSet
 import app.goke.ui.screens.classifyTextImport
+import app.goke.ui.screens.deleteStagedZipFile
 import app.goke.ui.screens.executeBackupMerge
 import app.goke.ui.screens.executeBackupReplace
 import app.goke.ui.screens.loadImportStream
@@ -640,9 +643,25 @@ class AutoBackupAndRestoreTest {
                 ?.single()
                 ?.id,
         )
-        assertTrue(payload.contentEquals(readyBackup.backupAttachments["syllabus.pdf"]))
+        assertEquals(setOf("syllabus.pdf"), readyBackup.attachmentNames)
+        val stagedFile = readyBackup.stagedZipFile
+        assertNotNull(stagedFile)
+        assertTrue(stagedFile!!.isFile)
+        var extractedPayload: ByteArray? = null
+        val failedExtract =
+            BackupArchive.extractAttachments(stagedFile, readyBackup.attachmentNames) { fileName, input ->
+                if (fileName == "syllabus.pdf") {
+                    extractedPayload = input.readBytes()
+                    true
+                } else {
+                    false
+                }
+            }
+        assertEquals(0, failedExtract)
+        assertTrue(payload.contentEquals(extractedPayload))
+        deleteStagedZipFile(stagedFile)
 
-        // Non-backup ZIP (XLSX) within maxImportBytes routes to XLSX
+        // Non-backup ZIP (XLSX) within maxImportBytes routes to XLSX and deletes staged file
         val xlsxZip = ByteArrayOutputStream()
         ZipOutputStream(xlsxZip).use { zos ->
             zos.putNextEntry(ZipEntry("xl/workbook.xml"))
@@ -652,7 +671,10 @@ class AutoBackupAndRestoreTest {
         val xlsxBytes = xlsxZip.toByteArray()
         val xlsxState = loadImportStream(ctx = app, raw = ByteArrayInputStream(xlsxBytes), name = "timetable.xlsx")
         assertTrue(xlsxState is ImportState.Ready)
-        assertEquals(ImportState.Kind.XLSX, (xlsxState as ImportState.Ready).kind)
+        val readyXlsx = xlsxState as ImportState.Ready
+        assertEquals(ImportState.Kind.XLSX, readyXlsx.kind)
+        assertNull(readyXlsx.stagedZipFile)
+        assertTrue(backupStagingDir(app).listFiles().isNullOrEmpty())
 
         // Non-backup ZIP exceeding maxImportBytes fails with import_failed
         val oversizedXlsxState =
@@ -690,12 +712,18 @@ class AutoBackupAndRestoreTest {
             app.repo.replaceAll(Snapshot(tasks = listOf(existingTask)))
 
             val actions = Actions(app, app.scope, Nav())
+            val noopBundle = ExportBundle(exportedAt = 1L, snapshot = Snapshot(tasks = listOf(existingTask)))
+            val noopZip =
+                File(backupStagingDir(app), "noop-test.zip").apply {
+                    writeBytes(BackupArchive.writeZip(noopBundle, readAttachment = { "data".encodeToByteArray() }))
+                }
             var writesOnNoop = 0
             val noopPreview =
                 RestorePreview(
                     fileName = "goke-backup.zip",
-                    bundle = ExportBundle(exportedAt = 1L, snapshot = Snapshot(tasks = listOf(existingTask))),
-                    attachments = mapOf("a.pdf" to "data".encodeToByteArray()),
+                    bundle = noopBundle,
+                    stagedZipFile = noopZip,
+                    attachmentNames = setOf("a.pdf"),
                 )
             val noopRes =
                 executeBackupMerge(
@@ -704,7 +732,7 @@ class AutoBackupAndRestoreTest {
                     actions = actions,
                     preview = noopPreview,
                     mergeDescription = "Merge noop",
-                    writeAttachment = { _, _ ->
+                    writeAttachmentStream = { _, _ ->
                         writesOnNoop++
                         true
                     },
@@ -712,6 +740,8 @@ class AutoBackupAndRestoreTest {
             assertTrue(noopRes.changeSet.isEmpty)
             assertEquals(0, writesOnNoop)
             assertEquals(0, noopRes.failedAttachments)
+            assertFalse(noopZip.exists())
+            assertFalse(Attachments.exists(app, "a.pdf"))
 
             // Non-empty merge with 1 succeeding and 1 failing attachment write reports failedAttachments = 1
             val newTask =
@@ -724,15 +754,22 @@ class AutoBackupAndRestoreTest {
                             Attachment("fail.pdf", "application/pdf", "fail.pdf"),
                         ),
                 )
+            val mergeBundle = ExportBundle(exportedAt = 2L, snapshot = Snapshot(tasks = listOf(newTask)))
+            val mergeZip =
+                File(backupStagingDir(app), "merge-test.zip").apply {
+                    writeBytes(
+                        BackupArchive.writeZip(
+                            mergeBundle,
+                            readAttachment = { name -> name.encodeToByteArray() },
+                        ),
+                    )
+                }
             val mergePreview =
                 RestorePreview(
                     fileName = "goke-backup.zip",
-                    bundle = ExportBundle(exportedAt = 2L, snapshot = Snapshot(tasks = listOf(newTask))),
-                    attachments =
-                        mapOf(
-                            "ok.pdf" to "ok".encodeToByteArray(),
-                            "fail.pdf" to "fail".encodeToByteArray(),
-                        ),
+                    bundle = mergeBundle,
+                    stagedZipFile = mergeZip,
+                    attachmentNames = setOf("ok.pdf", "fail.pdf"),
                 )
             val mergeRes =
                 executeBackupMerge(
@@ -741,10 +778,14 @@ class AutoBackupAndRestoreTest {
                     actions = actions,
                     preview = mergePreview,
                     mergeDescription = "Merge partial",
-                    writeAttachment = { name, _ -> name == "ok.pdf" },
+                    writeAttachmentStream = { name, input ->
+                        input.readBytes()
+                        name == "ok.pdf"
+                    },
                 )
             assertFalse(mergeRes.changeSet.isEmpty)
             assertEquals(1, mergeRes.failedAttachments)
+            assertFalse(mergeZip.exists())
         }
 
     @Test
@@ -764,15 +805,22 @@ class AutoBackupAndRestoreTest {
                             Attachment("bad.pdf", "application/pdf", "bad.pdf"),
                         ),
                 )
+            val replaceBundle = ExportBundle(exportedAt = 3L, snapshot = Snapshot(tasks = listOf(newTask)))
+            val replaceZip =
+                File(backupStagingDir(app), "replace-test.zip").apply {
+                    writeBytes(
+                        BackupArchive.writeZip(
+                            replaceBundle,
+                            readAttachment = { name -> name.encodeToByteArray() },
+                        ),
+                    )
+                }
             val preview =
                 RestorePreview(
                     fileName = "goke-backup.zip",
-                    bundle = ExportBundle(exportedAt = 3L, snapshot = Snapshot(tasks = listOf(newTask))),
-                    attachments =
-                        mapOf(
-                            "good.pdf" to "good".encodeToByteArray(),
-                            "bad.pdf" to "bad".encodeToByteArray(),
-                        ),
+                    bundle = replaceBundle,
+                    stagedZipFile = replaceZip,
+                    attachmentNames = setOf("good.pdf", "bad.pdf"),
                 )
             var pruned = false
             val res =
@@ -781,7 +829,10 @@ class AutoBackupAndRestoreTest {
                     app = app,
                     preview = preview,
                     skipPreSnapshot = true,
-                    writeAttachment = { name, _ -> name == "good.pdf" },
+                    writeAttachmentStream = { name, input ->
+                        input.readBytes()
+                        name == "good.pdf"
+                    },
                     pruneOrphans = {
                         pruned = true
                         0
@@ -789,6 +840,7 @@ class AutoBackupAndRestoreTest {
                 )
             assertEquals(1, res.failedAttachments)
             assertTrue(pruned)
+            assertFalse(replaceZip.exists())
             assertNotNull(
                 app.repo.snapshot.value
                     .find("rep-1"),
@@ -798,4 +850,34 @@ class AutoBackupAndRestoreTest {
                     .find("old-1"),
             )
         }
+
+    @Test
+    fun `Sharing exportBackupBundle streams ZIP to disk and sweeps stale staged backups`() {
+        val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val att = Attachment(name = "lab.pdf", mime = "application/pdf", file = "share-stream-lab.pdf")
+        val payload = "streamed-export-content".encodeToByteArray()
+        assertTrue(Attachments.writeBytes(app, att.file, payload))
+        val snap = Snapshot(tasks = listOf(Task("t-exp", "Export me", attachments = listOf(att))))
+        try {
+            val (zipFile, mime) = Sharing.exportBackupBundle(app, snap)
+            assertEquals(Sharing.MIME_ZIP, mime)
+            assertEquals("goke-backup.zip", zipFile.name)
+            assertTrue(zipFile.isFile)
+            assertTrue(BackupArchive.containsBackupJson(zipFile))
+
+            val stale = File(backupStagingDir(app), "stale-old.zip").apply { writeText("old") }
+            assertTrue(stale.exists())
+
+            val parsed =
+                zipFile.inputStream().use {
+                    parseBackupArchiveStream(it, stagingDir = backupStagingDir(app))
+                }
+            assertFalse(stale.exists())
+            assertEquals(setOf(att.file), parsed.attachmentNames)
+            assertNotNull(parsed.stagedZipFile)
+            deleteStagedZipFile(parsed.stagedZipFile)
+        } finally {
+            Attachments.delete(app, att)
+        }
+    }
 }

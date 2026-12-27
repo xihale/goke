@@ -441,7 +441,7 @@ fun TimetableStyleScreen(onBack: () -> Unit) {
                             Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 32.dp)
+                                    .heightIn(min = 48.dp)
                                     .mintClickable(pressedScale = 0.98f, role = Role.Button) {
                                         panelExpanded = !panelExpanded
                                     }.semantics { contentDescription = togglePanelDesc }

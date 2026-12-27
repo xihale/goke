@@ -579,7 +579,6 @@ fun CourseSheet(
                                                 bindQuery = ""
                                                 bindingTodos = true
                                             },
-                                            modifier = Modifier.size(40.dp),
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Link,
@@ -591,7 +590,6 @@ fun CourseSheet(
                                         IconButton(
                                             enabled = canAct,
                                             onClick = ::openNewTodo,
-                                            modifier = Modifier.size(40.dp),
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Add,
@@ -603,7 +601,6 @@ fun CourseSheet(
                                         IconButton(
                                             enabled = relatedTodos.isNotEmpty(),
                                             onClick = { showTodos = !showTodos },
-                                            modifier = Modifier.size(40.dp),
                                         ) {
                                             Icon(
                                                 if (showTodos && relatedTodos.isNotEmpty()) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
