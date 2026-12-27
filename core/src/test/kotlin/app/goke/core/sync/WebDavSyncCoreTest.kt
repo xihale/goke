@@ -616,4 +616,93 @@ class WebDavSyncCoreTest {
         assertEquals(listOf("\"v0\"", null), capturedGetIfNoneMatch)
         assertNull(outcome.etag)
     }
+
+    @Test
+    fun `encodeAttachmentBlob and decodeAttachmentBlob preserve SyncEnvelope v1 wire format and stream without DOM`() {
+        val plain = ByteArray(4096) { ((it * 31) and 0xFF).toByte() }
+        val passphrase = "attachment-v1-secret"
+        val iterations = 10_000
+
+        val encoded = SyncCrypto.encodeAttachmentBlob(plain, passphrase, iterations = iterations)
+        assertEquals(SyncCrypto.encodedAttachmentBlobLength(plain.size, iterations), encoded.size.toLong())
+
+        val streamed = java.io.ByteArrayOutputStream()
+        SyncCrypto.encodeAttachmentBlobToStream(plain, passphrase, streamed, iterations = iterations)
+        val streamedBytes = streamed.toByteArray()
+        assertEquals(SyncCrypto.encodedAttachmentBlobLength(plain.size, iterations), streamedBytes.size.toLong())
+
+        // Verify exact SyncEnvelope v1 wire format compatibility
+        val envelope =
+            app.goke.core.util.MintJson
+                .decodeFromString(SyncEnvelope.serializer(), encoded.toString(Charsets.UTF_8))
+        assertEquals(SyncEnvelope.FORMAT, envelope.format)
+        assertEquals(SyncEnvelope.VERSION, envelope.version)
+        assertTrue(envelope.encrypted)
+        assertEquals(SyncEnvelope.KDF_PBKDF2_SHA256, envelope.kdf)
+        assertEquals(iterations, envelope.iterations)
+        assertEquals(SyncEnvelope.CIPHER_AES_256_GCM, envelope.cipher)
+        assertEquals(SyncEnvelope.SALT_BYTES, Base64.getDecoder().decode(envelope.salt).size)
+        assertEquals(SyncEnvelope.NONCE_BYTES, Base64.getDecoder().decode(envelope.nonce).size)
+
+        // Round-trip via ByteArray and InputStream
+        assertArrayEquals(plain, SyncCrypto.decodeAttachmentBlob(encoded, passphrase))
+        assertArrayEquals(plain, SyncCrypto.decodeAttachmentBlob(streamedBytes.inputStream(), passphrase))
+
+        // Cross-check envelope generated via encryptBytes decodes cleanly through decodeAttachmentBlob
+        val deterministicEnv =
+            SyncCrypto.encryptBytes(
+                plaintext = plain,
+                passphrase = passphrase,
+                salt = ByteArray(16) { it.toByte() },
+                nonce = ByteArray(12) { (0x10 + it).toByte() },
+                iterations = iterations,
+            )
+        val envJsonBytes =
+            app.goke.core.util.MintJson
+                .encodeToString(SyncEnvelope.serializer(), deterministicEnv)
+                .toByteArray(Charsets.UTF_8)
+        assertArrayEquals(plain, SyncCrypto.decodeAttachmentBlob(envJsonBytes, passphrase))
+    }
+
+    @Test
+    fun `decodeAttachmentBlob rejects invalid JSON, unencrypted blobs, missing fields, and oversized payloads`() {
+        val invalidJsonErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeAttachmentBlob("not-json".toByteArray(Charsets.UTF_8), "pass")
+            }
+        assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, invalidJsonErr.code)
+
+        val unencryptedErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeAttachmentBlob("""{"app":"goke","version":1}""".toByteArray(Charsets.UTF_8), "pass")
+            }
+        assertEquals(SyncCryptoErrorCode.ENCRYPTION_REQUIRED, unencryptedErr.code)
+
+        val downgradedErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeAttachmentBlob(
+                    """{"format":"goke-webdav-sync","version":1,"encrypted":false,"salt":"AAECAwQFBgcICQoLDA0ODw==","nonce":"oKGio6Slpqeoqaqr","ciphertext":"AAAA"}"""
+                        .toByteArray(Charsets.UTF_8),
+                    "pass",
+                )
+            }
+        assertEquals(SyncCryptoErrorCode.ENCRYPTION_REQUIRED, downgradedErr.code)
+
+        val missingCiphertextErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.decodeAttachmentBlob(
+                    """{"format":"goke-webdav-sync","version":1,"encrypted":true,"salt":"AAECAwQFBgcICQoLDA0ODw==","nonce":"oKGio6Slpqeoqaqr"}"""
+                        .toByteArray(Charsets.UTF_8),
+                    "pass",
+                )
+            }
+        assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, missingCiphertextErr.code)
+
+        val oversizedPlain = ByteArray((app.goke.core.model.MAX_ATTACHMENT_BYTES + 1L).toInt())
+        val oversizedEncodeErr =
+            assertThrows(SyncCryptoException::class.java) {
+                SyncCrypto.encodeAttachmentBlob(oversizedPlain, "pass", iterations = 10_000)
+            }
+        assertEquals(SyncCryptoErrorCode.INVALID_PAYLOAD, oversizedEncodeErr.code)
+    }
 }

@@ -177,4 +177,88 @@ class HttpUrlConnectionWebDavTransportTest {
             assertEquals(0, targetHits.get())
         }
     }
+
+    @Test
+    fun `streaming attachment upload and download round-trips with fixed Content-Length and enforces download cap`() {
+        var uploadedBody: ByteArray? = null
+        var uploadedContentLength: Long? = null
+        withServer { server, baseUrl ->
+            server.createContext("/goke-sync/attachments/") { ex ->
+                when (ex.requestMethod) {
+                    "PUT" -> {
+                        uploadedContentLength = ex.requestHeaders.getFirst("Content-Length")?.toLongOrNull()
+                        uploadedBody = ex.requestBody.use { it.readBytes() }
+                        ex.sendResponseHeaders(201, -1)
+                        ex.close()
+                    }
+
+                    "GET" -> {
+                        val body = uploadedBody ?: ByteArray(0)
+                        ex.sendResponseHeaders(200, body.size.toLong())
+                        ex.responseBody.use { it.write(body) }
+                    }
+
+                    else -> {
+                        ex.sendResponseHeaders(405, -1)
+                        ex.close()
+                    }
+                }
+            }
+            server.createContext("/oversized-stream") { ex ->
+                ex.sendResponseHeaders(200, 0)
+                val chunk = ByteArray(4096) { 'Z'.code.toByte() }
+                runCatching {
+                    ex.responseBody.use { out ->
+                        repeat(16) {
+                            out.write(chunk)
+                            out.flush()
+                        }
+                    }
+                }
+            }
+
+            val transport = HttpUrlConnectionWebDavTransport(connectTimeoutMs = 5_000, readTimeoutMs = 5_000, maxResponseBytes = 4_096)
+            val client = WebDavClient(transport = transport)
+            val config =
+                WebDavConfig(
+                    serverUrl = baseUrl,
+                    username = "u",
+                    password = "p",
+                    remotePath = "/goke-sync",
+                    passphrase = "stream-passphrase",
+                    allowInsecureHttp = true,
+                )
+            val plain = ByteArray(16_384) { (it % 251).toByte() }
+            val expectedLength = SyncCrypto.encodedAttachmentBlobLength(plain.size, iterations = 10_000)
+            val putResp =
+                transport.executeUpload(
+                    request =
+                        WebDavHttpRequest(
+                            method = "PUT",
+                            url = "$baseUrl/goke-sync/attachments/notes.bin.enc",
+                            headers = mapOf("Content-Type" to "application/json; charset=utf-8"),
+                        ),
+                    contentLength = expectedLength,
+                ) { out ->
+                    SyncCrypto.encodeAttachmentBlobToStream(plain, config.passphrase, out, iterations = 10_000)
+                }
+            assertEquals(201, putResp.statusCode)
+            assertEquals(expectedLength, uploadedContentLength)
+            assertEquals(expectedLength, uploadedBody!!.size.toLong())
+
+            val downloaded = client.downloadAttachment(config, "notes.bin")
+            assertTrue(plain.contentEquals(downloaded))
+
+            val streamErr =
+                assertThrows(WebDavException::class.java) {
+                    transport.executeDownload(
+                        WebDavHttpRequest(method = "GET", url = "$baseUrl/oversized-stream", maxResponseBytes = 4_096),
+                    ) { _, _, stream ->
+                        stream.readBytes()
+                    }
+                }
+            assertEquals(WebDavErrorCode.NETWORK_ERROR, streamErr.code)
+            assertEquals(200, streamErr.statusCode)
+        }
+    }
 }

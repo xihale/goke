@@ -3,11 +3,19 @@ package app.goke.core.sync
 import app.goke.core.export.ExportBundle
 import app.goke.core.model.MAX_ATTACHMENT_BYTES
 import app.goke.core.util.MintJson
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.FilterOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.Base64
@@ -64,12 +72,45 @@ data class SyncEnvelope(
     }
 }
 
+@Serializable
+private data class RawSyncEnvelope(
+    val format: String? = null,
+    val version: Int? = null,
+    val encrypted: Boolean? = null,
+    val kdf: String? = null,
+    val iterations: Int? = null,
+    val salt: String? = null,
+    val cipher: String? = null,
+    val nonce: String? = null,
+    val ciphertext: String? = null,
+)
+
+private class NonClosingOutputStream(
+    out: OutputStream,
+) : FilterOutputStream(out) {
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) {
+        out.write(b, off, len)
+    }
+
+    override fun close() {
+        out.flush()
+    }
+}
+
 /**
  * Cross-platform AES-256-GCM + PBKDF2-HMAC-SHA256 codec for `ExportBundle` WebDAV snapshots.
  * Wire-compatible with iOS `SyncCrypto.swift`.
  */
 object SyncCrypto {
     private val random = SecureRandom()
+    private const val GCM_TAG_BYTES = SyncEnvelope.TAG_BITS / 8
+    private const val SALT_B64_LENGTH = ((SyncEnvelope.SALT_BYTES + 2) / 3) * 4
+    private const val NONCE_B64_LENGTH = ((SyncEnvelope.NONCE_BYTES + 2) / 3) * 4
+    private val MAX_ATTACHMENT_BASE64_CHARS: Long = ((MAX_ATTACHMENT_BYTES + GCM_TAG_BYTES + 2L) / 3L) * 4L
 
     fun encodeBundle(
         bundle: ExportBundle,
@@ -136,6 +177,76 @@ object SyncCrypto {
     }
 
     /**
+     * Exact UTF-8 byte length of the `SyncEnvelope` v1 JSON produced by [encodeAttachmentBlobToStream]
+     * for a plaintext payload of [plaintextSize] bytes.
+     */
+    fun encodedAttachmentBlobLength(
+        plaintextSize: Int,
+        iterations: Int = SyncEnvelope.DEFAULT_ITERATIONS,
+    ): Long {
+        require(plaintextSize >= 0) { "plaintextSize must be non-negative" }
+        require(iterations in SyncEnvelope.MIN_ITERATIONS..SyncEnvelope.MAX_ITERATIONS) {
+            "Iterations out of range: $iterations"
+        }
+        val prefixLength =
+            """{"format":"${SyncEnvelope.FORMAT}","version":${SyncEnvelope.VERSION},"encrypted":true,"kdf":"${SyncEnvelope.KDF_PBKDF2_SHA256}","iterations":$iterations,"salt":""""
+                .length +
+                SALT_B64_LENGTH +
+                """","cipher":"${SyncEnvelope.CIPHER_AES_256_GCM}","nonce":"""".length +
+                NONCE_B64_LENGTH +
+                """","ciphertext":"""".length
+        val cipherBytes = plaintextSize.toLong() + GCM_TAG_BYTES
+        val cipherB64Length = ((cipherBytes + 2L) / 3L) * 4L
+        return prefixLength.toLong() + cipherB64Length + 2L // closing `"}`
+    }
+
+    /**
+     * Streams a `SyncEnvelope` v1 encrypted attachment blob directly to [output] without allocating
+     * intermediate Base64 or JSON `String` copies of the ciphertext.
+     */
+    fun encodeAttachmentBlobToStream(
+        plaintext: ByteArray,
+        passphrase: String?,
+        output: OutputStream,
+        iterations: Int = SyncEnvelope.DEFAULT_ITERATIONS,
+    ) {
+        val keyPass =
+            passphrase?.takeIf { it.isNotEmpty() }
+                ?: throw SyncCryptoException(
+                    SyncCryptoErrorCode.PASSPHRASE_REQUIRED,
+                    "Passphrase is required to encrypt attachment blobs",
+                )
+        if (plaintext.size.toLong() > MAX_ATTACHMENT_BYTES) {
+            throw SyncCryptoException(
+                SyncCryptoErrorCode.INVALID_PAYLOAD,
+                "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
+            )
+        }
+        require(iterations in SyncEnvelope.MIN_ITERATIONS..SyncEnvelope.MAX_ITERATIONS) {
+            "Iterations out of range: $iterations"
+        }
+        val salt = ByteArray(SyncEnvelope.SALT_BYTES).also(random::nextBytes)
+        val nonce = ByteArray(SyncEnvelope.NONCE_BYTES).also(random::nextBytes)
+        val key = deriveKey(keyPass, salt, iterations)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(SyncEnvelope.TAG_BITS, nonce))
+        cipher.updateAAD(SyncEnvelope.AAD_BYTES)
+        val ciphertext = cipher.doFinal(plaintext)
+
+        val b64 = Base64.getEncoder()
+        val saltB64 = b64.encodeToString(salt)
+        val nonceB64 = b64.encodeToString(nonce)
+        val prefix =
+            """{"format":"${SyncEnvelope.FORMAT}","version":${SyncEnvelope.VERSION},"encrypted":true,"kdf":"${SyncEnvelope.KDF_PBKDF2_SHA256}","iterations":$iterations,"salt":"$saltB64","cipher":"${SyncEnvelope.CIPHER_AES_256_GCM}","nonce":"$nonceB64","ciphertext":""""
+        output.write(prefix.toByteArray(Charsets.US_ASCII))
+        b64.wrap(NonClosingOutputStream(output)).use { b64Out ->
+            b64Out.write(ciphertext)
+        }
+        output.write(ENVELOPE_SUFFIX_BYTES)
+        output.flush()
+    }
+
+    /**
      * Encrypts a raw attachment binary using [SyncEnvelope] (PBKDF2-HMAC-SHA256 + AES-256-GCM).
      * Never allows empty passphrases or payloads exceeding [MAX_ATTACHMENT_BYTES] (20 MB).
      */
@@ -156,17 +267,19 @@ object SyncCrypto {
                 "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
             )
         }
-        val salt = ByteArray(SyncEnvelope.SALT_BYTES).also(random::nextBytes)
-        val nonce = ByteArray(SyncEnvelope.NONCE_BYTES).also(random::nextBytes)
-        val envelope = encryptBytes(plaintext, keyPass, salt, nonce, iterations)
-        return MintJson.encodeToString(SyncEnvelope.serializer(), envelope).toByteArray(Charsets.UTF_8)
+        val expectedLength = encodedAttachmentBlobLength(plaintext.size, iterations).toInt()
+        val out = ByteArrayOutputStream(expectedLength)
+        encodeAttachmentBlobToStream(plaintext, keyPass, out, iterations)
+        return out.toByteArray()
     }
 
     /**
-     * Decrypts a [SyncEnvelope]-wrapped attachment binary and enforces [MAX_ATTACHMENT_BYTES] (20 MB).
+     * Decrypts a [SyncEnvelope]-wrapped attachment binary directly from [input] without building an
+     * intermediate `JsonObject` DOM tree, and enforces [MAX_ATTACHMENT_BYTES] (20 MB).
      */
+    @OptIn(ExperimentalSerializationApi::class)
     fun decodeAttachmentBlob(
-        payload: ByteArray,
+        input: InputStream,
         passphrase: String?,
     ): ByteArray {
         val keyPass =
@@ -175,25 +288,47 @@ object SyncCrypto {
                     SyncCryptoErrorCode.PASSPHRASE_REQUIRED,
                     "Passphrase is required to decrypt attachment blobs",
                 )
-        val text = payload.toString(Charsets.UTF_8)
-        val root =
-            runCatching { MintJson.parseToJsonElement(text).jsonObject }
-                .getOrElse { e ->
-                    throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid encrypted attachment JSON", e)
-                }
-        val format = root["format"]?.jsonPrimitive?.contentOrNull
-        val encrypted = root["encrypted"]?.jsonPrimitive?.booleanOrNull == true
-        if (format != SyncEnvelope.FORMAT || !encrypted) {
+        val raw =
+            try {
+                MintJson.decodeFromStream(RawSyncEnvelope.serializer(), input)
+            } catch (e: SerializationException) {
+                throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid encrypted attachment JSON", e)
+            } catch (e: IllegalArgumentException) {
+                throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Invalid encrypted attachment JSON", e)
+            }
+        if (raw.format != SyncEnvelope.FORMAT || raw.encrypted != true) {
             throw SyncCryptoException(
                 SyncCryptoErrorCode.ENCRYPTION_REQUIRED,
                 "Remote attachment blob must be encrypted",
             )
         }
+        val salt = raw.salt
+        val nonce = raw.nonce
+        val ciphertext = raw.ciphertext
+        if (salt == null || nonce == null || ciphertext == null) {
+            throw SyncCryptoException(
+                SyncCryptoErrorCode.INVALID_PAYLOAD,
+                "Malformed encrypted attachment envelope",
+            )
+        }
+        if (ciphertext.length.toLong() > MAX_ATTACHMENT_BASE64_CHARS) {
+            throw SyncCryptoException(
+                SyncCryptoErrorCode.INVALID_PAYLOAD,
+                "Encrypted attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
+            )
+        }
         val envelope =
-            runCatching { MintJson.decodeFromJsonElement(SyncEnvelope.serializer(), root) }
-                .getOrElse { e ->
-                    throw SyncCryptoException(SyncCryptoErrorCode.INVALID_PAYLOAD, "Malformed encrypted attachment envelope", e)
-                }
+            SyncEnvelope(
+                format = raw.format,
+                version = raw.version ?: SyncEnvelope.VERSION,
+                encrypted = true,
+                kdf = raw.kdf ?: SyncEnvelope.KDF_PBKDF2_SHA256,
+                iterations = raw.iterations ?: SyncEnvelope.DEFAULT_ITERATIONS,
+                salt = salt,
+                cipher = raw.cipher ?: SyncEnvelope.CIPHER_AES_256_GCM,
+                nonce = nonce,
+                ciphertext = ciphertext,
+            )
         val plain = decryptBytes(envelope, keyPass)
         if (plain.size.toLong() > MAX_ATTACHMENT_BYTES) {
             throw SyncCryptoException(
@@ -203,6 +338,16 @@ object SyncCrypto {
         }
         return plain
     }
+
+    /**
+     * Decrypts a [SyncEnvelope]-wrapped attachment binary and enforces [MAX_ATTACHMENT_BYTES] (20 MB).
+     */
+    fun decodeAttachmentBlob(
+        payload: ByteArray,
+        passphrase: String?,
+    ): ByteArray = decodeAttachmentBlob(ByteArrayInputStream(payload), passphrase)
+
+    private val ENVELOPE_SUFFIX_BYTES: ByteArray = "\"}".toByteArray(Charsets.US_ASCII)
 
     internal fun encryptBytes(
         plaintext: ByteArray,

@@ -19,6 +19,7 @@ data class WebDavPrefs(
     val lastConflictCount: Int = 0,
     val lastEtag: String? = null,
     val lastSyncedSnapshotHash: String? = null,
+    val lastSyncedAttachmentsHash: String? = null,
     val lastRemoteBackupAt: Long? = null,
 ) {
     val isConfigured: Boolean
@@ -45,6 +46,7 @@ class WebDavSyncStore(
             lastConflictCount = sp.getInt(KEY_LAST_CONFLICT, 0),
             lastEtag = sp.getString(KEY_LAST_ETAG, null),
             lastSyncedSnapshotHash = sp.getString(KEY_LAST_SYNCED_SNAPSHOT_HASH, null),
+            lastSyncedAttachmentsHash = sp.getString(KEY_LAST_SYNCED_ATTACHMENTS_HASH, null),
             lastRemoteBackupAt = sp.getLong(KEY_LAST_BACKUP_AT, -1L).takeIf { it > 0L },
         )
 
@@ -67,6 +69,11 @@ class WebDavSyncStore(
             } else {
                 remove(KEY_LAST_SYNCED_SNAPSHOT_HASH)
             }
+            if (prefs.lastSyncedAttachmentsHash != null) {
+                putString(KEY_LAST_SYNCED_ATTACHMENTS_HASH, prefs.lastSyncedAttachmentsHash)
+            } else {
+                remove(KEY_LAST_SYNCED_ATTACHMENTS_HASH)
+            }
             if (prefs.lastRemoteBackupAt != null) putLong(KEY_LAST_BACKUP_AT, prefs.lastRemoteBackupAt) else remove(KEY_LAST_BACKUP_AT)
         }
     }
@@ -86,6 +93,7 @@ class WebDavSyncStore(
             remove(KEY_LAST_CONFLICT)
             remove(KEY_LAST_ETAG)
             remove(KEY_LAST_SYNCED_SNAPSHOT_HASH)
+            remove(KEY_LAST_SYNCED_ATTACHMENTS_HASH)
             remove(KEY_LAST_BACKUP_AT)
         }
     }
@@ -104,6 +112,7 @@ class WebDavSyncStore(
         private const val KEY_LAST_CONFLICT = "webdav_last_conflict"
         private const val KEY_LAST_ETAG = "webdav_last_etag"
         private const val KEY_LAST_SYNCED_SNAPSHOT_HASH = "webdav_last_synced_snapshot_hash"
+        private const val KEY_LAST_SYNCED_ATTACHMENTS_HASH = "webdav_last_synced_attachments_hash"
         private const val KEY_LAST_BACKUP_AT = "webdav_last_backup_at"
     }
 }

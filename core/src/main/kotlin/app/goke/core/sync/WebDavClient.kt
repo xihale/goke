@@ -7,8 +7,10 @@ import app.goke.core.model.Record
 import app.goke.core.model.Snapshot
 import app.goke.core.model.isSafeAttachmentFileName
 import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -72,6 +74,31 @@ data class WebDavHttpResponse(
 
 interface WebDavTransport {
     fun execute(request: WebDavHttpRequest): WebDavHttpResponse
+
+    fun executeUpload(
+        request: WebDavHttpRequest,
+        contentLength: Long? = null,
+        writeBody: (OutputStream) -> Unit,
+    ): WebDavHttpResponse {
+        val buffer =
+            if (contentLength != null && contentLength in 0..Int.MAX_VALUE) {
+                ByteArrayOutputStream(contentLength.toInt())
+            } else {
+                ByteArrayOutputStream()
+            }
+        writeBody(buffer)
+        return execute(request.copy(body = buffer.toByteArray()))
+    }
+
+    fun <T> executeDownload(
+        request: WebDavHttpRequest,
+        onResponse: (statusCode: Int, headers: Map<String, String>, body: InputStream) -> T,
+    ): T {
+        val resp = execute(request)
+        return resp.body.inputStream().use { stream ->
+            onResponse(resp.statusCode, resp.headers, stream)
+        }
+    }
 }
 
 data class RemoteBackupInfo(
@@ -91,6 +118,8 @@ data class AttachmentSyncSummary(
     val downloaded: Int = 0,
     val deletedRemote: Int = 0,
     val skippedOversized: Int = 0,
+    val failedTransfers: Int = 0,
+    val lastError: Throwable? = null,
 )
 
 /**
@@ -152,6 +181,153 @@ class HttpUrlConnectionWebDavTransport
                 throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
             } finally {
                 conn.disconnect()
+            }
+        }
+
+        override fun executeUpload(
+            request: WebDavHttpRequest,
+            contentLength: Long?,
+            writeBody: (OutputStream) -> Unit,
+        ): WebDavHttpResponse {
+            val conn =
+                try {
+                    URI.create(request.url).toURL().openConnection() as HttpURLConnection
+                } catch (e: Exception) {
+                    throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
+                }
+            try {
+                conn.connectTimeout = connectTimeoutMs
+                conn.readTimeout = readTimeoutMs
+                conn.instanceFollowRedirects = false
+                setRequestMethod(conn, request.method)
+                for ((k, v) in request.headers) {
+                    conn.setRequestProperty(k, v)
+                }
+                conn.doOutput = true
+                if (contentLength != null && contentLength >= 0L) {
+                    conn.setFixedLengthStreamingMode(contentLength)
+                } else {
+                    conn.setChunkedStreamingMode(0)
+                }
+                conn.outputStream.use { writeBody(it) }
+                val code = conn.responseCode
+                val effectiveMaxBytes = request.maxResponseBytes ?: maxResponseBytes
+                val respLength = conn.contentLengthLong
+                if (respLength > effectiveMaxBytes.toLong()) {
+                    throw WebDavException(
+                        WebDavErrorCode.NETWORK_ERROR,
+                        "WebDAV response exceeds maximum allowed size ($effectiveMaxBytes bytes)",
+                        statusCode = code,
+                    )
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.use { readBoundedBytes(it, effectiveMaxBytes, code) } ?: ByteArray(0)
+                val respHeaders = LinkedHashMap<String, String>()
+                for ((k, v) in conn.headerFields) {
+                    if (k != null && !v.isNullOrEmpty()) {
+                        respHeaders[k] = v.first()
+                    }
+                }
+                return WebDavHttpResponse(code, respHeaders, body)
+            } catch (e: WebDavException) {
+                throw e
+            } catch (e: IOException) {
+                throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        override fun <T> executeDownload(
+            request: WebDavHttpRequest,
+            onResponse: (statusCode: Int, headers: Map<String, String>, body: InputStream) -> T,
+        ): T {
+            val conn =
+                try {
+                    URI.create(request.url).toURL().openConnection() as HttpURLConnection
+                } catch (e: Exception) {
+                    throw WebDavException(WebDavErrorCode.INVALID_URL, "Invalid WebDAV URL", cause = e)
+                }
+            try {
+                conn.connectTimeout = connectTimeoutMs
+                conn.readTimeout = readTimeoutMs
+                conn.instanceFollowRedirects = false
+                setRequestMethod(conn, request.method)
+                for ((k, v) in request.headers) {
+                    conn.setRequestProperty(k, v)
+                }
+                val code = conn.responseCode
+                val effectiveMaxBytes = request.maxResponseBytes ?: maxResponseBytes
+                val contentLength = conn.contentLengthLong
+                if (contentLength > effectiveMaxBytes.toLong()) {
+                    throw WebDavException(
+                        WebDavErrorCode.NETWORK_ERROR,
+                        "WebDAV response exceeds maximum allowed size ($effectiveMaxBytes bytes)",
+                        statusCode = code,
+                    )
+                }
+                val respHeaders = LinkedHashMap<String, String>()
+                for ((k, v) in conn.headerFields) {
+                    if (k != null && !v.isNullOrEmpty()) {
+                        respHeaders[k] = v.first()
+                    }
+                }
+                val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val bounded: InputStream =
+                    if (rawStream != null) {
+                        BoundedInputStream(rawStream, effectiveMaxBytes, code)
+                    } else {
+                        ByteArray(0).inputStream()
+                    }
+                return bounded.use { stream ->
+                    onResponse(code, respHeaders, stream)
+                }
+            } catch (e: WebDavException) {
+                throw e
+            } catch (e: IOException) {
+                throw WebDavException(WebDavErrorCode.NETWORK_ERROR, e.message ?: "Network error", cause = e)
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        private class BoundedInputStream(
+            input: InputStream,
+            private val maxBytes: Int,
+            private val statusCode: Int,
+        ) : FilterInputStream(input) {
+            private var totalRead = 0L
+
+            override fun read(): Int {
+                val b = `in`.read()
+                if (b >= 0) {
+                    totalRead++
+                    checkLimit()
+                }
+                return b
+            }
+
+            override fun read(
+                b: ByteArray,
+                off: Int,
+                len: Int,
+            ): Int {
+                val n = `in`.read(b, off, len)
+                if (n > 0) {
+                    totalRead += n
+                    checkLimit()
+                }
+                return n
+            }
+
+            private fun checkLimit() {
+                if (totalRead > maxBytes.toLong()) {
+                    throw WebDavException(
+                        WebDavErrorCode.NETWORK_ERROR,
+                        "WebDAV response exceeds maximum allowed size ($maxBytes bytes)",
+                        statusCode = statusCode,
+                    )
+                }
             }
         }
 
@@ -520,6 +696,49 @@ class WebDavClient(
         return extractRemoteAttachmentNames(xml)
     }
 
+    fun uploadAttachment(
+        config: WebDavConfig,
+        fileName: String,
+        plainBytes: ByteArray,
+    ) {
+        require(isSafeAttachmentFileName(fileName)) { "Unsafe attachment file name: $fileName" }
+        val passphrase =
+            config.passphrase?.takeIf { it.isNotEmpty() }
+                ?: throw WebDavException(
+                    WebDavErrorCode.CRYPTO_ERROR,
+                    "Passphrase is required to upload encrypted attachments",
+                )
+        if (plainBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
+            throw WebDavException(
+                WebDavErrorCode.NETWORK_ERROR,
+                "Attachment exceeds maximum allowed size ($MAX_ATTACHMENT_BYTES bytes)",
+            )
+        }
+        val folderUrl = resolveFolderUrl(config)
+        val attachmentsUrl = "${folderUrl}$ATTACHMENTS_DIR_NAME/"
+        ensureCollection(config, folderUrl)
+        ensureCollection(config, attachmentsUrl)
+        val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
+        val contentLength = SyncCrypto.encodedAttachmentBlobLength(plainBytes.size)
+        val putResp =
+            try {
+                transport.executeUpload(
+                    request =
+                        WebDavHttpRequest(
+                            method = "PUT",
+                            url = "$attachmentsUrl$encodedName",
+                            headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                        ),
+                    contentLength = contentLength,
+                ) { out ->
+                    SyncCrypto.encodeAttachmentBlobToStream(plainBytes, passphrase, out)
+                }
+            } catch (e: SyncCryptoException) {
+                throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
+            }
+        checkWriteStatus(putResp)
+    }
+
     fun downloadAttachment(
         config: WebDavConfig,
         fileName: String,
@@ -534,21 +753,21 @@ class WebDavClient(
         val folderUrl = resolveFolderUrl(config)
         val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
         val url = "${folderUrl}$ATTACHMENTS_DIR_NAME/$encodedName"
-        val resp =
-            transport.execute(
-                WebDavHttpRequest(
-                    method = "GET",
-                    url = url,
-                    headers = authHeaders(config),
-                    maxResponseBytes = HttpUrlConnectionWebDavTransport.ATTACHMENT_MAX_RESPONSE_BYTES,
-                ),
-            )
-        if (resp.statusCode == 404) return null
-        if (resp.statusCode != 200) throw mapErrorStatus(resp.statusCode)
-        return try {
-            SyncCrypto.decodeAttachmentBlob(resp.body, passphrase)
-        } catch (e: SyncCryptoException) {
-            throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
+        return transport.executeDownload(
+            WebDavHttpRequest(
+                method = "GET",
+                url = url,
+                headers = authHeaders(config),
+                maxResponseBytes = HttpUrlConnectionWebDavTransport.ATTACHMENT_MAX_RESPONSE_BYTES,
+            ),
+        ) { statusCode, _, stream ->
+            if (statusCode == 404) return@executeDownload null
+            if (statusCode != 200) throw mapErrorStatus(statusCode)
+            try {
+                SyncCrypto.decodeAttachmentBlob(stream, passphrase)
+            } catch (e: SyncCryptoException) {
+                throw WebDavException(WebDavErrorCode.CRYPTO_ERROR, e.message ?: "Crypto error", cause = e)
+            }
         }
     }
 
@@ -598,14 +817,18 @@ class WebDavClient(
         var downloaded = 0
         var deletedRemote = 0
         var skippedOversized = 0
+        var failedTransfers = 0
+        var lastError: Throwable? = null
 
         for (fileName in referenced.sorted()) {
             if (fileName in remoteFiles) continue
             if (!hasLocal(fileName)) continue
-            val bytes = readLocal(fileName) ?: continue
-            if (bytes.isEmpty()) continue
-            if (bytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
+            var bytes: ByteArray? = readLocal(fileName) ?: continue
+            val localBytes = bytes
+            if (localBytes == null || localBytes.isEmpty()) continue
+            if (localBytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
                 skippedOversized++
+                bytes = null
                 continue
             }
             if (!collectionEnsured) {
@@ -613,41 +836,70 @@ class WebDavClient(
                 ensureCollection(config, attachmentsUrl)
                 collectionEnsured = true
             }
-            val encryptedPayload =
-                try {
-                    SyncCrypto.encodeAttachmentBlob(bytes, passphrase)
-                } catch (_: SyncCryptoException) {
-                    continue
-                }
             val encodedName = encodePathSegment("$fileName$ATTACHMENT_BLOB_SUFFIX")
-            val putResp =
-                transport.execute(
-                    WebDavHttpRequest(
-                        method = "PUT",
-                        url = "$attachmentsUrl$encodedName",
-                        headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
-                        body = encryptedPayload,
-                    ),
-                )
-            if (putResp.statusCode in 200..299) {
-                uploaded++
-            }
+            val contentLength = SyncCrypto.encodedAttachmentBlobLength(localBytes.size)
+            val putOutcome =
+                runCatching {
+                    transport.executeUpload(
+                        request =
+                            WebDavHttpRequest(
+                                method = "PUT",
+                                url = "$attachmentsUrl$encodedName",
+                                headers = authHeaders(config) + ("Content-Type" to "application/json; charset=utf-8"),
+                            ),
+                        contentLength = contentLength,
+                    ) { out ->
+                        SyncCrypto.encodeAttachmentBlobToStream(localBytes, passphrase, out)
+                    }
+                }
+            bytes = null
+            putOutcome
+                .onSuccess { putResp ->
+                    if (putResp.statusCode in 200..299) {
+                        uploaded++
+                    } else {
+                        failedTransfers++
+                        lastError = lastError ?: mapErrorStatus(putResp.statusCode)
+                    }
+                }.onFailure { err ->
+                    failedTransfers++
+                    val mapped =
+                        if (err is SyncCryptoException) {
+                            WebDavException(WebDavErrorCode.CRYPTO_ERROR, err.message ?: "Crypto error", cause = err)
+                        } else {
+                            err
+                        }
+                    lastError = lastError ?: mapped
+                }
         }
 
         for (fileName in referenced.sorted()) {
             if (hasLocal(fileName) || fileName !in remoteFiles) continue
-            val plain = runCatching { downloadAttachment(config, fileName) }.getOrNull() ?: continue
-            if (plain.isNotEmpty() && writeLocal(fileName, plain)) {
-                downloaded++
-            }
+            val downloadOutcome = runCatching { downloadAttachment(config, fileName) }
+            downloadOutcome
+                .onSuccess { plain ->
+                    if (plain != null && plain.isNotEmpty() && writeLocal(fileName, plain)) {
+                        downloaded++
+                    } else {
+                        failedTransfers++
+                    }
+                }.onFailure { err ->
+                    failedTransfers++
+                    lastError = lastError ?: err
+                }
         }
 
         if (deleteRemoteOrphans && remoteFiles.isNotEmpty()) {
             val orphans = AttachmentRefs.orphanFileNames(remoteFiles, snapshot, includeDeleted = false)
             for (orphan in orphans) {
-                if (runCatching { deleteRemoteAttachment(config, orphan) }.isSuccess) {
-                    deletedRemote++
-                }
+                val deleteOutcome = runCatching { deleteRemoteAttachment(config, orphan) }
+                deleteOutcome
+                    .onSuccess {
+                        deletedRemote++
+                    }.onFailure { err ->
+                        failedTransfers++
+                        lastError = lastError ?: err
+                    }
             }
         }
 
@@ -656,6 +908,8 @@ class WebDavClient(
             downloaded = downloaded,
             deletedRemote = deletedRemote,
             skippedOversized = skippedOversized,
+            failedTransfers = failedTransfers,
+            lastError = lastError,
         )
     }
 

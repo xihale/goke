@@ -551,4 +551,37 @@ class PeriodicSyncTest {
                 tempDir.deleteRecursively()
             }
         }
+
+    @Test
+    fun enqueueWebDavAttachmentSyncUsesUnmeteredConstraintsAndCancelsWhenWebDavDisabled() {
+        PeriodicSync.followWebDav(app, enabled = true)
+        PeriodicSync.enqueueWebDavAttachmentSync(app)
+
+        val attachmentInfos = workManager.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME).get()
+        assertEquals(1, attachmentInfos.size)
+        val attachmentWork = attachmentInfos.single()
+        assertEquals(WorkInfo.State.ENQUEUED, attachmentWork.state)
+        assertEquals(NetworkType.UNMETERED, attachmentWork.constraints.requiredNetworkType)
+        assertTrue(attachmentWork.constraints.requiresBatteryNotLow())
+
+        // Periodic snapshot sync remains on NetworkType.CONNECTED
+        val periodicWork = workManager.getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_WORK_NAME).get().single()
+        assertEquals(NetworkType.CONNECTED, periodicWork.constraints.requiredNetworkType)
+        assertTrue(periodicWork.constraints.requiresBatteryNotLow())
+
+        // Disabling WebDAV cancels both periodic snapshot work and pending attachment work
+        PeriodicSync.followWebDav(app, enabled = false)
+        assertTrue(
+            workManager
+                .getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_WORK_NAME)
+                .get()
+                .all { it.state == WorkInfo.State.CANCELLED },
+        )
+        assertTrue(
+            workManager
+                .getWorkInfosForUniqueWork(PeriodicSync.WEBDAV_ATTACHMENT_WORK_NAME)
+                .get()
+                .all { it.state == WorkInfo.State.CANCELLED },
+        )
+    }
 }
