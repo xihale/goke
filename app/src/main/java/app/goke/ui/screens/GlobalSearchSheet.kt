@@ -23,7 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -47,6 +49,8 @@ import app.goke.core.search.GlobalSearch
 import app.goke.core.search.GlobalSearchCategory
 import app.goke.core.search.GlobalSearchEntityKind
 import app.goke.core.search.GlobalSearchHit
+import app.goke.core.search.GlobalSearchIndex
+import app.goke.core.search.GlobalSearchResult
 import app.goke.ui.LocalNav
 import app.goke.ui.Tab
 import app.goke.ui.components.EmptyState
@@ -59,6 +63,11 @@ import app.goke.ui.icons.Event
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.School
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private const val SEARCH_DEBOUNCE_MS = 120L
 
 /**
  * 全局跨实体搜索抽屉：纯内存检索 [Snapshot.live] 中的课程、考试、日程与待办，
@@ -74,6 +83,12 @@ fun GlobalSearchSheet(
     val searchFocus = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf(GlobalSearchCategory.ALL) }
+    var submitNonce by remember { mutableIntStateOf(0) }
+    var skipDebounce by remember { mutableStateOf(false) }
+    var isSearching by remember { mutableStateOf(false) }
+    var result by remember {
+        mutableStateOf(GlobalSearchResult(query = "", category = GlobalSearchCategory.ALL))
+    }
 
     DisposableEffect(Unit) {
         nav.sheetOpen = true
@@ -84,10 +99,45 @@ fun GlobalSearchSheet(
         searchFocus.requestFocus()
     }
 
-    val result =
-        remember(snap, query, selectedCategory) {
-            GlobalSearch.search(snap, query, selectedCategory)
+    val searchIndex by produceState<GlobalSearchIndex?>(initialValue = null, key1 = snap) {
+        value = withContext(Dispatchers.Default) { GlobalSearch.buildIndex(snap) }
+    }
+
+    LaunchedEffect(searchIndex, query, selectedCategory, submitNonce) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            result = GlobalSearchResult(query = "", category = selectedCategory)
+            isSearching = false
+            skipDebounce = false
+            return@LaunchedEffect
         }
+        val index = searchIndex
+        if (index == null) {
+            isSearching = true
+            return@LaunchedEffect
+        }
+        val shouldDebounce = !skipDebounce
+        skipDebounce = false
+        isSearching = true
+        if (shouldDebounce) {
+            delay(SEARCH_DEBOUNCE_MS)
+        }
+        val nextResult =
+            withContext(Dispatchers.Default) {
+                index.search(trimmed, selectedCategory)
+            }
+        result = nextResult
+        isSearching = false
+    }
+
+    fun resetSearch() {
+        query = ""
+        selectedCategory = GlobalSearchCategory.ALL
+        result = GlobalSearchResult(query = "", category = GlobalSearchCategory.ALL)
+        isSearching = false
+        skipDebounce = false
+        searchFocus.requestFocus()
+    }
 
     fun activateHit(hit: GlobalSearchHit) {
         focusManager.clearFocus()
@@ -130,11 +180,24 @@ fun GlobalSearchSheet(
 
             MintSearchBar(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = { nextQuery ->
+                    query = nextQuery
+                    skipDebounce = false
+                    if (nextQuery.isBlank()) {
+                        result = GlobalSearchResult(query = "", category = selectedCategory)
+                        isSearching = false
+                    }
+                },
                 placeholder = stringResource(R.string.global_search_placeholder),
                 contentDescription = stringResource(R.string.global_search_title),
                 clearContentDescription = stringResource(R.string.global_search_reset),
-                onSearch = { focusManager.clearFocus() },
+                onSearch = {
+                    focusManager.clearFocus()
+                    if (query.isNotBlank()) {
+                        skipDebounce = true
+                        submitNonce++
+                    }
+                },
                 focusRequester = searchFocus,
                 inputTestTag = "global-search-input",
                 clearTestTag = "global-search-clear",
@@ -151,9 +214,20 @@ fun GlobalSearchSheet(
             InlineTabStrip(
                 options = categories,
                 selected = selectedCategory,
-                onSelect = { selectedCategory = it },
+                onSelect = { nextCategory ->
+                    if (nextCategory != selectedCategory) {
+                        skipDebounce = true
+                        selectedCategory = nextCategory
+                    }
+                },
                 contentPadding = PaddingValues(horizontal = 0.dp),
             )
+
+            val resultMatchesActiveInput =
+                searchIndex != null &&
+                    !isSearching &&
+                    result.query == query.trim() &&
+                    result.category == selectedCategory
 
             if (query.isBlank()) {
                 Box(
@@ -166,18 +240,14 @@ fun GlobalSearchSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            } else if (result.isEmpty) {
+            } else if (result.isEmpty && resultMatchesActiveInput) {
                 EmptyState(
                     title = stringResource(R.string.global_search_empty),
                     hint = null,
                     actionLabel = stringResource(R.string.global_search_reset),
-                    onAction = {
-                        query = ""
-                        selectedCategory = GlobalSearchCategory.ALL
-                        searchFocus.requestFocus()
-                    },
+                    onAction = ::resetSearch,
                 )
-            } else {
+            } else if (!result.isEmpty) {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("global-search-results"),
                     contentPadding = PaddingValues(bottom = 20.dp),
@@ -214,6 +284,8 @@ fun GlobalSearchSheet(
                         }
                     }
                 }
+            } else {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp))
             }
 
             if (query.isNotBlank() || selectedCategory != GlobalSearchCategory.ALL) {
@@ -221,13 +293,7 @@ fun GlobalSearchSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(
-                        onClick = {
-                            query = ""
-                            selectedCategory = GlobalSearchCategory.ALL
-                            searchFocus.requestFocus()
-                        },
-                    ) {
+                    TextButton(onClick = ::resetSearch) {
                         Text(stringResource(R.string.global_search_reset))
                     }
                 }
