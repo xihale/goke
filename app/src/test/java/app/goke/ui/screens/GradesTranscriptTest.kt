@@ -204,7 +204,11 @@ class GradesTranscriptTest {
                 override val state: StateFlow<JxfwState> = stateFlow.asStateFlow()
                 override val gradesState: StateFlow<JxfwGradesState> = gradesFlow.asStateFlow()
 
-                override suspend fun refreshGrades(termCode: String): Result<List<JxfwGrade>> {
+                override suspend fun refreshGrades(
+                    termCode: String,
+                    includeBreakdowns: Boolean,
+                    includePlan: Boolean,
+                ): Result<List<JxfwGrade>> {
                     refreshCalls++
                     return Result.success(emptyList())
                 }

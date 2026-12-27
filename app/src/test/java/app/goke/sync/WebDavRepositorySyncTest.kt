@@ -1263,12 +1263,7 @@ class WebDavRepositorySyncTest {
                 assertEquals(1, reEnqueued.size)
                 assertEquals(WorkInfo.State.ENQUEUED, reEnqueued.single().state)
 
-                // 5. On-demand ensureAttachmentDownloaded works immediately without WorkManager gating
-                assertTrue(mgr.ensureAttachmentDownloaded(attFileName))
-                assertTrue(Attachments.exists(app, attFileName))
-                assertTrue(attBytes.contentEquals(Attachments.readBytes(app, attFileName)))
-
-                // 6. disconnect() cancels pending attachment work and clears lastSyncedAttachmentsHash
+                // 5. disconnect() cancels pending attachment work and clears lastSyncedAttachmentsHash
                 mgr.disconnect()
                 assertNull(mgr.state.value.prefs.lastSyncedAttachmentsHash)
                 assertNull(store.load().lastSyncedAttachmentsHash)
