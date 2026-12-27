@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
@@ -750,4 +751,64 @@ class FocusTimerManagerTest {
         }
         assertFalse("BootReceiver must not start FocusTimerService on Android 15+", startedFocusService)
     }
+
+    @Test
+    fun unlinkedQuickStartSessionPersistsEmptyTaskIdAndDiscardsUnderOneMinute() =
+        runBlocking {
+            val now = AtomicLong(10_000_000L)
+            val uiActive = MutableStateFlow(false)
+            val alarms = FakeAlarmScheduler()
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = uiActive,
+                    alarmScheduler = alarms,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                    tickIntervalMs = 20L,
+                )
+
+            // 1. Short unlinked session (< 1 min) is discarded cleanly
+            manager.start(
+                taskId = "",
+                taskTitle = app.getString(R.string.focus_quick_session_title),
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+            )
+            now.addAndGet(45_000L)
+            val discarded = manager.stopAndSave()
+            assertNull(discarded)
+            assertTrue(
+                app.repo.snapshot.value
+                    .live()
+                    .focusSessions
+                    .isEmpty(),
+            )
+
+            // 2. Unlinked session >= 1 min persists with non-null empty taskId
+            manager.start(
+                taskId = "",
+                taskTitle = app.getString(R.string.focus_quick_session_title),
+                courseId = null,
+                courseName = null,
+                mode = FocusMode.POMODORO,
+                workMinutes = 25,
+            )
+            now.addAndGet(10 * 60_000L)
+            val saved = manager.stopAndSave()
+            assertNotNull(saved)
+            assertEquals("", saved!!.taskId)
+            assertEquals(10, saved.focusedMinutes)
+            val persisted =
+                app.repo.snapshot.value
+                    .live()
+                    .focusSessions
+            assertEquals(1, persisted.size)
+            assertEquals("", persisted.first().taskId)
+            assertEquals(10, persisted.first().focusedMinutes)
+        }
 }

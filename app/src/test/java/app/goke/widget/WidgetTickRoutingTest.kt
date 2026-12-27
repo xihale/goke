@@ -91,6 +91,7 @@ class WidgetTickRoutingTest {
         val todoId = shadowMgr.createWidget(TodoWidgetProvider::class.java, R.layout.widget_todo)
         val parcelId = shadowMgr.createWidget(ParcelWidgetProvider::class.java, R.layout.widget_parcel)
         val examId = shadowMgr.createWidget(ExamWidgetProvider::class.java, R.layout.widget_exam_wide)
+        val focusId = shadowMgr.createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus)
 
         // Configure mini options on Today and Schedule so onBuildRowsForTest fires on every refresh
         val miniOpts =
@@ -102,7 +103,7 @@ class WidgetTickRoutingTest {
             mgr.updateAppWidgetOptions(todayId, miniOpts)
             mgr.updateAppWidgetOptions(schedId, miniOpts)
         }
-        return intArrayOf(todayId, nextId, schedId, weeklyId, todoId, parcelId, examId)
+        return intArrayOf(todayId, nextId, schedId, weeklyId, todoId, parcelId, examId, focusId)
     }
 
     private fun awaitAsyncBroadcast(

@@ -2973,4 +2973,14 @@
     <string name="focus_sound_mute_on_break_desc">番茄钟进入休息阶段时自动暂停白噪音</string>
     <string name="settings_search_kw_focus_timer">专注 番茄钟 正计时 计时器 倒计时 学习 focus pomodoro timer</string>
     <string name="settings_search_kw_focus_stats">专注统计 专注记录 专注时长 番茄统计 历史 时间线 focus stats history</string>
+    <string name="widget_focus_name">番茄专注</string>
+    <string name="widget_focus_desc">桌面查看今日专注统计，一键开始、暂停或结束番茄钟</string>
+    <string name="widget_focus_start">专注</string>
+    <string name="widget_focus_pause">暂停专注</string>
+    <string name="widget_focus_resume">继续专注</string>
+    <string name="widget_focus_stop">结束专注</string>
+    <string name="widget_focus_today_summary">今日 %1$d 次 · %2$d 分钟</string>
+    <string name="widget_focus_today_empty">今日暂无专注记录</string>
+    <string name="focus_quick_session_title">自由专注</string>
+    <string name="focus_quick_session_subtitle">未关联任务 · 可直接开始或选择任务</string>
 </resources>
