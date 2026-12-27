@@ -37,8 +37,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.encodeToStream
+import java.io.OutputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface AttachmentDownloadResult {
     data object Success : AttachmentDownloadResult
@@ -94,8 +99,26 @@ class WebDavSyncManager(
     private val syncMutex = Mutex()
     private val attachmentSyncMutex = Mutex()
     private val downloadMapMutex = Mutex()
+    private val remoteBackupLock = Any()
     private val inFlightDownloads = ConcurrentHashMap<String, Deferred<AttachmentDownloadResult>>()
     private var debounceJob: Job? = null
+    private var remoteBackupJob: Job? = null
+
+    private class CachedSnapshotHash(
+        val snapshot: Snapshot,
+        val hash: String,
+    )
+
+    private class PendingRemoteBackup(
+        val config: WebDavConfig,
+        val encodedPayload: ByteArray,
+        val uploadedAt: Long,
+    )
+
+    @Volatile
+    private var cachedSnapshotHash: CachedSnapshotHash? = null
+
+    private val snapshotHashComputations = AtomicInteger(0)
 
     @Volatile
     private var applyingRemote = false
@@ -157,6 +180,12 @@ class WebDavSyncManager(
             current.serverUrl != normalizedUrl ||
                 current.remotePath != normalizedPath ||
                 prevPassphrase != passphrase
+        if (syncTargetChanged) {
+            synchronized(remoteBackupLock) {
+                remoteBackupJob?.cancel()
+                remoteBackupJob = null
+            }
+        }
         val updated =
             current.copy(
                 serverUrl = normalizedUrl,
@@ -213,6 +242,60 @@ class WebDavSyncManager(
         debounceJob?.join()
     }
 
+    internal suspend fun awaitPendingRemoteBackup() {
+        val job = synchronized(remoteBackupLock) { remoteBackupJob }
+        job?.join()
+    }
+
+    internal fun snapshotHashComputationCount(): Int = snapshotHashComputations.get()
+
+    private fun cachedOrComputeSnapshotHash(snapshot: Snapshot): String {
+        val cached = cachedSnapshotHash
+        if (cached != null && cached.snapshot === snapshot) {
+            return cached.hash
+        }
+        val computed = snapshotHash(snapshot)
+        snapshotHashComputations.incrementAndGet()
+        cachedSnapshotHash = CachedSnapshotHash(snapshot, computed)
+        return computed
+    }
+
+    private fun launchRemoteBackup(pending: PendingRemoteBackup) {
+        synchronized(remoteBackupLock) {
+            if (remoteBackupJob?.isActive == true) return
+            val job =
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        client.writeRollingBackup(pending.config, pending.encodedPayload, pending.uploadedAt)
+                        syncMutex.withLock {
+                            val latestPrefs = _state.value.prefs
+                            val stillSameTarget =
+                                latestPrefs.isConfigured &&
+                                    latestPrefs.serverUrl == pending.config.serverUrl &&
+                                    latestPrefs.remotePath == pending.config.remotePath
+                            if (stillSameTarget) {
+                                val updated = latestPrefs.copy(lastRemoteBackupAt = pending.uploadedAt)
+                                store.save(updated)
+                                _state.update { it.copy(prefs = updated) }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Best-effort rolling backup; leave lastRemoteBackupAt unchanged so next eligible upload retries.
+                    }
+                }
+            remoteBackupJob = job
+            job.invokeOnCompletion {
+                synchronized(remoteBackupLock) {
+                    if (remoteBackupJob === job) {
+                        remoteBackupJob = null
+                    }
+                }
+            }
+        }
+    }
+
     private fun resetFailureBackoff() {
         lastAttemptAt = null
         consecutiveFailures = 0
@@ -241,83 +324,125 @@ class WebDavSyncManager(
 
     suspend fun syncNow(): Result<WebDavSyncOutcome> =
         withContext(Dispatchers.IO) {
-            syncMutex.withLock {
-                val prefs = _state.value.prefs
-                if (!prefs.isConfigured) {
-                    return@withLock Result.failure(IllegalStateException(context.getString(R.string.webdav_error_not_configured)))
-                }
-                repo.ready.first { it }
-                _state.update { it.copy(syncing = true, lastError = null) }
-                try {
-                    val cfg = currentConfig(prefs)
-                    val now = clock()
-                    val shouldBackup =
-                        prefs.lastRemoteBackupAt == null || (now - prefs.lastRemoteBackupAt) >= REMOTE_BACKUP_INTERVAL_MS
-                    val localHashBeforeSync = snapshotHash(repo.snapshot.value)
-                    val conditionalEtag =
-                        prefs.lastEtag?.takeIf {
-                            it.isNotBlank() && prefs.lastSyncedSnapshotHash == localHashBeforeSync
-                        }
+            var pendingRemoteBackup: PendingRemoteBackup? = null
+            val result =
+                syncMutex.withLock {
+                    val prefs = _state.value.prefs
+                    if (!prefs.isConfigured) {
+                        return@withLock Result.failure(IllegalStateException(context.getString(R.string.webdav_error_not_configured)))
+                    }
+                    repo.ready.first { it }
+                    _state.update { it.copy(syncing = true, lastError = null) }
+                    try {
+                        val cfg = currentConfig(prefs)
+                        val now = clock()
+                        val shouldBackup =
+                            prefs.lastRemoteBackupAt == null || (now - prefs.lastRemoteBackupAt) >= REMOTE_BACKUP_INTERVAL_MS
+                        val localSnapshotBeforeSync = repo.snapshot.value
+                        val canCheckConditionalEtag =
+                            !prefs.lastEtag.isNullOrBlank() && prefs.lastSyncedSnapshotHash != null
+                        val localHashBeforeSync =
+                            if (canCheckConditionalEtag) {
+                                cachedOrComputeSnapshotHash(localSnapshotBeforeSync)
+                            } else {
+                                null
+                            }
+                        val conditionalEtag =
+                            prefs.lastEtag?.takeIf {
+                                it.isNotBlank() && localHashBeforeSync != null && prefs.lastSyncedSnapshotHash == localHashBeforeSync
+                            }
+                        var snapshotReadBySync: Snapshot? = null
+                        val shouldScheduleBackup = shouldBackup && cfg.remoteBackupKeep > 0
 
-                    val outcome =
-                        client.sync(
-                            config = cfg,
-                            localProvider = { repo.snapshot.value to emptyList() },
-                            onApplyRemote = { mergeResult ->
-                                applyingRemote = true
-                                try {
-                                    runBlocking {
-                                        if (mergeResult.discardPristineLocal) {
-                                            repo.discardAllLocal()
+                        val outcome =
+                            client.sync(
+                                config = cfg,
+                                localProvider = {
+                                    repo.snapshot.value.also { snapshotReadBySync = it } to emptyList()
+                                },
+                                onApplyRemote = { mergeResult ->
+                                    applyingRemote = true
+                                    try {
+                                        runBlocking {
+                                            if (mergeResult.discardPristineLocal) {
+                                                repo.discardAllLocal()
+                                            }
+                                            if (mergeResult.toApplyLocally.isNotEmpty()) {
+                                                repo.applyRemote(mergeResult.toApplyLocally)
+                                            }
                                         }
-                                        if (mergeResult.toApplyLocally.isNotEmpty()) {
-                                            repo.applyRemote(mergeResult.toApplyLocally)
-                                        }
+                                    } finally {
+                                        applyingRemote = false
                                     }
-                                } finally {
-                                    applyingRemote = false
-                                }
-                            },
-                            shouldWriteRemoteBackup = shouldBackup,
-                            lastEtag = conditionalEtag,
-                        )
+                                },
+                                shouldWriteRemoteBackup = false,
+                                lastEtag = conditionalEtag,
+                                onUploadedPayload =
+                                    if (shouldScheduleBackup) {
+                                        { payload, uploadedAt ->
+                                            pendingRemoteBackup = PendingRemoteBackup(cfg, payload, uploadedAt)
+                                        }
+                                    } else {
+                                        null
+                                    },
+                            )
 
-                    val isIdle304 =
-                        conditionalEtag != null &&
-                            outcome.mergeResult.pulledCount == 0 &&
-                            outcome.mergeResult.pushedCount == 0 &&
-                            outcome.mergeResult.conflictCount == 0 &&
-                            !outcome.mergeResult.discardPristineLocal
-                    val postSyncHash =
-                        if (isIdle304) {
-                            localHashBeforeSync
-                        } else {
-                            snapshotHash(outcome.mergeResult.mergedSnapshot)
-                        }
-                    val nextPrefs =
-                        prefs.copy(
-                            lastSyncAt = outcome.syncedAt,
-                            lastPulledCount = outcome.mergeResult.pulledCount,
-                            lastPushedCount = outcome.mergeResult.pushedCount,
-                            lastConflictCount = outcome.mergeResult.conflictCount,
-                            lastEtag = outcome.etag,
-                            lastSyncedSnapshotHash = postSyncHash,
-                            lastRemoteBackupAt = if (outcome.remoteBackupCreated) outcome.syncedAt else prefs.lastRemoteBackupAt,
-                        )
-                    store.save(nextPrefs)
-                    resetFailureBackoff()
-                    _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null, connectionVerified = true) }
-                    scheduleBackgroundAttachmentSync(outcome.mergeResult.mergedSnapshot)
-                    Result.success(outcome)
-                } catch (e: Exception) {
-                    lastAttemptAt = clock()
-                    consecutiveFailures += 1
-                    val msg = localizedError(e)
-                    Telemetry.captureException("WebDavSync", e)
-                    _state.update { it.copy(syncing = false, lastError = msg) }
-                    Result.failure(IllegalStateException(msg, e))
+                        val isIdle304 =
+                            conditionalEtag != null &&
+                                outcome.mergeResult.pulledCount == 0 &&
+                                outcome.mergeResult.pushedCount == 0 &&
+                                outcome.mergeResult.conflictCount == 0 &&
+                                !outcome.mergeResult.discardPristineLocal
+                        val noRemoteApplied =
+                            outcome.mergeResult.toApplyLocally.isEmpty() && !outcome.mergeResult.discardPristineLocal
+                        val syncedLocalSnapshot = snapshotReadBySync
+                        val postSyncHash =
+                            when {
+                                isIdle304 -> {
+                                    localHashBeforeSync!!
+                                }
+
+                                noRemoteApplied &&
+                                    syncedLocalSnapshot === localSnapshotBeforeSync &&
+                                    repo.snapshot.value === localSnapshotBeforeSync -> {
+                                    localHashBeforeSync ?: cachedOrComputeSnapshotHash(localSnapshotBeforeSync)
+                                }
+
+                                noRemoteApplied &&
+                                    syncedLocalSnapshot != null &&
+                                    repo.snapshot.value === syncedLocalSnapshot -> {
+                                    cachedOrComputeSnapshotHash(syncedLocalSnapshot)
+                                }
+
+                                else -> {
+                                    cachedOrComputeSnapshotHash(outcome.mergeResult.mergedSnapshot)
+                                }
+                            }
+                        val nextPrefs =
+                            prefs.copy(
+                                lastSyncAt = outcome.syncedAt,
+                                lastPulledCount = outcome.mergeResult.pulledCount,
+                                lastPushedCount = outcome.mergeResult.pushedCount,
+                                lastConflictCount = outcome.mergeResult.conflictCount,
+                                lastEtag = outcome.etag,
+                                lastSyncedSnapshotHash = postSyncHash,
+                            )
+                        store.save(nextPrefs)
+                        resetFailureBackoff()
+                        _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null, connectionVerified = true) }
+                        scheduleBackgroundAttachmentSync(outcome.mergeResult.mergedSnapshot)
+                        Result.success(outcome)
+                    } catch (e: Exception) {
+                        lastAttemptAt = clock()
+                        consecutiveFailures += 1
+                        val msg = localizedError(e)
+                        Telemetry.captureException("WebDavSync", e)
+                        _state.update { it.copy(syncing = false, lastError = msg) }
+                        Result.failure(IllegalStateException(msg, e))
+                    }
                 }
-            }
+            pendingRemoteBackup?.let { launchRemoteBackup(it) }
+            result
         }
 
     internal fun scheduleBackgroundAttachmentSync(
@@ -559,7 +684,7 @@ class WebDavSyncManager(
                             lastPushedCount = 0,
                             lastConflictCount = 0,
                             lastEtag = etag,
-                            lastSyncedSnapshotHash = snapshotHash(bundle.snapshot),
+                            lastSyncedSnapshotHash = cachedOrComputeSnapshotHash(bundle.snapshot),
                             lastSyncedAttachmentsHash = null,
                         )
                     store.save(nextPrefs)
@@ -590,6 +715,11 @@ class WebDavSyncManager(
     fun disconnect() {
         debounceJob?.cancel()
         debounceJob = null
+        synchronized(remoteBackupLock) {
+            remoteBackupJob?.cancel()
+            remoteBackupJob = null
+        }
+        cachedSnapshotHash = null
         inFlightDownloads.values.toList().forEach { it.cancel() }
         inFlightDownloads.clear()
         resetFailureBackoff()
@@ -651,6 +781,18 @@ class WebDavSyncManager(
             return minOf(FAILURE_BACKOFF_BASE_MS shl shift, FOREGROUND_RESUME_COOLDOWN_MS)
         }
 
+        private val NOOP_OUTPUT_STREAM =
+            object : OutputStream() {
+                override fun write(b: Int) = Unit
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ) = Unit
+            }
+
+        @OptIn(ExperimentalSerializationApi::class)
         internal fun snapshotHash(snapshot: Snapshot): String {
             val canonical =
                 Snapshot(
@@ -664,8 +806,10 @@ class WebDavSyncManager(
                     taskTemplates = snapshot.taskTemplates.sortedBy { it.id },
                 )
             val digest = MessageDigest.getInstance("SHA-256")
-            val bytes = MintJson.encodeToString(Snapshot.serializer(), canonical).toByteArray(Charsets.UTF_8)
-            return digest.digest(bytes).joinToString("") { "%02x".format(it) }
+            val digestStream = DigestOutputStream(NOOP_OUTPUT_STREAM, digest)
+            MintJson.encodeToStream(Snapshot.serializer(), canonical, digestStream)
+            digestStream.flush()
+            return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
         internal fun attachmentsHash(referencedFileNames: Set<String>): String {
