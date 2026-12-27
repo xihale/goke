@@ -77,7 +77,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -114,6 +113,7 @@ import app.goke.data.DarkMode
 import app.goke.data.DownloadError
 import app.goke.data.InstallLaunchResult
 import app.goke.data.ReleaseInfo
+import app.goke.data.Settings
 import app.goke.data.Telemetry
 import app.goke.data.ThemeContrast
 import app.goke.data.ThemePaletteStyle
@@ -1858,6 +1858,32 @@ fun AppearanceScreen(onBack: () -> Unit) {
                         onChange = { v -> app.settings.update { it.copy(liquidGlass = v) } },
                     )
                 }
+                if (st.liquidGlass) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            val fgBlurState =
+                                remember(st.foregroundBlurDp) {
+                                    SliderState(
+                                        value =
+                                            st.foregroundBlurDp.coerceIn(
+                                                Settings.MIN_FOREGROUND_BLUR_DP,
+                                                Settings.MAX_FOREGROUND_BLUR_DP,
+                                            ),
+                                        trackRange = Settings.MIN_FOREGROUND_BLUR_DP..Settings.MAX_FOREGROUND_BLUR_DP,
+                                    )
+                                }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(stringResource(R.string.theme_foreground_blur), style = typography.bodyMedium, color = onSurfaceVariantColor)
+                                Text(stringResource(R.string.theme_blur_dp_value, fgBlurState.value.toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
+                            }
+                            Slider(
+                                state = fgBlurState,
+                                onValueChange = { fgBlurState.value = it },
+                                onValueChangeFinished = { app.settings.update { it.copy(foregroundBlurDp = fgBlurState.value) } },
+                            )
+                        }
+                    }
+                }
                 item {
                     SwitchRow(
                         title = stringResource(R.string.theme_wallpaper_all_screens),
@@ -1866,28 +1892,62 @@ fun AppearanceScreen(onBack: () -> Unit) {
                         onChange = { v -> app.settings.update { it.copy(wallpaperAllScreens = v) } },
                     )
                 }
-                if (st.wallpaperAllScreens) {
+                if (!st.timetableCardStyle.hasWallpaper) {
+                    item {
+                        NavRow(
+                            title = stringResource(R.string.theme_wallpaper_all_screens_empty_title),
+                            subtitle = stringResource(R.string.theme_wallpaper_all_screens_empty_desc),
+                            trailing = stringResource(R.string.theme_wallpaper_all_screens_empty_action),
+                            onClick = { nav.push(Route.TimetableStyle) },
+                        )
+                    }
+                }
+                if (st.wallpaperAllScreens && st.timetableCardStyle.hasWallpaper) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                             val timetableBlurState =
                                 remember(st.timetableWallpaperBlurDp) {
-                                    SliderState(value = st.timetableWallpaperBlurDp, trackRange = 0f..36f)
+                                    SliderState(
+                                        value =
+                                            st.timetableWallpaperBlurDp.coerceIn(
+                                                Settings.MIN_TIMETABLE_WALLPAPER_BLUR_DP,
+                                                Settings.MAX_TIMETABLE_WALLPAPER_BLUR_DP,
+                                            ),
+                                        trackRange = Settings.MIN_TIMETABLE_WALLPAPER_BLUR_DP..Settings.MAX_TIMETABLE_WALLPAPER_BLUR_DP,
+                                    )
                                 }
                             val otherBlurState =
                                 remember(st.otherWallpaperBlurDp) {
-                                    SliderState(value = st.otherWallpaperBlurDp, trackRange = 8f..48f)
+                                    SliderState(
+                                        value =
+                                            st.otherWallpaperBlurDp.coerceIn(
+                                                Settings.MIN_OTHER_WALLPAPER_BLUR_DP,
+                                                Settings.MAX_OTHER_WALLPAPER_BLUR_DP,
+                                            ),
+                                        trackRange = Settings.MIN_OTHER_WALLPAPER_BLUR_DP..Settings.MAX_OTHER_WALLPAPER_BLUR_DP,
+                                    )
                                 }
                             val otherDimState =
                                 remember(st.otherWallpaperDim) {
-                                    SliderState(value = st.otherWallpaperDim, trackRange = 0f..0.80f)
+                                    SliderState(
+                                        value =
+                                            st.otherWallpaperDim.coerceIn(
+                                                Settings.MIN_OTHER_WALLPAPER_DIM,
+                                                Settings.MAX_OTHER_WALLPAPER_DIM,
+                                            ),
+                                        trackRange = Settings.MIN_OTHER_WALLPAPER_DIM..Settings.MAX_OTHER_WALLPAPER_DIM,
+                                    )
                                 }
                             val otherCardOpacityState =
                                 remember(st.otherCardOpacity) {
-                                    SliderState(value = st.otherCardOpacity, trackRange = 0.06f..0.95f)
-                                }
-                            val fgBlurState =
-                                remember(st.foregroundBlurDp) {
-                                    SliderState(value = st.foregroundBlurDp, trackRange = 0f..36f)
+                                    SliderState(
+                                        value =
+                                            st.otherCardOpacity.coerceIn(
+                                                Settings.MIN_OTHER_CARD_OPACITY,
+                                                Settings.MAX_OTHER_CARD_OPACITY,
+                                            ),
+                                        trackRange = Settings.MIN_OTHER_CARD_OPACITY..Settings.MAX_OTHER_CARD_OPACITY,
+                                    )
                                 }
 
                             // 实时预览框：直接在自定义壁纸上反映模糊、遮罩、前景不透明度与前景磨砂度
@@ -1906,21 +1966,11 @@ fun AppearanceScreen(onBack: () -> Unit) {
                                     .clip(RoundedCornerShape(20.dp)),
                             ) {
                                 Box(Modifier.matchParentSize().liquidGlassSource(previewBackdrop)) {
-                                    if (st.timetableCardStyle.hasWallpaper) {
-                                        TimetableWallpaperLayer(
-                                            style = st.timetableCardStyle,
-                                            blurDp = otherBlurState.value.dp,
-                                            scrimAlphaOverride = otherDimState.value,
-                                        )
-                                    } else {
-                                        Box(
-                                            Modifier.fillMaxSize().background(
-                                                Brush.linearGradient(
-                                                    listOf(scheme.primaryContainer, scheme.tertiaryContainer, scheme.surfaceContainerHigh),
-                                                ),
-                                            ),
-                                        )
-                                    }
+                                    TimetableWallpaperLayer(
+                                        style = st.timetableCardStyle,
+                                        blurDp = otherBlurState.value.dp,
+                                        scrimAlphaOverride = otherDimState.value,
+                                    )
                                 }
                                 Column(
                                     Modifier
@@ -1965,7 +2015,7 @@ fun AppearanceScreen(onBack: () -> Unit) {
                                         }
                                     }
                                     Spacer(Modifier.weight(1f))
-                                    CompositionLocalProvider(LocalForegroundBlurDp provides fgBlurState.value) {
+                                    CompositionLocalProvider(LocalForegroundBlurDp provides st.foregroundBlurDp) {
                                         Box(
                                             Modifier
                                                 .fillMaxWidth()
@@ -1984,7 +2034,7 @@ fun AppearanceScreen(onBack: () -> Unit) {
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
-                                                stringResource(R.string.theme_blur_dp_value, fgBlurState.value.toInt()),
+                                                stringResource(R.string.theme_blur_dp_value, st.foregroundBlurDp.toInt()),
                                                 style = typography.labelSmall,
                                                 color = scheme.primary,
                                             )
@@ -2037,29 +2087,35 @@ fun AppearanceScreen(onBack: () -> Unit) {
                                 onValueChangeFinished = { app.settings.update { it.copy(otherCardOpacity = otherCardOpacityState.value) } },
                             )
 
-                            Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(stringResource(R.string.theme_foreground_blur), style = typography.bodyMedium, color = onSurfaceVariantColor)
-                                Text(stringResource(R.string.theme_blur_dp_value, fgBlurState.value.toInt()), style = typography.bodySmall, color = onSurfaceVariantColor)
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .mintClickable(pressedScale = 0.98f, role = Role.Button) {
+                                        app.settings.update { it.resetFrostedDefaults() }
+                                    }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.RestartAlt,
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    stringResource(R.string.reset_default),
+                                    style = typography.bodyMedium,
+                                    color = scheme.primary,
+                                )
                             }
-                            Slider(
-                                state = fgBlurState,
-                                onValueChange = { fgBlurState.value = it },
-                                onValueChangeFinished = { app.settings.update { it.copy(foregroundBlurDp = fgBlurState.value) } },
-                            )
                         }
                     }
                 }
             }
             ExpressiveGroup(title = stringResource(R.string.theme_scope_section)) {
-                item {
-                    SwitchRow(
-                        title = stringResource(R.string.theme_scope_shell),
-                        subtitle = stringResource(R.string.theme_scope_shell_desc),
-                        checked = st.themeScopeShell,
-                        onChange = { v -> app.settings.update { it.copy(themeScopeShell = v) } },
-                    )
-                }
                 item {
                     SwitchRow(
                         title = stringResource(R.string.theme_scope_campus),

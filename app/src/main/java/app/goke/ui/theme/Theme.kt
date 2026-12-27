@@ -770,7 +770,7 @@ fun GokeTheme(
     }
     val baseScheme = resolveColorScheme(settings, dark)
     val globalWallpaper = allowGlobalWallpaper && !transparentBackground && settings.wallpaperAllScreens && settings.timetableCardStyle.hasWallpaper
-    val cardOpacity = settings.otherCardOpacity.coerceIn(0.06f, 0.95f)
+    val cardOpacity = settings.otherCardOpacity.coerceIn(Settings.MIN_OTHER_CARD_OPACITY, Settings.MAX_OTHER_CARD_OPACITY)
     val scheme =
         if (globalWallpaper && !transparentBackground) {
             val frostedBase =
@@ -780,7 +780,10 @@ fun GokeTheme(
                     baseScheme.surfaceContainerLowest
                 }
             baseScheme.copy(
-                surfaceContainerLowest = frostedBase.copy(alpha = (cardOpacity * 0.85f).coerceIn(0.05f, 0.95f)),
+                surfaceContainerLowest =
+                    frostedBase.copy(
+                        alpha = (cardOpacity * 0.85f).coerceIn(Settings.MIN_SURFACE_CONTAINER_LOWEST_ALPHA, Settings.MAX_OTHER_CARD_OPACITY),
+                    ),
                 surfaceContainerLow = frostedBase.copy(alpha = cardOpacity),
                 surfaceContainer = frostedBase.copy(alpha = (cardOpacity + 0.04f).coerceAtMost(0.95f)),
                 surfaceContainerHigh = frostedBase.copy(alpha = (cardOpacity + 0.08f).coerceAtMost(0.95f)),
