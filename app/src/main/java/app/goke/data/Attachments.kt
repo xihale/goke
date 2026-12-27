@@ -16,8 +16,12 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.isSafeAttachmentFileName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 
 /** 待办附件的本机存储：文件放私有目录，记录里只存文件名。 */
@@ -139,6 +143,24 @@ object Attachments {
         fileName: String,
     ): Boolean = resolveInDir(dir(ctx), fileName)?.isFile == true
 
+    fun openInputStream(
+        ctx: Context,
+        fileName: String,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): InputStream? = openInputStreamInDir(dir(ctx), fileName, maxBytes)
+
+    internal fun openInputStreamInDir(
+        baseDir: File,
+        fileName: String,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): InputStream? {
+        val file = resolveInDir(baseDir, fileName) ?: return null
+        if (!file.isFile) return null
+        val len = file.length()
+        if (len <= 0L || len > maxBytes) return null
+        return runCatching { BufferedInputStream(file.inputStream()) }.getOrNull()
+    }
+
     fun readBytes(
         ctx: Context,
         fileName: String,
@@ -156,6 +178,50 @@ object Attachments {
         return runCatching { file.readBytes() }.getOrNull()?.takeIf { it.size.toLong() <= maxBytes }
     }
 
+    fun writeStream(
+        ctx: Context,
+        fileName: String,
+        input: InputStream,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): Boolean = writeStreamInDir(dir(ctx), fileName, input, maxBytes)
+
+    internal fun writeStreamInDir(
+        baseDir: File,
+        fileName: String,
+        input: InputStream,
+        maxBytes: Long = MAX_ATTACHMENT_BYTES,
+    ): Boolean {
+        baseDir.mkdirs()
+        val dest = resolveInDir(baseDir, fileName) ?: return false
+        val tmp = File(baseDir, ".tmp-${UUID.randomUUID()}")
+        return runCatching {
+            var total = 0L
+            BufferedOutputStream(tmp.outputStream()).use { out ->
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) {
+                        throw AttachmentTooLargeException()
+                    }
+                    out.write(buf, 0, n)
+                }
+            }
+            if (total == 0L) {
+                tmp.delete()
+                return@runCatching false
+            }
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            true
+        }.onFailure {
+            tmp.delete()
+        }.getOrDefault(false)
+    }
+
     fun writeBytes(
         ctx: Context,
         fileName: String,
@@ -170,19 +236,7 @@ object Attachments {
         maxBytes: Long = MAX_ATTACHMENT_BYTES,
     ): Boolean {
         if (bytes.isEmpty() || bytes.size.toLong() > maxBytes) return false
-        baseDir.mkdirs()
-        val dest = resolveInDir(baseDir, fileName) ?: return false
-        val tmp = File(baseDir, ".tmp-${UUID.randomUUID()}")
-        return runCatching {
-            tmp.writeBytes(bytes)
-            if (!tmp.renameTo(dest)) {
-                tmp.copyTo(dest, overwrite = true)
-                tmp.delete()
-            }
-            true
-        }.onFailure {
-            tmp.delete()
-        }.getOrDefault(false)
+        return writeStreamInDir(baseDir, fileName, ByteArrayInputStream(bytes), maxBytes)
     }
 
     internal fun listFileNamesInDir(baseDir: File): Set<String> {

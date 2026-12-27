@@ -14,11 +14,14 @@ import androidx.test.core.app.ApplicationProvider
 import app.goke.GokeApp
 import app.goke.R
 import app.goke.SmokeTestApp
+import app.goke.core.export.BackupArchive
 import app.goke.core.export.ExportBundle
+import app.goke.core.model.Attachment
 import app.goke.core.model.Course
 import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
+import app.goke.data.Attachments
 import app.goke.data.AutoBackup
 import app.goke.data.Settings
 import app.goke.ui.Actions
@@ -30,6 +33,7 @@ import app.goke.ui.theme.GokeTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -301,6 +305,64 @@ class DataScreenRestoreTest {
             assertNotNull(ExportBundle.fromJson(preRestore.file.readText(Charsets.UTF_8)).snapshot.find("existing-1"))
         } finally {
             tempBackup.delete()
+        }
+    }
+
+    @Test
+    fun `Canceling RestorePreviewSheet on ZIP backup extracts zero attachments and deletes staged file`() {
+        runBlocking {
+            app.repo.load()
+            app.repo.replaceAll(Snapshot())
+        }
+
+        val att = Attachment(name = "cancel-me.pdf", mime = "application/pdf", file = "cancel-me.pdf")
+        val bundle =
+            ExportBundle(
+                app = "goke",
+                version = 1,
+                exportedAt = 1_766_486_400_000L,
+                snapshot = Snapshot(tasks = listOf(Task("t-cancel", "Cancel test", attachments = listOf(att)))),
+            )
+        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { "cancel-bytes".encodeToByteArray() })
+        val stagedZip =
+            File(backupStagingDir(ctx), "cancel-preview-test.zip").apply {
+                writeBytes(zipBytes)
+            }
+        var dismissed = false
+
+        try {
+            rule.setContent {
+                GokeTheme(settings = Settings()) {
+                    RestorePreviewSheet(
+                        preview =
+                            RestorePreview(
+                                fileName = "goke-backup.zip",
+                                bundle = bundle,
+                                stagedZipFile = stagedZip,
+                                attachmentNames = setOf(att.file),
+                            ),
+                        busy = false,
+                        onDismiss = {
+                            deleteStagedZipFile(stagedZip)
+                            dismissed = true
+                        },
+                        onMerge = {},
+                        onRequestReplace = {},
+                    )
+                }
+            }
+
+            rule.waitUntil(5_000) {
+                rule.onAllNodesWithText(ctx.getString(R.string.restore_preview_attachments)).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithText(ctx.getString(R.string.cancel)).performClick()
+            rule.waitUntil(5_000) { dismissed }
+
+            assertFalse(stagedZip.exists())
+            assertFalse(Attachments.exists(ctx, att.file))
+        } finally {
+            stagedZip.delete()
+            Attachments.delete(ctx, att)
         }
     }
 }

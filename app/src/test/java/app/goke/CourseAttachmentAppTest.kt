@@ -151,19 +151,64 @@ class CourseAttachmentAppTest {
                 .single()
                 .attachments,
         )
-        assertTrue(jsonParsed.attachments.isEmpty())
+        assertTrue(jsonParsed.attachmentNames.isEmpty())
+        assertNull(jsonParsed.stagedZipFile)
 
         val payload = "zip-pdf-content".encodeToByteArray()
         val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "notes.pdf") payload else null })
-        val zipParsed = parseBackupArchiveStream(ByteArrayInputStream(zipBytes))
-        assertNotNull(zipParsed)
-        assertEquals(
-            listOf(att),
-            zipParsed
-                .bundle.snapshot.courses
-                .single()
-                .attachments,
-        )
-        assertArrayEquals(payload, zipParsed.attachments["notes.pdf"])
+        val stagingDir = Files.createTempDirectory("goke-parse-staging").toFile()
+        try {
+            val zipParsed = parseBackupArchiveStream(ByteArrayInputStream(zipBytes), stagingDir = stagingDir)
+            assertNotNull(zipParsed)
+            assertEquals(
+                listOf(att),
+                zipParsed
+                    .bundle.snapshot.courses
+                    .single()
+                    .attachments,
+            )
+            assertEquals(setOf("notes.pdf"), zipParsed.attachmentNames)
+            val stagedFile = zipParsed.stagedZipFile
+            assertNotNull(stagedFile)
+            assertTrue(stagedFile!!.isFile)
+            var extracted: ByteArray? = null
+            val failed =
+                BackupArchive.extractAttachments(stagedFile, zipParsed.attachmentNames) { fileName, input ->
+                    if (fileName == "notes.pdf") {
+                        extracted = input.readBytes()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            assertEquals(0, failed)
+            assertArrayEquals(payload, extracted)
+        } finally {
+            stagingDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun attachmentsStreamHelpersEnforceBoundsSafetyAndRoundTrip() {
+        val dir = Files.createTempDirectory("goke-att-stream-test").toFile()
+        try {
+            val payload = "streamed-attachment-payload".encodeToByteArray()
+            assertTrue(Attachments.writeStreamInDir(dir, "doc.pdf", ByteArrayInputStream(payload), maxBytes = 1024L))
+            assertFalse(Attachments.writeStreamInDir(dir, "empty.pdf", ByteArrayInputStream(ByteArray(0)), maxBytes = 1024L))
+            assertFalse(Attachments.writeStreamInDir(dir, "huge.bin", ByteArrayInputStream(ByteArray(2048)), maxBytes = 1024L))
+            assertFalse(Attachments.writeStreamInDir(dir, "../escape.bin", ByteArrayInputStream(payload), maxBytes = 1024L))
+            assertFalse(File(dir, "huge.bin").exists())
+            assertFalse(File(dir, "empty.pdf").exists())
+
+            val opened = Attachments.openInputStreamInDir(dir, "doc.pdf", maxBytes = 1024L)
+            assertNotNull(opened)
+            val readBack = opened!!.use { it.readBytes() }
+            assertArrayEquals(payload, readBack)
+
+            assertNull(Attachments.openInputStreamInDir(dir, "doc.pdf", maxBytes = 4L))
+            assertNull(Attachments.openInputStreamInDir(dir, "../doc.pdf", maxBytes = 1024L))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
