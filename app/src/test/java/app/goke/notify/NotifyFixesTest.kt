@@ -17,10 +17,14 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.Telephony
 import android.service.notification.StatusBarNotification
+import android.service.quicksettings.TileService
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.test.core.app.ApplicationProvider
+import app.goke.DeepLinks
 import app.goke.GokeApp
+import app.goke.MainActivity
 import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.agenda.Agenda
@@ -35,6 +39,7 @@ import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.show.ShowParser
 import app.goke.data.Settings
+import app.goke.links.AddTaskTileService
 import app.goke.widget.WidgetOverlayActivity
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
@@ -2496,5 +2501,67 @@ class NotifyFixesTest {
             listOf(courseStart.minusMinutes(30), courseStart.minusMinutes(15)),
             onReminders.filter { it.courseId == shiftDefault.id }.map { it.triggerAt },
         )
+    }
+
+    @Test
+    fun reminderAlertMediaButtonExtractionHandlesValidMissingAndMalformedExtras() {
+        val dismissKey = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK)
+        val dismissIntent = Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, dismissKey)
+        assertEquals(dismissKey, ReminderAlertService.extractMediaButtonKeyEvent(dismissIntent))
+        assertTrue(ReminderAlertService.shouldDismissOnMediaButtonEvent(dismissIntent))
+
+        val missingExtraIntent = Intent(Intent.ACTION_MEDIA_BUTTON)
+        assertNull(ReminderAlertService.extractMediaButtonKeyEvent(missingExtraIntent))
+        assertFalse(ReminderAlertService.shouldDismissOnMediaButtonEvent(missingExtraIntent))
+
+        val wrongTypeIntent = Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, "not-a-key-event")
+        assertNull(ReminderAlertService.extractMediaButtonKeyEvent(wrongTypeIntent))
+        assertFalse(ReminderAlertService.shouldDismissOnMediaButtonEvent(wrongTypeIntent))
+
+        val keyUpIntent = Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HEADSETHOOK))
+        assertFalse(ReminderAlertService.shouldDismissOnMediaButtonEvent(keyUpIntent))
+
+        val nonDismissIntent = Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP))
+        assertFalse(ReminderAlertService.shouldDismissOnMediaButtonEvent(nonDismissIntent))
+    }
+
+    @Implements(TileService::class)
+    class CapturingTileServiceShadow {
+        companion object {
+            var lastPendingIntent: PendingIntent? = null
+
+            fun reset() {
+                lastPendingIntent = null
+            }
+        }
+
+        @Implementation
+        fun startActivityAndCollapse(pendingIntent: PendingIntent) {
+            lastPendingIntent = pendingIntent
+        }
+    }
+
+    @Test
+    @Config(
+        sdk = [35],
+        application = SmokeTestApp::class,
+        shadows = [CapturingTileServiceShadow::class],
+    )
+    fun addTaskTileServiceOnClickLaunchesAddTaskDeepLinkWithImmutablePendingIntent() {
+        CapturingTileServiceShadow.reset()
+        val tileService = Robolectric.buildService(AddTaskTileService::class.java).create().get()
+
+        tileService.onClick()
+
+        val pi = CapturingTileServiceShadow.lastPendingIntent
+        assertNotNull(pi)
+        val shadowPi = shadowOf(pi!!)
+        assertTrue((shadowPi.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
+        assertTrue((shadowPi.flags and PendingIntent.FLAG_UPDATE_CURRENT) != 0)
+        val savedIntent = shadowPi.savedIntent
+        assertEquals(Intent.ACTION_VIEW, savedIntent.action)
+        assertEquals(DeepLinks.addUri(), savedIntent.data)
+        assertEquals(MainActivity::class.java.name, savedIntent.component?.className)
+        assertTrue((savedIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
     }
 }
