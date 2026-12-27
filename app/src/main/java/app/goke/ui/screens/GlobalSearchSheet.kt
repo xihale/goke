@@ -9,13 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,7 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -38,7 +37,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.goke.R
@@ -47,18 +45,27 @@ import app.goke.core.search.GlobalSearch
 import app.goke.core.search.GlobalSearchCategory
 import app.goke.core.search.GlobalSearchEntityKind
 import app.goke.core.search.GlobalSearchHit
+import app.goke.core.search.GlobalSearchIndex
+import app.goke.core.search.GlobalSearchResult
 import app.goke.ui.LocalNav
 import app.goke.ui.Tab
 import app.goke.ui.components.EmptyState
 import app.goke.ui.components.InlineTabStrip
 import app.goke.ui.components.MintBottomSheet
 import app.goke.ui.components.MintSearchBar
+import app.goke.ui.components.SectionLabel
+import app.goke.ui.components.TonalIconBadge
 import app.goke.ui.components.expressiveItemShape
 import app.goke.ui.components.mintClickable
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.School
 import app.goke.ui.theme.MintTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private const val SEARCH_DEBOUNCE_MS = 120L
 
 /**
  * 全局跨实体搜索抽屉：纯内存检索 [Snapshot.live] 中的课程、考试、日程与待办，
@@ -74,6 +81,12 @@ fun GlobalSearchSheet(
     val searchFocus = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf(GlobalSearchCategory.ALL) }
+    var submitNonce by remember { mutableIntStateOf(0) }
+    var skipDebounce by remember { mutableStateOf(false) }
+    var isSearching by remember { mutableStateOf(false) }
+    var result by remember {
+        mutableStateOf(GlobalSearchResult(query = "", category = GlobalSearchCategory.ALL))
+    }
 
     DisposableEffect(Unit) {
         nav.sheetOpen = true
@@ -84,10 +97,45 @@ fun GlobalSearchSheet(
         searchFocus.requestFocus()
     }
 
-    val result =
-        remember(snap, query, selectedCategory) {
-            GlobalSearch.search(snap, query, selectedCategory)
+    val searchIndex by produceState<GlobalSearchIndex?>(initialValue = null, key1 = snap) {
+        value = withContext(Dispatchers.Default) { GlobalSearch.buildIndex(snap) }
+    }
+
+    LaunchedEffect(searchIndex, query, selectedCategory, submitNonce) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            result = GlobalSearchResult(query = "", category = selectedCategory)
+            isSearching = false
+            skipDebounce = false
+            return@LaunchedEffect
         }
+        val index = searchIndex
+        if (index == null) {
+            isSearching = true
+            return@LaunchedEffect
+        }
+        val shouldDebounce = !skipDebounce
+        skipDebounce = false
+        isSearching = true
+        if (shouldDebounce) {
+            delay(SEARCH_DEBOUNCE_MS)
+        }
+        val nextResult =
+            withContext(Dispatchers.Default) {
+                index.search(trimmed, selectedCategory)
+            }
+        result = nextResult
+        isSearching = false
+    }
+
+    fun resetSearch() {
+        query = ""
+        selectedCategory = GlobalSearchCategory.ALL
+        result = GlobalSearchResult(query = "", category = GlobalSearchCategory.ALL)
+        isSearching = false
+        skipDebounce = false
+        searchFocus.requestFocus()
+    }
 
     fun activateHit(hit: GlobalSearchHit) {
         focusManager.clearFocus()
@@ -130,11 +178,24 @@ fun GlobalSearchSheet(
 
             MintSearchBar(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = { nextQuery ->
+                    query = nextQuery
+                    skipDebounce = false
+                    if (nextQuery.isBlank()) {
+                        result = GlobalSearchResult(query = "", category = selectedCategory)
+                        isSearching = false
+                    }
+                },
                 placeholder = stringResource(R.string.global_search_placeholder),
                 contentDescription = stringResource(R.string.global_search_title),
                 clearContentDescription = stringResource(R.string.global_search_reset),
-                onSearch = { focusManager.clearFocus() },
+                onSearch = {
+                    focusManager.clearFocus()
+                    if (query.isNotBlank()) {
+                        skipDebounce = true
+                        submitNonce++
+                    }
+                },
                 focusRequester = searchFocus,
                 inputTestTag = "global-search-input",
                 clearTestTag = "global-search-clear",
@@ -151,9 +212,20 @@ fun GlobalSearchSheet(
             InlineTabStrip(
                 options = categories,
                 selected = selectedCategory,
-                onSelect = { selectedCategory = it },
+                onSelect = { nextCategory ->
+                    if (nextCategory != selectedCategory) {
+                        skipDebounce = true
+                        selectedCategory = nextCategory
+                    }
+                },
                 contentPadding = PaddingValues(horizontal = 0.dp),
             )
+
+            val resultMatchesActiveInput =
+                searchIndex != null &&
+                    !isSearching &&
+                    result.query == query.trim() &&
+                    result.category == selectedCategory
 
             if (query.isBlank()) {
                 Box(
@@ -166,22 +238,18 @@ fun GlobalSearchSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            } else if (result.isEmpty) {
+            } else if (result.isEmpty && resultMatchesActiveInput) {
                 EmptyState(
                     title = stringResource(R.string.global_search_empty),
                     hint = null,
                     actionLabel = stringResource(R.string.global_search_reset),
-                    onAction = {
-                        query = ""
-                        selectedCategory = GlobalSearchCategory.ALL
-                        searchFocus.requestFocus()
-                    },
+                    onAction = ::resetSearch,
                 )
-            } else {
+            } else if (!result.isEmpty) {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("global-search-results"),
                     contentPadding = PaddingValues(bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     val sections =
                         listOf(
@@ -193,12 +261,9 @@ fun GlobalSearchSheet(
 
                     for ((sectionCat, titleRes, hits) in sections) {
                         item(key = "sec-${sectionCat.name}") {
-                            Text(
+                            SectionLabel(
                                 text = stringResource(R.string.global_search_section_count, stringResource(titleRes), hits.size),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp, start = 4.dp),
+                                modifier = Modifier.padding(top = 8.dp),
                             )
                         }
                         itemsIndexed(
@@ -214,6 +279,8 @@ fun GlobalSearchSheet(
                         }
                     }
                 }
+            } else {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp))
             }
 
             if (query.isNotBlank() || selectedCategory != GlobalSearchCategory.ALL) {
@@ -221,13 +288,7 @@ fun GlobalSearchSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(
-                        onClick = {
-                            query = ""
-                            selectedCategory = GlobalSearchCategory.ALL
-                            searchFocus.requestFocus()
-                        },
-                    ) {
+                    TextButton(onClick = ::resetSearch) {
                         Text(stringResource(R.string.global_search_reset))
                     }
                 }
@@ -253,14 +314,14 @@ private fun GlobalSearchHitRow(
         }
     val accent =
         when (hit.category) {
-            GlobalSearchCategory.COURSES -> MintTheme.colors.bg(hit.course?.colorIndex ?: 0)
+            GlobalSearchCategory.COURSES -> MintTheme.colors.resolveBg(hit.course?.colorIndex ?: 0, hit.course?.customColor)
             GlobalSearchCategory.EXAMS -> scheme.errorContainer
             GlobalSearchCategory.EVENTS -> scheme.tertiaryContainer
             GlobalSearchCategory.TODOS, GlobalSearchCategory.ALL -> scheme.secondaryContainer
         }
     val iconTint =
         when (hit.category) {
-            GlobalSearchCategory.COURSES -> MintTheme.colors.fg(hit.course?.colorIndex ?: 0)
+            GlobalSearchCategory.COURSES -> MintTheme.colors.resolveFg(hit.course?.colorIndex ?: 0, hit.course?.customColor)
             GlobalSearchCategory.EXAMS -> scheme.onErrorContainer
             GlobalSearchCategory.EVENTS -> scheme.onTertiaryContainer
             GlobalSearchCategory.TODOS, GlobalSearchCategory.ALL -> scheme.onSecondaryContainer
@@ -285,17 +346,11 @@ private fun GlobalSearchHitRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier.size(34.dp).clip(CircleShape).background(accent),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(18.dp),
-            )
-        }
+        TonalIconBadge(
+            icon = icon,
+            containerColor = accent,
+            contentColor = iconTint,
+        )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = hit.title,

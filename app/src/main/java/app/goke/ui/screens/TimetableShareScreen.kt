@@ -32,7 +32,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -288,7 +287,7 @@ fun TimetableShareScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(stringResource(R.string.share_system_share))
                             }
-                            OutlinedButton(onClick = { showQr = !showQr }) {
+                            FilledTonalButton(onClick = { showQr = !showQr }) {
                                 Icon(Icons.Rounded.GridView, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(stringResource(if (showQr) R.string.share_qr_hide else R.string.share_qr_show))
@@ -327,10 +326,10 @@ fun TimetableShareScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            OutlinedButton(
+                            TextButton(
                                 onClick = { confirmDelete = true },
                                 enabled = !state.busy,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             ) {
                                 Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
