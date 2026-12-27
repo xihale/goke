@@ -151,6 +151,38 @@ class HotWaterArrearsWorkerTest {
                         .build()
                         .doWork(),
                 )
+                assertEquals(4, fake.balanceRefreshCalls)
+                assertEquals(0, fake.statusRefreshCalls)
+            } finally {
+                setHotWater(app, original)
+            }
+        }
+
+    @Test
+    fun doWorkCallsBalanceOnlyRefreshAndSkipsStatusRefresh(): Unit =
+        runBlocking {
+            val original = app.hotWater
+            val fake =
+                StubHotWaterAdapter(
+                    initialState =
+                        HotWaterState(
+                            isBound = true,
+                            config = HotWaterConfig(arrearsTodoEnabled = true),
+                            phase = HotWaterPhase.IDLE,
+                        ),
+                    refreshResult = HotWaterOpResult(ok = true, phase = HotWaterPhase.IDLE),
+                )
+            setHotWater(app, fake)
+            try {
+                assertEquals(
+                    ListenableWorker.Result.success(),
+                    TestListenableWorkerBuilder<HotWaterArrearsWorker>(app)
+                        .setRunAttemptCount(0)
+                        .build()
+                        .doWork(),
+                )
+                assertEquals(1, fake.balanceRefreshCalls)
+                assertEquals(0, fake.statusRefreshCalls)
             } finally {
                 setHotWater(app, original)
             }
@@ -184,6 +216,8 @@ class HotWaterArrearsWorkerTest {
                         .build()
                         .doWork(),
                 )
+                assertEquals(1, fake.balanceRefreshCalls)
+                assertEquals(0, fake.statusRefreshCalls)
             } finally {
                 setHotWater(app, original)
             }
@@ -239,7 +273,20 @@ class HotWaterArrearsWorkerTest {
 
         override fun cachedShowerRecords(): List<HotWaterShowerRecord> = emptyList()
 
-        override suspend fun refreshStatusAndCheckArrears(probeBle: Boolean): HotWaterOpResult = refreshResult
+        var statusRefreshCalls = 0
+            private set
+        var balanceRefreshCalls = 0
+            private set
+
+        override suspend fun refreshStatusAndCheckArrears(probeBle: Boolean): HotWaterOpResult {
+            statusRefreshCalls++
+            return refreshResult
+        }
+
+        override suspend fun refreshBalanceAndCheckArrears(): HotWaterOpResult {
+            balanceRefreshCalls++
+            return refreshResult
+        }
 
         override suspend fun fetchOrders(
             all: Boolean,

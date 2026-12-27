@@ -27,7 +27,7 @@ class HotWaterArrearsWorker(
         if (!snap.isBound || !snap.config.arrearsTodoEnabled) {
             return Result.success()
         }
-        val res = hw.refreshStatusAndCheckArrears()
+        val res = hw.refreshBalanceAndCheckArrears()
         return if (res.ok) {
             Result.success()
         } else if (res.errorCode == HotWaterErrorCode.NETWORK_ERROR && runAttemptCount < MAX_NETWORK_RETRIES) {

@@ -407,6 +407,8 @@ private class UnavailableHotWaterAdapter : HotWaterAdapter {
 
     override suspend fun refreshStatusAndCheckArrears(probeBle: Boolean): HotWaterOpResult = unsupportedOp()
 
+    override suspend fun refreshBalanceAndCheckArrears(): HotWaterOpResult = unsupportedOp()
+
     override suspend fun fetchOrders(
         all: Boolean,
         pageIndex: Int,

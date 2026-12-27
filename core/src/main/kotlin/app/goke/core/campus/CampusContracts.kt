@@ -369,6 +369,8 @@ interface HotWaterAdapter {
 
     suspend fun refreshStatusAndCheckArrears(probeBle: Boolean = false): HotWaterOpResult
 
+    suspend fun refreshBalanceAndCheckArrears(): HotWaterOpResult = refreshStatusAndCheckArrears(probeBle = false)
+
     suspend fun fetchOrders(
         all: Boolean,
         pageIndex: Int = 1,

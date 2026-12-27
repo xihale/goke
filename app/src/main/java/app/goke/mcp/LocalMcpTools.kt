@@ -2282,7 +2282,7 @@ internal class LocalMcpTools(
                         put("target", target)
                     }
                 }
-                val res = adapter.refreshStatusAndCheckArrears(probeBle = false)
+                val res = adapter.refreshBalanceAndCheckArrears()
                 val s = adapter.state.value
                 buildJsonObject {
                     put("supported", true)
