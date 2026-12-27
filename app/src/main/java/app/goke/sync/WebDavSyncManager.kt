@@ -2,7 +2,10 @@ package app.goke.sync
 
 import android.content.Context
 import app.goke.R
+import app.goke.core.model.AttachmentRefs
 import app.goke.core.model.Snapshot
+import app.goke.core.model.isSafeAttachmentFileName
+import app.goke.core.sync.AttachmentSyncSummary
 import app.goke.core.sync.RemoteBackupInfo
 import app.goke.core.sync.SyncCryptoErrorCode
 import app.goke.core.sync.SyncCryptoException
@@ -16,6 +19,7 @@ import app.goke.data.Attachments
 import app.goke.data.Repository
 import app.goke.data.Telemetry
 import app.goke.data.WebDavCredentialVault
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,7 +69,6 @@ class WebDavSyncManager(
     private val syncMutex = Mutex()
     private val attachmentSyncMutex = Mutex()
     private var debounceJob: Job? = null
-    private var attachmentSyncJob: Job? = null
 
     @Volatile
     private var applyingRemote = false
@@ -137,6 +140,7 @@ class WebDavSyncManager(
                 enabled = enabled,
                 lastEtag = if (syncTargetChanged) null else current.lastEtag,
                 lastSyncedSnapshotHash = if (syncTargetChanged) null else current.lastSyncedSnapshotHash,
+                lastSyncedAttachmentsHash = if (syncTargetChanged) null else current.lastSyncedAttachmentsHash,
             )
         store.save(updated)
         resetFailureBackoff()
@@ -269,18 +273,16 @@ class WebDavSyncManager(
                     store.save(nextPrefs)
                     resetFailureBackoff()
                     _state.update { it.copy(prefs = nextPrefs, syncing = false, lastError = null, connectionVerified = true) }
-                    val referenced =
-                        app.goke.core.model.AttachmentRefs
-                            .referencedFileNames(outcome.mergeResult.mergedSnapshot, includeDeleted = false)
-                    val hadSnapshotChanges = outcome.mergeResult.pulledCount > 0 || outcome.mergeResult.pushedCount > 0
+                    val referenced = AttachmentRefs.referencedFileNames(outcome.mergeResult.mergedSnapshot, includeDeleted = false)
+                    val currentAttachmentsHash = attachmentsHash(referenced)
                     val needsAttachmentSync =
-                        if (isIdle304) {
-                            referenced.any { !Attachments.exists(context, it) }
-                        } else {
-                            referenced.isNotEmpty() || hadSnapshotChanges
-                        }
+                        !cfg.passphrase.isNullOrEmpty() &&
+                            (
+                                currentAttachmentsHash != nextPrefs.lastSyncedAttachmentsHash ||
+                                    referenced.any { !Attachments.exists(context, it) }
+                            )
                     if (needsAttachmentSync) {
-                        scheduleBackgroundAttachmentSync(cfg, outcome.mergeResult.mergedSnapshot)
+                        PeriodicSync.enqueueWebDavAttachmentSync(context)
                     }
                     Result.success(outcome)
                 } catch (e: Exception) {
@@ -295,32 +297,68 @@ class WebDavSyncManager(
         }
 
     /**
-     * Runs encrypted attachment upload/download/orphan-cleanup in the background after snapshot sync
-     * so timetable rendering and initial snapshot sync are never blocked by large binaries.
+     * Runs encrypted attachment upload/download/orphan-cleanup inside [WebDavAttachmentSyncWorker]
+     * using the latest repository snapshot and active WebDAV configuration.
+     * Persists [WebDavPrefs.lastSyncedAttachmentsHash] only when all transfers succeed and no
+     * referenced attachments remain missing locally.
      */
-    private fun scheduleBackgroundAttachmentSync(
-        config: WebDavConfig,
-        snapshot: Snapshot,
-    ) {
-        if (config.passphrase.isNullOrEmpty()) return
-        attachmentSyncJob?.cancel()
-        attachmentSyncJob =
-            scope.launch(Dispatchers.IO) {
-                attachmentSyncMutex.withLock {
-                    runCatching {
+    suspend fun syncAttachmentsNow(): Result<AttachmentSyncSummary> =
+        withContext(Dispatchers.IO) {
+            attachmentSyncMutex.withLock {
+                val prefs = _state.value.prefs
+                if (!prefs.enabled || !prefs.isConfigured) {
+                    return@withLock Result.success(AttachmentSyncSummary())
+                }
+                val cfg = currentConfig(prefs)
+                if (cfg.passphrase.isNullOrEmpty()) {
+                    return@withLock Result.success(AttachmentSyncSummary())
+                }
+                repo.ready.first { it }
+                val snapshot = repo.snapshot.value
+                val referenced = AttachmentRefs.referencedFileNames(snapshot, includeDeleted = false)
+                try {
+                    val summary =
                         client.syncAttachments(
-                            config = config,
+                            config = cfg,
                             snapshot = snapshot,
                             hasLocal = { fileName -> Attachments.exists(context, fileName) },
                             readLocal = { fileName -> Attachments.readBytes(context, fileName) },
                             writeLocal = { fileName, bytes -> Attachments.writeBytes(context, fileName, bytes) },
                         )
-                    }.onFailure { e ->
-                        Telemetry.captureException("WebDavAttachmentSync", e)
+                    if (summary.failedTransfers > 0) {
+                        val err =
+                            summary.lastError
+                                ?: IllegalStateException("WebDAV attachment sync had ${summary.failedTransfers} failed transfer(s)")
+                        Telemetry.captureException("WebDavAttachmentSync", err)
+                        return@withLock Result.failure(err)
                     }
+                    val allReferencedPresentLocally = referenced.all { Attachments.exists(context, it) }
+                    if (allReferencedPresentLocally) {
+                        val syncedHash = attachmentsHash(referenced)
+                        syncMutex.withLock {
+                            val latestPrefs = _state.value.prefs
+                            val stillSameTarget =
+                                latestPrefs.enabled &&
+                                    latestPrefs.isConfigured &&
+                                    latestPrefs.serverUrl == prefs.serverUrl &&
+                                    latestPrefs.remotePath == prefs.remotePath &&
+                                    vault.webDavPassphrase()?.takeIf { it.isNotEmpty() } == cfg.passphrase
+                            if (stillSameTarget) {
+                                val updated = latestPrefs.copy(lastSyncedAttachmentsHash = syncedHash)
+                                store.save(updated)
+                                _state.update { it.copy(prefs = updated) }
+                            }
+                        }
+                    }
+                    Result.success(summary)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Telemetry.captureException("WebDavAttachmentSync", e)
+                    Result.failure(e)
                 }
             }
-    }
+        }
 
     suspend fun refreshRemoteBackups(): Result<List<RemoteBackupInfo>> =
         withContext(Dispatchers.IO) {
@@ -365,6 +403,7 @@ class WebDavSyncManager(
                             lastConflictCount = 0,
                             lastEtag = etag,
                             lastSyncedSnapshotHash = snapshotHash(bundle.snapshot),
+                            lastSyncedAttachmentsHash = null,
                         )
                     store.save(nextPrefs)
                     resetFailureBackoff()
@@ -384,6 +423,7 @@ class WebDavSyncManager(
         debounceJob?.cancel()
         debounceJob = null
         resetFailureBackoff()
+        PeriodicSync.cancelWebDavAttachmentSync(context)
         vault.clearWebDavCredentials()
         store.clear()
         _state.value = WebDavSyncState(prefs = WebDavPrefs())
@@ -455,6 +495,12 @@ class WebDavSyncManager(
             val digest = MessageDigest.getInstance("SHA-256")
             val bytes = MintJson.encodeToString(Snapshot.serializer(), canonical).toByteArray(Charsets.UTF_8)
             return digest.digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun attachmentsHash(referencedFileNames: Set<String>): String {
+            val canonical = referencedFileNames.sorted().joinToString("\n")
+            val digest = MessageDigest.getInstance("SHA-256")
+            return digest.digest(canonical.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         }
     }
 }

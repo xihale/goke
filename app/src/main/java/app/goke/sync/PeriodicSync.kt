@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit
 object PeriodicSync {
     private const val LEGACY_CLOUD_WORK_NAME = "goke-periodic-sync"
     internal const val WEBDAV_WORK_NAME = "goke-webdav-periodic-sync"
+    internal const val WEBDAV_ATTACHMENT_WORK_NAME = "goke-webdav-attachment-sync"
     internal const val CAL_WORK_NAME = "goke-periodic-cal-sync"
     internal const val CAL_CONTENT_WORK_NAME = "goke-cal-content-sync"
     internal const val SUB_WORK_NAME = "goke-periodic-ics-sub-sync"
@@ -62,6 +63,13 @@ object PeriodicSync {
         Constraints
             .Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
+    private val webDavAttachmentConstraints =
+        Constraints
+            .Builder()
+            .setRequiredNetworkType(NetworkType.UNMETERED)
             .setRequiresBatteryNotLow(true)
             .build()
 
@@ -195,9 +203,29 @@ object PeriodicSync {
             }
         } else {
             wm.cancelUniqueWork(WEBDAV_WORK_NAME)
+            wm.cancelUniqueWork(WEBDAV_ATTACHMENT_WORK_NAME)
             sp.edit { putBoolean(KEY_WEBDAV_SYNC_ENABLED, false) }
         }
         return true
+    }
+
+    /** 排入一次性非计费网络 WebDAV 附件加密同步任务（仅在 Wi-Fi 等非计费网络且非低电量时运行）。 */
+    fun enqueueWebDavAttachmentSync(context: Context) {
+        val req =
+            OneTimeWorkRequestBuilder<WebDavAttachmentSyncWorker>()
+                .setConstraints(webDavAttachmentConstraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            WEBDAV_ATTACHMENT_WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            req,
+        )
+    }
+
+    /** 取消待执行的后台 WebDAV 附件加密同步任务。 */
+    fun cancelWebDavAttachmentSync(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(WEBDAV_ATTACHMENT_WORK_NAME)
     }
 }
 
@@ -242,6 +270,28 @@ class WebDavSyncWorker(
                 WebDavErrorCode.CRYPTO_ERROR,
                 -> false
             }
+        }
+    }
+}
+
+/** 一次后台 WebDAV 附件加密同步：仅在非计费网络且电量正常时执行大文件上传、下载与远端孤儿清理。 */
+class WebDavAttachmentSyncWorker(
+    context: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.gokeApp
+        val prefs = app.webDavSync.state.value.prefs
+        if (!prefs.enabled || !prefs.isConfigured) return Result.success()
+        val outcome = app.webDavSync.syncAttachmentsNow()
+        if (outcome.isSuccess) return Result.success()
+        return if (
+            WebDavSyncWorker.isRetryableError(outcome.exceptionOrNull()) &&
+            runAttemptCount < WebDavSyncWorker.MAX_NETWORK_RETRIES
+        ) {
+            Result.retry()
+        } else {
+            Result.success()
         }
     }
 }
