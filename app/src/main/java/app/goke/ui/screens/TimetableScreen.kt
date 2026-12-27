@@ -710,7 +710,7 @@ fun TimetableScreen() {
     val wallpaperBackdrop = rememberLiquidGlassBackdrop()
     val hasWallpaper = settings.timetableCardStyle.hasWallpaper
     val backToThisWeekDesc = stringResource(R.string.back_to_this_week)
-    val shortBackLabel = stringResource(R.string.bucket_this_week)
+    val shortBackLabel = stringResource(R.string.back_to_this_week_short)
     val weekStyle = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum")
     val dateStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
     val backStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
