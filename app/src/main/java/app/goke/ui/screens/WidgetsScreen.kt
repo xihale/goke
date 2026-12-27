@@ -79,7 +79,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.goke.R
 import app.goke.core.agenda.Agenda
 import app.goke.core.agenda.CourseItem
+import app.goke.core.focus.FocusAnalytics
+import app.goke.core.focus.FocusPhase
 import app.goke.core.jxfw.JxfwGrade
+import app.goke.core.model.FocusMode
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.parcel.ParcelPlaceHighlight
@@ -102,6 +105,7 @@ import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
 import app.goke.widget.ExamWidgetProvider
+import app.goke.widget.FocusWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
 import app.goke.widget.NextWidgetProvider
 import app.goke.widget.ParcelWidgetProvider
@@ -174,6 +178,12 @@ internal enum class WidgetSpec(
         descRes = R.string.widget_hotwater_desc,
         sizeLabel = "2×1",
         providerClass = HotWaterWidgetProvider::class.java,
+    ),
+    FOCUS(
+        labelRes = R.string.widget_focus_name,
+        descRes = R.string.widget_focus_desc,
+        sizeLabel = "2×1",
+        providerClass = FocusWidgetProvider::class.java,
     ),
 }
 
@@ -589,6 +599,7 @@ private fun WidgetItemBlock(
                 WidgetSpec.NEXT -> NextWidgetPreview(snap, st, now)
                 WidgetSpec.EXAM -> ExamWidgetPreview(snap, st, grades, now)
                 WidgetSpec.HOT_WATER -> HotWaterWidgetPreview()
+                WidgetSpec.FOCUS -> FocusWidgetPreview(snap)
             }
         }
     }
@@ -1241,6 +1252,128 @@ private fun HotWaterWidgetPreview() {
                 stringResource(R.string.hotwater_status_idle),
                 style = typography.labelSmall,
                 color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FocusWidgetPreview(snap: Snapshot) {
+    val app = LocalApp.current
+    val timerState by app.focusTimer.state.collectAsStateWithLifecycle()
+    val scheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val nowMs = System.currentTimeMillis()
+    val summary = remember(snap, nowMs / 60_000L) { FocusAnalytics.summarize(snap, nowMs) }
+    val active = timerState.active
+
+    val statusText =
+        when {
+            active == null -> stringResource(R.string.widget_focus_name)
+            !active.isRunning -> stringResource(R.string.focus_pause)
+            active.phase == FocusPhase.BREAK -> stringResource(R.string.focus_phase_break)
+            else -> stringResource(R.string.focus_phase_work)
+        }
+    val mainText =
+        if (active == null) {
+            stringResource(R.string.focus_minutes_short, summary.todayMinutes)
+        } else {
+            val displayMs =
+                if (active.mode == FocusMode.POMODORO) active.remainingMs(nowMs) else active.elapsedMs(nowMs)
+            FocusWidgetProvider.formatDuration(displayMs)
+        }
+    val subtitleText =
+        if (active == null) {
+            if (summary.todaySessions > 0) {
+                stringResource(R.string.widget_focus_today_summary, summary.todaySessions, summary.todayMinutes)
+            } else {
+                stringResource(R.string.widget_focus_today_empty)
+            }
+        } else {
+            timerState.taskTitle.ifBlank { stringResource(R.string.focus_quick_session_title) }
+        }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_widget_alarm),
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = statusText,
+                    style = typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = mainText,
+                style = typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitleText,
+                style = typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Row(
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(scheme.primaryContainer)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                painter =
+                    painterResource(
+                        if (active != null && active.isRunning) {
+                            R.drawable.ic_widget_focus_pause
+                        } else {
+                            R.drawable.ic_widget_focus_play
+                        },
+                    ),
+                contentDescription = null,
+                tint = scheme.onPrimaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text =
+                    stringResource(
+                        when {
+                            active == null -> R.string.widget_focus_start
+                            active.isRunning -> R.string.focus_pause
+                            else -> R.string.focus_resume
+                        },
+                    ),
+                style = typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onPrimaryContainer,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

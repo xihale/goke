@@ -496,7 +496,7 @@ class WidgetKitHelpersTest {
                 baseSettings,
                 baseSettings.copy(themeScopeWidgets = !baseSettings.themeScopeWidgets),
             )
-        assertEquals(expectedCourseTargets, themeScopePlan.targets)
+        assertEquals(expectedCourseTargets + WidgetKit.WidgetTarget.FOCUS, themeScopePlan.targets)
         assertFalse(themeScopePlan.rescheduleTick)
 
         val colorModePlan =

@@ -15,6 +15,7 @@ import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
 import app.goke.data.Repository
 import app.goke.notify.Notifications
+import app.goke.widget.FocusWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -192,6 +193,7 @@ class FocusTimerManager(
         }
         syncAmbientAudio(timer)
         FocusTimerService.startOrUpdate(context)
+        refreshFocusWidgets()
     }
 
     fun togglePauseResume() {
@@ -210,6 +212,7 @@ class FocusTimerManager(
         }
         syncAmbientAudio(next)
         FocusTimerService.startOrUpdate(context)
+        refreshFocusWidgets()
     }
 
     fun startBreakFromBanner() {
@@ -326,6 +329,7 @@ class FocusTimerManager(
         if (allowStartForegroundService) {
             FocusTimerService.startOrUpdate(context)
         }
+        refreshFocusWidgets()
     }
 
     /** Refreshes wall-clock state (e.g. when returning from background/screen lock). */
@@ -506,6 +510,11 @@ class FocusTimerManager(
         if (stopService) {
             FocusTimerService.stop(context)
         }
+        refreshFocusWidgets()
+    }
+
+    private fun refreshFocusWidgets() {
+        runCatching { FocusWidgetProvider.refreshAll(context) }
     }
 
     private fun syncAmbientAudio(active: FocusTimerState?) {
