@@ -175,6 +175,11 @@ data class FocusTimelineEntry(
     val courseName: String?,
 )
 
+data class TodayFocusTotals(
+    val todayMinutes: Int,
+    val todaySessions: Int,
+)
+
 data class FocusAnalyticsSummary(
     val todayMinutes: Int,
     val todaySessions: Int,
@@ -197,6 +202,30 @@ object FocusAnalytics {
             out[s.taskId] = (out[s.taskId] ?: 0) + s.focusedMinutes
         }
         return out
+    }
+
+    /** Computes today's completed focus minutes and session count in a single linear pass. */
+    fun todayTotals(
+        snapshot: Snapshot,
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): TodayFocusTotals {
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        var todayMinutes = 0
+        var todaySessions = 0
+        for (s in snapshot.focusSessions) {
+            if (s.deletedAt != null) continue
+            if (s.status != FocusSessionStatus.COMPLETED || s.focusedMinutes < FocusTimerState.MIN_RECORDED_MINUTES) continue
+            val sessionDate = Instant.ofEpochMilli(s.startedAt).atZone(zone).toLocalDate()
+            if (sessionDate == today) {
+                todayMinutes += s.focusedMinutes
+                todaySessions += 1
+            }
+        }
+        return TodayFocusTotals(
+            todayMinutes = todayMinutes,
+            todaySessions = todaySessions,
+        )
     }
 
     /** Aggregates focus trends, per-task actual vs estimateMinutes, per-course breakdown, and session timeline. */

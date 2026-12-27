@@ -236,4 +236,87 @@ class FocusLogicTest {
                 .session.startedAt,
         )
     }
+
+    @Test
+    fun `todayTotals matches summarize while skipping deleted cancelled and sub-minute sessions`() {
+        val zone = ZoneOffset.UTC
+        val today = LocalDate.of(2026, 10, 15)
+        val nowMs = today.atTime(18, 0).toInstant(zone).toEpochMilli()
+        val yesterdayMs =
+            today
+                .minusDays(1)
+                .atTime(22, 0)
+                .toInstant(zone)
+                .toEpochMilli()
+
+        val sessions =
+            listOf(
+                FocusSession(
+                    id = "s-today-1",
+                    taskId = "t1",
+                    mode = FocusMode.POMODORO,
+                    startedAt = nowMs - 40 * 60_000L,
+                    endedAt = nowMs - 15 * 60_000L,
+                    focusedMinutes = 25,
+                    status = FocusSessionStatus.COMPLETED,
+                ),
+                FocusSession(
+                    id = "s-today-2",
+                    taskId = "t2",
+                    mode = FocusMode.STOPWATCH,
+                    startedAt = nowMs - 15 * 60_000L,
+                    endedAt = nowMs,
+                    focusedMinutes = 15,
+                    status = FocusSessionStatus.COMPLETED,
+                ),
+                FocusSession(
+                    id = "s-yesterday",
+                    taskId = "t1",
+                    mode = FocusMode.POMODORO,
+                    startedAt = yesterdayMs,
+                    endedAt = yesterdayMs + 30 * 60_000L,
+                    focusedMinutes = 30,
+                    status = FocusSessionStatus.COMPLETED,
+                ),
+                FocusSession(
+                    id = "s-deleted",
+                    taskId = "t1",
+                    mode = FocusMode.POMODORO,
+                    startedAt = nowMs - 50 * 60_000L,
+                    endedAt = nowMs - 25 * 60_000L,
+                    focusedMinutes = 25,
+                    status = FocusSessionStatus.COMPLETED,
+                    deletedAt = nowMs,
+                ),
+                FocusSession(
+                    id = "s-cancelled",
+                    taskId = "t1",
+                    mode = FocusMode.POMODORO,
+                    startedAt = nowMs - 10 * 60_000L,
+                    endedAt = nowMs - 5 * 60_000L,
+                    focusedMinutes = 5,
+                    status = FocusSessionStatus.CANCELLED,
+                ),
+                FocusSession(
+                    id = "s-sub-minute",
+                    taskId = "t1",
+                    mode = FocusMode.STOPWATCH,
+                    startedAt = nowMs - 30_000L,
+                    endedAt = nowMs,
+                    focusedMinutes = 0,
+                    status = FocusSessionStatus.COMPLETED,
+                ),
+            )
+        val snap = Snapshot(focusSessions = sessions)
+        val summary = FocusAnalytics.summarize(snap, nowMs, zone, trendDays = 7)
+        val totals = FocusAnalytics.todayTotals(snap, nowMs, zone)
+
+        assertEquals(summary.todayMinutes, totals.todayMinutes)
+        assertEquals(summary.todaySessions, totals.todaySessions)
+        assertEquals(40, totals.todayMinutes)
+        assertEquals(2, totals.todaySessions)
+
+        val emptyTotals = FocusAnalytics.todayTotals(Snapshot(), nowMs, zone)
+        assertEquals(TodayFocusTotals(todayMinutes = 0, todaySessions = 0), emptyTotals)
+    }
 }

@@ -3,6 +3,7 @@ package app.goke.focus
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
@@ -18,9 +19,12 @@ import app.goke.core.model.Source
 import app.goke.core.util.IdGenerator
 import app.goke.notify.BootReceiver
 import app.goke.notify.Notifications
+import app.goke.widget.FocusWidgetProvider
+import app.goke.widget.WidgetKit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
@@ -43,6 +47,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -99,6 +106,8 @@ class FocusTimerManagerTest {
         app.focusTimer.cancelActive()
         app.focusTimer.dismissBanner()
         AlarmManagerFocusAlarmScheduler(app).cancel()
+        WidgetKit.asyncBroadcastDispatcher = Dispatchers.IO
+        FocusWidgetProvider.onRefreshAllForTest = null
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -806,5 +815,131 @@ class FocusTimerManagerTest {
             assertEquals(1, persisted.size)
             assertEquals("", persisted.first().taskId)
             assertEquals(10, persisted.first().focusedMinutes)
+        }
+
+    @Test
+    fun widgetRefreshesRunOffMainThreadCoalesceRapidTapsAndDoNotHoldCompletionLock() =
+        runBlocking {
+            val now = AtomicLong(50_000_000L)
+            val alarms = FakeAlarmScheduler()
+            val manager =
+                FocusTimerManager(
+                    context = app,
+                    repo = app.repo,
+                    scope = newScope(),
+                    uiActive = MutableStateFlow(false),
+                    alarmScheduler = alarms,
+                    clock = now::get,
+                    ids = SequentialIds(),
+                )
+            val completionLock = ReflectionHelpers.getField<Any>(manager, "completionLock")
+            shadowOf(AppWidgetManager.getInstance(app)).createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus)
+
+            val executor = Executors.newSingleThreadExecutor()
+            WidgetKit.asyncBroadcastDispatcher = executor.asCoroutineDispatcher()
+            try {
+                data class RefreshObservation(
+                    val rescheduleTick: Boolean,
+                    val onMainThread: Boolean,
+                    val holdsCompletionLock: Boolean,
+                )
+
+                val observations = mutableListOf<RefreshObservation>()
+                FocusWidgetProvider.onRefreshAllForTest = { rescheduleTick ->
+                    synchronized(observations) {
+                        observations +=
+                            RefreshObservation(
+                                rescheduleTick = rescheduleTick,
+                                onMainThread = Looper.getMainLooper().isCurrentThread,
+                                holdsCompletionLock = Thread.holdsLock(completionLock),
+                            )
+                    }
+                }
+
+                // 1. Gate the worker thread and perform 4 rapid interactive state changes
+                val gate = CountDownLatch(1)
+                executor.submit { gate.await(5, TimeUnit.SECONDS) }
+
+                manager.start(
+                    taskId = "t-rapid",
+                    taskTitle = "Rapid taps",
+                    courseId = null,
+                    courseName = null,
+                    mode = FocusMode.POMODORO,
+                    workMinutes = 25,
+                )
+                now.addAndGet(10_000L)
+                manager.togglePauseResume()
+                now.addAndGet(10_000L)
+                manager.togglePauseResume()
+                manager.cancelActive()
+
+                synchronized(observations) {
+                    assertEquals("Interactive focus taps must not refresh widgets synchronously on main thread", 0, observations.size)
+                }
+
+                gate.countDown()
+                manager.awaitPendingWidgetRefresh()
+
+                synchronized(observations) {
+                    assertEquals("4 rapid overlapping taps should coalesce into a single refresh", 1, observations.size)
+                    val obs = observations.single()
+                    assertFalse("FocusTimerManager widget refresh must pass rescheduleTick = false", obs.rescheduleTick)
+                    assertFalse("FocusTimerManager widget refresh must run off main thread", obs.onMainThread)
+                    assertFalse("completionLock must not be held during widget refresh", obs.holdsCompletionLock)
+                    observations.clear()
+                }
+
+                // 2. stopAndSave refreshes off main thread and outside completionLock
+                manager.start(
+                    taskId = "t-stop",
+                    taskTitle = "Stop test",
+                    courseId = null,
+                    courseName = null,
+                    mode = FocusMode.POMODORO,
+                    workMinutes = 25,
+                )
+                manager.awaitPendingWidgetRefresh()
+                synchronized(observations) { observations.clear() }
+
+                now.addAndGet(2 * 60_000L)
+                manager.stopAndSave()
+                manager.awaitPendingWidgetRefresh()
+
+                synchronized(observations) {
+                    assertEquals(1, observations.size)
+                    val obs = observations.single()
+                    assertFalse(obs.rescheduleTick)
+                    assertFalse(obs.onMainThread)
+                    assertFalse(obs.holdsCompletionLock)
+                    observations.clear()
+                }
+
+                // 3. handlePomodoroFinished (via onFinishAlarm) refreshes off main thread and outside completionLock
+                manager.start(
+                    taskId = "t-finish",
+                    taskTitle = "Finish test",
+                    courseId = null,
+                    courseName = null,
+                    mode = FocusMode.POMODORO,
+                    workMinutes = 1,
+                )
+                manager.awaitPendingWidgetRefresh()
+                synchronized(observations) { observations.clear() }
+
+                now.addAndGet(2 * 60_000L)
+                manager.onFinishAlarm()
+                manager.awaitPendingWidgetRefresh()
+
+                synchronized(observations) {
+                    assertEquals(1, observations.size)
+                    val obs = observations.single()
+                    assertFalse(obs.rescheduleTick)
+                    assertFalse(obs.onMainThread)
+                    assertFalse(obs.holdsCompletionLock)
+                }
+            } finally {
+                executor.shutdownNow()
+            }
         }
 }

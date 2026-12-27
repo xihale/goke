@@ -4,7 +4,9 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Bundle
 import android.os.Looper
+import android.util.SizeF
 import android.view.View
 import android.widget.Chronometer
 import android.widget.FrameLayout
@@ -28,6 +30,7 @@ import app.goke.data.Settings
 import app.goke.data.ThemeSource
 import app.goke.focus.FocusTimerUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -47,7 +50,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -79,6 +85,8 @@ class FocusWidgetProviderTest {
         app.focusTimer.dismissBanner()
         WidgetKit.asyncBroadcastDispatcher = Dispatchers.IO
         WidgetKit.onAsyncBroadcastFinishedForTest = null
+        FocusWidgetProvider.onComputeTodayTotalsForTest = null
+        FocusWidgetProvider.onRefreshAllForTest = null
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -386,5 +394,103 @@ class FocusWidgetProviderTest {
         // Deep link URI parses back to FocusTimer
         assertEquals(DeepLink.FocusTimer(null), DeepLinks.parseUri(DeepLinks.focusTimerUri(null)))
         assertEquals(DeepLink.FocusTimer("t-1"), DeepLinks.parseUri(DeepLinks.focusTimerUri("t-1")))
+    }
+
+    @Test
+    fun onUpdateRunsOffMainThreadOnWarmStartAndComputesTodayTotalsOnceAcrossBuckets() {
+        val mgr = AppWidgetManager.getInstance(app)
+        val shadowMgr = shadowOf(mgr)
+        val id1 = shadowMgr.createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus)
+        val id2 = shadowMgr.createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus)
+        val multiBucketOptions =
+            Bundle().apply {
+                putParcelableArrayList(
+                    AppWidgetManager.OPTION_APPWIDGET_SIZES,
+                    arrayListOf(
+                        SizeF(88f, 88f),
+                        SizeF(150f, 90f),
+                        SizeF(260f, 160f),
+                    ),
+                )
+            }
+        mgr.updateAppWidgetOptions(id1, multiBucketOptions)
+        mgr.updateAppWidgetOptions(id2, multiBucketOptions)
+
+        val executor = Executors.newSingleThreadExecutor()
+        WidgetKit.asyncBroadcastDispatcher = executor.asCoroutineDispatcher()
+        try {
+            val gate = CountDownLatch(1)
+            val finished = CountDownLatch(1)
+            val finishedOnMain = AtomicBoolean(true)
+            val totalsCalls = AtomicInteger(0)
+            executor.submit { gate.await(5, TimeUnit.SECONDS) }
+
+            FocusWidgetProvider.onComputeTodayTotalsForTest = { totalsCalls.incrementAndGet() }
+            WidgetKit.onAsyncBroadcastFinishedForTest = {
+                finishedOnMain.set(Looper.getMainLooper().isCurrentThread)
+                finished.countDown()
+            }
+
+            val provider = FocusWidgetProvider()
+            provider.onUpdate(app, mgr, intArrayOf(id1, id2))
+
+            assertTrue("onUpdate must call goAsync() on warm start", shadowOf(provider).wentAsync())
+            assertEquals("onUpdate must not run synchronously on the main thread", 1L, finished.count)
+            assertEquals("todayTotals must not run synchronously on the main thread", 0, totalsCalls.get())
+
+            gate.countDown()
+            assertTrue("Async onUpdate must complete", finished.await(5, TimeUnit.SECONDS))
+            assertFalse("Async onUpdate must execute off the main thread", finishedOnMain.get())
+            assertEquals("todayTotals must be computed once per refresh across all widgets and buckets", 1, totalsCalls.get())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun refreshAllSkipsTodayTotalsWhenActiveTimerExists() {
+        val mgr = AppWidgetManager.getInstance(app)
+        shadowOf(mgr).createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus)
+        app.focusTimer.start(
+            taskId = "t-active",
+            taskTitle = "Focus session",
+            courseId = null,
+            courseName = null,
+            mode = FocusMode.POMODORO,
+            workMinutes = 25,
+        )
+
+        val totalsCalls = AtomicInteger(0)
+        FocusWidgetProvider.onComputeTodayTotalsForTest = { totalsCalls.incrementAndGet() }
+        FocusWidgetProvider.refreshAll(app, rescheduleTick = false)
+        assertEquals("Active timer widget render must not scan todayTotals", 0, totalsCalls.get())
+    }
+
+    @Test
+    fun broadcastActionTriggersSingleWidgetRefreshWithoutDoubleIpc() {
+        val mgr = AppWidgetManager.getInstance(app)
+        shadowOf(mgr).createWidget(FocusWidgetProvider::class.java, R.layout.widget_focus)
+        val provider = FocusWidgetProvider()
+        val refreshFlags = mutableListOf<Boolean>()
+        FocusWidgetProvider.onRefreshAllForTest = { rescheduleTick ->
+            synchronized(refreshFlags) { refreshFlags += rescheduleTick }
+        }
+
+        fun sendAndAssertSingleRefresh(action: String) {
+            synchronized(refreshFlags) { refreshFlags.clear() }
+            val latch = CountDownLatch(1)
+            WidgetKit.onAsyncBroadcastFinishedForTest = { latch.countDown() }
+            provider.onReceive(app, Intent(app, FocusWidgetProvider::class.java).setAction(action))
+            assertTrue("Broadcast $action timed out", latch.await(5, TimeUnit.SECONDS))
+            WidgetKit.onAsyncBroadcastFinishedForTest = null
+            synchronized(refreshFlags) {
+                assertEquals("Action $action must trigger exactly one widget refresh", 1, refreshFlags.size)
+                assertFalse("Action $action must not reschedule tick alarm", refreshFlags.single())
+            }
+        }
+
+        sendAndAssertSingleRefresh(FocusWidgetProvider.ACTION_START)
+        sendAndAssertSingleRefresh(FocusWidgetProvider.ACTION_TOGGLE_PAUSE)
+        sendAndAssertSingleRefresh(FocusWidgetProvider.ACTION_STOP)
     }
 }
