@@ -95,6 +95,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
 import app.goke.core.todo.Bucket
 import app.goke.core.todo.QuickAdd
 import app.goke.core.todo.QuickAddConfig
@@ -126,6 +127,7 @@ import app.goke.ui.icons.NotificationsNone
 import app.goke.ui.icons.OpenInFull
 import app.goke.ui.icons.Repeat
 import app.goke.ui.icons.School
+import app.goke.ui.icons.Widgets
 import app.goke.ui.reduceMotion
 import app.goke.ui.settingsState
 import app.goke.ui.theme.MintTheme
@@ -135,7 +137,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 
 /** 工具栏就地展开的选择面板（不弹浮层，键盘不动）。 */
-internal enum class QuickPanel { LIST, TAG, COURSE }
+internal enum class QuickPanel { LIST, TAG, COURSE, TEMPLATE }
 
 /** 优先级档位的快捷语法文字：`!高` / `!中` / `!低`，与 [QuickAdd] 的解析口径一致。 */
 internal fun priorityToken(v: Int): Int =
@@ -529,6 +531,29 @@ internal fun QuickAddSheet(
                     rewrite(kinds, add)
                 },
                 onCreateList = { creatingList = true },
+                onInstantiateTemplate = { tpl ->
+                    if (!submitted) {
+                        submitted = true
+                        val ms = System.currentTimeMillis()
+                        val desc = resources.getString(R.string.template_instantiated_desc, tpl.name)
+                        val cs =
+                            app.goke.core.change.Edits.instantiateTemplate(
+                                s = snap,
+                                template = tpl,
+                                description = desc,
+                                now = ms,
+                                listIdOverride = effectiveDefaultListId,
+                            )
+                        actions.feedback(FeedbackEvent.SUCCESS)
+                        actions.commit(
+                            cs,
+                            resources.getString(R.string.template_instantiated_toast, tpl.name),
+                            undoable = true,
+                        )
+                        clearDraft()
+                        onDismiss()
+                    }
+                },
             )
         }
     }
@@ -620,6 +645,7 @@ internal fun QuickAddComposer(
     onClearPanelRemind: (() -> Unit)? = null,
     onDismissToken: ((QuickToken) -> Unit)? = null,
     onCreateList: (() -> Unit)? = null,
+    onInstantiateTemplate: ((TaskTemplate) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
@@ -816,6 +842,7 @@ internal fun QuickAddComposer(
             QuickPanel.LIST -> QuickPanel.LIST
             QuickPanel.TAG -> QuickPanel.TAG
             QuickPanel.COURSE -> if (linkedCourse == null && activeCourses.isNotEmpty()) QuickPanel.COURSE else null
+            QuickPanel.TEMPLATE -> if (onInstantiateTemplate != null) QuickPanel.TEMPLATE else null
             null -> null
         }
     val reduce = reduceMotion()
@@ -1008,6 +1035,52 @@ internal fun QuickAddComposer(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            QuickPanel.TEMPLATE -> {
+                val savedTemplates = remember(snap.taskTemplates) { snap.taskTemplates.sortedByDescending { it.updatedAt } }
+                val starterTemplates = remember(resources) { starterTaskTemplates(resources) }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 216.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (savedTemplates.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.template_section_saved),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                        savedTemplates.forEach { tpl ->
+                            QuickTemplateOptionRow(
+                                template = tpl,
+                                onClick = {
+                                    onToolPanelChange(null)
+                                    onInstantiateTemplate?.invoke(tpl)
+                                },
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.template_section_starter),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                    starterTemplates.forEach { tpl ->
+                        QuickTemplateOptionRow(
+                            template = tpl,
+                            onClick = {
+                                onToolPanelChange(null)
+                                onInstantiateTemplate?.invoke(tpl)
+                            },
+                        )
                     }
                 }
             }
@@ -1334,6 +1407,21 @@ internal fun QuickAddComposer(
                     onClick = { onToolPanelChange(if (toolPanel == QuickPanel.COURSE) null else QuickPanel.COURSE) },
                 )
             }
+
+            if (onInstantiateTemplate != null) {
+                val templateActive = toolPanel == QuickPanel.TEMPLATE
+                val templateTint by animateColorAsState(
+                    if (templateActive) scheme.primary else scheme.onSurfaceVariant,
+                    MintTheme.fastEffects(),
+                    label = "quick-template-tint",
+                )
+                QuickComposerIconBtn(
+                    icon = Icons.Rounded.Widgets,
+                    contentDescription = stringResource(R.string.template_pick_action),
+                    tint = templateTint,
+                    onClick = { onToolPanelChange(if (toolPanel == QuickPanel.TEMPLATE) null else QuickPanel.TEMPLATE) },
+                )
+            }
         }
 
         val sendTint by animateColorAsState(
@@ -1355,6 +1443,52 @@ internal fun QuickAddComposer(
                 null,
                 tint = sendTint,
                 modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickTemplateOptionRow(
+    template: TaskTemplate,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val subtitle =
+        template.subtaskTitles
+            .takeIf { it.isNotEmpty() }
+            ?.let { stringResource(R.string.template_subtask_count, it.size) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .mintClickable(pressedScale = 0.98f, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            Icons.Rounded.Widgets,
+            null,
+            tint = scheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = template.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

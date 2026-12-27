@@ -100,6 +100,7 @@ private fun entityName(
             EntityType.TASK -> R.string.entity_task
             EntityType.LIST -> R.string.entity_list
             EntityType.FOCUS_SESSION -> R.string.entity_focus_session
+            EntityType.TASK_TEMPLATE -> R.string.entity_task_template
         },
     )
 

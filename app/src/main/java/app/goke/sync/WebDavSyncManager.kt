@@ -661,6 +661,7 @@ class WebDavSyncManager(
                     tasks = snapshot.tasks.sortedBy { it.id },
                     lists = snapshot.lists.sortedBy { it.id },
                     focusSessions = snapshot.focusSessions.sortedBy { it.id },
+                    taskTemplates = snapshot.taskTemplates.sortedBy { it.id },
                 )
             val digest = MessageDigest.getInstance("SHA-256")
             val bytes = MintJson.encodeToString(Snapshot.serializer(), canonical).toByteArray(Charsets.UTF_8)

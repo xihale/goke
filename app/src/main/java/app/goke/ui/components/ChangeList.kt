@@ -84,6 +84,7 @@ private fun entityLabel(t: EntityType): Int =
         EntityType.LIST -> R.string.entity_list
         EntityType.SEMESTER -> R.string.entity_semester
         EntityType.FOCUS_SESSION -> R.string.entity_focus_session
+        EntityType.TASK_TEMPLATE -> R.string.entity_task_template
     }
 
 private fun fieldValue(
