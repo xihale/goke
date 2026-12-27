@@ -73,6 +73,7 @@ import app.goke.R
 import app.goke.core.change.Edits
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.todo.Bucket
 import app.goke.core.todo.TaskLogic
@@ -102,6 +103,7 @@ import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.History
 import app.goke.ui.icons.LocalOffer
 import app.goke.ui.icons.OpenInFull
+import app.goke.ui.icons.Widgets
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.liveSnapshot
 import app.goke.ui.peek
@@ -155,6 +157,9 @@ fun TodoScreen() {
     var managingList by remember { mutableStateOf<TaskList?>(null) }
     var renamingList by remember { mutableStateOf<TaskList?>(null) }
     var deletingList by remember { mutableStateOf<TaskList?>(null) }
+    var templateSheetOpen by remember { mutableStateOf(false) }
+    var renamingTemplate by remember { mutableStateOf<TaskTemplate?>(null) }
+    var savingStarterTemplate by remember { mutableStateOf<TaskTemplate?>(null) }
     var focusSubAddFor by remember { mutableStateOf<String?>(null) }
     val searchFocus = remember { FocusRequester() }
     var bulkBarHeight by remember { mutableIntStateOf(0) }
@@ -556,6 +561,10 @@ fun TodoScreen() {
                     onEnterSelect = onEnterSelect,
                     onOpenFocusStats = { nav.push(Route.FocusStats) },
                     onOpenGlobalSearch = { nav.openGlobalSearch() },
+                    onOpenTemplates = {
+                        quickAddOpen = false
+                        templateSheetOpen = true
+                    },
                 )
             }
             item(key = "filters", contentType = "filters") {
@@ -877,6 +886,89 @@ fun TodoScreen() {
             onDismiss = { deletingList = null },
         )
     }
+    if (templateSheetOpen) {
+        TaskTemplateLibrarySheet(
+            savedTemplates = snap.taskTemplates,
+            onInstantiate = { tpl ->
+                val nowMs = System.currentTimeMillis()
+                val desc = resources.getString(R.string.template_instantiated_desc, tpl.name)
+                val cs =
+                    Edits.instantiateTemplate(
+                        s = snap,
+                        template = tpl,
+                        description = desc,
+                        now = nowMs,
+                        listIdOverride = listFilter,
+                    )
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.commit(
+                    cs,
+                    resources.getString(R.string.template_instantiated_toast, tpl.name),
+                    undoable = true,
+                )
+                templateSheetOpen = false
+            },
+            onRename = { tpl -> renamingTemplate = tpl },
+            onDelete = { tpl ->
+                val nowMs = System.currentTimeMillis()
+                actions.feedback(FeedbackEvent.DELETE)
+                actions.commit(
+                    Edits.delete(snap, tpl, resources.getString(R.string.template_deleted_desc, tpl.name), nowMs),
+                    resources.getString(R.string.template_deleted_toast, tpl.name),
+                    undoable = true,
+                )
+            },
+            onSaveStarter = { tpl -> savingStarterTemplate = tpl },
+            onDismiss = { templateSheetOpen = false },
+        )
+    }
+    renamingTemplate?.let { target ->
+        TemplateNameDialog(
+            title = stringResource(R.string.template_rename_title),
+            confirmLabel = stringResource(R.string.save),
+            initialName = target.name,
+            onConfirm = { trimmed ->
+                if (trimmed != target.name) {
+                    val nowMs = System.currentTimeMillis()
+                    val updated = target.copy(name = trimmed, updatedAt = nowMs)
+                    actions.feedback(FeedbackEvent.SOFT_TICK)
+                    actions.commit(
+                        Edits.save(snap, updated, resources.getString(R.string.template_renamed_desc, trimmed), nowMs),
+                        resources.getString(R.string.template_renamed_toast, trimmed),
+                        undoable = true,
+                    )
+                }
+            },
+            onDismiss = { renamingTemplate = null },
+        )
+    }
+    savingStarterTemplate?.let { starter ->
+        TemplateNameDialog(
+            title = stringResource(R.string.template_save_starter_title),
+            confirmLabel = stringResource(R.string.template_save_confirm),
+            initialName = starter.name,
+            onConfirm = { trimmed ->
+                val nowMs = System.currentTimeMillis()
+                val saved =
+                    starter.copy(
+                        id =
+                            app.goke.core.util.Ids
+                                .next(),
+                        name = trimmed,
+                        title = trimmed,
+                        updatedAt = nowMs,
+                        deletedAt = null,
+                    )
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.commit(
+                    Edits.save(snap, saved, resources.getString(R.string.template_saved_desc, trimmed), nowMs),
+                    resources.getString(R.string.template_saved_toast, trimmed),
+                    undoable = true,
+                )
+            },
+            onDismiss = { savingStarterTemplate = null },
+        )
+    }
 }
 
 @Composable
@@ -893,6 +985,7 @@ private fun TodoTopBar(
     onEnterSelect: () -> Unit,
     onOpenFocusStats: () -> Unit,
     onOpenGlobalSearch: () -> Unit,
+    onOpenTemplates: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
@@ -964,6 +1057,9 @@ private fun TodoTopBar(
                                 },
                     )
                 }
+            }
+            IconButton(onClick = onOpenTemplates) {
+                Icon(Icons.Rounded.Widgets, stringResource(R.string.template_manage_title))
             }
             IconButton(onClick = onOpenFocusStats) {
                 Icon(Icons.Rounded.History, stringResource(R.string.focus_stats_title))

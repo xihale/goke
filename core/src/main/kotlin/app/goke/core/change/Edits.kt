@@ -7,6 +7,7 @@ import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
 import app.goke.core.todo.TaskLogic
 import app.goke.core.util.IdGenerator
 import app.goke.core.util.Ids
@@ -64,6 +65,7 @@ object Edits {
 
             is TaskList -> {
                 live.tasks.filter { it.listId == r.id }.forEach { changes += Change.Modify(it, it.copy(listId = null)) }
+                live.taskTemplates.filter { it.listId == r.id }.forEach { changes += Change.Modify(it, it.copy(listId = null)) }
             }
 
             else -> {}
@@ -193,6 +195,193 @@ object Edits {
         changes += Change.Add(newSem)
         live.courses.filter { it.semesterId == from.id }.forEach {
             changes += Change.Add(it.copy(id = ids.next(), semesterId = newSem.id, updatedAt = now))
+        }
+        return ChangeSet(ids.next(), description, Source.MANUAL, now, changes)
+    }
+
+    /**
+     * 将待办及其一层子任务保存为可复用模板。
+     * 自动清除完成态、放弃态、固定日期、排期时间块与本地附件，保留可复用元数据与子任务顺序。
+     */
+    fun saveAsTemplate(
+        s: Snapshot,
+        task: Task,
+        templateName: String,
+        description: String,
+        now: Long,
+        ids: IdGenerator = Ids,
+        subtaskTitlesOverride: List<String>? = null,
+    ): ChangeSet {
+        val live = s.live()
+        val orderedSubtasks =
+            (subtaskTitlesOverride ?: TaskLogic.subtasks(live.tasks, task.id).map { it.title })
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        val normalizedReminders = task.effectiveRemindMinutes
+        val cleanTitle = task.title.trim()
+        val resolvedName = templateName.trim().ifEmpty { cleanTitle }
+        val template =
+            TaskTemplate(
+                id = ids.next(),
+                name = resolvedName,
+                title = cleanTitle.ifEmpty { resolvedName },
+                note = task.note,
+                listId = task.listId,
+                tags = task.tags,
+                priority = task.priority.coerceIn(0, 3),
+                estimateMinutes = task.estimateMinutes,
+                courseId = task.courseId,
+                dueBeforeNextClass = task.courseId != null && task.dueBeforeNextClass,
+                remindMinutesList = normalizedReminders,
+                remindPersistent = task.remindPersistent && normalizedReminders.isNotEmpty(),
+                important = task.important,
+                subtaskTitles = orderedSubtasks,
+                source = Source.MANUAL,
+                updatedAt = now,
+            )
+        return ChangeSet(ids.next(), description, Source.MANUAL, now, listOf(Change.Add(template)))
+    }
+
+    /**
+     * 从模板原子实例化父待办及其全部一层子任务（全新 ID、未完成、无固定日期与附件），支持单步撤销。
+     * 若模板引用的清单或课程已不存在，自动清空该引用以避免悬空外键。
+     */
+    fun instantiateTemplate(
+        s: Snapshot,
+        template: TaskTemplate,
+        description: String,
+        now: Long,
+        ids: IdGenerator = Ids,
+        listIdOverride: String? = null,
+    ): ChangeSet {
+        val live = s.live()
+        val resolvedListId =
+            when {
+                listIdOverride != null -> listIdOverride.takeIf { id -> live.lists.any { it.id == id } }
+                template.listId != null -> template.listId.takeIf { id -> live.lists.any { it.id == id } }
+                else -> null
+            }
+        val resolvedCourseId = template.courseId?.takeIf { id -> live.courses.any { it.id == id } }
+        val reminders = template.effectiveRemindMinutes
+        val parentId = ids.next()
+        val parent =
+            Task(
+                id = parentId,
+                title = template.title.trim().ifEmpty { template.name.trim() },
+                note = template.note,
+                listId = resolvedListId,
+                tags = template.tags,
+                priority = template.priority.coerceIn(0, 3),
+                startDate = null,
+                due = null,
+                dueHasTime = false,
+                estimateMinutes = template.estimateMinutes,
+                done = false,
+                doneAt = null,
+                dropped = false,
+                parentId = null,
+                repeat = null,
+                remindMinutes = reminders.firstOrNull(),
+                remindPersistent = template.remindPersistent && reminders.isNotEmpty(),
+                courseId = resolvedCourseId,
+                dueBeforeNextClass = resolvedCourseId != null && template.dueBeforeNextClass,
+                blockStart = null,
+                blockMinutes = null,
+                source = Source.MANUAL,
+                attachments = emptyList(),
+                updatedAt = now,
+                remindMinutesList = reminders,
+                important = template.important,
+            )
+        val changes = mutableListOf<Change>(Change.Add(parent))
+        template.subtaskTitles
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .forEachIndexed { idx, subTitle ->
+                changes +=
+                    Change.Add(
+                        Task(
+                            id = ids.next(),
+                            title = subTitle,
+                            listId = resolvedListId,
+                            done = false,
+                            doneAt = null,
+                            dropped = false,
+                            parentId = parentId,
+                            sortOrder = idx + 1,
+                            source = Source.MANUAL,
+                            updatedAt = now,
+                        ),
+                    )
+            }
+        return ChangeSet(ids.next(), description, Source.MANUAL, now, changes)
+    }
+
+    /**
+     * 原子复制待办及其一层子任务：生成全新 ID，清除完成与放弃状态，支持单步撤销。
+     */
+    fun duplicateTask(
+        s: Snapshot,
+        task: Task,
+        description: String,
+        now: Long,
+        ids: IdGenerator = Ids,
+        subtaskTitlesOverride: List<String>? = null,
+    ): ChangeSet {
+        val live = s.live()
+        val clonedId = ids.next()
+        val cloned =
+            task.copy(
+                id = clonedId,
+                done = false,
+                doneAt = null,
+                dropped = false,
+                attachments = emptyList(),
+                updatedAt = now,
+                deletedAt = null,
+            )
+        val changes = mutableListOf<Change>(Change.Add(cloned))
+        if (task.parentId == null) {
+            if (subtaskTitlesOverride != null) {
+                subtaskTitlesOverride
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .forEachIndexed { idx, subTitle ->
+                        changes +=
+                            Change.Add(
+                                Task(
+                                    id = ids.next(),
+                                    title = subTitle,
+                                    listId = cloned.listId,
+                                    done = false,
+                                    doneAt = null,
+                                    dropped = false,
+                                    parentId = clonedId,
+                                    sortOrder = idx + 1,
+                                    source = Source.MANUAL,
+                                    updatedAt = now,
+                                ),
+                            )
+                    }
+            } else {
+                TaskLogic.subtasks(live.tasks, task.id).forEachIndexed { idx, sub ->
+                    changes +=
+                        Change.Add(
+                            sub.copy(
+                                id = ids.next(),
+                                listId = cloned.listId,
+                                done = false,
+                                doneAt = null,
+                                dropped = false,
+                                parentId = clonedId,
+                                sortOrder = idx + 1,
+                                attachments = emptyList(),
+                                updatedAt = now,
+                                deletedAt = null,
+                            ),
+                        )
+                }
+            }
         }
         return ChangeSet(ids.next(), description, Source.MANUAL, now, changes)
     }

@@ -247,6 +247,7 @@ fun MintEditorScreen(
     guardBack: Boolean = true,
     interceptCleanBack: Boolean = false,
     extraActions: @Composable RowScope.() -> Unit = {},
+    menuItems: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
     deleteTitle: String? = null,
     deleteText: String = stringResource(R.string.delete_to_trash_hint),
     deleteConfirmLabel: String = stringResource(R.string.delete),
@@ -295,21 +296,25 @@ fun MintEditorScreen(
             ) {
                 Text(confirmLabel)
             }
-            if (onDelete != null) {
+            if (onDelete != null || menuItems != null) {
                 Box {
                     IconButton(onClick = { pageMenu = true }) {
                         Icon(Icons.Rounded.MoreVert, stringResource(R.string.more_options))
                     }
                     val menuColor = (app.goke.ui.theme.LocalOpaqueColorScheme.current ?: MaterialTheme.colorScheme).surfaceContainer
+                    // ui-lint-ok: 详情编辑页溢出菜单（保存为模板 / 复制 / 删除）
                     DropdownMenu(pageMenu, { pageMenu = false }, containerColor = menuColor, properties = noFocusPopup) {
-                        DropdownMenuItem(
-                            text = { Text(deleteConfirmLabel) },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
-                            onClick = {
-                                pageMenu = false
-                                confirmDelete = true
-                            },
-                        )
+                        menuItems?.invoke(this) { pageMenu = false }
+                        if (onDelete != null) {
+                            DropdownMenuItem(
+                                text = { Text(deleteConfirmLabel) },
+                                leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                                onClick = {
+                                    pageMenu = false
+                                    confirmDelete = true
+                                },
+                            )
+                        }
                     }
                 }
             }

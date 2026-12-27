@@ -9,6 +9,7 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
 
 /**
  * Deterministic LWW merge result between a local snapshot (+ pending purge tombstones)
@@ -168,6 +169,7 @@ object SnapshotMerger {
             local.tasks.isEmpty() &&
             local.lists.isEmpty() &&
             local.focusSessions.isEmpty() &&
+            local.taskTemplates.isEmpty() &&
             local.semesters.size <= 1
 
     private fun buildSnapshot(records: Collection<Record>): Snapshot {
@@ -178,6 +180,7 @@ object SnapshotMerger {
         val tasks = ArrayList<Task>()
         val lists = ArrayList<TaskList>()
         val focusSessions = ArrayList<FocusSession>()
+        val taskTemplates = ArrayList<TaskTemplate>()
         for (r in records) {
             when (r) {
                 is Semester -> semesters.add(r)
@@ -187,8 +190,9 @@ object SnapshotMerger {
                 is Task -> tasks.add(r)
                 is TaskList -> lists.add(r)
                 is FocusSession -> focusSessions.add(r)
+                is TaskTemplate -> taskTemplates.add(r)
             }
         }
-        return Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions)
+        return Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions, taskTemplates)
     }
 }

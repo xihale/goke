@@ -16,6 +16,7 @@ data class Snapshot(
     val tasks: List<Task> = emptyList(),
     val lists: List<TaskList> = emptyList(),
     val focusSessions: List<FocusSession> = emptyList(),
+    val taskTemplates: List<TaskTemplate> = emptyList(),
 ) {
     val currentSemester: Semester?
         get() =
@@ -56,7 +57,8 @@ data class Snapshot(
             events.any { it.deletedAt != null } ||
             tasks.any { it.deletedAt != null } ||
             lists.any { it.deletedAt != null } ||
-            focusSessions.any { it.deletedAt != null }
+            focusSessions.any { it.deletedAt != null } ||
+            taskTemplates.any { it.deletedAt != null }
     }
 
     fun live(): Snapshot =
@@ -71,6 +73,7 @@ data class Snapshot(
                 tasks.filter { it.deletedAt == null },
                 lists.filter { it.deletedAt == null },
                 focusSessions.filter { it.deletedAt == null },
+                taskTemplates.filter { it.deletedAt == null },
             )
         }
 
@@ -81,7 +84,7 @@ data class Snapshot(
 
     /** 按 id 懒建索引，首次 [find] 后 O(1) 命中。声明在类体中，不参与 data class 相等性、copy 与序列化。 */
     private val byId: Map<String, Record> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val total = semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size
+        val total = semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size + taskTemplates.size
         if (total == 0) {
             emptyMap()
         } else {
@@ -93,12 +96,13 @@ data class Snapshot(
                 for (r in tasks) putIfAbsent(r.id, r)
                 for (r in lists) putIfAbsent(r.id, r)
                 for (r in focusSessions) putIfAbsent(r.id, r)
+                for (r in taskTemplates) putIfAbsent(r.id, r)
             }
         }
     }
 
     fun allRecords(): List<Record> {
-        val out = ArrayList<Record>(semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size)
+        val out = ArrayList<Record>(semesters.size + courses.size + exceptions.size + events.size + tasks.size + lists.size + focusSessions.size + taskTemplates.size)
         out.addAll(semesters)
         out.addAll(courses)
         out.addAll(exceptions)
@@ -106,6 +110,7 @@ data class Snapshot(
         out.addAll(tasks)
         out.addAll(lists)
         out.addAll(focusSessions)
+        out.addAll(taskTemplates)
         return out
     }
 
@@ -121,6 +126,7 @@ data class Snapshot(
             is Task -> copy(tasks = tasks.upsert(r))
             is TaskList -> copy(lists = lists.upsert(r))
             is FocusSession -> copy(focusSessions = focusSessions.upsert(r))
+            is TaskTemplate -> copy(taskTemplates = taskTemplates.upsert(r))
         }
 
     /** 物理移除（仅用于撤销「新增」）。 */
@@ -133,6 +139,7 @@ data class Snapshot(
             is Task -> copy(tasks = tasks.filterNot { it.id == r.id })
             is TaskList -> copy(lists = lists.filterNot { it.id == r.id })
             is FocusSession -> copy(focusSessions = focusSessions.filterNot { it.id == r.id })
+            is TaskTemplate -> copy(taskTemplates = taskTemplates.filterNot { it.id == r.id })
         }
 
     /** 批量插入或替换（按 id），仅对涉及的实体类型物化一次 LinkedHashMap，保持原顺序语义。 */
@@ -164,6 +171,7 @@ data class Snapshot(
         private var tasks: LinkedHashMap<String, Task>? = null
         private var lists: LinkedHashMap<String, TaskList>? = null
         private var focusSessions: LinkedHashMap<String, FocusSession>? = null
+        private var taskTemplates: LinkedHashMap<String, TaskTemplate>? = null
 
         private fun <T : Record> List<T>.toLinkedMap(): LinkedHashMap<String, T> {
             val map = LinkedHashMap<String, T>((size * 4) / 3 + 1)
@@ -187,6 +195,8 @@ data class Snapshot(
 
         private fun focusSessionsMap(): LinkedHashMap<String, FocusSession> = focusSessions ?: base.focusSessions.toLinkedMap().also { focusSessions = it }
 
+        private fun taskTemplatesMap(): LinkedHashMap<String, TaskTemplate> = taskTemplates ?: base.taskTemplates.toLinkedMap().also { taskTemplates = it }
+
         fun put(r: Record) {
             when (r) {
                 is Semester -> semestersMap()[r.id] = r
@@ -196,6 +206,7 @@ data class Snapshot(
                 is Task -> tasksMap()[r.id] = r
                 is TaskList -> listsMap()[r.id] = r
                 is FocusSession -> focusSessionsMap()[r.id] = r
+                is TaskTemplate -> taskTemplatesMap()[r.id] = r
             }
         }
 
@@ -208,11 +219,12 @@ data class Snapshot(
                 is Task -> tasksMap().remove(r.id)
                 is TaskList -> listsMap().remove(r.id)
                 is FocusSession -> focusSessionsMap().remove(r.id)
+                is TaskTemplate -> taskTemplatesMap().remove(r.id)
             }
         }
 
         internal fun build(): Snapshot {
-            if (semesters == null && courses == null && exceptions == null && events == null && tasks == null && lists == null && focusSessions == null) {
+            if (semesters == null && courses == null && exceptions == null && events == null && tasks == null && lists == null && focusSessions == null && taskTemplates == null) {
                 return base
             }
             return Snapshot(
@@ -223,6 +235,7 @@ data class Snapshot(
                 tasks = tasks?.values?.let(::ArrayList) ?: base.tasks,
                 lists = lists?.values?.let(::ArrayList) ?: base.lists,
                 focusSessions = focusSessions?.values?.let(::ArrayList) ?: base.focusSessions,
+                taskTemplates = taskTemplates?.values?.let(::ArrayList) ?: base.taskTemplates,
             )
         }
     }
@@ -234,7 +247,7 @@ data class Snapshot(
 }
 
 /** 实体类型名（用于变更集展示）。 */
-enum class EntityType { SEMESTER, COURSE, EXCEPTION, EVENT, TASK, LIST, FOCUS_SESSION }
+enum class EntityType { SEMESTER, COURSE, EXCEPTION, EVENT, TASK, LIST, FOCUS_SESSION, TASK_TEMPLATE }
 
 val Record.entityType: EntityType
     get() =
@@ -246,6 +259,7 @@ val Record.entityType: EntityType
             is Task -> EntityType.TASK
             is TaskList -> EntityType.LIST
             is FocusSession -> EntityType.FOCUS_SESSION
+            is TaskTemplate -> EntityType.TASK_TEMPLATE
         }
 
 val Record.displayTitle: String
@@ -277,5 +291,9 @@ val Record.displayTitle: String
 
             is FocusSession -> {
                 "${focusedMinutes}m"
+            }
+
+            is TaskTemplate -> {
+                name
             }
         }

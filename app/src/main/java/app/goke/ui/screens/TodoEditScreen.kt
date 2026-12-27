@@ -140,12 +140,14 @@ import app.goke.ui.components.rememberNoFocusPopup
 import app.goke.ui.dueLabel
 import app.goke.ui.hm
 import app.goke.ui.icons.Checklist
+import app.goke.ui.icons.ContentCopy
 import app.goke.ui.icons.Flag
 import app.goke.ui.icons.Image
 import app.goke.ui.icons.LocalOffer
 import app.goke.ui.icons.Schedule
 import app.goke.ui.icons.School
 import app.goke.ui.icons.UploadFile
+import app.goke.ui.icons.Widgets
 import app.goke.ui.icons.Work
 import app.goke.ui.liveSnapshot
 import app.goke.ui.monthDayWeekday
@@ -399,6 +401,7 @@ fun TodoEditScreen(
         }
     var timeSheet by remember { mutableStateOf(false) }
     var creatingList by remember { mutableStateOf(false) }
+    var savingTemplate by remember { mutableStateOf(false) }
     var newSub by remember { mutableStateOf("") }
     var subReset by remember { mutableIntStateOf(0) }
     val existingSubs =
@@ -848,6 +851,49 @@ fun TodoEditScreen(
             tags.isNotEmpty() || newTag.isNotBlank() || !pendingListName.isNullOrBlank()
     val dirty = if (existing != null) hasChanges else hasDraftContent
 
+    fun currentSubtaskTitles(): List<String> =
+        if (existing != null) {
+            buildList {
+                existingSubs.forEach { sub ->
+                    val edited = (pendingSubEdits[sub.id] ?: sub.title).trim()
+                    if (edited.isNotEmpty()) add(edited)
+                }
+                val subTrimmed = newSub.trim()
+                if (subTrimmed.isNotEmpty()) add(subTrimmed)
+            }
+        } else {
+            buildList {
+                draftSubs.forEach { d ->
+                    val t = d.title.trim()
+                    if (t.isNotEmpty()) add(t)
+                }
+                val subTrimmed = newSub.trim()
+                if (subTrimmed.isNotEmpty()) add(subTrimmed)
+            }
+        }
+
+    fun currentEditorTask(): Task {
+        val cleanTags = appendTagIfAbsent(tags, newTag)
+        val currentReminders = effectiveRemindList
+        val base =
+            existing ?: Task(
+                id = Ids.next(),
+                title = title,
+            )
+        return base.copy(
+            title = title,
+            note = note.trim(),
+            listId = listId,
+            tags = cleanTags,
+            priority = priority,
+            remindMinutes = currentReminders.firstOrNull(),
+            remindMinutesList = currentReminders,
+            remindPersistent = effectivePersistent,
+            courseId = linkedCourseId,
+            dueBeforeNextClass = linkedCourseId != null && dueBeforeNextClass,
+        )
+    }
+
     MintEditorScreen(
         title = "",
         dirty = dirty,
@@ -873,6 +919,53 @@ fun TodoEditScreen(
                 )
             }
         },
+        menuItems =
+            if (existing != null || title.isNotBlank()) {
+                { dismiss ->
+                    if (title.isNotBlank()) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(stringResource(R.string.template_save_action)) },
+                            leadingIcon = { Icon(Icons.Rounded.Widgets, null) },
+                            onClick = {
+                                dismiss()
+                                savingTemplate = true
+                            },
+                        )
+                    }
+                    if (existing != null) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(stringResource(R.string.template_duplicate_action)) },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                            onClick = {
+                                dismiss()
+                                if (!committed) {
+                                    committed = true
+                                    val ms = System.currentTimeMillis()
+                                    val sourceTask = currentEditorTask()
+                                    val desc = resources.getString(R.string.template_duplicated_desc, sourceTask.title)
+                                    val cs =
+                                        Edits.duplicateTask(
+                                            s = snap,
+                                            task = sourceTask,
+                                            description = desc,
+                                            now = ms,
+                                            subtaskTitlesOverride = currentSubtaskTitles(),
+                                        )
+                                    actions.feedback(FeedbackEvent.SUCCESS)
+                                    actions.commit(
+                                        cs,
+                                        resources.getString(R.string.template_duplicated_toast, sourceTask.title),
+                                        undoable = true,
+                                    )
+                                    onBack()
+                                }
+                            },
+                        )
+                    }
+                }
+            } else {
+                null
+            },
         deleteTitle = existing?.let { stringResource(R.string.delete_task_title, it.title) },
         onDelete =
             if (existing != null) {
@@ -1852,6 +1945,35 @@ fun TodoEditScreen(
                 }
             }
         }
+    }
+
+    if (savingTemplate) {
+        TemplateNameDialog(
+            title = stringResource(R.string.template_save_title),
+            confirmLabel = stringResource(R.string.template_save_confirm),
+            initialName = title,
+            onConfirm = { tplName ->
+                val ms = System.currentTimeMillis()
+                val sourceTask = currentEditorTask()
+                val desc = resources.getString(R.string.template_saved_desc, tplName)
+                val cs =
+                    Edits.saveAsTemplate(
+                        s = snap,
+                        task = sourceTask,
+                        templateName = tplName,
+                        description = desc,
+                        now = ms,
+                        subtaskTitlesOverride = currentSubtaskTitles(),
+                    )
+                actions.feedback(FeedbackEvent.SUCCESS)
+                actions.commit(
+                    cs,
+                    resources.getString(R.string.template_saved_toast, tplName),
+                    undoable = true,
+                )
+            },
+            onDismiss = { savingTemplate = false },
+        )
     }
 
     if (timeSheet) {

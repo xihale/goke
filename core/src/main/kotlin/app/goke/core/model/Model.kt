@@ -327,6 +327,40 @@ data class Task(
     ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
 }
 
+/** 可复用的待办模板：保留标题、备注、清单、标签、优先级、估时、课程关联、提醒、重要标记与一层子任务顺序，不记录完成态、固定日期与附件。 */
+@Serializable
+@SerialName("taskTemplate")
+data class TaskTemplate(
+    override val id: String,
+    val name: String,
+    val title: String,
+    val note: String = "",
+    val listId: String? = null,
+    val tags: List<String> = emptyList(),
+    /** 0 无 / 1 低 / 2 中 / 3 高 */
+    val priority: Int = 0,
+    val estimateMinutes: Int? = null,
+    val courseId: String? = null,
+    val dueBeforeNextClass: Boolean = false,
+    val remindMinutesList: List<Int> = emptyList(),
+    val remindPersistent: Boolean = false,
+    val important: Boolean = false,
+    /** 一层子任务标题列表（按顺序）。 */
+    val subtaskTitles: List<String> = emptyList(),
+    val source: Source = Source.MANUAL,
+    override val updatedAt: Long = 0,
+    override val deletedAt: Long? = null,
+    override val userId: String? = null,
+) : Record {
+    val effectiveRemindMinutes: List<Int>
+        get() = Reminders.normalize(null, remindMinutesList)
+
+    override fun withMeta(
+        updatedAt: Long,
+        deletedAt: Long?,
+    ) = copy(updatedAt = updatedAt, deletedAt = deletedAt)
+}
+
 @Serializable
 enum class FocusMode { POMODORO, STOPWATCH }
 

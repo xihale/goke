@@ -9,6 +9,7 @@ import app.goke.core.model.Record
 import app.goke.core.model.Semester
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
 import app.goke.core.model.displayTitle
 import app.goke.core.model.entityType
 import app.goke.core.time.WeekSets
@@ -140,6 +141,18 @@ object ChangeViews {
                     FieldKey.CATEGORY to r.mode.name,
                     FieldKey.DONE to r.status.name,
                 )
+            }
+
+            is TaskTemplate -> {
+                listOf(
+                    FieldKey.NAME to r.name,
+                    FieldKey.NOTE to r.note,
+                    FieldKey.LIST to (r.listId ?: ""),
+                    FieldKey.PRIORITY to r.priority.toString(),
+                    FieldKey.ESTIMATE to (r.estimateMinutes?.toString() ?: ""),
+                    FieldKey.REMIND to r.effectiveRemindMinutes.joinToString(","),
+                    FieldKey.TAGS to r.tags.joinToString(","),
+                ).filter { it.second.isNotEmpty() }
             }
         }
 }

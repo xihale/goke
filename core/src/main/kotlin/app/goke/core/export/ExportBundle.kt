@@ -9,6 +9,7 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Task
 import app.goke.core.model.TaskList
+import app.goke.core.model.TaskTemplate
 import app.goke.core.model.isSafeAttachmentFileName
 import app.goke.core.util.MintJson
 import kotlinx.serialization.Serializable
@@ -147,6 +148,7 @@ data class ExportBundle(
             val tasks = mutableListOf<Task>()
             val lists = mutableListOf<TaskList>()
             val focusSessions = mutableListOf<FocusSession>()
+            val taskTemplates = mutableListOf<TaskTemplate>()
             for (el in root.getValue("records").jsonArray) {
                 val rec = runCatching { MintJson.decodeFromJsonElement(Record.serializer(), el) }.getOrNull() ?: continue
                 when (rec) {
@@ -157,13 +159,14 @@ data class ExportBundle(
                     is Task -> tasks += rec
                     is TaskList -> lists += rec
                     is FocusSession -> focusSessions += rec
+                    is TaskTemplate -> taskTemplates += rec
                 }
             }
             return ExportBundle(
                 app = "mintcal-web",
                 version = 1,
                 exportedAt = exportedAt,
-                snapshot = Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions),
+                snapshot = Snapshot(semesters, courses, exceptions, events, tasks, lists, focusSessions, taskTemplates),
             )
         }
     }

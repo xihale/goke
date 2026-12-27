@@ -264,7 +264,7 @@ class SnapshotBatchTest {
                 .jsonObject
                 .keys
         assertEquals(
-            setOf("semesters", "courses", "exceptions", "events", "tasks", "lists", "focusSessions"),
+            setOf("semesters", "courses", "exceptions", "events", "tasks", "lists", "focusSessions", "taskTemplates"),
             snapshotKeys,
         )
         val decoded = ExportBundle.fromJson(json)
