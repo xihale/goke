@@ -67,12 +67,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.goke.GokeApp
 import app.goke.R
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.SnapshotDiff
 import app.goke.core.change.Unify
 import app.goke.core.export.BackupArchive
 import app.goke.core.export.BackupArchiveContent
+import app.goke.core.export.BackupArchiveLimitException
 import app.goke.core.export.ExportBundle
 import app.goke.core.export.SharedTimetable
 import app.goke.core.export.SharedTimetableImport
@@ -102,6 +104,7 @@ import app.goke.share.ShareException
 import app.goke.share.Sharing
 import app.goke.share.TimetableShareClient
 import app.goke.share.TimetableShareManager
+import app.goke.ui.Actions
 import app.goke.ui.FeedbackEvent
 import app.goke.ui.LocalActions
 import app.goke.ui.LocalApp
@@ -163,6 +166,8 @@ internal sealed class BackupLoadException(
     cause: Throwable? = null,
 ) : Exception(cause) {
     class TooLarge(
+        val isZip: Boolean = false,
+        val limitKind: BackupArchiveLimitException.LimitKind? = null,
         cause: Throwable? = null,
     ) : BackupLoadException(cause)
 
@@ -218,7 +223,17 @@ internal fun parseBackupArchiveStream(
                     isZip = BackupArchive.isZipHeader(out.toByteArray())
                 }
                 val limit = if (isZip) streamLimit else maxBytes.toLong()
-                if (total > limit) throw BackupLoadException.TooLarge()
+                if (total > limit) {
+                    throw BackupLoadException.TooLarge(
+                        isZip = isZip,
+                        limitKind =
+                            if (isZip) {
+                                BackupArchiveLimitException.LimitKind.TOTAL_BYTES
+                            } else {
+                                BackupArchiveLimitException.LimitKind.JSON_BYTES
+                            },
+                    )
+                }
             }
             out.toByteArray()
         } catch (e: BackupLoadException) {
@@ -234,6 +249,8 @@ internal fun parseBackupArchiveStream(
         } else {
             BackupArchiveContent(ExportBundle.fromJson(rawBytes.toString(Charsets.UTF_8)))
         }
+    } catch (e: BackupArchiveLimitException) {
+        throw BackupLoadException.TooLarge(isZip = true, limitKind = e.limitKind, cause = e)
     } catch (e: UnsupportedBackupVersionException) {
         throw BackupLoadException.UnsupportedVersion(e.foundVersion, e)
     } catch (e: SerializationException) {
@@ -250,12 +267,145 @@ internal fun backupLoadErrorMessage(
     error: Throwable,
 ): String =
     when (error) {
-        is BackupLoadException.TooLarge -> ctx.getString(R.string.restore_failed_too_large)
-        is BackupLoadException.InvalidFormat -> ctx.getString(R.string.restore_failed_invalid_json)
-        is BackupLoadException.UnsupportedVersion -> ctx.getString(R.string.restore_failed_unsupported_version, error.version)
-        is BackupLoadException.IoError, is IOException -> ctx.getString(R.string.restore_failed_io)
-        else -> ctx.getString(R.string.restore_failed)
+        is BackupLoadException.TooLarge -> {
+            val limitText =
+                when (error.limitKind) {
+                    BackupArchiveLimitException.LimitKind.ENTRIES -> {
+                        ctx.getString(R.string.restore_limit_entries, BackupArchive.MAX_ENTRIES)
+                    }
+
+                    BackupArchiveLimitException.LimitKind.JSON_BYTES -> {
+                        "16 MB"
+                    }
+
+                    BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES -> {
+                        "20 MB"
+                    }
+
+                    BackupArchiveLimitException.LimitKind.TOTAL_BYTES -> {
+                        "200 MB"
+                    }
+
+                    null -> {
+                        if (error.isZip) "200 MB" else "16 MB"
+                    }
+                }
+            ctx.getString(R.string.restore_failed_too_large, limitText)
+        }
+
+        is BackupLoadException.InvalidFormat -> {
+            ctx.getString(R.string.restore_failed_invalid_json)
+        }
+
+        is BackupLoadException.UnsupportedVersion -> {
+            ctx.getString(R.string.restore_failed_unsupported_version, error.version)
+        }
+
+        is BackupLoadException.IoError, is IOException -> {
+            ctx.getString(R.string.restore_failed_io)
+        }
+
+        else -> {
+            ctx.getString(R.string.restore_failed)
+        }
     }
+
+internal data class BackupMergeResult(
+    val changeSet: ChangeSet,
+    val failedAttachments: Int = 0,
+)
+
+internal data class BackupReplaceResult(
+    val failedAttachments: Int = 0,
+)
+
+internal fun writeBackupAttachments(
+    attachments: Map<String, ByteArray>,
+    writeAttachment: (String, ByteArray) -> Boolean,
+): Int {
+    var failed = 0
+    for ((fileName, bytes) in attachments) {
+        if (!writeAttachment(fileName, bytes)) {
+            failed++
+        }
+    }
+    return failed
+}
+
+internal suspend fun executeBackupMerge(
+    ctx: Context,
+    app: GokeApp,
+    actions: Actions,
+    preview: RestorePreview,
+    mergeDescription: String,
+    writeAttachment: (String, ByteArray) -> Boolean = { fileName, bytes ->
+        Attachments.writeBytes(ctx, fileName, bytes)
+    },
+): BackupMergeResult {
+    val current = app.repo.snapshot.value
+    val cs =
+        withContext(Dispatchers.Default) {
+            buildBackupMergeChangeSet(
+                current = current,
+                incoming = preview.bundle.snapshot,
+                description = mergeDescription,
+            )
+        }
+    if (cs.isEmpty) {
+        return BackupMergeResult(changeSet = cs, failedAttachments = 0)
+    }
+    val failedAttachments =
+        if (preview.attachments.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                writeBackupAttachments(preview.attachments, writeAttachment)
+            }
+        } else {
+            0
+        }
+    val toastMsg =
+        if (failedAttachments > 0) {
+            ctx.getString(R.string.restore_merged_partial_attachments_toast, cs.changes.size, failedAttachments)
+        } else {
+            ctx.getString(R.string.restore_merged_toast, cs.changes.size)
+        }
+    actions.commit(
+        cs,
+        toastMsg,
+        undoable = true,
+    )
+    return BackupMergeResult(changeSet = cs, failedAttachments = failedAttachments)
+}
+
+internal suspend fun executeBackupReplace(
+    ctx: Context,
+    app: GokeApp,
+    preview: RestorePreview,
+    skipPreSnapshot: Boolean = false,
+    writeAttachment: (String, ByteArray) -> Boolean = { fileName, bytes ->
+        Attachments.writeBytes(ctx, fileName, bytes)
+    },
+    pruneOrphans: (Snapshot) -> Int = { snap ->
+        Attachments.pruneOrphans(ctx, snap)
+    },
+): BackupReplaceResult {
+    val beforeReplace: (suspend (Snapshot) -> Unit)? =
+        if (skipPreSnapshot) {
+            null
+        } else {
+            { current ->
+                val saved = AutoBackup.savePreRestoreSnapshot(ctx, current)
+                saved.exceptionOrNull()?.let { throw PreSnapshotFailedException(it) }
+            }
+        }
+    app.repo.replaceAll(preview.bundle.snapshot, beforeReplace = beforeReplace)
+    val failedAttachments =
+        withContext(Dispatchers.IO) {
+            val failed = writeBackupAttachments(preview.attachments, writeAttachment)
+            pruneOrphans(preview.bundle.snapshot)
+            failed
+        }
+    return BackupReplaceResult(failedAttachments = failedAttachments)
+}
 
 internal fun buildBackupMergeChangeSet(
     current: Snapshot,
@@ -305,6 +455,23 @@ internal fun readBytesBounded(
     maxBytes: Int,
     tooLargeMessage: String,
 ): ByteArray = readIntoBoundedBuffer(input, maxBytes, tooLargeMessage).toByteArray()
+
+private fun readBytesBoundedOrNull(
+    input: InputStream,
+    maxBytes: Long,
+): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    var total = 0L
+    while (true) {
+        val n = input.read(buf)
+        if (n <= 0) break
+        total += n
+        if (total > maxBytes) return null
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
 
 @Composable
 fun DataScreen(onBack: () -> Unit) {
@@ -383,31 +550,11 @@ fun DataScreen(onBack: () -> Unit) {
         scope.launch {
             busy = true
             try {
-                val current = app.repo.snapshot.value
                 val desc = resources.getString(R.string.restore_merge_op_desc, preview.fileName)
-                val cs =
-                    withContext(Dispatchers.Default) {
-                        buildBackupMergeChangeSet(
-                            current = current,
-                            incoming = preview.bundle.snapshot,
-                            description = desc,
-                        )
-                    }
-                if (preview.attachments.isNotEmpty()) {
-                    withContext(Dispatchers.IO) {
-                        for ((fileName, bytes) in preview.attachments) {
-                            Attachments.writeBytes(ctx, fileName, bytes)
-                        }
-                    }
-                }
-                if (cs.isEmpty) {
+                val result = executeBackupMerge(ctx, app, actions, preview, desc)
+                if (result.changeSet.isEmpty) {
                     actions.toast(resources.getString(R.string.restore_merge_noop))
                 } else {
-                    actions.commit(
-                        cs,
-                        resources.getString(R.string.restore_merged_toast, cs.changes.size),
-                        undoable = true,
-                    )
                     actions.feedback(FeedbackEvent.SUCCESS)
                     restorePreview = null
                 }
@@ -429,26 +576,17 @@ fun DataScreen(onBack: () -> Unit) {
         scope.launch {
             busy = true
             try {
-                val beforeReplace: (suspend (Snapshot) -> Unit)? =
-                    if (skipPreSnapshot) {
-                        null
-                    } else {
-                        { current ->
-                            val saved = AutoBackup.savePreRestoreSnapshot(ctx, current)
-                            saved.exceptionOrNull()?.let { throw PreSnapshotFailedException(it) }
-                        }
-                    }
-                app.repo.replaceAll(preview.bundle.snapshot, beforeReplace = beforeReplace)
-                withContext(Dispatchers.IO) {
-                    for ((fileName, bytes) in preview.attachments) {
-                        Attachments.writeBytes(ctx, fileName, bytes)
-                    }
-                    Attachments.pruneOrphans(ctx, preview.bundle.snapshot)
-                }
+                val result = executeBackupReplace(ctx, app, preview, skipPreSnapshot = skipPreSnapshot)
                 localBackups = withContext(Dispatchers.IO) { AutoBackup.listBackups(ctx) }
                 restorePreview = null
                 actions.feedback(FeedbackEvent.SUCCESS)
-                actions.toast(resources.getString(R.string.restored_toast))
+                val toastMsg =
+                    if (result.failedAttachments > 0) {
+                        resources.getString(R.string.restored_partial_attachments_toast, result.failedAttachments)
+                    } else {
+                        resources.getString(R.string.restored_toast)
+                    }
+                actions.toast(toastMsg)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: PreSnapshotFailedException) {
@@ -737,7 +875,7 @@ fun DataScreen(onBack: () -> Unit) {
                         item {
                             NavRow(stringResource(R.string.restore_json), null, Icons.Rounded.Restore, enabled = !busy) {
                                 if (!busy) {
-                                    pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
+                                    pickBackup.launch(arrayOf("application/json", "application/zip", "text/plain", "application/octet-stream", "*/*"))
                                 }
                             }
                         }
@@ -957,6 +1095,11 @@ private fun RestorePreviewSheet(
                     value = live.tasks.size.toString(),
                     tabular = true,
                 )
+                PreviewInfoRow(
+                    label = stringResource(R.string.restore_preview_attachments),
+                    value = preview.attachments.size.toString(),
+                    tabular = true,
+                )
             }
             Text(
                 text = stringResource(R.string.restore_merge_hint),
@@ -1057,10 +1200,85 @@ internal sealed interface ImportState {
         val bytes: ByteArray?,
         val text: String?,
         val backupBundle: ExportBundle? = null,
+        val backupAttachments: Map<String, ByteArray> = emptyMap(),
         val sharedTimetable: SharedTimetablePayload? = null,
     ) : ImportState
 
-    enum class Kind { XLSX, WAKEUP, ICS, COURSE_CSV, EAS_HTML, SHIFT_CSV, SHIFT_XLSX, BACKUP_JSON, TIMETABLE_JSON }
+    enum class Kind { XLSX, WAKEUP, ICS, COURSE_CSV, EAS_HTML, SHIFT_CSV, SHIFT_XLSX, BACKUP_JSON, BACKUP_ZIP, TIMETABLE_JSON }
+}
+
+internal fun loadImportStream(
+    ctx: Context,
+    raw: InputStream,
+    name: String,
+    maxImportBytes: Int = MAX_IMPORT_BYTES,
+    maxBackupJsonBytes: Int = MAX_BACKUP_BYTES,
+    maxBackupZipBytes: Long = BackupArchive.DEFAULT_MAX_TOTAL_BYTES,
+): ImportState {
+    val tooLargeMsg = ctx.getString(R.string.import_failed)
+    val unsupportedMsg = ctx.getString(R.string.import_unsupported_format)
+    val input = BufferedInputStream(raw)
+    input.mark(4)
+    val header = ByteArray(4)
+    var headerLen = 0
+    while (headerLen < header.size) {
+        val n = input.read(header, headerLen, header.size - headerLen)
+        if (n <= 0) break
+        headerLen += n
+    }
+    input.reset()
+    val isZip = headerLen == 4 && BackupArchive.isZipHeader(header)
+    if (isZip) {
+        val bytes =
+            readBytesBoundedOrNull(input, maxBackupZipBytes)
+                ?: return ImportState.Failed(
+                    backupLoadErrorMessage(
+                        ctx,
+                        BackupLoadException.TooLarge(
+                            isZip = true,
+                            limitKind = BackupArchiveLimitException.LimitKind.TOTAL_BYTES,
+                        ),
+                    ),
+                )
+        if (BackupArchive.containsBackupJson(bytes)) {
+            return try {
+                val archive = parseBackupArchiveStream(bytes.inputStream(), maxBackupJsonBytes)
+                ImportState.Ready(
+                    kind = ImportState.Kind.BACKUP_ZIP,
+                    bytes = null,
+                    text = null,
+                    backupBundle = archive.bundle,
+                    backupAttachments = archive.attachments,
+                )
+            } catch (e: BackupLoadException) {
+                ImportState.Failed(backupLoadErrorMessage(ctx, e))
+            }
+        }
+        if (bytes.size > maxImportBytes) {
+            return ImportState.Failed(tooLargeMsg)
+        }
+        val kind =
+            if (ShiftCsvImporter.looksLikeShiftXlsx(bytes)) {
+                ImportState.Kind.SHIFT_XLSX
+            } else {
+                ImportState.Kind.XLSX
+            }
+        return ImportState.Ready(kind, bytes, null)
+    }
+    val bytes = readBytesBounded(input, maxImportBytes, tooLargeMsg)
+    return if (EasHtmlTimetableImporter.looksLikeHtmlBytes(name, bytes)) {
+        ImportState.Ready(ImportState.Kind.EAS_HTML, bytes, null)
+    } else {
+        val text = EasHtmlTimetableImporter.decodeTextBytes(bytes)
+        classifyTextImport(
+            name = name,
+            text = text,
+            unsupportedMessage = unsupportedMsg,
+            unsupportedVersionMessage = { version ->
+                ctx.getString(R.string.restore_failed_unsupported_version, version)
+            },
+        )
+    }
 }
 
 internal fun classifyTextImport(
@@ -1197,43 +1415,9 @@ fun ImportScreen(
                 withContext(Dispatchers.IO) {
                     runCatching {
                         val name = readName(ctx, u)
-                        val tooLargeMsg = resources.getString(R.string.import_failed)
-                        val unsupportedMsg = resources.getString(R.string.import_unsupported_format)
                         name to
                             ctx.contentResolver.openInputStream(u)!!.use { raw ->
-                                val input = BufferedInputStream(raw)
-                                input.mark(4)
-                                val header = ByteArray(4)
-                                var headerLen = 0
-                                while (headerLen < header.size) {
-                                    val n = input.read(header, headerLen, header.size - headerLen)
-                                    if (n <= 0) break
-                                    headerLen += n
-                                }
-                                input.reset()
-                                val isZip = headerLen == 4 && ShiftCsvImporter.isZipBytes(header)
-                                val bytes = readBytesBounded(input, MAX_IMPORT_BYTES, tooLargeMsg)
-                                if (isZip) {
-                                    val kind =
-                                        if (ShiftCsvImporter.looksLikeShiftXlsx(bytes)) {
-                                            ImportState.Kind.SHIFT_XLSX
-                                        } else {
-                                            ImportState.Kind.XLSX
-                                        }
-                                    ImportState.Ready(kind, bytes, null)
-                                } else if (EasHtmlTimetableImporter.looksLikeHtmlBytes(name, bytes)) {
-                                    ImportState.Ready(ImportState.Kind.EAS_HTML, bytes, null)
-                                } else {
-                                    val text = EasHtmlTimetableImporter.decodeTextBytes(bytes)
-                                    classifyTextImport(
-                                        name = name,
-                                        text = text,
-                                        unsupportedMessage = unsupportedMsg,
-                                        unsupportedVersionMessage = { version ->
-                                            resources.getString(R.string.restore_failed_unsupported_version, version)
-                                        },
-                                    )
-                                }
+                                loadImportStream(ctx, raw, name)
                             }
                     }
                 }
@@ -1252,6 +1436,7 @@ fun ImportScreen(
             "text/tab-separated-values",
             "text/html",
             "application/json",
+            "application/zip",
             "text/calendar",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/octet-stream",
@@ -1305,10 +1490,14 @@ fun ImportScreen(
                 }
 
                 is ImportState.Ready -> {
-                    if (s.kind == ImportState.Kind.BACKUP_JSON && s.backupBundle != null) {
+                    if ((s.kind == ImportState.Kind.BACKUP_JSON || s.kind == ImportState.Kind.BACKUP_ZIP) && s.backupBundle != null) {
                         val preview =
-                            remember(fileName, s.backupBundle) {
-                                RestorePreview(fileName.ifBlank { resources.getString(R.string.restore_json) }, s.backupBundle)
+                            remember(fileName, s.backupBundle, s.backupAttachments) {
+                                RestorePreview(
+                                    fileName = fileName.ifBlank { resources.getString(R.string.restore_json) },
+                                    bundle = s.backupBundle,
+                                    attachments = s.backupAttachments,
+                                )
                             }
                         var backupBusy by remember(s) { mutableStateOf(false) }
                         var showBackupSheet by remember(s) { mutableStateOf(true) }
@@ -1320,24 +1509,11 @@ fun ImportScreen(
                             scope.launch {
                                 backupBusy = true
                                 try {
-                                    val current = app.repo.snapshot.value
                                     val desc = resources.getString(R.string.restore_merge_op_desc, target.fileName)
-                                    val cs =
-                                        withContext(Dispatchers.Default) {
-                                            buildBackupMergeChangeSet(
-                                                current = current,
-                                                incoming = target.bundle.snapshot,
-                                                description = desc,
-                                            )
-                                        }
-                                    if (cs.isEmpty) {
+                                    val result = executeBackupMerge(ctx, app, actions, target, desc)
+                                    if (result.changeSet.isEmpty) {
                                         actions.toast(resources.getString(R.string.restore_merge_noop))
                                     } else {
-                                        actions.commit(
-                                            cs,
-                                            resources.getString(R.string.restore_merged_toast, cs.changes.size),
-                                            undoable = true,
-                                        )
                                         actions.feedback(FeedbackEvent.SUCCESS)
                                         showBackupSheet = false
                                         onBack()
@@ -1360,19 +1536,16 @@ fun ImportScreen(
                             scope.launch {
                                 backupBusy = true
                                 try {
-                                    val beforeReplace: (suspend (Snapshot) -> Unit)? =
-                                        if (skipPreSnapshot) {
-                                            null
-                                        } else {
-                                            { current ->
-                                                val saved = AutoBackup.savePreRestoreSnapshot(ctx, current)
-                                                saved.exceptionOrNull()?.let { throw PreSnapshotFailedException(it) }
-                                            }
-                                        }
-                                    app.repo.replaceAll(target.bundle.snapshot, beforeReplace = beforeReplace)
+                                    val result = executeBackupReplace(ctx, app, target, skipPreSnapshot = skipPreSnapshot)
                                     showBackupSheet = false
                                     actions.feedback(FeedbackEvent.SUCCESS)
-                                    actions.toast(resources.getString(R.string.restored_toast))
+                                    val toastMsg =
+                                        if (result.failedAttachments > 0) {
+                                            resources.getString(R.string.restored_partial_attachments_toast, result.failedAttachments)
+                                        } else {
+                                            resources.getString(R.string.restored_toast)
+                                        }
+                                    actions.toast(toastMsg)
                                     onBack()
                                 } catch (e: CancellationException) {
                                     throw e
@@ -1389,7 +1562,13 @@ fun ImportScreen(
                         MintCard {
                             Text(preview.fileName, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                stringResource(R.string.import_kind_backup_json),
+                                stringResource(
+                                    if (s.kind == ImportState.Kind.BACKUP_ZIP) {
+                                        R.string.import_kind_backup_zip
+                                    } else {
+                                        R.string.import_kind_backup_json
+                                    },
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

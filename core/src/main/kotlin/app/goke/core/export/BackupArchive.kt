@@ -15,6 +15,19 @@ data class BackupArchiveContent(
     val attachments: Map<String, ByteArray> = emptyMap(),
 )
 
+/** 备份归档超出条目数或体积上限时抛出的专用异常。 */
+class BackupArchiveLimitException(
+    message: String,
+    val limitKind: LimitKind = LimitKind.TOTAL_BYTES,
+) : IllegalArgumentException(message) {
+    enum class LimitKind {
+        ENTRIES,
+        JSON_BYTES,
+        ATTACHMENT_BYTES,
+        TOTAL_BYTES,
+    }
+}
+
 /**
  * 跨端兼容的 ZIP 备份打包与解包器：
  * - `backup.json`：标准 v1 [ExportBundle] JSON；
@@ -35,6 +48,25 @@ object BackupArchive {
             bytes[1] == 0x4B.toByte() &&
             bytes[2] == 0x03.toByte() &&
             bytes[3] == 0x04.toByte()
+
+    /** 快速检查 ZIP 字节流中是否包含根目录 `backup.json` 条目（最多检查 [MAX_ENTRIES] 个条目）。 */
+    fun containsBackupJson(bytes: ByteArray): Boolean {
+        if (!isZipHeader(bytes)) return false
+        return runCatching {
+            var entryCount = 0
+            ZipInputStream(bytes.inputStream()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    entryCount++
+                    if (entryCount > MAX_ENTRIES) break
+                    val isMatch = !entry.isDirectory && entry.name == BACKUP_JSON_ENTRY
+                    zip.closeEntry()
+                    if (isMatch) return@use true
+                }
+                false
+            }
+        }.getOrDefault(false)
+    }
 
     fun writeZip(
         bundle: ExportBundle,
@@ -77,7 +109,10 @@ object BackupArchive {
                 val entry = zip.nextEntry ?: break
                 entryCount++
                 if (entryCount > MAX_ENTRIES) {
-                    throw IllegalArgumentException("Backup archive exceeds maximum entry count ($MAX_ENTRIES)")
+                    throw BackupArchiveLimitException(
+                        "Backup archive exceeds maximum entry count ($MAX_ENTRIES)",
+                        BackupArchiveLimitException.LimitKind.ENTRIES,
+                    )
                 }
                 val name = entry.name
                 if (entry.isDirectory) {
@@ -86,7 +121,13 @@ object BackupArchive {
                 }
                 when {
                     name == BACKUP_JSON_ENTRY -> {
-                        val bytes = readBounded(zip, maxJsonBytes.toLong(), maxTotalBytes - totalBytes)
+                        val bytes =
+                            readBounded(
+                                stream = zip,
+                                maxEntryBytes = maxJsonBytes.toLong(),
+                                remainingTotalBytes = maxTotalBytes - totalBytes,
+                                entryLimitKind = BackupArchiveLimitException.LimitKind.JSON_BYTES,
+                            )
                         totalBytes += bytes.size
                         jsonText = bytes.toString(Charsets.UTF_8)
                     }
@@ -94,7 +135,13 @@ object BackupArchive {
                     name.startsWith(ATTACHMENTS_PREFIX) -> {
                         val fileName = name.removePrefix(ATTACHMENTS_PREFIX)
                         if (isSafeAttachmentFileName(fileName)) {
-                            val bytes = readBounded(zip, maxAttachmentBytes, maxTotalBytes - totalBytes)
+                            val bytes =
+                                readBounded(
+                                    stream = zip,
+                                    maxEntryBytes = maxAttachmentBytes,
+                                    remainingTotalBytes = maxTotalBytes - totalBytes,
+                                    entryLimitKind = BackupArchiveLimitException.LimitKind.ATTACHMENT_BYTES,
+                                )
                             totalBytes += bytes.size
                             if (bytes.isNotEmpty()) {
                                 rawAttachments[fileName] = bytes
@@ -120,7 +167,9 @@ object BackupArchive {
         stream: InputStream,
         maxEntryBytes: Long,
         remainingTotalBytes: Long,
+        entryLimitKind: BackupArchiveLimitException.LimitKind,
     ): ByteArray {
+        val cappedByTotal = remainingTotalBytes < maxEntryBytes
         val limit = minOf(maxEntryBytes, remainingTotalBytes).coerceAtLeast(0L)
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
@@ -130,7 +179,8 @@ object BackupArchive {
             if (n <= 0) break
             readTotal += n
             if (readTotal > limit) {
-                throw IllegalArgumentException("Backup archive entry exceeds size limit")
+                val kind = if (cappedByTotal) BackupArchiveLimitException.LimitKind.TOTAL_BYTES else entryLimitKind
+                throw BackupArchiveLimitException("Backup archive entry exceeds size limit ($kind)", kind)
             }
             out.write(buf, 0, n)
         }

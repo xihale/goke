@@ -5,8 +5,11 @@ import app.goke.R
 import app.goke.SmokeTestApp
 import app.goke.core.change.Change
 import app.goke.core.change.ChangeSet
+import app.goke.core.export.BackupArchive
+import app.goke.core.export.BackupArchiveLimitException
 import app.goke.core.export.ExportBundle
 import app.goke.core.export.SharedTimetable
+import app.goke.core.model.Attachment
 import app.goke.core.model.Course
 import app.goke.core.model.CourseException
 import app.goke.core.model.Event
@@ -16,11 +19,18 @@ import app.goke.core.model.Semester
 import app.goke.core.model.Snapshot
 import app.goke.core.model.Source
 import app.goke.core.model.Task
+import app.goke.ui.Actions
+import app.goke.ui.Nav
 import app.goke.ui.screens.BackupLoadException
 import app.goke.ui.screens.ImportState
+import app.goke.ui.screens.RestorePreview
 import app.goke.ui.screens.backupLoadErrorMessage
 import app.goke.ui.screens.buildBackupMergeChangeSet
 import app.goke.ui.screens.classifyTextImport
+import app.goke.ui.screens.executeBackupMerge
+import app.goke.ui.screens.executeBackupReplace
+import app.goke.ui.screens.loadImportStream
+import app.goke.ui.screens.parseBackupArchiveStream
 import app.goke.ui.screens.parseBackupStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -33,6 +43,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -40,6 +51,8 @@ import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import java.util.TimeZone
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SmokeTestApp::class, sdk = [35])
@@ -194,7 +207,7 @@ class AutoBackupAndRestoreTest {
                 parseBackupStream(ByteArrayInputStream(ByteArray(128) { 'a'.code.toByte() }), maxBytes = 64)
             }.exceptionOrNull()
         assertTrue(tooLargeErr is BackupLoadException.TooLarge)
-        assertEquals(app.getString(R.string.restore_failed_too_large), backupLoadErrorMessage(app, tooLargeErr!!))
+        assertEquals(app.getString(R.string.restore_failed_too_large, "16 MB"), backupLoadErrorMessage(app, tooLargeErr!!))
 
         val invalidJsonErr =
             runCatching {
@@ -541,4 +554,248 @@ class AutoBackupAndRestoreTest {
         assertTrue(emptyState is ImportState.Ready)
         assertEquals(ImportState.Kind.TIMETABLE_JSON, (emptyState as ImportState.Ready).kind)
     }
+
+    @Test
+    fun `parseBackupArchiveStream maps BackupArchiveLimitException to TooLarge with localized limit messages`() {
+        val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val bundle = ExportBundle(exportedAt = 1L, snapshot = Snapshot(tasks = listOf(Task("t1", "T"))))
+
+        val tooManyEntries = ByteArrayOutputStream()
+        ZipOutputStream(tooManyEntries).use { zos ->
+            zos.putNextEntry(ZipEntry(BackupArchive.BACKUP_JSON_ENTRY))
+            zos.write(bundle.toJson(pretty = false).encodeToByteArray())
+            zos.closeEntry()
+            repeat(BackupArchive.MAX_ENTRIES) { idx ->
+                zos.putNextEntry(ZipEntry("f-$idx.txt"))
+                zos.write("x".encodeToByteArray())
+                zos.closeEntry()
+            }
+        }
+        val entriesErr =
+            runCatching {
+                parseBackupArchiveStream(ByteArrayInputStream(tooManyEntries.toByteArray()))
+            }.exceptionOrNull()
+        assertTrue(entriesErr is BackupLoadException.TooLarge)
+        val expectedEntriesLimit = app.getString(R.string.restore_limit_entries, BackupArchive.MAX_ENTRIES)
+        assertEquals(
+            app.getString(R.string.restore_failed_too_large, expectedEntriesLimit),
+            backupLoadErrorMessage(app, entriesErr!!),
+        )
+
+        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { null })
+        val jsonOverflowErr =
+            runCatching {
+                parseBackupArchiveStream(ByteArrayInputStream(zipBytes), maxBytes = 16)
+            }.exceptionOrNull()
+        assertTrue(jsonOverflowErr is BackupLoadException.TooLarge)
+        assertEquals(
+            app.getString(R.string.restore_failed_too_large, "16 MB"),
+            backupLoadErrorMessage(app, jsonOverflowErr!!),
+        )
+
+        val zipTotalErr = BackupLoadException.TooLarge(isZip = true, limitKind = BackupArchiveLimitException.LimitKind.TOTAL_BYTES)
+        assertEquals(
+            app.getString(R.string.restore_failed_too_large, "200 MB"),
+            backupLoadErrorMessage(app, zipTotalErr),
+        )
+    }
+
+    @Test
+    fun `loadImportStream routes ZIP backups above 10MB and keeps non-backup ZIP bounded at 10MB`() {
+        val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+        val att = Attachment(name = "syllabus.pdf", mime = "application/pdf", file = "syllabus.pdf")
+        val course =
+            Course(
+                id = "c-zip-1",
+                semesterId = "sem1",
+                name = "软件工程",
+                dayOfWeek = 1,
+                startPeriod = 1,
+                endPeriod = 2,
+                weeks = setOf(1),
+                attachments = listOf(att),
+            )
+        val bundle = ExportBundle(exportedAt = 123L, snapshot = Snapshot(courses = listOf(course)))
+        val payload = "pdf-payload-data".encodeToByteArray()
+        val zipBytes = BackupArchive.writeZip(bundle, readAttachment = { name -> if (name == "syllabus.pdf") payload else null })
+
+        // Even when maxImportBytes is smaller than zipBytes.size, ZIP backup is allowed up to maxBackupZipBytes
+        val backupState =
+            loadImportStream(
+                ctx = app,
+                raw = ByteArrayInputStream(zipBytes),
+                name = "goke-backup.zip",
+                maxImportBytes = 64,
+                maxBackupJsonBytes = 64 * 1024,
+                maxBackupZipBytes = 1024L * 1024L,
+            )
+        assertTrue(backupState is ImportState.Ready)
+        val readyBackup = backupState as ImportState.Ready
+        assertEquals(ImportState.Kind.BACKUP_ZIP, readyBackup.kind)
+        assertEquals(
+            "c-zip-1",
+            readyBackup.backupBundle
+                ?.snapshot
+                ?.courses
+                ?.single()
+                ?.id,
+        )
+        assertTrue(payload.contentEquals(readyBackup.backupAttachments["syllabus.pdf"]))
+
+        // Non-backup ZIP (XLSX) within maxImportBytes routes to XLSX
+        val xlsxZip = ByteArrayOutputStream()
+        ZipOutputStream(xlsxZip).use { zos ->
+            zos.putNextEntry(ZipEntry("xl/workbook.xml"))
+            zos.write("<workbook/>".encodeToByteArray())
+            zos.closeEntry()
+        }
+        val xlsxBytes = xlsxZip.toByteArray()
+        val xlsxState = loadImportStream(ctx = app, raw = ByteArrayInputStream(xlsxBytes), name = "timetable.xlsx")
+        assertTrue(xlsxState is ImportState.Ready)
+        assertEquals(ImportState.Kind.XLSX, (xlsxState as ImportState.Ready).kind)
+
+        // Non-backup ZIP exceeding maxImportBytes fails with import_failed
+        val oversizedXlsxState =
+            loadImportStream(
+                ctx = app,
+                raw = ByteArrayInputStream(xlsxBytes),
+                name = "big.xlsx",
+                maxImportBytes = 16,
+                maxBackupZipBytes = 1024L * 1024L,
+            )
+        assertTrue(oversizedXlsxState is ImportState.Failed)
+        assertEquals(app.getString(R.string.import_failed), (oversizedXlsxState as ImportState.Failed).message)
+
+        // ZIP exceeding maxBackupZipBytes fails with 200 MB localized message
+        val oversizedZipState =
+            loadImportStream(
+                ctx = app,
+                raw = ByteArrayInputStream(zipBytes),
+                name = "huge-backup.zip",
+                maxBackupZipBytes = 16L,
+            )
+        assertTrue(oversizedZipState is ImportState.Failed)
+        assertEquals(
+            app.getString(R.string.restore_failed_too_large, "200 MB"),
+            (oversizedZipState as ImportState.Failed).message,
+        )
+    }
+
+    @Test
+    fun `executeBackupMerge skips attachment writes on noop merge and reports partial write failures`() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            app.repo.load()
+            val existingTask = Task("t-same", "Same task", attachments = listOf(Attachment("a.pdf", "application/pdf", "a.pdf")))
+            app.repo.replaceAll(Snapshot(tasks = listOf(existingTask)))
+
+            val actions = Actions(app, app.scope, Nav())
+            var writesOnNoop = 0
+            val noopPreview =
+                RestorePreview(
+                    fileName = "goke-backup.zip",
+                    bundle = ExportBundle(exportedAt = 1L, snapshot = Snapshot(tasks = listOf(existingTask))),
+                    attachments = mapOf("a.pdf" to "data".encodeToByteArray()),
+                )
+            val noopRes =
+                executeBackupMerge(
+                    ctx = app,
+                    app = app,
+                    actions = actions,
+                    preview = noopPreview,
+                    mergeDescription = "Merge noop",
+                    writeAttachment = { _, _ ->
+                        writesOnNoop++
+                        true
+                    },
+                )
+            assertTrue(noopRes.changeSet.isEmpty)
+            assertEquals(0, writesOnNoop)
+            assertEquals(0, noopRes.failedAttachments)
+
+            // Non-empty merge with 1 succeeding and 1 failing attachment write reports failedAttachments = 1
+            val newTask =
+                Task(
+                    "t-new",
+                    "New task",
+                    attachments =
+                        listOf(
+                            Attachment("ok.pdf", "application/pdf", "ok.pdf"),
+                            Attachment("fail.pdf", "application/pdf", "fail.pdf"),
+                        ),
+                )
+            val mergePreview =
+                RestorePreview(
+                    fileName = "goke-backup.zip",
+                    bundle = ExportBundle(exportedAt = 2L, snapshot = Snapshot(tasks = listOf(newTask))),
+                    attachments =
+                        mapOf(
+                            "ok.pdf" to "ok".encodeToByteArray(),
+                            "fail.pdf" to "fail".encodeToByteArray(),
+                        ),
+                )
+            val mergeRes =
+                executeBackupMerge(
+                    ctx = app,
+                    app = app,
+                    actions = actions,
+                    preview = mergePreview,
+                    mergeDescription = "Merge partial",
+                    writeAttachment = { name, _ -> name == "ok.pdf" },
+                )
+            assertFalse(mergeRes.changeSet.isEmpty)
+            assertEquals(1, mergeRes.failedAttachments)
+        }
+
+    @Test
+    fun `executeBackupReplace writes attachments prunes orphans and reports failed count`() =
+        runBlocking {
+            val app = ApplicationProvider.getApplicationContext<SmokeTestApp>()
+            app.repo.load()
+            app.repo.replaceAll(Snapshot(tasks = listOf(Task("old-1", "Old"))))
+
+            val newTask =
+                Task(
+                    "rep-1",
+                    "Replaced",
+                    attachments =
+                        listOf(
+                            Attachment("good.pdf", "application/pdf", "good.pdf"),
+                            Attachment("bad.pdf", "application/pdf", "bad.pdf"),
+                        ),
+                )
+            val preview =
+                RestorePreview(
+                    fileName = "goke-backup.zip",
+                    bundle = ExportBundle(exportedAt = 3L, snapshot = Snapshot(tasks = listOf(newTask))),
+                    attachments =
+                        mapOf(
+                            "good.pdf" to "good".encodeToByteArray(),
+                            "bad.pdf" to "bad".encodeToByteArray(),
+                        ),
+                )
+            var pruned = false
+            val res =
+                executeBackupReplace(
+                    ctx = app,
+                    app = app,
+                    preview = preview,
+                    skipPreSnapshot = true,
+                    writeAttachment = { name, _ -> name == "good.pdf" },
+                    pruneOrphans = {
+                        pruned = true
+                        0
+                    },
+                )
+            assertEquals(1, res.failedAttachments)
+            assertTrue(pruned)
+            assertNotNull(
+                app.repo.snapshot.value
+                    .find("rep-1"),
+            )
+            assertNull(
+                app.repo.snapshot.value
+                    .find("old-1"),
+            )
+        }
 }
