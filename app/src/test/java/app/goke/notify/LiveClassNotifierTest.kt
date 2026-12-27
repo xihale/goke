@@ -209,10 +209,10 @@ class LiveClassNotifierTest {
         assertEquals(LocalDateTime.of(monday, LocalTime.of(10, 0, 0)), betweenClasses.nextPhaseBoundaryAt)
         assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 45, 0)), betweenClasses.nextProgressStepAt)
 
-        // Short 45-min class at 08:00 (0%) -> 10% is 4.5 min (< 5 min floor), so progress step floors to 08:05
+        // Short 45-min class at 08:00 (0%) with no subsequent class -> phase boundary skipped (setTimeoutAfter clears), progress step floors to 08:05
         val shortSnap = baseSnapshot(listOf(course("short", "Short Seminar", startPeriod = 1, endPeriod = 1)))
         val shortEval = LiveClassNotifier.evaluate(shortSnap, LocalDateTime.of(monday, LocalTime.of(8, 0, 0)))
-        assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 45, 0)), shortEval.nextPhaseBoundaryAt)
+        assertNull(shortEval.nextPhaseBoundaryAt)
         assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 5, 0)), shortEval.nextProgressStepAt)
 
         // After all courses in horizon -> returns null
@@ -333,5 +333,73 @@ class LiveClassNotifierTest {
         assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 40, 0)), singlePass.nextPhaseBoundaryAt)
         // 8:15 距 8:00 开课已进行 15%（课程共 100 分钟），下一个 10% 进度档位在 8:20（恰好满足 5 分钟下限）
         assertEquals(LocalDateTime.of(monday, LocalTime.of(8, 20, 0)), singlePass.nextProgressStepAt)
+    }
+
+    @Test
+    fun inProgressSkipsClassEndWhenNextClassOutsideLeadWindowOrAbsent() {
+        val semester =
+            Semester(
+                id = "sem-gap",
+                name = "2026 Spring",
+                week1Monday = monday,
+                totalWeeks = 16,
+                periods =
+                    listOf(
+                        PeriodTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+                        PeriodTime(2, LocalTime.of(8, 55), LocalTime.of(9, 40)),
+                        PeriodTime(3, LocalTime.of(10, 10), LocalTime.of(10, 55)),
+                        PeriodTime(4, LocalTime.of(14, 0), LocalTime.of(14, 45)),
+                    ),
+                isCurrent = true,
+            )
+
+        // 1. Next class starts > 30 min after occ.end (09:40 -> 14:00) -> jump directly to 13:30 leadStart
+        val afternoonGapSnap =
+            Snapshot(
+                semesters = listOf(semester),
+                courses =
+                    listOf(
+                        Course("c1", "sem-gap", "Calculus", "Dr. Lin", "A101", 1, 1, 2, setOf(1)),
+                        Course("c2", "sem-gap", "Physics", "Dr. Wang", "B202", 1, 4, 4, setOf(1)),
+                    ),
+            )
+        val afternoonGapEval = LiveClassNotifier.evaluate(afternoonGapSnap, LocalDateTime.of(monday, LocalTime.of(8, 30, 0)))
+        assertEquals(LiveClassPhase.IN_PROGRESS, afternoonGapEval.state?.phase)
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(13, 30, 0)), afternoonGapEval.nextPhaseBoundaryAt)
+
+        // 2. Next class starts exactly leadWindowMinutes (30 min) after occ.end (09:40 -> 10:10) -> boundary at 09:40
+        val exactLeadGapSnap =
+            Snapshot(
+                semesters = listOf(semester),
+                courses =
+                    listOf(
+                        Course("c1", "sem-gap", "Calculus", "Dr. Lin", "A101", 1, 1, 2, setOf(1)),
+                        Course("c2", "sem-gap", "Algebra", "Dr. Lin", "A102", 1, 3, 3, setOf(1)),
+                    ),
+            )
+        val exactLeadGapEval = LiveClassNotifier.evaluate(exactLeadGapSnap, LocalDateTime.of(monday, LocalTime.of(8, 30, 0)))
+        assertEquals(LocalDateTime.of(monday, LocalTime.of(9, 40, 0)), exactLeadGapEval.nextPhaseBoundaryAt)
+
+        // 3. Last class today with another class tomorrow -> jump directly to tomorrow's leadStart (Tue 07:30)
+        val nextDaySnap =
+            Snapshot(
+                semesters = listOf(semester),
+                courses =
+                    listOf(
+                        Course("c1", "sem-gap", "Calculus", "Dr. Lin", "A101", 1, 1, 2, setOf(1)),
+                        Course("c2", "sem-gap", "Chemistry", "Dr. Li", "C303", 2, 1, 2, setOf(1)),
+                    ),
+            )
+        val nextDayEval = LiveClassNotifier.evaluate(nextDaySnap, LocalDateTime.of(monday, LocalTime.of(8, 30, 0)))
+        assertEquals(LocalDateTime.of(monday.plusDays(1), LocalTime.of(7, 30, 0)), nextDayEval.nextPhaseBoundaryAt)
+
+        // 4. Last class in 7-day horizon -> null phase boundary (setTimeoutAfter dismisses)
+        val lastInHorizonSnap =
+            Snapshot(
+                semesters = listOf(semester),
+                courses = listOf(Course("c1", "sem-gap", "Calculus", "Dr. Lin", "A101", 1, 1, 2, setOf(1))),
+            )
+        val lastEval = LiveClassNotifier.evaluate(lastInHorizonSnap, LocalDateTime.of(monday, LocalTime.of(8, 30, 0)))
+        assertNull(lastEval.nextPhaseBoundaryAt)
     }
 }

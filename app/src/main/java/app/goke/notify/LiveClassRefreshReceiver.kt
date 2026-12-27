@@ -20,6 +20,7 @@ class LiveClassRefreshReceiver : BroadcastReceiver() {
             LiveClassNotifier.cancelProgressRefresh(context)
             return
         }
+        LiveClassNotifier.clearFiredAlarmCache(intent?.action)
         val app = context.applicationContext as? GokeApp ?: return
         val pending = goAsync()
         app.scope.launch {
