@@ -2495,6 +2495,20 @@
     <string name="slot_picker_selected_badge">已选</string>
     <string name="slot_picker_conflict_badge">冲突</string>
     <string name="slot_picker_empty_bar">在上方课表轻点或按住拖动框选时段</string>
+    <string name="global_search_title">全局搜索</string>
+    <string name="global_search_open">全局搜索</string>
+    <string name="global_search_placeholder">搜课程、教师、教室、考试、日程或待办（#清单 @标签 !高）</string>
+    <string name="global_search_hint">支持按课程、教师、教室、考试、日程与待办搜索，可用 #清单 @标签 !高 筛选任务</string>
+    <string name="global_search_cat_all">全部</string>
+    <string name="global_search_cat_courses">课程</string>
+    <string name="global_search_cat_exams">考试</string>
+    <string name="global_search_cat_events">日程</string>
+    <string name="global_search_cat_todos">待办</string>
+    <string name="global_search_empty">没有找到匹配的记录</string>
+    <string name="global_search_reset">清空搜索与筛选</string>
+    <string name="global_search_result_a11y">%1$s：%2$s</string>
+    <string name="global_search_result_a11y_sub">%1$s：%2$s，%3$s</string>
+    <string name="global_search_section_count">%1$s（%2$d）</string>
 
     <!-- 空状态诗意小短诗（按场景 × 宽度档位 MICRO/SHORT/MEDIUM/WIDE 渐进展开） -->
     <string-array name="poetry_parcel_micro">

@@ -104,6 +104,7 @@
   };
 
   const SHORTCUT_ITEMS = [
+    ['打开全局搜索命令面板', '⌘K / Ctrl+K', 'nav'],
     ['切换视图（今日 / 课表 / 任务 / 勤工 / MCP）', '1 – 5', 'nav'],
     ['新建课程 / 待办 / 排班', 'N', 'char'],
     ['新建日程（课表 / 今日 / 任务）', 'E', 'char'],
@@ -200,6 +201,7 @@
     weekPopoverOpen: false,
     createMenuOpen: false,
     shortcutHelpOpen: false,
+    commandPalette: null, // null | { query: string, category: 'all'|'courses'|'todos'|'events'|'exams', activeIndex: number }
     cancelledModal: null, // null | { mode: 'week' } | { mode: 'ghost', courseId: string, week: number }
     slotPickerModal: null, // null | { dayOfWeek: number, startPeriod: number, endPeriod: number, entries: Array }
     timetableMaxLanes: 3,
@@ -3426,6 +3428,590 @@
     );
     modal.classList.remove('hidden');
     shortcutHelpFocus.syncState();
+  }
+
+  /* ==================== Global Cross-Entity Search & Command Palette ==================== */
+  const COMMAND_PALETTE_CATEGORIES = [
+    ['all', '全部'],
+    ['courses', '课程'],
+    ['todos', '待办'],
+    ['events', '日程'],
+    ['exams', '考试'],
+  ];
+
+  const COMMAND_PALETTE_SECTION_LABELS = {
+    courses: '课程',
+    exams: '考试',
+    events: '日程',
+    todos: '待办',
+  };
+
+  function parseGlobalSearchQuery(rawInput) {
+    const words = [];
+    const lists = [];
+    const tags = [];
+    let priority = null;
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) return { words, lists, tags, priority, isEmpty: true };
+    const tokens = trimmed.split(/\s+/);
+    for (const raw of tokens) {
+      if (!raw) continue;
+      if (raw.startsWith('#') && raw.length > 1) {
+        lists.push(raw.slice(1).toLowerCase());
+      } else if (raw.startsWith('@') && raw.length > 1) {
+        tags.push(raw.slice(1).toLowerCase());
+      } else if (raw.startsWith('!') || raw.startsWith('！')) {
+        const val = raw.slice(1).toLowerCase();
+        if (val === '高' || val === 'high' || val === '3') priority = 3;
+        else if (val === '中' || val === 'mid' || val === '2') priority = 2;
+        else if (val === '低' || val === 'low' || val === '1') priority = 1;
+      } else {
+        words.push(raw.toLowerCase());
+      }
+    }
+    const isEmpty = words.length === 0 && lists.length === 0 && tags.length === 0 && priority === null;
+    return { words, lists, tags, priority, isEmpty };
+  }
+
+  function isTaskExamRecord(task) {
+    if (!task) return false;
+    const extra = task.extra || {};
+    const id = String(task.id || '');
+    return extra.kind === 'EXAM' || id.startsWith('jxfw-exam/') || id.startsWith('jxfw-course-exam/');
+  }
+
+  function scoreCourseHit(course, words, fullWordsQuery) {
+    if (!words.length) return null;
+    const name = String(course.name || '').toLowerCase();
+    const teacher = String(course.teacher || '').toLowerCase();
+    const room = String(course.room || '').toLowerCase();
+    const note = String(course.note || '').toLowerCase();
+    let score = fullWordsQuery && name === fullWordsQuery ? 100 : 0;
+    for (const w of words) {
+      if (name === w) score += 100;
+      else if (name.startsWith(w)) score += 60;
+      else if (name.includes(w)) score += 40;
+      else if (teacher.includes(w) || room.includes(w)) score += 20;
+      else if (note.includes(w)) score += 10;
+      else return null;
+    }
+    return score;
+  }
+
+  function scoreEventHit(ev, words, fullWordsQuery) {
+    if (!words.length) return null;
+    const title = String(ev.title || '').toLowerCase();
+    const location = String(ev.location || '').toLowerCase();
+    const category = String(ev.category || '').toLowerCase();
+    const note = String(ev.note || '').toLowerCase();
+    let score = fullWordsQuery && title === fullWordsQuery ? 100 : 0;
+    for (const w of words) {
+      if (title === w) score += 100;
+      else if (title.startsWith(w)) score += 60;
+      else if (title.includes(w)) score += 40;
+      else if (location.includes(w) || category.includes(w)) score += 20;
+      else if (note.includes(w)) score += 10;
+      else return null;
+    }
+    return score;
+  }
+
+  function scoreTaskHit(task, subs, listName, linkedCourseName, parsed, fullWordsQuery) {
+    const lowerList = listName ? String(listName).toLowerCase() : '';
+    if (parsed.lists.length > 0 && parsed.lists.some((l) => !lowerList || !lowerList.includes(l))) {
+      return null;
+    }
+    const lowerTags = Array.isArray(task.tags) ? task.tags.map((t) => String(t || '').toLowerCase()) : [];
+    if (parsed.tags.length > 0 && parsed.tags.some((t) => !lowerTags.some((tag) => tag.includes(t)))) {
+      return null;
+    }
+    if (parsed.priority !== null && Number(task.priority || 0) !== parsed.priority) {
+      return null;
+    }
+    const title = String(task.title || '').toLowerCase();
+    const note = String(task.note || '').toLowerCase();
+    const courseLower = linkedCourseName ? String(linkedCourseName).toLowerCase() : '';
+    const extra = task.extra || {};
+    const parcelFields = [
+      extra.code,
+      extra.pickupCode,
+      extra.place,
+      extra.pickupPlace,
+      extra.company,
+      extra.location,
+    ]
+      .filter(Boolean)
+      .map((s) => String(s).toLowerCase());
+    const subTitles = subs.map((s) => String(s.title || '').toLowerCase());
+
+    let score = task.done ? 0 : 5;
+    if (parsed.lists.length > 0) score += 20;
+    if (parsed.tags.length > 0) score += 20;
+    if (parsed.priority !== null) score += 20;
+    if (fullWordsQuery && title === fullWordsQuery) score += 100;
+
+    for (const w of parsed.words) {
+      if (title === w) score += 100;
+      else if (title.startsWith(w)) score += 60;
+      else if (title.includes(w)) score += 40;
+      else if (
+        (courseLower && courseLower.includes(w)) ||
+        (lowerList && lowerList.includes(w)) ||
+        lowerTags.some((tag) => tag.includes(w)) ||
+        parcelFields.some((pf) => pf.includes(w))
+      ) {
+        score += 20;
+      } else if (subTitles.some((st) => st.includes(w))) {
+        score += 15;
+      } else if (note.includes(w)) {
+        score += 10;
+      } else {
+        return null;
+      }
+    }
+    return score;
+  }
+
+  function runGlobalSearch(rawQuery, category = 'all') {
+    const parsed = parseGlobalSearchQuery(rawQuery);
+    if (parsed.isEmpty) {
+      return { courses: [], exams: [], events: [], todos: [], flat: [] };
+    }
+    const hasStructuredTaskFilters =
+      parsed.lists.length > 0 || parsed.tags.length > 0 || parsed.priority !== null;
+    const fullWordsQuery = parsed.words.join(' ');
+
+    const subtasksByParent = new Map();
+    for (const t of state.tasks.values()) {
+      if (!t || t.deletedAt || !t.parentId) continue;
+      if (!subtasksByParent.has(t.parentId)) subtasksByParent.set(t.parentId, []);
+      subtasksByParent.get(t.parentId).push(t);
+    }
+
+    const courses = [];
+    const exams = [];
+    const events = [];
+    const todos = [];
+
+    if (!hasStructuredTaskFilters && (category === 'all' || category === 'courses' || category === 'exams')) {
+      for (const course of state.courses.values()) {
+        if (!course || course.deletedAt) continue;
+        const targetCat = course.kind === 'EXAM' ? 'exams' : 'courses';
+        if (category !== 'all' && category !== targetCat) continue;
+        const score = scoreCourseHit(course, parsed.words, fullWordsQuery);
+        if (score === null) continue;
+        const subtitle = [course.teacher, course.room]
+          .map((s) => String(s || '').trim())
+          .filter(Boolean)
+          .join(' · ');
+        const hit = {
+          id: course.id,
+          category: targetCat,
+          entityKind: 'course',
+          title: course.name || '未命名课程',
+          subtitle,
+          score,
+          record: course,
+        };
+        if (targetCat === 'exams') exams.push(hit);
+        else courses.push(hit);
+      }
+    }
+
+    if (!hasStructuredTaskFilters && (category === 'all' || category === 'events' || category === 'exams')) {
+      for (const ev of state.events.values()) {
+        if (!ev || ev.deletedAt) continue;
+        const targetCat = ev.kind === 'EXAM' ? 'exams' : 'events';
+        if (category !== 'all' && category !== targetCat) continue;
+        const score = scoreEventHit(ev, parsed.words, fullWordsQuery);
+        if (score === null) continue;
+        const subtitle = [ev.location, ev.category]
+          .map((s) => String(s || '').trim())
+          .filter(Boolean)
+          .join(' · ');
+        const hit = {
+          id: ev.id,
+          category: targetCat,
+          entityKind: 'event',
+          title: ev.title || '未命名日程',
+          subtitle,
+          score,
+          record: ev,
+        };
+        if (targetCat === 'exams') exams.push(hit);
+        else events.push(hit);
+      }
+    }
+
+    if (category === 'all' || category === 'todos' || category === 'exams') {
+      for (const task of state.tasks.values()) {
+        if (!task || task.deletedAt || task.parentId) continue;
+        const targetCat = isTaskExamRecord(task) ? 'exams' : 'todos';
+        if (category !== 'all' && category !== targetCat) continue;
+        const subs = subtasksByParent.get(task.id) || [];
+        const listObj = task.listId ? state.taskLists.get(task.listId) : null;
+        const listName = listObj && !listObj.deletedAt ? listObj.name : '';
+        const courseObj = task.courseId ? state.courses.get(task.courseId) : null;
+        const linkedCourseName = courseObj && !courseObj.deletedAt ? courseObj.name : '';
+        const score = scoreTaskHit(task, subs, listName, linkedCourseName, parsed, fullWordsQuery);
+        if (score === null) continue;
+        const extra = task.extra || {};
+        const subParts = [
+          linkedCourseName,
+          listName,
+          extra.location,
+          extra.code || extra.pickupCode,
+          extra.place || extra.pickupPlace,
+        ]
+          .map((s) => String(s || '').trim())
+          .filter(Boolean);
+        const subtitle = Array.from(new Set(subParts)).join(' · ');
+        const hit = {
+          id: task.id,
+          category: targetCat,
+          entityKind: 'task',
+          title: task.title || '未命名任务',
+          subtitle,
+          score,
+          record: task,
+        };
+        if (targetCat === 'exams') exams.push(hit);
+        else todos.push(hit);
+      }
+    }
+
+    const cmp = (a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const tCmp = a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+      if (tCmp !== 0) return tCmp;
+      return String(a.id).localeCompare(String(b.id));
+    };
+    courses.sort(cmp);
+    exams.sort(cmp);
+    events.sort(cmp);
+    todos.sort(cmp);
+
+    const flat = [...courses, ...exams, ...events, ...todos];
+    return { courses, exams, events, todos, flat };
+  }
+
+  function openCommandPalette(initialQuery = '') {
+    closeWeekPopover(false, { restoreFocus: false });
+    closeCreateMenu({ restoreFocus: false });
+    closeCancelledModal({ restoreFocus: false });
+    closeShortcutHelp({ restoreFocus: false });
+    commandPaletteFocus.captureTrigger();
+    state.commandPalette = {
+      query: String(initialQuery || ''),
+      category: 'all',
+      activeIndex: 0,
+    };
+    renderCommandPalette();
+    commandPaletteFocus.syncState();
+    commandPaletteFocus.focusInitial();
+  }
+
+  function closeCommandPalette({ restoreFocus = true } = {}) {
+    const wasOpen = Boolean(state.commandPalette);
+    state.commandPalette = null;
+    const modal = document.getElementById('command-palette-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+    }
+    commandPaletteFocus.syncState();
+    if (wasOpen && restoreFocus) commandPaletteFocus.restoreFocus();
+    else commandPaletteFocus.clearTrigger();
+  }
+
+  function toggleCommandPalette() {
+    if (state.commandPalette) closeCommandPalette({ restoreFocus: true });
+    else openCommandPalette();
+  }
+
+  function activateCommandPaletteHit(hit) {
+    if (!hit || !hit.record) return;
+    closeCommandPalette({ restoreFocus: false });
+    if (hit.entityKind === 'course') {
+      const course = hit.record;
+      const targetWeek = Array.isArray(course.weeks) && course.weeks.length > 0 ? course.weeks[0] : state.currentWeek;
+      openCourseInspector(course, targetWeek, null, null);
+    } else if (hit.entityKind === 'event') {
+      openEventInspector(hit.record);
+    } else if (hit.entityKind === 'task') {
+      openTaskInspector(hit.record);
+    }
+  }
+
+  function updateCommandPaletteResults() {
+    const cp = state.commandPalette;
+    const resultsEl = document.getElementById('command-palette-results');
+    const inputEl = document.getElementById('command-palette-input');
+    if (!cp || !resultsEl) return;
+
+    const res = runGlobalSearch(cp.query, cp.category);
+    if (cp.activeIndex >= res.flat.length) {
+      cp.activeIndex = Math.max(0, res.flat.length - 1);
+    }
+    if (cp.activeIndex < 0) cp.activeIndex = 0;
+
+    resultsEl.replaceChildren();
+    if (!cp.query.trim()) {
+      resultsEl.appendChild(
+        el(
+          'div',
+          { className: 'command-palette-empty' },
+          el('p', { className: 'body-md text-muted', text: '输入课程名、教师、教室、考试、日程或待办关键字' }),
+          el('p', { className: 'label-md text-muted', text: '支持 #清单 @标签 !高 语法过滤待办，↑↓ 键选择，Enter 直达检查器' }),
+        ),
+      );
+      if (inputEl) inputEl.removeAttribute('aria-activedescendant');
+      return;
+    }
+
+    if (res.flat.length === 0) {
+      resultsEl.appendChild(
+        el(
+          'div',
+          { className: 'command-palette-empty' },
+          el('p', { className: 'body-md text-muted', text: '没有找到匹配的记录' }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-soft btn-pill btn-sm',
+            id: 'command-palette-reset-btn',
+            text: '清空搜索与筛选',
+            onClick: () => {
+              cp.query = '';
+              cp.category = 'all';
+              cp.activeIndex = 0;
+              renderCommandPalette();
+              const inp = document.getElementById('command-palette-input');
+              if (inp) inp.focus();
+            },
+          }),
+        ),
+      );
+      if (inputEl) inputEl.removeAttribute('aria-activedescendant');
+      return;
+    }
+
+    const sections = [
+      ['courses', res.courses],
+      ['exams', res.exams],
+      ['events', res.events],
+      ['todos', res.todos],
+    ].filter(([, items]) => items.length > 0);
+
+    let flatIdx = 0;
+    let activeDomId = '';
+    for (const [secKey, items] of sections) {
+      const secLabel = COMMAND_PALETTE_SECTION_LABELS[secKey] || secKey;
+      const groupEl = el(
+        'div',
+        { className: 'command-palette-group', role: 'group', 'aria-label': secLabel },
+        el('div', {
+          className: 'command-palette-group-title label-md',
+          text: `${secLabel}（${items.length}）`,
+        }),
+      );
+      for (const hit of items) {
+        const idx = flatIdx++;
+        const isActive = idx === cp.activeIndex;
+        const optId = `command-palette-opt-${idx}`;
+        if (isActive) activeDomId = optId;
+        const a11yLabel = hit.subtitle
+          ? `${secLabel}：${hit.title}，${hit.subtitle}`
+          : `${secLabel}：${hit.title}`;
+        const row = el(
+          'button',
+          {
+            type: 'button',
+            id: optId,
+            className: `command-palette-item${isActive ? ' is-active' : ''}`,
+            role: 'option',
+            'aria-selected': isActive ? 'true' : 'false',
+            'aria-label': a11yLabel,
+            dataset: {
+              paletteIndex: String(idx),
+              entityKind: hit.entityKind,
+              entityId: hit.id,
+            },
+            onMouseEnter: () => {
+              if (!state.commandPalette || state.commandPalette.activeIndex === idx) return;
+              state.commandPalette.activeIndex = idx;
+              syncCommandPaletteActiveRow();
+            },
+            onClick: () => activateCommandPaletteHit(hit),
+          },
+          el(
+            'span',
+            { className: 'command-palette-item-main' },
+            el('span', { className: 'command-palette-item-title body-md', text: hit.title }),
+            hit.subtitle
+              ? el('span', { className: 'command-palette-item-sub label-md text-muted', text: hit.subtitle })
+              : null,
+          ),
+          el('span', { className: 'command-palette-badge label-sm', text: secLabel }),
+        );
+        groupEl.appendChild(row);
+      }
+      resultsEl.appendChild(groupEl);
+    }
+
+    if (inputEl) {
+      if (activeDomId) inputEl.setAttribute('aria-activedescendant', activeDomId);
+      else inputEl.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function syncCommandPaletteActiveRow() {
+    const cp = state.commandPalette;
+    const resultsEl = document.getElementById('command-palette-results');
+    const inputEl = document.getElementById('command-palette-input');
+    if (!cp || !resultsEl) return;
+    const rows = resultsEl.querySelectorAll('.command-palette-item');
+    let activeId = '';
+    rows.forEach((row) => {
+      const idx = Number(row.dataset.paletteIndex);
+      const active = idx === cp.activeIndex;
+      row.classList.toggle('is-active', active);
+      row.setAttribute('aria-selected', active ? 'true' : 'false');
+      if (active) {
+        activeId = row.id;
+        if (typeof row.scrollIntoView === 'function') {
+          row.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    });
+    if (inputEl) {
+      if (activeId) inputEl.setAttribute('aria-activedescendant', activeId);
+      else inputEl.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function renderCommandPalette() {
+    const modal = document.getElementById('command-palette-modal');
+    if (!modal) return;
+    const cp = state.commandPalette;
+    if (!cp) {
+      modal.classList.add('hidden');
+      modal.replaceChildren();
+      commandPaletteFocus.syncState();
+      return;
+    }
+
+    const inputEl = el('input', {
+      type: 'text',
+      id: 'command-palette-input',
+      className: 'command-palette-input',
+      placeholder: '搜索课程、教师、教室、考试、日程或待办（#清单 @标签 !高）',
+      value: cp.query,
+      autocomplete: 'off',
+      spellcheck: 'false',
+      role: 'combobox',
+      'aria-autocomplete': 'list',
+      'aria-expanded': 'true',
+      'aria-controls': 'command-palette-results',
+      'aria-label': '全局搜索',
+      dataset: { overlayInitial: 'true' },
+      onInput: (e) => {
+        if (!state.commandPalette) return;
+        state.commandPalette.query = e.target.value;
+        state.commandPalette.activeIndex = 0;
+        updateCommandPaletteResults();
+      },
+      onKeydown: (e) => {
+        if (!state.commandPalette) return;
+        if (e.isComposing || e.keyCode === 229 || state.isComposing) return;
+        const res = runGlobalSearch(state.commandPalette.query, state.commandPalette.category);
+        if (e.key === 'ArrowDown') {
+          if (res.flat.length === 0) return;
+          e.preventDefault();
+          state.commandPalette.activeIndex = (state.commandPalette.activeIndex + 1) % res.flat.length;
+          syncCommandPaletteActiveRow();
+        } else if (e.key === 'ArrowUp') {
+          if (res.flat.length === 0) return;
+          e.preventDefault();
+          state.commandPalette.activeIndex =
+            (state.commandPalette.activeIndex - 1 + res.flat.length) % res.flat.length;
+          syncCommandPaletteActiveRow();
+        } else if (e.key === 'Enter') {
+          if (res.flat.length === 0) return;
+          const hit = res.flat[state.commandPalette.activeIndex] || res.flat[0];
+          if (hit) {
+            e.preventDefault();
+            activateCommandPaletteHit(hit);
+          }
+        }
+      },
+    });
+
+    const card = el(
+      'section',
+      { className: 'command-palette-card surface-card' },
+      el('h2', { id: 'command-palette-title', className: 'sr-only', text: '全局搜索命令面板' }),
+      el(
+        'div',
+        { className: 'command-palette-head' },
+        icon('search', 'ic-18 text-muted'),
+        inputEl,
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'icon-btn',
+            'aria-label': '关闭全局搜索',
+            onClick: () => closeCommandPalette({ restoreFocus: true }),
+          },
+          icon('close', 'ic-18'),
+        ),
+      ),
+      el(
+        'div',
+        { className: 'command-palette-chips', role: 'tablist', 'aria-label': '搜索分类筛选' },
+        COMMAND_PALETTE_CATEGORIES.map(([catKey, label]) =>
+          el('button', {
+            type: 'button',
+            className: `chip${cp.category === catKey ? ' is-active' : ''}`,
+            role: 'tab',
+            'aria-selected': cp.category === catKey ? 'true' : 'false',
+            dataset: { paletteCategory: catKey },
+            text: label,
+            onClick: () => {
+              if (!state.commandPalette) return;
+              state.commandPalette.category = catKey;
+              state.commandPalette.activeIndex = 0;
+              renderCommandPalette();
+              const inp = document.getElementById('command-palette-input');
+              if (inp) inp.focus();
+            },
+          }),
+        ),
+      ),
+      el('div', {
+        id: 'command-palette-results',
+        className: 'command-palette-results',
+        role: 'listbox',
+        'aria-label': '搜索结果',
+      }),
+      el(
+        'div',
+        { className: 'command-palette-footer label-sm text-muted' },
+        el(
+          'div',
+          { className: 'command-palette-hints' },
+          el('span', null, el('span', { className: 'kbd', text: '↑↓' }), ' 选择'),
+          el('span', null, el('span', { className: 'kbd', text: 'Enter' }), ' 打开检查器'),
+          el('span', null, el('span', { className: 'kbd', text: 'Esc' }), ' 关闭'),
+        ),
+        el('span', { text: '纯内存实时检索' }),
+      ),
+    );
+
+    modal.replaceChildren(card);
+    modal.classList.remove('hidden');
+    updateCommandPaletteResults();
+    commandPaletteFocus.syncState();
   }
 
   function openCancelledWeekModal() {
@@ -8198,6 +8784,15 @@
     getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
   });
 
+  const commandPaletteFocus = createOverlayFocusController({
+    mode: 'modal',
+    getPanel: () => document.getElementById('command-palette-modal'),
+    getBackgroundContainers: () =>
+      [document.getElementById('app-shell'), document.getElementById('gate-view')].filter(Boolean),
+    isOpen: () => Boolean(state.commandPalette),
+    getInitialFocus: (panel) => panel.querySelector('[data-overlay-initial="true"]'),
+  });
+
   const slotPickerFocus = createOverlayFocusController({
     mode: 'modal',
     getPanel: () => document.getElementById('slot-picker-modal'),
@@ -12087,6 +12682,14 @@
 
     document.getElementById('sidebar-theme-btn').addEventListener('click', cycleTheme);
     document.getElementById('sidebar-logout-btn').addEventListener('click', doLogout);
+    const topbarSearchBtn = document.getElementById('topbar-search-btn');
+    if (topbarSearchBtn) topbarSearchBtn.addEventListener('click', () => openCommandPalette());
+    const commandPaletteModal = document.getElementById('command-palette-modal');
+    if (commandPaletteModal) {
+      commandPaletteModal.addEventListener('click', (e) => {
+        if (e.target === commandPaletteModal) closeCommandPalette({ restoreFocus: true });
+      });
+    }
     const topbarShortcutsBtn = document.getElementById('topbar-shortcuts-btn');
     if (topbarShortcutsBtn) topbarShortcutsBtn.addEventListener('click', toggleShortcutHelp);
     const topbarThemeBtn = document.getElementById('topbar-theme-btn');
@@ -12307,6 +12910,10 @@
           if (!state.confirmDialog.submitting) closeConfirmDialog({ restoreFocus: true });
           return;
         }
+        if (state.commandPalette) {
+          closeCommandPalette({ restoreFocus: true });
+          return;
+        }
         if (state.focusModal) {
           closeFocusModal();
           return;
@@ -12345,6 +12952,19 @@
           return;
         }
         if (state.inspector) closeInspector();
+        return;
+      }
+      if (
+        state.shortcutsEnabled &&
+        !state.confirmDialog &&
+        !state.batchPreview &&
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'k'
+      ) {
+        e.preventDefault();
+        toggleCommandPalette();
         return;
       }
       if (state.batchPreview) return;

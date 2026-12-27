@@ -274,6 +274,13 @@ class Nav(
     /** 底部抽屉模态打开中（Tab 级）：底栏与撤销条同步让位。 */
     var sheetOpen by mutableStateOf(false)
 
+    /** 全局跨实体搜索抽屉是否打开。 */
+    var globalSearchOpen by mutableStateOf(false)
+
+    fun openGlobalSearch() {
+        globalSearchOpen = true
+    }
+
     fun openTask(id: String) {
         push(Route.TodoEdit(id = id))
     }
@@ -283,6 +290,9 @@ class Nav(
 
     /** 要求日历跳到某一天（晚间明日预告通知点击用），日历消费后清空。 */
     var pendingCalendarDate by mutableStateOf<java.time.LocalDate?>(null)
+
+    /** 要求日历打开某条日程详情抽屉（全局搜索点击日程/考试用），日历消费后清空。 */
+    var pendingEventId by mutableStateOf<String?>(null)
 
     /** 要求课表打开某门课程的只读详情抽屉（DeepLink.Course 用），课表消费后清空。 */
     var pendingCourseId by mutableStateOf<String?>(null)

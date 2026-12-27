@@ -101,6 +101,7 @@ import app.goke.ui.icons.Flag
 import app.goke.ui.icons.FolderOpen
 import app.goke.ui.icons.History
 import app.goke.ui.icons.LocalOffer
+import app.goke.ui.icons.OpenInFull
 import app.goke.ui.isClearingTodayTasks
 import app.goke.ui.liveSnapshot
 import app.goke.ui.peek
@@ -554,6 +555,7 @@ fun TodoScreen() {
                     onPriorityMenuOpenChange = onPriorityMenuOpenChange,
                     onEnterSelect = onEnterSelect,
                     onOpenFocusStats = { nav.push(Route.FocusStats) },
+                    onOpenGlobalSearch = { nav.openGlobalSearch() },
                 )
             }
             item(key = "filters", contentType = "filters") {
@@ -890,6 +892,7 @@ private fun TodoTopBar(
     onPriorityMenuOpenChange: (Boolean) -> Unit,
     onEnterSelect: () -> Unit,
     onOpenFocusStats: () -> Unit,
+    onOpenGlobalSearch: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = MintTheme.colors
@@ -964,6 +967,9 @@ private fun TodoTopBar(
             }
             IconButton(onClick = onOpenFocusStats) {
                 Icon(Icons.Rounded.History, stringResource(R.string.focus_stats_title))
+            }
+            IconButton(onClick = onOpenGlobalSearch) {
+                Icon(Icons.Rounded.OpenInFull, stringResource(R.string.global_search_open))
             }
             IconButton(onClick = onToggleSearch) {
                 Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, stringResource(if (searching) R.string.cancel else R.string.todo_search))

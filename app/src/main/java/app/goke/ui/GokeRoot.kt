@@ -129,6 +129,7 @@ import app.goke.ui.screens.ExamsScreen
 import app.goke.ui.screens.FaqScreen
 import app.goke.ui.screens.FocusStatsScreen
 import app.goke.ui.screens.FocusTimerScreen
+import app.goke.ui.screens.GlobalSearchSheet
 import app.goke.ui.screens.GradesScreen
 import app.goke.ui.screens.HotWaterBillsScreen
 import app.goke.ui.screens.HotWaterScreen
@@ -396,6 +397,13 @@ fun GokeRoot(
                         motion = motion,
                         layerBackdrop = routeWallpaperBackdrop,
                     )
+                    if (ready && nav.globalSearchOpen) {
+                        val liveSnap = liveSnapshot()
+                        GlobalSearchSheet(
+                            snap = liveSnap,
+                            onDismiss = { nav.globalSearchOpen = false },
+                        )
+                    }
                 }
 
                 // 撤销：左下角一个圆钮，3 秒后自己消失。放左边就不和右下角的添加键打架，

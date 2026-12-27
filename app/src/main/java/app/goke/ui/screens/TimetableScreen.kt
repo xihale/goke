@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -857,12 +858,14 @@ fun TimetableScreen() {
                             Text(stringResource(R.string.sync_diff_done_action), maxLines = 1)
                         }
                     } else if (topBarLayout == TimetableTopBarLayout.EXPANDED) {
+                        IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
                         IconButton(onClick = { showSwitcherSheet = true }) { Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.timetable_switcher_title)) }
                         IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                         IconButton(onClick = { showImportSheet = true }) { Icon(Icons.Rounded.IosImport, stringResource(R.string.timetable_import_sheet_title)) }
                         IconButton(onClick = { showExportSheet = true }) { Icon(Icons.Rounded.IosShare, stringResource(R.string.timetable_export_sheet_title)) }
                         IconButton(onClick = { showQuickSettingsSheet = true }) { Icon(Icons.Rounded.Tune, stringResource(R.string.timetable_quick_settings)) }
                     } else {
+                        IconButton(onClick = { nav.openGlobalSearch() }) { Icon(Icons.Rounded.Search, stringResource(R.string.global_search_open)) }
                         if (topBarLayout != TimetableTopBarLayout.ULTRA_NARROW_OVERFLOW) {
                             IconButton(onClick = { nav.push(Route.CourseEdit(null, semesterId = sem.id)) }) { Icon(Icons.Rounded.Add, stringResource(R.string.new_course)) }
                         }

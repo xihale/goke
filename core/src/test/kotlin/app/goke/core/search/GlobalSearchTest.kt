@@ -1,0 +1,271 @@
+package app.goke.core.search
+
+import app.goke.core.model.Course
+import app.goke.core.model.Event
+import app.goke.core.model.EventKind
+import app.goke.core.model.Semester
+import app.goke.core.model.Snapshot
+import app.goke.core.model.Source
+import app.goke.core.model.Task
+import app.goke.core.model.TaskList
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+class GlobalSearchTest {
+    private val semester =
+        Semester(
+            id = "sem-1",
+            name = "2026秋季学期",
+            week1Monday = LocalDate.of(2026, 9, 7),
+        )
+
+    private val baseSnapshot =
+        Snapshot(
+            semesters = listOf(semester),
+            courses =
+                listOf(
+                    Course(
+                        id = "c-algo",
+                        semesterId = "sem-1",
+                        name = "数据结构与算法",
+                        teacher = "张教授",
+                        room = "教二-301",
+                        dayOfWeek = 1,
+                        startPeriod = 1,
+                        endPeriod = 2,
+                        weeks = (1..16).toSet(),
+                        note = "每周五提交实验报告",
+                    ),
+                    Course(
+                        id = "c-algo-exam",
+                        semesterId = "sem-1",
+                        name = "算法期中考试",
+                        teacher = "张教授",
+                        room = "教一-105",
+                        dayOfWeek = 3,
+                        startPeriod = 3,
+                        endPeriod = 4,
+                        weeks = setOf(9),
+                        kind = EventKind.EXAM,
+                    ),
+                    Course(
+                        id = "c-deleted",
+                        semesterId = "sem-1",
+                        name = "已删除的高等数学",
+                        teacher = "张教授",
+                        room = "教二-301",
+                        dayOfWeek = 2,
+                        startPeriod = 1,
+                        endPeriod = 2,
+                        weeks = setOf(1),
+                        deletedAt = 123456L,
+                    ),
+                ),
+            events =
+                listOf(
+                    Event(
+                        id = "e-club",
+                        title = "ACM 社团宣讲会",
+                        start = LocalDateTime.of(2026, 9, 15, 19, 0),
+                        end = LocalDateTime.of(2026, 9, 15, 21, 0),
+                        location = "大礼堂-B201",
+                        category = "社团",
+                        note = "带上算法笔记",
+                    ),
+                    Event(
+                        id = "e-exam",
+                        title = "线性代数期末考试",
+                        start = LocalDateTime.of(2026, 12, 20, 9, 0),
+                        end = LocalDateTime.of(2026, 12, 20, 11, 0),
+                        location = "工学馆-402",
+                        category = "考试",
+                        kind = EventKind.EXAM,
+                    ),
+                    Event(
+                        id = "e-deleted",
+                        title = "已取消的考试",
+                        start = LocalDateTime.of(2026, 12, 21, 9, 0),
+                        end = LocalDateTime.of(2026, 12, 21, 11, 0),
+                        kind = EventKind.EXAM,
+                        deletedAt = 999L,
+                    ),
+                ),
+            lists =
+                listOf(
+                    TaskList(id = "l-hw", name = "作业"),
+                    TaskList(id = "l-life", name = "生活"),
+                ),
+            tasks =
+                listOf(
+                    Task(
+                        id = "t-hw1",
+                        title = "完成链表实验",
+                        note = "注意边界条件",
+                        listId = "l-hw",
+                        tags = listOf("实验", "urgent"),
+                        priority = 3,
+                        courseId = "c-algo",
+                    ),
+                    Task(
+                        id = "t-hw1-sub",
+                        title = "编写单元测试用例",
+                        parentId = "t-hw1",
+                    ),
+                    Task(
+                        id = "t-parcel",
+                        title = "取菜鸟快递",
+                        listId = "l-life",
+                        source = Source.PARCEL,
+                        extra = mapOf("code" to "5-2-8841", "place" to "西区菜鸟驿站", "company" to "顺丰"),
+                    ),
+                    Task(
+                        id = "t-exam",
+                        title = "大学英语四级考试",
+                        priority = 3,
+                        extra = mapOf("kind" to "EXAM", "location" to "教三-208"),
+                    ),
+                    Task(
+                        id = "t-deleted",
+                        title = "已删除的链表实验",
+                        listId = "l-hw",
+                        tags = listOf("urgent"),
+                        priority = 3,
+                        deletedAt = 888L,
+                    ),
+                ),
+        )
+
+    @Test
+    fun `matches courses by teacher and room and excludes tombstones`() {
+        val byTeacher = GlobalSearch.search(baseSnapshot, "张教授")
+        assertEquals(listOf("c-algo"), byTeacher.courses.map { it.id })
+        assertEquals(listOf("c-algo-exam"), byTeacher.exams.map { it.id })
+        assertTrue(byTeacher.allHits().none { it.id == "c-deleted" })
+
+        val byRoom = GlobalSearch.search(baseSnapshot, "教二-301")
+        assertEquals(listOf("c-algo"), byRoom.courses.map { it.id })
+        assertEquals(1, byRoom.totalCount)
+    }
+
+    @Test
+    fun `classifies exams across courses events and tasks`() {
+        val result = GlobalSearch.search(baseSnapshot, "考试")
+        assertEquals(setOf("c-algo-exam", "e-exam", "t-exam"), result.exams.map { it.id }.toSet())
+        assertTrue(result.courses.isEmpty())
+        assertTrue(result.events.isEmpty())
+        assertTrue(result.todos.isEmpty())
+
+        val filteredExams = GlobalSearch.search(baseSnapshot, "考试", GlobalSearchCategory.EXAMS)
+        assertEquals(3, filteredExams.exams.size)
+        assertEquals(3, filteredExams.totalCount)
+    }
+
+    @Test
+    fun `matches events by location and category`() {
+        val byLoc = GlobalSearch.search(baseSnapshot, "大礼堂")
+        assertEquals(listOf("e-club"), byLoc.events.map { it.id })
+
+        val byCat = GlobalSearch.search(baseSnapshot, "社团")
+        assertEquals(listOf("e-club"), byCat.events.map { it.id })
+    }
+
+    @Test
+    fun `matches todos by structured tokens subtasks linked course and parcel metadata`() {
+        val structured = GlobalSearch.search(baseSnapshot, "#作业 @urgent !high")
+        assertEquals(listOf("t-hw1"), structured.todos.map { it.id })
+        assertTrue(structured.courses.isEmpty())
+        assertTrue(structured.events.isEmpty())
+
+        val bySubtask = GlobalSearch.search(baseSnapshot, "单元测试")
+        assertEquals(listOf("t-hw1"), bySubtask.todos.map { it.id })
+
+        val byLinkedCourse = GlobalSearch.search(baseSnapshot, "数据结构")
+        assertEquals(listOf("c-algo"), byLinkedCourse.courses.map { it.id })
+        assertEquals(listOf("t-hw1"), byLinkedCourse.todos.map { it.id })
+
+        val byParcel = GlobalSearch.search(baseSnapshot, "8841")
+        assertEquals(listOf("t-parcel"), byParcel.todos.map { it.id })
+
+        val byCourier = GlobalSearch.search(baseSnapshot, "顺丰")
+        assertEquals(listOf("t-parcel"), byCourier.todos.map { it.id })
+    }
+
+    @Test
+    fun `ranks exact and prefix title matches ahead of substring and note matches`() {
+        val snap =
+            Snapshot(
+                courses =
+                    listOf(
+                        Course(id = "c-note", semesterId = "sem-1", name = "计算机基础", note = "包含算法导论", dayOfWeek = 1, startPeriod = 1, endPeriod = 2, weeks = setOf(1)),
+                        Course(id = "c-sub", semesterId = "sem-1", name = "数据结构与算法", dayOfWeek = 1, startPeriod = 3, endPeriod = 4, weeks = setOf(1)),
+                        Course(id = "c-prefix", semesterId = "sem-1", name = "算法设计与分析", dayOfWeek = 2, startPeriod = 1, endPeriod = 2, weeks = setOf(1)),
+                        Course(id = "c-exact", semesterId = "sem-1", name = "算法", dayOfWeek = 3, startPeriod = 1, endPeriod = 2, weeks = setOf(1)),
+                    ),
+            )
+        val res = GlobalSearch.search(snap, "算法")
+        assertEquals(listOf("c-exact", "c-prefix", "c-sub", "c-note"), res.courses.map { it.id })
+    }
+
+    @Test
+    fun `respects category filter and blank query returns empty`() {
+        assertTrue(GlobalSearch.search(baseSnapshot, "   ").isEmpty)
+
+        val onlyTodos = GlobalSearch.search(baseSnapshot, "算法", GlobalSearchCategory.TODOS)
+        assertTrue(onlyTodos.courses.isEmpty())
+        assertTrue(onlyTodos.exams.isEmpty())
+        assertTrue(onlyTodos.events.isEmpty())
+        assertEquals(listOf("t-hw1"), onlyTodos.todos.map { it.id })
+    }
+
+    @Test
+    fun `completes full semester search well under 50ms`() {
+        val courses =
+            (1..120).map { i ->
+                Course(
+                    id = "c-$i",
+                    semesterId = "sem-1",
+                    name = "专业课程 $i",
+                    teacher = "教师$i",
+                    room = "教学楼-${100 + i}",
+                    dayOfWeek = (i % 5) + 1,
+                    startPeriod = 1,
+                    endPeriod = 2,
+                    weeks = (1..16).toSet(),
+                    note = "备注信息 $i",
+                )
+            }
+        val events =
+            (1..150).map { i ->
+                Event(
+                    id = "e-$i",
+                    title = "校园活动 $i",
+                    start = LocalDateTime.of(2026, 10, 1, 10, 0).plusDays(i.toLong()),
+                    end = LocalDateTime.of(2026, 10, 1, 11, 0).plusDays(i.toLong()),
+                    location = "报告厅-$i",
+                    kind = if (i % 10 == 0) EventKind.EXAM else EventKind.NORMAL,
+                )
+            }
+        val tasks =
+            (1..300).map { i ->
+                Task(
+                    id = "t-$i",
+                    title = "待办任务 $i",
+                    note = "详细说明 $i",
+                    tags = listOf("标签${i % 10}"),
+                    priority = i % 4,
+                    courseId = "c-${(i % 120) + 1}",
+                )
+            }
+        val bigSnap = Snapshot(semesters = listOf(semester), courses = courses, events = events, tasks = tasks)
+        // Warmup
+        GlobalSearch.search(bigSnap, "10")
+        val startNs = System.nanoTime()
+        val result = GlobalSearch.search(bigSnap, "10")
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue(result.totalCount > 0)
+        assertTrue(elapsedMs < 50L, "Expected search < 50ms, took ${elapsedMs}ms")
+    }
+}
