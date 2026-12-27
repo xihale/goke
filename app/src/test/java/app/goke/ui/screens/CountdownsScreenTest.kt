@@ -75,6 +75,9 @@ class CountdownsScreenTest {
     }
 
     private fun seedEvents(events: List<Event>) {
+        // Prevent GokeApp.onCreate()'s one-time Unify migration from racing and converting seeded
+        // COUNTDOWN/EXAM Event records into Tasks.
+        app.settings.update { it.copy(unifiedTasks = true) }
         runBlocking {
             app.repo.load()
             val snap = app.repo.snapshot.value
@@ -133,6 +136,9 @@ class CountdownsScreenTest {
                     CountdownsScreen(onBack = {})
                 }
             }
+        }
+        rule.waitUntil(timeoutMillis = 3_000) {
+            rule.onAllNodesWithTag("countdown_card_cd-1").fetchSemanticsNodes().isNotEmpty()
         }
         rule.waitForIdle()
 
@@ -199,6 +205,9 @@ class CountdownsScreenTest {
                     CountdownsScreen(onBack = {})
                 }
             }
+        }
+        rule.waitUntil(timeoutMillis = 3_000) {
+            rule.onAllNodesWithTag("countdown_card_exam-1").fetchSemanticsNodes().isNotEmpty()
         }
         rule.waitForIdle()
 
