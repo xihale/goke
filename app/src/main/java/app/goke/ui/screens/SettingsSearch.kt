@@ -49,6 +49,7 @@ import app.goke.ui.icons.Checklist
 import app.goke.ui.icons.DeleteSweep
 import app.goke.ui.icons.Event
 import app.goke.ui.icons.FitnessCenter
+import app.goke.ui.icons.Flag
 import app.goke.ui.icons.Grade
 import app.goke.ui.icons.History
 import app.goke.ui.icons.LaptopMac
@@ -137,6 +138,15 @@ internal val SETTINGS_SEARCH_SPECS: List<SettingsSearchSpec> =
             keywordsRes = R.string.settings_search_kw_exams,
             icon = Icons.Rounded.Event,
             route = Route.Exams,
+            isTopLevel = true,
+        ),
+        SettingsSearchSpec(
+            id = "countdowns",
+            titleRes = R.string.countdowns_title,
+            sectionRes = R.string.me_section_academic,
+            keywordsRes = R.string.settings_search_kw_countdowns,
+            icon = Icons.Rounded.Flag,
+            route = Route.Countdowns(),
             isTopLevel = true,
         ),
         SettingsSearchSpec(

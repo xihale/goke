@@ -104,6 +104,7 @@ import app.goke.ui.rememberNowGatedState
 import app.goke.ui.settingsState
 import app.goke.ui.theme.LocalGlobalWallpaperActive
 import app.goke.ui.theme.MintTheme
+import app.goke.widget.CountdownWidgetProvider
 import app.goke.widget.ExamWidgetProvider
 import app.goke.widget.FocusWidgetProvider
 import app.goke.widget.HotWaterWidgetProvider
@@ -172,6 +173,12 @@ internal enum class WidgetSpec(
         descRes = R.string.widget_exam_desc,
         sizeLabel = "4×2",
         providerClass = ExamWidgetProvider::class.java,
+    ),
+    COUNTDOWN(
+        labelRes = R.string.widget_countdown_name,
+        descRes = R.string.widget_countdown_desc,
+        sizeLabel = "4×2",
+        providerClass = CountdownWidgetProvider::class.java,
     ),
     HOT_WATER(
         labelRes = R.string.widget_hotwater_name,
@@ -598,6 +605,7 @@ private fun WidgetItemBlock(
                 WidgetSpec.PARCEL -> ParcelWidgetPreview(snap, now)
                 WidgetSpec.NEXT -> NextWidgetPreview(snap, st, now)
                 WidgetSpec.EXAM -> ExamWidgetPreview(snap, st, grades, now)
+                WidgetSpec.COUNTDOWN -> CountdownWidgetPreview(snap, now)
                 WidgetSpec.HOT_WATER -> HotWaterWidgetPreview()
                 WidgetSpec.FOCUS -> FocusWidgetPreview(snap)
             }
@@ -1077,6 +1085,63 @@ private fun ExamWidgetPreview(
                         title = stringResource(R.string.widgets_sample_exam_3),
                         sub = stringResource(R.string.widgets_sample_exam_3_meta),
                         countdown = stringResource(R.string.exams_countdown_days, 9),
+                        tone = scheme.primary,
+                    ),
+                ),
+        )
+    }
+}
+
+@Composable
+private fun CountdownWidgetPreview(
+    snap: Snapshot,
+    now: LocalDateTime,
+) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val state =
+        remember(snap, now.toLocalDate()) {
+            CountdownWidgetProvider.pickState(snap, now.toLocalDate())
+        }
+    val next = state.nextMilestone
+    if (next != null) {
+        val tone = if (next.isToday) scheme.error else scheme.primary
+        val following = state.upcoming.filterNot { it.id == next.id }.take(2)
+        ExamPreviewCardContent(
+            meta = CountdownWidgetProvider.formatMeta(ctx, next),
+            title = next.title,
+            countdown = CountdownWidgetProvider.countdownLabel(ctx, next),
+            totalText = stringResource(R.string.widget_countdown_total_upcoming, state.upcoming.size),
+            tone = tone,
+            following =
+                following.map { entry ->
+                    ExamPreviewRow(
+                        title = entry.title,
+                        sub = CountdownWidgetProvider.formatFollowingSub(ctx, entry),
+                        countdown = CountdownWidgetProvider.countdownLabel(ctx, entry),
+                        tone = if (entry.isToday) scheme.error else scheme.primary,
+                    )
+                },
+        )
+    } else {
+        ExamPreviewCardContent(
+            meta = stringResource(R.string.widgets_sample_countdown_meta),
+            title = stringResource(R.string.widgets_sample_countdown_title),
+            countdown = stringResource(R.string.countdowns_days_left, 14),
+            totalText = stringResource(R.string.widget_countdown_total_upcoming, 3),
+            tone = scheme.primary,
+            following =
+                listOf(
+                    ExamPreviewRow(
+                        title = stringResource(R.string.widgets_sample_countdown_2),
+                        sub = stringResource(R.string.widgets_sample_countdown_2_meta),
+                        countdown = stringResource(R.string.countdowns_days_left, 180),
+                        tone = scheme.primary,
+                    ),
+                    ExamPreviewRow(
+                        title = stringResource(R.string.widgets_sample_countdown_3),
+                        sub = stringResource(R.string.widgets_sample_countdown_3_meta),
+                        countdown = stringResource(R.string.countdowns_days_left, 45),
                         tone = scheme.primary,
                     ),
                 ),

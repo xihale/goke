@@ -119,6 +119,7 @@ import app.goke.ui.screens.AppearanceScreen
 import app.goke.ui.screens.CalendarScreen
 import app.goke.ui.screens.CalendarSyncScreen
 import app.goke.ui.screens.ClassroomScreen
+import app.goke.ui.screens.CountdownsScreen
 import app.goke.ui.screens.CourseEditScreen
 import app.goke.ui.screens.CourseSelectionScreen
 import app.goke.ui.screens.DataScreen
@@ -315,6 +316,10 @@ fun GokeRoot(
 
             DeepLink.Exams -> {
                 nav.push(Route.Exams)
+            }
+
+            is DeepLink.Countdowns -> {
+                nav.push(Route.Countdowns(openCreate = l.openCreate))
             }
 
             is DeepLink.ShareImport -> {
@@ -1131,6 +1136,10 @@ private fun RouteContent(
 
         Route.Exams -> {
             ExamsScreen(onBack)
+        }
+
+        is Route.Countdowns -> {
+            CountdownsScreen(onBack = onBack, openCreateOnStart = route.openCreate)
         }
 
         Route.PhysicalTest -> {

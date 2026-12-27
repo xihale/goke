@@ -46,6 +46,11 @@ sealed interface DeepLink {
 
     data object Exams : DeepLink
 
+    /** 打开倒数日中心；[openCreate] 为 true 时直接拉起新建倒数日抽屉。 */
+    data class Countdowns(
+        val openCreate: Boolean = false,
+    ) : DeepLink
+
     /** 打开课表分享链接/分享码导入页。 */
     data class ShareImport(
         val input: String,
@@ -155,6 +160,15 @@ object DeepLinks {
             .authority("exams")
             .build()
 
+    fun countdownsUri(openCreate: Boolean = false): Uri =
+        Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority("countdowns")
+            .apply {
+                if (openCreate) appendQueryParameter("create", "1")
+            }.build()
+
     fun focusTimerUri(taskId: String? = null): Uri =
         Uri
             .Builder()
@@ -214,6 +228,12 @@ object DeepLinks {
 
             "exams" -> {
                 DeepLink.Exams
+            }
+
+            "countdowns", "countdown" -> {
+                val create =
+                    uri.getQueryParameter("create")?.let { it == "1" || it.equals("true", ignoreCase = true) } == true
+                DeepLink.Countdowns(openCreate = create)
             }
 
             "share" -> {
