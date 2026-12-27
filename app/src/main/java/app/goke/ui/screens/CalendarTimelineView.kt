@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +84,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.goke.R
 import app.goke.core.agenda.Agenda
+import app.goke.core.agenda.AgendaItem
 import app.goke.core.agenda.BlockItem
 import app.goke.core.agenda.CourseItem
 import app.goke.core.agenda.EventItem
@@ -611,9 +613,10 @@ internal fun CalendarTimelineView(
                                     ) {
                                         // Render positioned items for this day column
                                         dayLayout.timedItems.forEach { positioned ->
-                                            val blockTask = (positioned.item as? BlockItem)?.task
-                                            val isBeingMoved = blockTask != null && blockMove?.task?.id == blockTask.id
-                                            val activeResize = if (blockTask != null && blockResize?.task?.id == blockTask.id) blockResize else null
+                                            val blockItem = positioned.item as? BlockItem
+                                            val editableBlockTask = blockItem?.takeIf { !it.projected }?.task
+                                            val isBeingMoved = editableBlockTask != null && blockMove?.task?.id == editableBlockTask.id
+                                            val activeResize = if (editableBlockTask != null && blockResize?.task?.id == editableBlockTask.id) blockResize else null
 
                                             val effectiveStartMin = positioned.startMinute
                                             val effectiveDurationMin = activeResize?.snappedDurationMinutes ?: positioned.durationMinutes
@@ -627,104 +630,107 @@ internal fun CalendarTimelineView(
                                                     (effectiveDurationMin * minuteHeightPx).coerceAtLeast(22.dp.toPx()).toDp()
                                                 }
 
-                                            TimelineItemCard(
-                                                positioned = positioned,
-                                                durationMinutes = effectiveDurationMin,
-                                                isBeingMoved = isBeingMoved,
-                                                isResizing = activeResize != null,
-                                                onOpenCourse = onOpenCourse,
-                                                onOpenEvent = onOpenEvent,
-                                                onTapBlock = { task -> activeBlockTask = task },
-                                                onBlockMoveStart = { task, startRootY ->
-                                                    actions.feedback(FeedbackEvent.SOFT_TICK)
-                                                    blockMove =
-                                                        BlockMoveSession(
-                                                            task = task,
-                                                            sourceDate = dayLayout.date,
-                                                            originalStartMinute = positioned.startMinute,
-                                                            durationMinutes = positioned.durationMinutes,
-                                                            targetDate = dayLayout.date,
-                                                            snappedMinute = positioned.startMinute,
-                                                            dragOffsetPx = Offset.Zero,
-                                                            rootPointerY = startRootY,
-                                                        )
-                                                },
-                                                onBlockMoveDelta = { delta ->
-                                                    val cur = blockMove ?: return@TimelineItemCard
-                                                    val nextOffset = cur.dragOffsetPx + delta
-                                                    val nextRootPointerY = cur.rootPointerY?.plus(delta.y)
-                                                    val colShift = (nextOffset.x / colWidthPx).roundToInt()
-                                                    val nextColIndex = (colIndex + colShift).coerceIn(0, dayCount - 1)
-                                                    val nextDate = pageDates[nextColIndex]
-                                                    val deltaMinutes = (nextOffset.y / minuteHeightPx).roundToInt()
-                                                    val nextMin =
-                                                        TimelineLayout.snapStartForDuration(
-                                                            cur.originalStartMinute + deltaMinutes,
-                                                            cur.durationMinutes,
-                                                        )
-                                                    val feedbackKey = nextDate to nextMin
-                                                    if (feedbackKey != lastSnappedFeedbackKey) {
-                                                        lastSnappedFeedbackKey = feedbackKey
+                                            key(timelineItemKey(dayLayout.date, positioned.item)) {
+                                                TimelineItemCard(
+                                                    positioned = positioned,
+                                                    durationMinutes = effectiveDurationMin,
+                                                    isBeingMoved = isBeingMoved,
+                                                    isResizing = activeResize != null,
+                                                    onOpenCourse = onOpenCourse,
+                                                    onOpenEvent = onOpenEvent,
+                                                    onOpenTask = { taskId -> nav.openTask(taskId) },
+                                                    onTapBlock = { task -> activeBlockTask = task },
+                                                    onBlockMoveStart = { task, startRootY ->
                                                         actions.feedback(FeedbackEvent.SOFT_TICK)
-                                                    }
-                                                    blockMove =
-                                                        cur.copy(
-                                                            targetDate = nextDate,
-                                                            snappedMinute = nextMin,
-                                                            dragOffsetPx = nextOffset,
-                                                            rootPointerY = nextRootPointerY,
-                                                        )
-                                                },
-                                                onBlockMoveEnd = { commit ->
-                                                    val cur = blockMove
-                                                    blockMove = null
-                                                    lastSnappedFeedbackKey = null
-                                                    if (commit && cur != null && (cur.targetDate != cur.sourceDate || cur.snappedMinute != cur.originalStartMinute)) {
-                                                        commitScheduleTask(
-                                                            task = cur.task,
-                                                            targetDate = cur.targetDate,
-                                                            startMinute = cur.snappedMinute,
-                                                            durationMinutes = cur.durationMinutes,
-                                                            isReschedule = true,
-                                                        )
-                                                    }
-                                                },
-                                                onResizeStart = { task ->
-                                                    actions.feedback(FeedbackEvent.SOFT_TICK)
-                                                    blockResize =
-                                                        BlockResizeSession(
-                                                            task = task,
-                                                            startMinute = positioned.startMinute,
-                                                            originalDurationMinutes = positioned.durationMinutes,
-                                                            snappedDurationMinutes = positioned.durationMinutes,
-                                                        )
-                                                },
-                                                onResizeDelta = { totalDyPx ->
-                                                    val cur = blockResize ?: return@TimelineItemCard
-                                                    val deltaMin = (totalDyPx / minuteHeightPx).roundToInt()
-                                                    val maxDur = (TimelineLayout.MINUTES_PER_DAY - cur.startMinute).coerceAtLeast(TimelineLayout.MIN_BLOCK_MINUTES)
-                                                    val nextDur =
-                                                        TimelineLayout.snapDuration(
-                                                            cur.originalDurationMinutes + deltaMin,
-                                                            maxDuration = maxDur.coerceAtMost(TimelineLayout.MAX_BLOCK_MINUTES),
-                                                        )
-                                                    if (nextDur != cur.snappedDurationMinutes) {
+                                                        blockMove =
+                                                            BlockMoveSession(
+                                                                task = task,
+                                                                sourceDate = dayLayout.date,
+                                                                originalStartMinute = positioned.startMinute,
+                                                                durationMinutes = positioned.durationMinutes,
+                                                                targetDate = dayLayout.date,
+                                                                snappedMinute = positioned.startMinute,
+                                                                dragOffsetPx = Offset.Zero,
+                                                                rootPointerY = startRootY,
+                                                            )
+                                                    },
+                                                    onBlockMoveDelta = { delta ->
+                                                        val cur = blockMove ?: return@TimelineItemCard
+                                                        val nextOffset = cur.dragOffsetPx + delta
+                                                        val nextRootPointerY = cur.rootPointerY?.plus(delta.y)
+                                                        val colShift = (nextOffset.x / colWidthPx).roundToInt()
+                                                        val nextColIndex = (colIndex + colShift).coerceIn(0, dayCount - 1)
+                                                        val nextDate = pageDates[nextColIndex]
+                                                        val deltaMinutes = (nextOffset.y / minuteHeightPx).roundToInt()
+                                                        val nextMin =
+                                                            TimelineLayout.snapStartForDuration(
+                                                                cur.originalStartMinute + deltaMinutes,
+                                                                cur.durationMinutes,
+                                                            )
+                                                        val feedbackKey = nextDate to nextMin
+                                                        if (feedbackKey != lastSnappedFeedbackKey) {
+                                                            lastSnappedFeedbackKey = feedbackKey
+                                                            actions.feedback(FeedbackEvent.SOFT_TICK)
+                                                        }
+                                                        blockMove =
+                                                            cur.copy(
+                                                                targetDate = nextDate,
+                                                                snappedMinute = nextMin,
+                                                                dragOffsetPx = nextOffset,
+                                                                rootPointerY = nextRootPointerY,
+                                                            )
+                                                    },
+                                                    onBlockMoveEnd = { commit ->
+                                                        val cur = blockMove
+                                                        blockMove = null
+                                                        lastSnappedFeedbackKey = null
+                                                        if (commit && cur != null && (cur.targetDate != cur.sourceDate || cur.snappedMinute != cur.originalStartMinute)) {
+                                                            commitScheduleTask(
+                                                                task = cur.task,
+                                                                targetDate = cur.targetDate,
+                                                                startMinute = cur.snappedMinute,
+                                                                durationMinutes = cur.durationMinutes,
+                                                                isReschedule = true,
+                                                            )
+                                                        }
+                                                    },
+                                                    onResizeStart = { task ->
                                                         actions.feedback(FeedbackEvent.SOFT_TICK)
-                                                        blockResize = cur.copy(snappedDurationMinutes = nextDur)
-                                                    }
-                                                },
-                                                onResizeEnd = { commit ->
-                                                    val cur = blockResize
-                                                    blockResize = null
-                                                    if (commit && cur != null && cur.snappedDurationMinutes != cur.originalDurationMinutes) {
-                                                        commitResizeTask(cur.task, cur.snappedDurationMinutes)
-                                                    }
-                                                },
-                                                modifier =
-                                                    Modifier
-                                                        .offset { IntOffset(xPx, yPx) }
-                                                        .size(width = widthDp, height = heightDp),
-                                            )
+                                                        blockResize =
+                                                            BlockResizeSession(
+                                                                task = task,
+                                                                startMinute = positioned.startMinute,
+                                                                originalDurationMinutes = positioned.durationMinutes,
+                                                                snappedDurationMinutes = positioned.durationMinutes,
+                                                            )
+                                                    },
+                                                    onResizeDelta = { totalDyPx ->
+                                                        val cur = blockResize ?: return@TimelineItemCard
+                                                        val deltaMin = (totalDyPx / minuteHeightPx).roundToInt()
+                                                        val maxDur = (TimelineLayout.MINUTES_PER_DAY - cur.startMinute).coerceAtLeast(TimelineLayout.MIN_BLOCK_MINUTES)
+                                                        val nextDur =
+                                                            TimelineLayout.snapDuration(
+                                                                cur.originalDurationMinutes + deltaMin,
+                                                                maxDuration = maxDur.coerceAtMost(TimelineLayout.MAX_BLOCK_MINUTES),
+                                                            )
+                                                        if (nextDur != cur.snappedDurationMinutes) {
+                                                            actions.feedback(FeedbackEvent.SOFT_TICK)
+                                                            blockResize = cur.copy(snappedDurationMinutes = nextDur)
+                                                        }
+                                                    },
+                                                    onResizeEnd = { commit ->
+                                                        val cur = blockResize
+                                                        blockResize = null
+                                                        if (commit && cur != null && cur.snappedDurationMinutes != cur.originalDurationMinutes) {
+                                                            commitResizeTask(cur.task, cur.snappedDurationMinutes)
+                                                        }
+                                                    },
+                                                    modifier =
+                                                        Modifier
+                                                            .offset { IntOffset(xPx, yPx) }
+                                                            .size(width = widthDp, height = heightDp),
+                                                )
+                                            }
                                         }
 
                                         // Snap preview ghost for drawer drag or block move targeting this column
@@ -936,7 +942,7 @@ internal fun CalendarTimelineView(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(items) { item ->
+                        items(items, key = { timelineItemKey(date, it) }) { item ->
                             val label =
                                 when (item) {
                                     is EventItem -> item.event.title
@@ -1272,6 +1278,17 @@ private fun TimelineAllDayStrip(
     }
 }
 
+private fun timelineItemKey(
+    date: LocalDate,
+    item: AgendaItem,
+): String =
+    when (item) {
+        is CourseItem -> "c-${item.occ.course.id}-${item.occ.date}-${item.occ.startPeriod}"
+        is EventItem -> "e-${item.event.id}-${item.start}-$date"
+        is TaskItem -> "t-${item.task.id}-${item.due.toLocalDate()}"
+        is BlockItem -> "b-${item.task.id}-${item.start.toLocalDate()}-${item.start.toLocalTime()}"
+    }
+
 @Composable
 private fun TimelineItemCard(
     positioned: TimelinePositionedItem,
@@ -1280,6 +1297,7 @@ private fun TimelineItemCard(
     isResizing: Boolean,
     onOpenCourse: (CourseOccurrence) -> Unit,
     onOpenEvent: (String) -> Unit,
+    onOpenTask: (String) -> Unit,
     onTapBlock: (Task) -> Unit,
     onBlockMoveStart: (Task, Float) -> Unit,
     onBlockMoveDelta: (Offset) -> Unit,
@@ -1357,10 +1375,11 @@ private fun TimelineItemCard(
         }
     val isDone = (item as? BlockItem)?.task?.done == true
     val isBlock = item is BlockItem
+    val isEditableBlock = item is BlockItem && !item.projected
     var cardRootTopY by remember { mutableFloatStateOf(0f) }
 
     val interactionModifier =
-        if (item is BlockItem) {
+        if (isEditableBlock) {
             Modifier
                 .onGloballyPositioned { coords ->
                     cardRootTopY = coords.boundsInRoot().top
@@ -1382,7 +1401,8 @@ private fun TimelineItemCard(
                 when (item) {
                     is CourseItem -> onOpenCourse(item.occ)
                     is EventItem -> onOpenEvent(item.event.id)
-                    else -> Unit
+                    is BlockItem -> onOpenTask(item.task.id)
+                    is TaskItem -> onOpenTask(item.task.id)
                 }
             }
         }
@@ -1438,7 +1458,7 @@ private fun TimelineItemCard(
         }
 
         // Bottom resize handle for scheduled task blocks
-        if (item is BlockItem) {
+        if (isEditableBlock) {
             var accumulatedDy by remember(item.task.id) { mutableFloatStateOf(0f) }
             Box(
                 modifier =

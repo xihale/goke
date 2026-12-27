@@ -6,6 +6,7 @@ import app.goke.core.change.ChangeOp
 import app.goke.core.change.ChangeSet
 import app.goke.core.change.ChangeViews
 import app.goke.core.change.Conflicts
+import app.goke.core.change.Edits
 import app.goke.core.change.SnapshotDiff
 import app.goke.core.change.Unify
 import app.goke.core.change.apply
@@ -402,8 +403,10 @@ class ChangeAndTodoTest {
         val rec = Task("r", "每周日报", due = LocalDateTime.of(2026, 10, 23, 18, 0), dueHasTime = true, repeat = Recurrence(Freq.WEEKLY))
         val (done, next) = TaskLogic.complete(rec, 1L, now, SequentialIds())
         assertTrue(done.done)
+        assertNull(done.repeat)
         assertEquals(LocalDateTime.of(2026, 10, 30, 18, 0), next!!.due)
         assertEquals(false, next.done)
+        assertEquals(Recurrence(Freq.WEEKLY), next.repeat)
         val recBlock =
             Task(
                 "rb",
@@ -416,8 +419,10 @@ class ChangeAndTodoTest {
             )
         val (doneBlock, nextBlock) = TaskLogic.complete(recBlock, 1L, now, SequentialIds())
         assertTrue(doneBlock.done)
+        assertNull(doneBlock.repeat)
         assertEquals(LocalDateTime.of(2026, 10, 30, 19, 0), nextBlock!!.blockStart)
         assertEquals(LocalDateTime.of(2026, 10, 30, 20, 0), nextBlock.due)
+        assertEquals(Recurrence(Freq.WEEKLY), nextBlock.repeat)
         val recBlockOnly =
             Task(
                 "rbo",
@@ -426,10 +431,70 @@ class ChangeAndTodoTest {
                 blockMinutes = 60,
                 repeat = Recurrence(Freq.WEEKLY),
             )
-        val (_, nextBlockOnly) = TaskLogic.complete(recBlockOnly, 1L, now, SequentialIds())
+        val (doneBlockOnly, nextBlockOnly) = TaskLogic.complete(recBlockOnly, 1L, now, SequentialIds())
+        assertNull(doneBlockOnly.repeat)
         assertEquals(LocalDateTime.of(2026, 10, 30, 19, 0), nextBlockOnly!!.blockStart)
         assertNull(nextBlockOnly.due)
         assertNull(TaskLogic.complete(Task("n", "x"), 1L, now).second)
+    }
+
+    @Test fun `reopening newly completed or legacy recurring task leaves one active repeating series`() {
+        val ids = SequentialIds()
+        val rec =
+            Task(
+                id = "r1",
+                title = "每周复盘",
+                due = LocalDateTime.of(2026, 10, 23, 18, 0),
+                dueHasTime = true,
+                repeat = Recurrence(Freq.WEEKLY, count = 3),
+            )
+        val initial = Snapshot(tasks = listOf(rec))
+        val completeCs = Edits.toggleTask(initial, rec, done = true, now = 10L, nowDt = now, description = "complete", ids = ids)
+        val afterComplete = initial.apply(completeCs)
+        val finished = afterComplete.tasks.single { it.id == "r1" }
+        val spawned = afterComplete.tasks.single { it.id != "r1" }
+        assertTrue(finished.done)
+        assertNull(finished.repeat)
+        assertFalse(spawned.done)
+        assertEquals(Recurrence(Freq.WEEKLY, count = 2), spawned.repeat)
+
+        // Reopen newly completed task: restored as non-repeating while spawned task stays sole active series
+        val reopenCs = Edits.toggleTask(afterComplete, finished, done = false, now = 20L, nowDt = now, description = "reopen", ids = ids)
+        val afterReopen = afterComplete.apply(reopenCs)
+        val reopened = afterReopen.tasks.single { it.id == "r1" }
+        assertFalse(reopened.done)
+        assertNull(reopened.repeat)
+        assertEquals(1, afterReopen.tasks.count { !it.done && it.repeat != null })
+        assertEquals(spawned.id, afterReopen.tasks.single { !it.done && it.repeat != null }.id)
+
+        // Legacy completed recurring task still carrying repeat rule
+        val legacyDone =
+            Task(
+                id = "legacy-done",
+                title = "旧每周复盘",
+                due = LocalDateTime.of(2026, 10, 16, 18, 0),
+                dueHasTime = true,
+                done = true,
+                doneAt = 5L,
+                repeat = Recurrence(Freq.WEEKLY),
+            )
+        val legacyNext =
+            Task(
+                id = "legacy-next",
+                title = "旧每周复盘",
+                due = LocalDateTime.of(2026, 10, 23, 18, 0),
+                dueHasTime = true,
+                done = false,
+                repeat = Recurrence(Freq.WEEKLY),
+            )
+        val legacySnap = Snapshot(tasks = listOf(legacyDone, legacyNext))
+        val legacyReopenCs = Edits.toggleTask(legacySnap, legacyDone, done = false, now = 30L, nowDt = now, description = "reopen-legacy", ids = ids)
+        val afterLegacyReopen = legacySnap.apply(legacyReopenCs)
+        val reopenedLegacy = afterLegacyReopen.tasks.single { it.id == "legacy-done" }
+        assertFalse(reopenedLegacy.done)
+        assertNull(reopenedLegacy.repeat)
+        assertEquals(1, afterLegacyReopen.tasks.count { !it.done && it.repeat != null })
+        assertEquals("legacy-next", afterLegacyReopen.tasks.single { !it.done && it.repeat != null }.id)
     }
 
     @Test fun `due before next class`() {

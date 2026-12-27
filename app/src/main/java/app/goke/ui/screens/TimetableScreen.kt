@@ -152,7 +152,7 @@ import app.goke.core.recurrence.CancelledCourseOccurrence
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.recurrence.CourseOccurrenceIndex
-import app.goke.core.recurrence.RecurrenceEngine
+import app.goke.core.recurrence.TaskExpander
 import app.goke.core.time.CourseProgress
 import app.goke.core.time.SemesterCalendar
 import app.goke.core.time.TimePhase
@@ -1060,19 +1060,14 @@ fun TimetableScreen() {
                                     snap.tasks
                                         .filter { t -> t.parentId == null && (t.blockStart ?: t.due) != null }
                                         .flatMap { t ->
-                                            val at = t.blockStart ?: t.due!!
-                                            val rule = t.repeat
-                                            val days =
-                                                if (t.blockStart == null || t.done || rule == null) {
-                                                    listOf(at.toLocalDate())
-                                                } else {
-                                                    RecurrenceEngine.dates(rule, at.toLocalDate(), weekStart, weekEnd)
-                                                }
-                                            days
-                                                .filter { d -> !d.isBefore(weekStart) && !d.isAfter(weekEnd) }
-                                                .map { d ->
-                                                    val colorIdx = if (t.listId == null && t.isExam) 2 else listColor[t.listId] ?: 1
-                                                    BlockRow(t, colorIdx, LocalDateTime.of(d, at.toLocalTime()), t.blockStart != null)
+                                            val colorIdx = if (t.listId == null && t.isExam) 2 else listColor[t.listId] ?: 1
+                                            TaskExpander
+                                                .occurrences(t, weekStart, weekEnd)
+                                                .mapNotNull { occ ->
+                                                    val at = occ.blockStart ?: occ.due ?: return@mapNotNull null
+                                                    val d = at.toLocalDate()
+                                                    if (d.isBefore(weekStart) || d.isAfter(weekEnd)) return@mapNotNull null
+                                                    BlockRow(t, colorIdx, at, occ.blockStart != null)
                                                 }
                                         }
                                 }

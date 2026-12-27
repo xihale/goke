@@ -7,6 +7,7 @@ import app.goke.core.model.Task
 import app.goke.core.recurrence.CourseExpander
 import app.goke.core.recurrence.CourseOccurrence
 import app.goke.core.recurrence.EventExpander
+import app.goke.core.recurrence.TaskExpander
 import app.goke.core.subscription.SubscribedEvent
 import app.goke.core.todo.TaskLogic
 import java.time.LocalDate
@@ -45,6 +46,7 @@ data class TaskItem(
     val task: Task,
     val due: LocalDateTime,
     val hasTime: Boolean,
+    val projected: Boolean = false,
 ) : AgendaItem {
     override val sortKey get() = if (hasTime) due else due.toLocalDate().atTime(LocalTime.MAX)
     override val rank get() = if (hasTime) 1 else 2
@@ -55,6 +57,7 @@ data class BlockItem(
     val task: Task,
     val start: LocalDateTime,
     val end: LocalDateTime,
+    val projected: Boolean = false,
 ) : AgendaItem {
     override val sortKey get() = start
     override val rank get() = 1
@@ -143,24 +146,28 @@ object Agenda {
         val fromStart = from.atStartOfDay()
         for (t in TaskLogic.topLevel(s.tasks)) {
             if (t.done && !includeDoneTasks) continue
-            val due =
+            val effectiveDue =
                 if (t.dueBeforeNextClass && t.courseId != null && sem != null) {
                     TaskLogic.effectiveDue(t, snapshot.courseOccurrenceIndex, fromStart)
                 } else {
                     t.due
                 }
-            val blockEnd = t.blockStart?.let { TaskLogic.blockEnd(t, defaultBlockMinutes) }
-            if (t.blockStart != null && blockEnd != null) {
-                add(t.blockStart.toLocalDate(), BlockItem(t, t.blockStart, blockEnd))
-            }
-            if (due != null) {
-                // 同一天且仅用于表达时间块自身起止（或无具体时刻）的截止不重复占位；跨天截止或同天独立时刻截止保留 TaskItem
-                val sameDayBlockCoversDue =
-                    t.blockStart != null &&
-                        due.toLocalDate() == t.blockStart.toLocalDate() &&
-                        (!(t.dueHasTime || t.dueBeforeNextClass) || due == t.blockStart || due == blockEnd)
-                if (!sameDayBlockCoversDue) {
-                    add(due.toLocalDate(), TaskItem(t, due, t.dueHasTime || t.dueBeforeNextClass))
+            for (occ in TaskExpander.occurrences(t, from, to, defaultBlockMinutes, effectiveDue)) {
+                val occBlockStart = occ.blockStart
+                val occBlockEnd = occ.blockEnd
+                if (occBlockStart != null && occBlockEnd != null) {
+                    add(occBlockStart.toLocalDate(), BlockItem(t, occBlockStart, occBlockEnd, projected = occ.projected))
+                }
+                val occDue = occ.due
+                if (occDue != null) {
+                    // 同一天且仅用于表达时间块自身起止（或无具体时刻）的截止不重复占位；跨天截止或同天独立时刻截止保留 TaskItem
+                    val sameDayBlockCoversDue =
+                        occBlockStart != null &&
+                            occDue.toLocalDate() == occBlockStart.toLocalDate() &&
+                            (!(t.dueHasTime || t.dueBeforeNextClass) || occDue == occBlockStart || occDue == occBlockEnd)
+                    if (!sameDayBlockCoversDue) {
+                        add(occDue.toLocalDate(), TaskItem(t, occDue, t.dueHasTime || t.dueBeforeNextClass, projected = occ.projected))
+                    }
                 }
             }
         }

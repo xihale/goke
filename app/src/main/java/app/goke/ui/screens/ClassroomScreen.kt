@@ -121,7 +121,7 @@ import app.goke.core.model.GdutPeriods
 import app.goke.core.model.PeriodTime
 import app.goke.core.model.Snapshot
 import app.goke.core.recurrence.CourseExpander
-import app.goke.core.recurrence.RecurrenceEngine
+import app.goke.core.recurrence.TaskExpander
 import app.goke.core.time.SemesterCalendar
 import app.goke.jxfw.JxfwException
 import app.goke.ui.LocalActions
@@ -429,30 +429,23 @@ internal object ClassroomGridHelper {
         live.tasks
             .filter { t -> t.parentId == null && t.parcelCode() == null && (t.blockStart ?: t.due) != null }
             .forEach { t ->
-                val at = t.blockStart ?: t.due ?: return@forEach
-                val rule = t.repeat
-                val days =
-                    if (t.blockStart == null || t.done || rule == null) {
-                        listOf(at.toLocalDate())
-                    } else {
-                        RecurrenceEngine.dates(rule, at.toLocalDate(), weekStart, weekEnd)
-                    }
                 val mins = t.blockMinutes ?: 60
                 if (t.blockStart != null && mins > 180) return@forEach
-                val startT = at.toLocalTime()
-                val endT = startT.plusMinutes(if (t.blockStart != null) mins.toLong() else 1L)
-                val rows = Agenda.blockRows(periods, startT, endT) ?: return@forEach
-                days
-                    .filter { d -> !d.isBefore(weekStart) && !d.isAfter(weekEnd) }
-                    .forEach { d ->
-                        items +=
-                            PersonalOverlayItem(
-                                dayOfWeek = d.dayOfWeek.value,
-                                startPeriod = rows.first,
-                                endPeriod = rows.last,
-                                title = t.title,
-                            )
-                    }
+                TaskExpander.occurrences(t, weekStart, weekEnd).forEach { occ ->
+                    val at = occ.blockStart ?: occ.due ?: return@forEach
+                    val d = at.toLocalDate()
+                    if (d.isBefore(weekStart) || d.isAfter(weekEnd)) return@forEach
+                    val startT = at.toLocalTime()
+                    val endT = startT.plusMinutes(if (occ.blockStart != null) mins.toLong() else 1L)
+                    val rows = Agenda.blockRows(periods, startT, endT) ?: return@forEach
+                    items +=
+                        PersonalOverlayItem(
+                            dayOfWeek = d.dayOfWeek.value,
+                            startPeriod = rows.first,
+                            endPeriod = rows.last,
+                            title = t.title,
+                        )
+                }
             }
         return items
     }
