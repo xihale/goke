@@ -356,8 +356,13 @@ class FocusTimerManagerTest {
             jobs.awaitAll()
             // Wait briefly for any launched refreshNow coroutine to finish
             val deadline = System.currentTimeMillis() + 2_000L
-            while (app.repo.snapshot.value.focusSessions
-                    .isEmpty() && System.currentTimeMillis() < deadline
+            while (
+                (
+                    manager.state.value.active != null ||
+                        app.repo.snapshot.value.focusSessions
+                            .isEmpty()
+                ) &&
+                System.currentTimeMillis() < deadline
             ) {
                 Thread.sleep(10L)
             }
