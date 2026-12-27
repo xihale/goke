@@ -707,6 +707,7 @@ internal object WidgetKit {
                             recordBoundary(item.end, agendaTimedTargets)
                         }
                     }
+
                     is BlockItem -> {
                         if (!item.task.done) {
                             recordBoundary(item.start, agendaTimedTargets)
